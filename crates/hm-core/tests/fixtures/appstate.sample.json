@@ -730,7 +730,12 @@
         }
       },
       "accessDenied": false,
-      "arenaMiss": "no-draft-scene"
+      "arenaMiss": "no-draft-scene",
+      "hoverContext": {
+        "side": "opp",
+        "entityId": 42,
+        "matchStartedAt": 1758268000000
+      }
     },
     "hsWindow": {
       "client": {
@@ -1361,7 +1366,9 @@
             "连击：",
             "抽一张牌。"
           ]
-        }
+        },
+        "liveCreatorPool": false,
+        "coin": false
       }
     ],
     "mulliganCount": 3,
@@ -5037,5 +5044,6 @@
         "BG_MECH"
       ]
     }
-  }
+  },
+  "deckLibRevision": 7
 }

@@ -1667,22 +1667,33 @@ fn recovery_pending_rejections_do_not_exhaust_the_match_write() {
     }
     let vm = s.pending_match_writes_vm().expect("有挂起");
     assert_eq!((vm.retrying, vm.failed), (1, 0), "拒写不耗尽重试：{vm:?}");
-    assert_eq!(
-        read_spill(ud)["pending"][0]["attempts"],
-        json!(0),
-        "拒写不计次"
+    assert!(vm.spill_error.is_some(), "回滚未完成时应报告 spill 拒写");
+    assert!(
+        !ud.join("pending-matches.json").exists(),
+        "回滚未完成时不能写出新 spill 覆盖待还原的队列"
     );
     std::fs::set_permissions(&wal_backup, std::fs::Permissions::from_mode(0o644)).expect("chmod");
     std::thread::sleep(std::time::Duration::from_millis(1_100)); // 还原重试节流 1 s
     assert_eq!(s.retry_pending_matches(), 1);
-    let mut keys: Vec<String> = s.with_matches(|m| {
-        m.list()
-            .iter()
-            .filter_map(|r| r.source_key.clone())
-            .collect()
-    });
-    keys.sort();
-    assert_eq!(keys, vec!["test:1", "test:2", "test:3"]);
+    let keys = |stores: &Stores| -> Vec<String> {
+        let mut keys: Vec<String> = stores.with_matches(|m| {
+            m.list()
+                .iter()
+                .filter_map(|r| r.source_key.clone())
+                .collect()
+        });
+        keys.sort();
+        keys
+    };
+    assert_eq!(keys(&s), vec!["test:1", "test:2", "test:3"]);
+    drop(s);
+    let reopened = open(ud);
+    assert_eq!(reopened.replay_pending_matches(), 0);
+    assert_eq!(
+        keys(&reopened),
+        vec!["test:1", "test:2", "test:3"],
+        "恢复后成功补写的记录重开仍在，且不会重复投递"
+    );
 }
 
 /// 换入没成功要常驻一条存档问题，并经 `hs.restoreNotice` 首帧提示（成功也提示一次）。

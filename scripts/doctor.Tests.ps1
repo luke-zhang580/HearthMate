@@ -106,3 +106,9 @@ try {
 }
 Assert-Doctor ((Get-Location).Path -eq $initialLocation) 'Regression checks changed the caller working directory.'
 Write-Host 'Doctor: 8 checks passed (2 command checks, 6 simulated environments).'
+
+# The command checks deliberately run a native command that exits 7. Once every
+# assertion has passed, publish the suite's success instead of letting the GitHub
+# Actions PowerShell wrapper reuse that expected nonzero LASTEXITCODE. A failed
+# assertion throws before reaching this success-only exit.
+exit 0

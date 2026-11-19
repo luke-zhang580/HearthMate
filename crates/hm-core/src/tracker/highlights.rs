@@ -180,7 +180,7 @@ fn is_foreign(card: &CardData, klass: &str) -> bool {
         .classes
         .as_deref()
         .filter(|classes| !classes.is_empty())
-        .unwrap_or_else(|| card.card_class.as_ref().map_or(&[], std::slice::from_ref));
+        .unwrap_or(card.card_class.as_slice());
     !classes.is_empty()
         && classes.iter().all(|class| {
             !class.is_empty()

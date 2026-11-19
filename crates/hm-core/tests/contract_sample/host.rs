@@ -4,14 +4,15 @@ use hm_contract::match_views::WrTone;
 use hm_contract::types::{
     ArenaDeckFrameStat, ArenaOfferCard, ArenaOfferSource, ArenaOfferVM, ArenaRedraftCardVM,
     ArenaRedraftVM, ArenaSeasonModeVM, ArenaSeasonVM, ArenaStatContext, ArenaStatsMode,
-    ArenaWrKind, CardsDbFirestone, CardsDbRelatedError, CardsDbSource, CardsDbStatus, CardsDbVM,
-    CatchupPhase, CatchupVM, CloudArchetypeStat, CloudArenaClassRow, CloudArenaClassesVM,
-    CloudConstructedVM, CloudSource, CloudVM, CoinPlay, DipRect, ErrKind, HostErrorVM,
-    HotkeyFailureReason, HotkeyRegisterFailure, HsVM, HsWindowMode, HsWindowVM,
+    ArenaWrKind, CardQueryContext, CardsDbFirestone, CardsDbRelatedError, CardsDbSource,
+    CardsDbStatus, CardsDbVM, CatchupPhase, CatchupVM, CloudArchetypeStat, CloudArenaClassRow,
+    CloudArenaClassesVM, CloudConstructedVM, CloudSource, CloudVM, CoinPlay, DipRect, ErrKind,
+    HostErrorVM, HotkeyFailureReason, HotkeyRegisterFailure, HsVM, HsWindowMode, HsWindowVM,
     HttpOverlayErrorKind, HttpOverlayErrorVM, IngestIssue, IngestIssueKind, LoopHealthEntryVM,
-    LoopHealthVM, LostMatchesVM, MemReaderVM, MetaStatEntry, MetaStatSource, MetaStatSourceEntry,
-    NetHealthVM, PendingMatchWritesVM, RankDetail, RankMedal, RestoreNoticeKind, RestoreNoticeVM,
-    SecretIssueKind, SessionRecapVM, StoreIssue, StoreIssueKind, StoreKind, StreakResult, StreakVM,
+    LoopHealthVM, LostMatchesVM, MatchSide, MemReaderVM, MetaStatEntry, MetaStatSource,
+    MetaStatSourceEntry, NetHealthVM, PendingMatchWritesVM, RankDetail, RankMedal,
+    RestoreNoticeKind, RestoreNoticeVM, SecretIssueKind, SessionRecapVM, StoreIssue,
+    StoreIssueKind, StoreKind, StreakResult, StreakVM,
 };
 use indexmap::IndexMap;
 
@@ -147,7 +148,11 @@ pub(super) fn hs() -> HsVM {
             ]),
             offsets_suspect: Some(false),
             hover_card_id: Some("CS2_029".into()),
-            hover_context: None,
+            hover_context: Some(CardQueryContext {
+                side: MatchSide::Opp,
+                entity_id: Some(42),
+                match_started_at: 1758268000000,
+            }),
             bg_shop: Some(vec![
                 "BG_CS2_029".into(),
             ]),

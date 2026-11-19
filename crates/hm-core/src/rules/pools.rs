@@ -723,7 +723,7 @@ impl DeckListTitle {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DeckListBranch {
-    /// 界面按 `pop.pool_<label>` 取文案。
+    /// 分支标识，供查询与契约区分同一规则的各支。
     pub label: String,
     pub filter: DrawPoolFilter,
 }

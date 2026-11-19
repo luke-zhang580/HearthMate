@@ -72,10 +72,6 @@ const FAMILIES: &[Family] = &[
         &["crates/hm-core/src/deck_panel.rs"],
     ),
     fam("pool.", &["crates/hm-ui/src/overlay/opp/hand.rs"]),
-    fam(
-        "pop.pool_",
-        &["crates/hm-ui/src/components/card_zoom/pool.rs"],
-    ),
     fam("quality.", &["crates/hm-ui/src/components/card_row.rs"]),
     fam("race.", &["crates/hm-ui/src/pages/arena.rs"]),
     fam("result.", &["crates/hm-ui/src/pages/matches/table.rs"]),

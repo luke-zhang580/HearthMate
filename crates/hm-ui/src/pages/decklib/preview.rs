@@ -139,8 +139,8 @@ fn preview_card(card: Option<&DecodedDeckCard>, dbf: i64, count: i64) -> AnyView
 fn preview_list(tr: Tr, reply: &DecodeDeckReply) -> impl IntoView {
     let mut cards: Vec<_> = reply.cards.iter().flatten().collect();
     cards.sort_by_key(|&c| (c.card_id.is_empty(), c.cost, c.name.as_str()));
-    let total = cards.iter().map(|c| c.count).sum::<i64>().to_string();
-    let total = tr.now().format("deck.cards", &[("n", &total)]);
+    let total = cards.iter().map(|c| c.count).sum::<i64>();
+    let total = tr.now().format_plural("deck.cards", total, &[]);
     let rows = cards
         .iter()
         .map(|c| preview_card(Some(c), c.dbf_id, c.count))

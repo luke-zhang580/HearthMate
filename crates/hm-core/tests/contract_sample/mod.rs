@@ -29,6 +29,7 @@ pub fn app_state() -> AppState {
         seq: 17,
         arena_revision: 3,
         matches_revision: 42,
+        deck_lib_revision: Some(7),
         lang: "zh-CN".into(),
         i18n: map([
             ("status.title", "状态".into()),
