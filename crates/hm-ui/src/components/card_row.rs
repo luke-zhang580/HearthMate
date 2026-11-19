@@ -13,9 +13,6 @@
 //! ③ 费用变化不由本组件出（原先只有已撤的我方手牌行用），对手手牌的费用修正另画、用同一组色令牌。marks 槽优先级：
 //! 品质 > 关联 > 来源，超过两枚时只画 1 枚 + 「+n」。
 //!
-//! 卡图背景同步写入，不懒加载（hm-ui 的 web-sys 特性里没有 IntersectionObserver）；悬停卡牌大图不在行上绑定，
-//! 由卡牌大图宿主统一委托（主窗 `card_zoom::CardZoomHost` 认 `#content`、悬浮层 `card_zoom::OverlayCardZoomHost`
-//! 认各面板正文）。两窗通用：取词经 `super::use_tr()`，不依赖主窗 `AppCtx`。
 
 use std::borrow::Cow;
 
@@ -38,7 +35,7 @@ pub struct RowMark {
 /// 一行卡牌的数据。
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct CardRowData {
-    /// 宝石里的费用
+    /// 宝石里的费用，负数表示未知。
     pub cost: i64,
     /// 卡名（进 `.name > span`）
     pub name: String,
@@ -52,7 +49,7 @@ pub struct CardRowData {
     pub pct_class: String,
     /// `.pct` 悬停提示
     pub pct_title: Option<String>,
-    /// 有值（非空）才写 `data-card-id` 与卡图背景，也是卡牌大图的锚点
+    /// 有值（非空）才写 `data-card-id` 与卡图背景
     pub card_id: Option<String>,
     /// 稀有度（白名单 FREE / COMMON / RARE / EPIC / LEGENDARY → `.gem.r-*`）
     pub rarity: Option<String>,
@@ -327,7 +324,6 @@ pub(crate) struct RowAttrs {
     pub card_id: Option<String>,
     pub tabindex: Option<&'static str>,
     pub role: Option<&'static str>,
-    pub premium: Option<String>,
     pub tip_kv: Option<String>,
     pub tip_title: Option<String>,
     pub tip: Option<String>,
@@ -337,6 +333,8 @@ pub(crate) struct RowAttrs {
     pub redraft: bool,
     pub quest_done: bool,
     pub opp_hand: bool,
+    pub hand_position: Option<i64>,
+    pub card_zone: Option<&'static str>,
     pub opening_coin: bool,
     pub possible_pool: Option<&'static str>,
     /// `style:order`
@@ -383,7 +381,6 @@ pub(crate) fn row_shell(a: RowAttrs, s: RowSlots, row_ref: RowRef) -> impl IntoV
             data-card-id=a.card_id
             tabindex=a.tabindex
             role=a.role
-            data-premium=a.premium
             data-tip-kv=a.tip_kv
             data-tip-title=a.tip_title
             data-tip=a.tip
@@ -392,6 +389,8 @@ pub(crate) fn row_shell(a: RowAttrs, s: RowSlots, row_ref: RowRef) -> impl IntoV
             data-redraft-card=a.redraft.then_some("1")
             data-quest-done=a.quest_done.then_some("1")
             data-opp-hand=a.opp_hand.then_some("1")
+            data-hand-position=a.hand_position.map(|pos| pos.to_string())
+            data-card-zone=a.card_zone
             data-opening-coin=a.opening_coin.then_some("1")
             data-possible-pool=a.possible_pool
             style:order=a.order
@@ -426,7 +425,6 @@ struct RowParts {
     class: String,
     card_id: Option<String>,
     tabindex: Option<&'static str>,
-    premium: Option<String>,
     tip_kv: Option<String>,
     tip_title: Option<String>,
     native: Option<String>,
@@ -461,7 +459,6 @@ fn row_parts(data: CardRowData, style: CardRowStyle) -> RowParts {
     let root_class = row_class(&style_class, &extra_class, &d);
     let card_id = non_empty(d.card_id.as_deref()).map(str::to_owned);
     let tabindex = (keyboard_focus && card_id.is_some()).then_some("0");
-    let premium_attr = (p > 0).then(|| p.to_string());
     let RowTip {
         kv_json,
         title: tip_title,
@@ -506,12 +503,11 @@ fn row_parts(data: CardRowData, style: CardRowStyle) -> RowParts {
         class: root_class,
         card_id,
         tabindex,
-        premium: premium_attr,
         tip_kv: kv_json,
         tip_title,
         native,
         gem_class: gem,
-        cost: d.cost.to_string(),
+        cost: if d.cost < 0 { "?".to_owned() } else { d.cost.to_string() },
         name: d.name,
         name_tip,
         marks,
@@ -584,7 +580,6 @@ pub fn CardRow(
             class=p.class
             data-card-id=p.card_id
             tabindex=p.tabindex
-            data-premium=p.premium
             data-tip-kv=p.tip_kv
             data-tip-title=p.tip_title
             style:background-image=background
@@ -630,7 +625,6 @@ pub fn OverlayCardRow(
             class: p.class,
             card_id: p.card_id,
             tabindex: p.tabindex,
-            premium: p.premium,
             tip_kv: p.tip_kv,
             tip_title: p.tip_title,
             ..RowAttrs::default()

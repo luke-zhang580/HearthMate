@@ -70,6 +70,7 @@ mod entities;
 mod players;
 
 mod choices;
+mod trust_fall;
 
 mod tags;
 use tags::{constructed_play_tags, is_terminal_zone};
@@ -151,10 +152,25 @@ const POWER_BLOCK_END_CARD_IDS: [&str; 2] = ["BE_036", "MEND_304"];
 /// 发 [`PowerEvent::SubSpellEnd`] 的特效 prefab（`SpellPrefabGUID=`
 /// 冒号前的名字）。特效每局几千条，只转发消费侧登记过的：黑角 `CATA_720` 的牌库清单修正、
 /// 动物伙伴缓冲实体（塔雅 `MEND_304` / Q17 5b）。
-const SUB_SPELL_PREFABS: [&str; 3] = [
+pub(crate) const AYA_COIN_TRANSFORM_PREFAB: &str =
+    "JAILFX_AyaLotusKingpin_CardInHand_Transform_Super";
+pub(crate) const ARCANOMICON_SPAWN: &str = "MEND_505_Arcanomicon_SpawnToHand_Super";
+pub(crate) const CHEESE_UPGRADE: &str = "VACFX_Gorgonzormu_Hand_Buff_Super";
+pub(crate) const SCION_RUNE_PREFABS: [&str; 3] = [
+    "ReuseFX_Blood_DeathKnight_BuffImpact_Super",
+    "ReuseFX_Frost_BuffImpact_Small_Super",
+    "ReuseFX_Necrotic_DeathKnight_BuffImpact_Small_Super",
+];
+const SUB_SPELL_PREFABS: [&str; 9] = [
+    SCION_RUNE_PREFABS[0],
+    SCION_RUNE_PREFABS[1],
+    SCION_RUNE_PREFABS[2],
     "ReuseFX_Generic_DeckAE_DeckBurn_SourceSide_Super",
     "CATAFX_TamePet_Reveal_Super",
     "CATAFX_TamePet_Reveal_Fadeout_Super",
+    AYA_COIN_TRANSFORM_PREFAB,
+    ARCANOMICON_SPAWN,
+    CHEESE_UPGRADE,
 ];
 /// 只能由玩家自己排队 / 开局进入 GAMEPLAY 的场景（`SceneMgr.Mode`）：从这些界面进入对局不可能是
 /// 在观战（据此清掉陈旧的观战标志，见 [`PowerLogParser::on_scene_change`]）。
@@ -324,12 +340,12 @@ re!(
     RE_META_DATA,
     r"^META_DATA - Meta=([0-9A-Za-z_]+) Data=(\S+) Info(?:Count)?=([0-9]+)"
 );
-re!(RE_META_INFO, r"^Info\[[0-9]+\] = (.+)$");
+re!(RE_META_INFO, r"^Info\[([0-9]+)\] = (.+)$");
 re!(
     RE_SUB_SPELL_START,
     r"^SUB_SPELL_START - SpellPrefabGUID=(\S+) Source=(\S+) TargetCount=(\S+)"
 );
-re!(RE_SUB_SPELL_TARGET, r"^Targets\[[0-9]+\] = (.+)$");
+re!(RE_SUB_SPELL_TARGET, r"^Targets\[([0-9]+)\] = (.+)$");
 re!(
     RE_PLAYER_ENTITY,
     r"^Player EntityID=([0-9]+) PlayerID=([0-9]+)"
@@ -405,9 +421,21 @@ fn is_in_game_step(step: &str) -> bool {
 
 #[derive(Debug, Clone, Default)]
 struct HsEntity {
+    trust_fall: Option<Box<TrustFallMember>>,
     card_id: String,
+    /// Ignore incidental bracket references after a concealed hand or deck transformation.
+    concealed_face: bool,
+    pending_assembly: Option<Box<PendingAssembly>>,
+    rewind_discarded_card_id: Option<Box<str>>,
     tags: IndexMap<String, String>,
     origin: crate::events::EntityOriginObservation,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PendingAssembly {
+    target: i64,
+    source: i64,
+    controller: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -418,7 +446,76 @@ struct PlayerSlot {
 }
 
 #[derive(Debug, Clone)]
+struct DarkGiftResolution {
+    // Executed effects, their target entities and the publicly revealed spell faces.
+    effects: Vec<(i64, i64, String)>,
+    linked_target: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+struct HandChoice {
+    source_card: String,
+    options: Vec<i64>,
+    assembly_target: Option<i64>,
+    selected: Option<i64>,
+    entered_hand: bool,
+}
+
+#[derive(Debug)]
+struct PublishedOption {
+    source: Box<str>,
+    child: i64,
+    face: Box<str>,
+}
+
+#[derive(Debug, Clone)]
+struct TransmogrifierTarget {
+    entity: i64,
+    changed: bool,
+    displayed: bool,
+}
+
+#[derive(Debug, Clone)]
+struct TrustFallMember {
+    before_play: Option<[i64; 2]>,
+    partner: i64,
+    source: i64,
+    controller: i64,
+    resolution: i64,
+}
+
+#[derive(Debug, Clone, Default)]
+struct TitanSpawn {
+    minion: Option<i64>,
+    hand: Option<i64>,
+    ambiguous: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+struct IvoryDiscovery {
+    hand: Option<i64>,
+    pending_amount: Option<i64>,
+    // Target hero, healing observed, and damage before healing.
+    heal: Option<(i64, i64, i64)>,
+    // Target hero and armor before and after the Rook sub-spell.
+    armor: Option<(i64, i64, i64)>,
+    ambiguous: bool,
+}
+
+#[derive(Debug, Clone)]
 struct PlayFrame {
+    /// Local entities first created in hand, in play or set aside during this opposing POWER.
+    received_entities: Vec<i64>,
+    titan_spawn: Option<Box<TitanSpawn>>,
+    trust_fall_hands: Option<Box<[i64; 3]>>,
+    ivory_discovery: Option<Box<IvoryDiscovery>>,
+    /// Positive POWERED_UP observed for this play of Nerubian Vizier.
+    vizier_discount_active: bool,
+    /// Hand entity and source at the start of the trigger. A shift can remove its
+    /// enchantment before CHANGE_ENTITY records the new private face.
+    hand_shift: Option<(i64, &'static str)>,
+    transmogrifier_target: Option<TransmogrifierTarget>,
+    icebelt: Option<Box<IcebeltBattlecry>>,
     block_type: String,
     entity_id: i64,
     /// ATTACK 的伤害目标、PLAY 已观察到的目标实体，或 POWER 块 `BLOCK_START` 的 `Target=` 实体
@@ -426,12 +523,41 @@ struct PlayFrame {
     target_entity_id: Option<i64>,
     play_target: crate::events::PlayTargetObservation,
     play_target_conflicted: bool,
+    attack_resolution: Option<crate::events::SecretAction>,
+    /// Latest hand entity explicitly linked to this Scion resolution.
+    scion_pick: Option<i64>,
+    dark_gift: Option<Box<DarkGiftResolution>>,
+    hand_choices: Vec<HandChoice>,
+    /// The POWER block is Ascent of Yogg-Saron, the third option of BE_009.
+    yogg_ascent: bool,
+    /// Shards put aside by this block's recombination animation.
+    shatter_pair: Option<[i64; 2]>,
+    /// Irida's deck animation has finished in this POWER block.
+    irida_void: bool,
+    godfrey_queue_dirty: bool,
+    slimed: Vec<(i64, i64, String)>,
+    informant_offers: Vec<crate::events::DiscoverChoice>,
+    discover_products: Option<Box<DiscoverProducts>>,
+    location_in_play: bool,
+    location_activation: Option<crate::events::LocationActivation>,
+    location_cooldown: bool,
     /// 块序号（[`PowerLogParser::block_seq`] 单调递增）：同一次效果 = 同一个块。
     seq: i64,
     /// 块开始时发起者的控制者（玩家实体取其 PlayerID；GameEntity / 未知为 0）。
     actor_controller: i64,
     /// PLAY 的实际付款；对手付费后才 SHOW_ENTITY，需到块尾按已公开类型结算。
     payment: Option<(i64, i64, i64)>,
+    opening_mana: Option<i64>,
+    /// Zero-based Choose One option on this PLAY; the actor can still be hidden at block start.
+    choose_one_index: Option<u8>,
+    choose_one_face: Option<Box<str>>,
+    mana_exhaustion: Option<crate::events::PlayTargetObservation>,
+    root_hand_play: bool,
+    hero_power_effect: bool,
+    hero_power_effect_finished: bool,
+    counted_play: Option<crate::events::PlayTargetObservation>,
+    counted_play_countered: bool,
+    secret_action: Option<crate::events::SecretAction>,
     /// None before the first Zone; Some(None) freezes an observed Zone without payment.
     first_zone_payment: Option<Option<i64>>,
     payment_cancelled: bool,
@@ -440,6 +566,70 @@ struct PlayFrame {
     /// 明确的奥秘触发；空身份等同块 SHOW_ENTITY，发出后清空。
     secret_trigger: Option<String>,
     secret_identity_changed: bool,
+    orion_replaced_secret: Option<String>,
+    deck_cast_entities: Vec<i64>,
+    /// Explicit replacement faces already published by this deck-transforming POWER.
+    deck_transform_reveals: Option<Vec<i64>>,
+    bribe_hand_entries: Vec<i64>,
+    drawn_spell_shuffle: Option<DrawnSpellShuffle>,
+    drawn_spell: Option<String>,
+    /// Physical cards created directly in the deck by this start-of-game trigger.
+    opening_deck_entries: Option<Vec<i64>>,
+    opening_trigger: bool,
+    cheese_play_cost: Option<i64>,
+    amalgam_targets: Vec<String>,
+    zephrys_tours: Vec<&'static str>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct IcebeltBattlecry {
+    draws: Vec<i64>,
+    water_summoned: bool,
+    incomplete: bool,
+}
+
+#[derive(Debug, Clone)]
+struct DiscoverProducts {
+    source: i64,
+    play_seq: NonZeroI64,
+    options: [i64; 3],
+    selected: i64,
+    hand: Vec<i64>,
+    deck: Vec<i64>,
+    board: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct DrawnSpellShuffle {
+    selected: Option<i64>,
+    copies: Vec<i64>,
+    ambiguous: bool,
+}
+
+#[derive(Debug)]
+struct PendingNoxiousBribeCopy {
+    source: i64,
+    controller: i64,
+    gift: i64,
+    card_id: String,
+}
+
+impl PlayFrame {
+    fn abandon(&self) {
+        self.play_target.abandon();
+        if let Some(attack) = &self.attack_resolution {
+            attack.finish(crate::events::SecretActionState::Abandoned);
+        }
+        if let Some(observation) = &self.mana_exhaustion {
+            observation.abandon();
+        }
+        if let Some(observation) = &self.counted_play {
+            observation.abandon();
+        }
+        if let Some(action) = &self.secret_action {
+            action.finish(crate::events::SecretActionState::Abandoned);
+        }
+    }
 }
 
 /// 一段进行中的特效（`SUB_SPELL_START` … `SUB_SPELL_END`）。
@@ -449,10 +639,18 @@ struct SubSpellFrame {
     prefab: String,
     /// `Source=` 的实体；`Source=0` 时是所在块的发起实体，不在块内则为 0。
     source_entity_id: i64,
+    /// Expected target count from the header, before individual Targets lines arrive.
+    expected_targets: Option<usize>,
     /// 开始时的块栈深度：所在块先于 `SUB_SPELL_END` 结束（损坏日志）时随块丢弃。
     depth: usize,
+    scion_pick: Option<i64>,
+    excavate_tier: Option<i64>,
+    /// The concealed pair consumed by this specific recombination animation.
+    shatter_pair: Option<[i64; 2]>,
     /// `Targets[i] = …` 行的实体 id，按行序。
     targets: Vec<i64>,
+    /// Arcanomicon's three ordered HISTORY_TARGET slots. Zero is a blocked slot.
+    history_targets: Option<Vec<i64>>,
 }
 
 #[derive(Debug, Clone)]
@@ -499,6 +697,7 @@ struct PendingCtrl {
 /// 不让上一个实体的区移动、身份与计数标记留到下一块。
 #[derive(Debug, Default)]
 struct PendingEntityDefinition {
+    powered_up: Option<bool>,
     id: i64,
     is_create: bool,
     origin_fresh: bool,
@@ -507,6 +706,7 @@ struct PendingEntityDefinition {
     live_deck_reveal: bool,
     revealed: bool,
     identity_changed: bool,
+    rewind_hidden_option: bool,
     /// 全部标签就位后发出；同块换控并入 from_controller。
     zone: Option<PendingZone>,
     ctrl: Option<PendingCtrl>,
@@ -550,6 +750,10 @@ struct PendingDiscover {
     source_card_id: Option<String>,
     source_entity_id: Option<i64>,
     cards: Vec<DiscoverChoice>,
+    // Hidden options can still be correlated by entity without exposing a face.
+    option_entities: Vec<i64>,
+    hand_choice_frame: Option<i64>,
+    deck_effect_play: Option<NonZeroI64>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -572,6 +776,12 @@ pub struct ParseErrorReport {
 /// Power.log 解析器。
 #[derive(Debug, Default)]
 pub struct PowerLogParser {
+    option_parent: Option<i64>,
+    /// Actor and indentation of the option/suboption that owns subsequent target rows.
+    option_spell: Option<(i64, usize)>,
+    published_spell_targets: bool,
+    /// Only the current options packet can identify the order of this hand entity's choices.
+    hand_options: IndexMap<(i64, u8), PublishedOption>,
     /// 有界的上一顶层 PLAY；仅 GAME_RESET 的明确来源可以恢复。
     action_checkpoint: Option<rewind::ActionCheckpoint>,
     /// Entities are shared with `action_checkpoint`; write only through `entity_mut`.
@@ -588,6 +798,8 @@ pub struct PowerLogParser {
     deck_count: IndexMap<i64, i64>,
     game_entity_id: i64,
     pending_entity: Option<PendingEntityDefinition>,
+    /// Pending assembly options whose entity reference supplied new public information on this line.
+    assembly_refs_to_publish: Vec<i64>,
     /// Definitions closed before `GameType` with the [`ZERO_FILL_TAGS`] bits they left
     /// out: the zeros wait until battlegrounds is ruled out.
     zero_tag_definitions: Vec<(i64, ZeroFillBits)>,
@@ -599,6 +811,8 @@ pub struct PowerLogParser {
     /// 的独立 `TAG_CHANGE` 把起始休眠当成普通打出。
     /// 栈而非单槽：嵌套 PLAY 块时另一实体的挂起不得把前一条静默冲掉。
     pending_play_zones: Vec<PendingPlayZone>,
+    /// A visible Bribe gift may precede its explicitly linked pick's HAND move.
+    pending_bribe_copies: IndexMap<i64, PendingNoxiousBribeCopy>,
     /// 下一次 `emit_zone_change` 带上 `secret_triggered_in_play`（只由挂起打出区移动置位，发完即清）
     emit_secret_triggered_in_play: bool,
     /// 下一次 `emit_zone_change` 改用这份冻结的观测（只由挂起打出区移动置位，发完即清）
@@ -610,9 +824,11 @@ pub struct PowerLogParser {
     hero_wanted: IndexMap<i64, i64>,
     /// 当前 `HERO_ENTITY`：`playerId → heroEntityId`。旧英雄仍留在 `hero_wanted` 以免被回收。
     current_hero_by_pid: IndexMap<i64, i64>,
-    hero_emitted: IndexSet<i64>,
+    hero_emitted: IndexMap<i64, PublishedHero>,
     local_player_id: i64,
     mulligan_phase: bool,
+    /// Each player's opening choice has its own ID and may arrive before the other player's.
+    mulligan_choice_by_player: IndexMap<i64, i64>,
     setup_phase: bool,
     last_turn: i64,
     current_player_id: i64,
@@ -666,7 +882,7 @@ pub struct PowerLogParser {
     name_lines_seen: usize,
     /// 本局由重连快照合成（未见 `CREATE_GAME`），战绩不可信。
     synthesized_start: bool,
-    /// 本局经客户端内重连快照接续（`CREATE_GAME` 定夺为 reconnect）。只供不记战绩诊断用。
+    /// 本局经客户端内重连快照接续（`CREATE_GAME` 定夺为 reconnect）。
     resumed_from_snapshot: bool,
     /// 「本局不记战绩」诊断：[`PowerLogParser::emit_game_over`] 判
     /// `localResolved=false` 时记一条原因，宿主经 [`PowerLogParser::take_unrecorded_notes`]
@@ -716,7 +932,8 @@ pub struct PowerLogParser {
     last_meta_key: String,
     pending_discover: Option<PendingDiscover>,
     /// 陷害的选择结果在 head 后下一行到达；选项副本用 LINKED_ENTITY 指向实际库牌。
-    chosen_deck_top: bool,
+    chosen_deck_effect: Option<PendingDiscover>,
+    chosen_aya: Option<PendingDiscover>,
     parse_error_count: u32,
     last_parse_error: String,
     /// 「无法识别行」的累计数（不随局清零，只给测试读）。
@@ -853,16 +1070,28 @@ impl PowerLogParser {
     /* -------------------------------------------------- 行分流 */
 
     fn dispatch_line(&mut self, raw: &str) {
+        self.dispatch_payload(raw);
+        while let Some(option) = self.assembly_refs_to_publish.pop() {
+            if !self.is_entity_definition(option) {
+                self.publish_pending_assembly(option);
+            }
+        }
+    }
+
+    fn dispatch_payload(&mut self, raw: &str) {
         // BOM 容错：解码出口（logWatcher）已统一剥除，这里兜底防止首行被行首锚定丢掉
         let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw);
         let Some((log_time, rest)) = super::time::split_log_line(raw) else {
             return;
         };
         // 快速路径：PowerTaskList 行约占一半，只解析 GameState 一路。
-        // 它唯一的作用是「换了通道」——待定的 CREATE_GAME 块由此收口，其余直接丢弃
+        // 换通道时收口待定的 CREATE_GAME 和重连快照的最后一条实体定义。
         if rest.starts_with("PowerTaskList.") {
             if self.pending_create_game.is_some() {
                 self.settle_pending_create_game();
+            }
+            if self.synthesized_snapshot_active && self.pending_entity.is_some() {
+                self.close_pending();
             }
             return;
         }
@@ -885,6 +1114,7 @@ impl PowerLogParser {
         // 热路径：先粗筛再上正则，避免每行都跑两条完整匹配
         if rest.starts_with("GameState.DebugPrintPower()") {
             if let Some(payload) = power_payload(rest) {
+                self.expire_spell_targets();
                 self.handle_power(payload, Some(log_time));
             } else {
                 self.note_malformed("unrecognized DebugPrintPower line", rest);
@@ -896,6 +1126,10 @@ impl PowerLogParser {
             self.settle_pending_create_game();
         }
         if rest.starts_with("GameState.DebugPrintGame()") {
+            // 快照末尾可能是刚入手的匿名牌。客户端停在思考阶段时没有下一条 Power 行。
+            if self.synthesized_snapshot_active && self.pending_entity.is_some() {
+                self.close_pending();
+            }
             if let Some(caps) = RE_GAME_INFO.captures(rest) {
                 self.handle_game_info(caps.get(1).map_or("", |m| m.as_str()).trim());
             } else {
@@ -907,12 +1141,104 @@ impl PowerLogParser {
             self.handle_entity_choices(rest);
             return;
         }
+        if let Some(payload) = rest.strip_prefix("GameState.DebugPrintOptions() - ") {
+            if !self.is_bg() {
+                self.observe_hand_options(payload);
+            }
+            return;
+        }
+        if let Some(payload) = rest.strip_prefix("GameState.SendChoices() - ") {
+            self.handle_local_mulligan_submit(payload);
+            return;
+        }
         if rest.starts_with("GameState.DebugPrintEntitiesChosen()") {
             self.handle_entities_chosen(rest);
         }
     }
 
     /* -------------------------------------------------- 发现 / 三选 */
+
+    fn observe_hand_options(&mut self, line: &str) {
+        let indent = line.len() - line.trim_start().len();
+        let line = line.trim_start();
+        if line.starts_with("id=") {
+            self.expire_spell_targets();
+            self.hand_options.clear();
+            self.option_parent = None;
+        } else if line.starts_with("option ") {
+            let hand = line.split_once(" type=POWER mainEntity=")
+                .and_then(|(_, rest)| rest.split_once(" error="))
+                .filter(|(actor, _)| !actor.starts_with('[') || actor.contains(" zone=HAND "))
+                .and_then(|(actor, _)| Self::ref_entity_id(actor))
+                .filter(|&id| self.tag_of(id, "ZONE") == Some("HAND"));
+            self.option_parent = hand.filter(|&id| self.tag_of(id, "CHOOSE_ONE") == Some("1"));
+            self.option_spell = hand.filter(|&id| self.option_parent.is_none() && self.tag_of(id, "CARDTYPE") == Some("SPELL"))
+                .map(|id| (id, indent));
+        } else if let Some(row) = line.strip_prefix("target ") {
+            let Some((spell, owner_indent)) = self.option_spell else { return };
+            if indent <= owner_indent && (indent != 0 || owner_indent != 0) { return; }
+            let Some((_, rest)) = row.split_once(" entity=") else { return };
+            let Some((reference, error)) = rest.rsplit_once(" error=") else { return };
+            if reference.starts_with('[') && reference.split_once(" cardId=")
+                .and_then(|(_, field)| field.split([' ', ']']).next())
+                .is_some_and(|face| !face.is_empty() && crate::card_id::strip_set_prefix(face) != crate::card_id::MYRMIDON)
+            {
+                return;
+            }
+            let Some(target) = Self::ref_entity_id(reference) else { return };
+            if crate::card_id::strip_set_prefix(self.card_id_str(target)) != crate::card_id::MYRMIDON
+                || self.tag_of(target, "ZONE") != Some("PLAY")
+                || self.controller_of(target) == 0 || self.controller_of(target) != self.controller_of(self.option_parent.unwrap_or(spell))
+            {
+                return;
+            }
+            let Some(code) = error.split_ascii_whitespace().next() else { return };
+            if code == "NONE" || code.starts_with("REQ_") {
+                self.published_spell_targets = true;
+                self.emit(PowerEvent::SpellTargetOption { spell, target, allowed: code == "NONE" });
+            }
+        } else if line.starts_with("subOption ") && self.option_parent.is_none() {
+            self.option_spell = None;
+        } else if let (Some(parent), Some(option)) = (self.option_parent, line.strip_prefix("subOption ")) {
+            self.option_spell = None;
+            let Some((index, rest)) = option.split_once(" entity=") else { return };
+            let Some((reference, error)) = rest.rsplit_once(" error=") else { return };
+            let Some(child) = Self::ref_entity_id(reference) else { return };
+            if let Ok(index) = index.parse::<u8>() {
+                let source = self.card_id_str(parent);
+                let face = self.card_id_str(child);
+                if !source.is_empty() && !face.is_empty() {
+                    let published = PublishedOption { source: source.into(), child, face: face.into() };
+                    self.hand_options.insert((parent, index), published);
+                }
+                let owner = self.controller_of(parent);
+                if owner > 0 && self.tag_of(parent, "CARDTYPE") == Some("SPELL")
+                    && self.entities.iter().any(|(&entity, state)| {
+                        crate::card_id::strip_set_prefix(&state.card_id) == crate::card_id::MYRMIDON
+                            && self.tag_of(entity, "ZONE") == Some("PLAY") && self.controller_of(entity) == owner
+                    })
+                {
+                    // A blank cardId in the current public reference does not name this face.
+                    let face = reference.split_once(" cardId=")
+                        .and_then(|(_, tail)| tail.split([' ', ']']).next())
+                        .unwrap_or_else(|| self.card_id_str(child)).to_owned();
+                    self.published_spell_targets = true;
+                    self.emit(PowerEvent::SpellTargetBranch { spell: parent, child, card_id: face });
+                    if error.split_ascii_whitespace().next() == Some("NONE") {
+                        self.option_spell = Some((child, indent));
+                    }
+                }
+            }
+        }
+    }
+
+    fn expire_spell_targets(&mut self) {
+        self.option_spell = None;
+        self.option_parent = None;
+        if std::mem::take(&mut self.published_spell_targets) {
+            self.emit(PowerEvent::SpellTargetOptionsExpired);
+        }
+    }
 
     /* -------------------------------------------------- CREATE_GAME 定夺 */
 
@@ -1056,6 +1382,7 @@ impl PowerLogParser {
                 if !new_card.is_empty() {
                     if let Some(e) = self.entity_mut(id) {
                         e.card_id = new_card.to_owned();
+                        e.concealed_face = false;
                     }
                 }
                 self.pending_entity = Some(PendingEntityDefinition {
@@ -1106,6 +1433,20 @@ impl PowerLogParser {
                     self.handle_play_state(reference, value);
                 }
                 if let Some(id) = self.resolve_ref(reference) {
+                    if tag == "ZONE" && matches!(value, "PLAY" | "GRAVEYARD")
+                        && self.entities.get(&id).is_some_and(|e| e.concealed_face)
+                        && self.tag_of(id, "SECRET") != Some("1")
+                        && self.tag_of(id, "ZONE") == Some("HAND")
+                    {
+                        if let Some(face) = RE_REF_BRACKET_CARD.captures(reference)
+                            .and_then(|m| m.get(1)).map(|m| m.as_str()).filter(|face| !face.is_empty())
+                        {
+                            if let Some(entity) = self.entity_mut(id) {
+                                entity.card_id = face.to_owned();
+                                entity.concealed_face = false;
+                            }
+                        }
+                    }
                     if tag == "BACON_CURRENT_COMBAT_PLAYER_ID" && Some(id) == self.bg_seat_entity()
                     {
                         self.note_bg_combat_player_alias(reference, value);
@@ -1153,24 +1494,73 @@ impl PowerLogParser {
 
 /* ------------------------------------------------------------ 事件发出 */
 
+#[derive(Clone, Debug)]
+struct PublishedHero {
+    entity_id: i64,
+    card_id: String,
+    class: Option<&'static str>,
+    starting: bool,
+}
+
 impl PowerLogParser {
     fn emit_hero(&mut self, player_id: i64, hero_entity_id: i64, hero_card_id: &str) {
-        if self.hero_emitted.contains(&player_id) {
+        let previous = self.hero_emitted.get(&player_id);
+        if previous.is_some()
+            && (self.is_bg() || self.current_hero_by_pid.get(&player_id) != Some(&hero_entity_id))
+        {
             return;
         }
-        self.hero_emitted.insert(player_id);
         // 英雄实体自己的 CLASS 标签：卡库还没收录的新英雄皮肤靠它定职业。
         // NEUTRAL（战棋英雄）不转发——与「没有这个标签」同义
         let card_class = self
             .tag_by_alias(hero_entity_id, &CLASS_ALIASES)
             .and_then(crate::cards_db::card_class_code)
             .and_then(crate::cards_db::card_class_name)
-            .filter(|name| *name != "NEUTRAL")
-            .map(str::to_owned);
-        self.emit(PowerEvent::Hero {
+            .filter(|name| *name != "NEUTRAL");
+        let same_face = |hero: &PublishedHero| hero.entity_id == hero_entity_id && hero.card_id == hero_card_id;
+        if previous.is_some_and(|hero| {
+            same_face(hero) && hero.class == card_class
+        }) {
+            return;
+        }
+        // A delayed first CLASS tag on the original portrait completes the
+        // starting hero used by match records, even for an unknown skin.
+        let completes_start = previous.is_some_and(|hero| {
+            hero.starting && same_face(hero) && hero.class.is_none() && card_class.is_some()
+        });
+        let was_faction_hero = previous.is_some_and(|hero| crate::card_id::starcraft_hero(&hero.card_id).is_some());
+        let changed = (previous.is_some() && !completes_start) || (!self.is_bg() && self.resumed_from_snapshot);
+        let hero_card_id = hero_card_id.to_owned();
+        self.hero_emitted.insert(
             player_id,
-            hero_card_id: hero_card_id.to_owned(),
-            card_class,
+            PublishedHero { entity_id: hero_entity_id, card_id: hero_card_id.clone(), class: card_class, starting: !changed },
+        );
+        // CardDefs 256589 KEEP_HERO_CLASS=1. The live tag also covers new cards.
+        let keeps_class = self
+            .tag_by_alias(hero_entity_id, &["KEEP_HERO_CLASS", "3382"])
+            .map_or_else(
+                || matches!(crate::card_id::strip_set_prefix(&hero_card_id),
+                    "CATA_190h" | "SC_004" | "SC_400" | "SC_754" | "WW_0700"),
+                |value| value == "1",
+            );
+        let keep_prior_class = keeps_class && (!self.resumed_from_snapshot || card_class.is_none());
+        if changed && keep_prior_class && !was_faction_hero && crate::card_id::starcraft_hero(&hero_card_id).is_none() {
+            return;
+        }
+        let card_class = card_class.map(str::to_owned);
+        self.emit(if changed {
+            PowerEvent::CurrentHero {
+                keep_prior_class,
+                player_id,
+                hero_card_id,
+                card_class,
+            }
+        } else {
+            PowerEvent::Hero {
+                player_id,
+                hero_card_id,
+                card_class,
+            }
         });
     }
 

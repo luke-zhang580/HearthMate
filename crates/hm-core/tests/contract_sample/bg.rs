@@ -122,6 +122,9 @@ pub(super) fn bg() -> BgVM {
             },
         ]),
         shop: Some(vec![CardLiteVM {
+            retained_cost: None,
+            generation_cost: None,
+            generation_discount: None,
             card_id: "BG_CS2_029".into(),
             name: "随从".into(),
             cost: 3,
@@ -137,6 +140,27 @@ pub(super) fn bg() -> BgVM {
             rating: 9000,
             rank: Some(12),
         }]),
+        shop_slots: Some(vec![
+            hm_contract::bg::BgShopSlotVM {
+                entity_id: 42,
+                position: 1,
+                minion_card_id: Some("BG_MECH_G".into()),
+                normal_card_id: Some("BG_MECH".into()),
+                tier: Some(2),
+                mechanics: vec!["TAUNT".into()],
+                races: vec!["MECHANICAL".into()],
+                golden: Some(true),
+                card_advice: Some(BgCardRefVM { card_id: "BG_SOURCE".into(), name: "随从".into() }),
+                tribe_advice: Some(BgCardRefVM { card_id: "BG_TRIBE".into(), name: "机械".into() }),
+                ..Default::default()
+            },
+            hm_contract::bg::BgShopSlotVM {
+                entity_id: 43,
+                position: 2,
+                spell: Some(BgCardRefVM { card_id: "BG_SPELL".into(), name: "酒馆法术".into() }),
+                ..Default::default()
+            },
+        ]),
         hero_picks: Some(vec![BgHeroPickVM {
             hero_card_id: "H2".into(),
             name: "候选".into(),
@@ -172,6 +196,7 @@ pub(super) fn bg_pool() -> BgPoolVM {
                 card_id: "BG_CS2_029".into(),
                 name: "随从".into(),
                 races: vec!["MURLOC".into()],
+                mechanics: vec!["TAUNT".into()],
                 seen: Some(3),
                 remaining: Some(15),
             }],
@@ -187,6 +212,15 @@ pub(super) fn bg_panel() -> BgPanelVM {
             prio: 1,
         }],
         gold_tip: Some(ui_text("status.health.errors")),
+        shop_marks: Some(vec![hm_contract::bg_panel::BgShopMarkVM {
+            entity_id: 42,
+            pinned: true,
+            triple: true,
+            suggested: Some(true),
+        }]),
+        highlight_golden: Some(true),
+        suggest_cards: Some(true),
+        suggest_tribes: Some(true),
         env: Some(BgEnvVM {
             tribes: Some(BgTribesVM {
                 label: ui_text("status.health.errors"),
@@ -203,6 +237,8 @@ pub(super) fn bg_panel() -> BgPanelVM {
                 name: "鱼人".into(),
                 want: true,
                 pin: Some(BgPinKind::Race),
+                golden: Some(true),
+                suggested: Some(true),
                 tip: Some(ui_text("status.health.errors")),
             }],
             opp_mmr: Some(ui_text("status.health.errors")),
@@ -309,6 +345,8 @@ pub(super) fn bg_panel() -> BgPanelVM {
             minions: vec!["BG_MECH".into()],
             races: vec!["MURLOC".into()],
             remember: true,
+            tiers: vec!["2".into()],
+            mechanics: vec!["TAUNT".into()],
         },
         pool: Some(BgPoolPanelVM {
             races: vec![BgRaceChipVM {

@@ -32,6 +32,8 @@ pub fn apply_arena_event(store: &mut ArenaStore, event: &ArenaEvent, reset_picks
             store.set_draft_mode(Some(mode));
             if arena_draft_mode_ends_run(mode) {
                 store.mark_done(Some(mode));
+            } else if mode == "ACTIVE_DRAFT_DECK" {
+                store.mark_ready();
             } else if mode == hm_core::log::arena::ARENA_REDRAFTING_MODE
                 && store.current().is_none_or(|r| r.redrafting != Some(true))
             {

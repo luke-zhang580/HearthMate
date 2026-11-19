@@ -44,6 +44,7 @@ pub mod ops;
 pub mod panel;
 pub mod pool;
 pub mod session;
+mod shop_advice;
 pub mod tribes;
 pub mod view;
 

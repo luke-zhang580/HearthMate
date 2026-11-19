@@ -11,7 +11,7 @@
 //!   （[`FrameMerger::reject_delivery`]），晚到的快照 / 分片补齐后同一帧照样补交付。
 //!
 //! **按窗口的键集**：合帧器只拷、只留本窗口解码的顶层键（[`Frame::KEYS`]，主窗是
-//! `hm_contract::ipc::MAIN_PROJECTION_KEYS` 的 14 键）——快照 / 热帧里别的键收下就丢、不进 `last`，推送来的分片不在表里的
+//! `hm_contract::ipc::MAIN_PROJECTION_KEYS` 的 15 键）——快照 / 热帧里别的键收下就丢、不进 `last`，推送来的分片不在表里的
 //! 不存，交付时不再每帧深拷贝主窗不读的 metaStats（宿主上限 1 万张卡，0.3–3 MB）与对局态子树。键表为空（缺省）时与
 //! 改造前逐行同义。订阅时另把 [`Frame::AUDIENCE`] 声明给宿主（`subscribe-state-stream` 的 `audience`），宿主经 Channel
 //! 就不再写这些键；首帧 `get-state` 带同一声明（`snapshot_args`），回包同样只有这些键与字典。
@@ -24,7 +24,7 @@
 //!
 //! **解码类型按窗口分**（[`Frame`]；每个包只链入自己那份解码代码，包体积由 `cargo xtask ui-size` 查）：合帧器只碰 `serde_json::Value`，与解码类型无关；解码 /
 //! 交付 / 接线（[`start_frames`]）对 [`Frame`] 泛型，每个 bin 只单态化自己那一份。主窗包解成
-//! [`MainState`]——`AppState` 的主窗投影（只含主窗读的 14 个顶层字段，顶层键名与线上口径同 `AppState`；子树可以是只含
+//! [`MainState`]——`AppState` 的主窗投影（只含主窗读的顶层字段，顶层键名与线上口径同 `AppState`；子树可以是只含
 //! 主窗读到字段的精简结构，见 `app/frame.rs`），悬浮层专属与对局态子树不进主窗包的解码代码；悬浮层包
 //! 定义自己的投影并实现 [`Frame`]（含自己的 [`Frame::KEYS`]）即可复用同一套合帧与接线。
 //!
@@ -848,7 +848,7 @@ mod tests {
         keys
     }
 
-    /// 主窗声明投影的 14 键与受众（契约单源）；缺省常量是「全部键、不声明」。
+    /// 主窗声明投影的键与受众（契约单源）；缺省常量是「全部键、不声明」。
     #[test]
     fn frame_types_declare_their_keys_and_audience() {
         assert_eq!(MainState::KEYS, hm_contract::ipc::MAIN_PROJECTION_KEYS);
@@ -864,19 +864,21 @@ mod tests {
         );
     }
 
-    /// 主窗的合帧器只拷 / 只留 14 键：交付的帧恰好是这 14 键（样例里全都有），解出的投影与缺省合帧器（整帧）的相同——键表没
+    /// 主窗合帧器交付的键与投影一致，解出的投影与缺省合帧器（整帧）的相同——键表没
     /// 漏掉主窗要解的键（样例里投影的可选字段都有值，漏了会变 `None` 或整帧解不出）。
     #[test]
     fn keyed_merger_delivers_only_the_window_keys_and_decodes_the_same() {
+        let mut snapshot = sample();
+        snapshot["deckLibRevision"] = json!(1);
         let mut keyed = FrameMerger::with_keys(MainState::KEYS);
-        let d = keyed.on_snapshot(sample());
+        let d = keyed.on_snapshot(snapshot.clone());
         assert!(d.dict.is_some(), "字典照常交付");
         let frame = d.frame.expect("首帧交付");
         let mut want: Vec<String> = MainState::KEYS.iter().map(|k| (*k).to_owned()).collect();
         want.sort();
         assert_eq!(sorted_keys(&frame), want);
         let full = FrameMerger::default()
-            .on_snapshot(sample())
+            .on_snapshot(snapshot.clone())
             .frame
             .expect("整帧");
         assert_eq!(
@@ -895,15 +897,17 @@ mod tests {
         assert!(!keyed.shards.contains_key("bgPool"));
         assert!(keyed.pending_shards.iter().all(|k| *k == "cloud"));
         // 宿主经 Channel 给声明了主窗投影的订阅的热帧（不带主窗不读的键）：合回分片照样解出
-        let mut lean = hot(sample(), 18);
+        snapshot["deckLibRevision"] = json!(2);
+        let mut lean = hot(snapshot.clone(), 18);
         for key in NOT_MAIN {
             lean.as_object_mut().expect("对象").remove(key);
         }
         let frame = keyed.on_state(lean).frame.expect("交付");
         assert_eq!(sorted_keys(&frame), want);
         assert_eq!(decode(&frame).expect("合帧后契约完整").seq, 18);
+        assert_eq!(decode(&frame).unwrap().deck_lib_revision, Some(2));
         // 事件回落 / 没声明受众时宿主发全量热帧：收下就丢
-        let frame = keyed.on_state(hot(sample(), 19)).frame.expect("交付");
+        let frame = keyed.on_state(hot(snapshot, 19)).frame.expect("交付");
         assert_eq!(sorted_keys(&frame), want);
     }
 
@@ -987,7 +991,7 @@ mod tests {
         assert_eq!(ready_step(Err("x".to_owned()), false), ReadyStep::Quiet);
     }
 
-    /// 宿主按主窗投影裁过的 `get-state` 回包（14 键 + 字典）：字典照收、首帧不闪键名；合出的帧与整份快照合出的逐键相同。
+    /// 宿主按主窗投影裁过的 `get-state` 回包：字典照收、首帧不闪键名；合出的帧与整份快照合出的逐键相同。
     #[test]
     fn trimmed_snapshot_reply_merges_like_the_full_one() {
         let mut lean = sample();
@@ -1052,7 +1056,7 @@ mod tests {
             src.set(4);
             pull();
             assert_eq!(READ_FIRST.load(Ordering::Relaxed), 3);
-            // 派生 Signal 包着的 Memo 同理（卡牌大图宿主的 `frame_tick`）
+            // 派生 Signal 包着的 Memo 同理
             let wrapped: Signal<u32> = Memo::new(move |_| src.get() + 1).into();
             let runs = std::sync::Arc::new(AtomicU32::new(0));
             let counted = std::sync::Arc::clone(&runs);

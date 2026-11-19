@@ -489,6 +489,7 @@ fn card_from_json(v: &serde_json::Value) -> CardData {
             .get("bgPool")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false),
+        bg_referenced_tags: v.get("bgReferencedTags").map(string_list),
     }
 }
 
@@ -797,7 +798,7 @@ impl CardsDb for FixtureCardsDb {
             let Some(tier) = card.tech_level else {
                 continue;
             };
-            buckets.entry(tier).or_default().push(card.to_bg_card());
+            buckets.entry(tier).or_default().push(hm_data::cards::db::tavern_card(card, self.build));
         }
         for cards in buckets.values_mut() {
             cards.sort_by(|a, b| {

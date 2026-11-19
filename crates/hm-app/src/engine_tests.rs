@@ -167,6 +167,7 @@ fn checkpoint_game_end_is_sticky_and_resumed_identity_only_feeds_a_reconnect() {
         match_source_key: Some("seed".into()),
         game_start_log_ts: Some(1),
         game_start_wall: 2,
+        ..GameIdentity::default()
     };
     let mut e = engine();
     e.feed_power(&real_log_head(usize::MAX), false);
@@ -1064,12 +1065,23 @@ fn ingest_alert_flip_is_reported_to_the_driver() {
     assert!(alert(&e).is_none(), "未满 60 s 不报");
     assert!(!e.take_changed(), "未到点：没有新变化");
 
-    // 时钟推到进入 GAMEPLAY 之后 61 s：监视器起点往回挪，行数 / 事件数照旧
+    // 开局事件先于 GAMEPLAY。等待选牌时只读到动画通道，不应报错。
     let now = hm_data::clock::system_now_ms();
     let mut monitor = PowerSilenceMonitor::default();
     monitor.on_scene(Some("GAMEPLAY"), now - POWER_SILENCE_ALERT_MS - 1_000);
-    monitor.on_power(renamed.len(), 0);
     e.power_silence = monitor;
+    let animation = [
+        "D 10:00:01.0000000 PowerTaskList.DebugDump() - BLOCK_END".to_string(),
+        "D 10:00:01.0000000 PowerProcessor.EndCurrentTaskList() - End".to_string(),
+    ];
+    let animation: Vec<_> = animation.into_iter().cycle().take(190).collect();
+    e.feed_power(&animation, false);
+    assert!(alert(&e).is_none(), "动画日志不属于解析失败");
+
+    // 未知的 GameState 格式仍应触发原有告警。
+    let hover_revision = e.power_revision();
+    e.feed_power(&renamed, false);
+    assert_eq!(e.power_revision(), hover_revision, "诊断行没有改变卡牌详情");
     assert!(alert(&e).is_some(), "夹具：告警已成立");
     assert!(e.take_changed(), "告警成立 → 驱动方要广播");
     assert!(!e.take_changed(), "同一条告警只报一次");
@@ -1081,6 +1093,8 @@ fn ingest_alert_flip_is_reported_to_the_driver() {
     ]);
     assert!(alert(&e).is_none());
     assert!(e.take_changed());
+    e.feed_power(&real_log_head(400), false);
+    assert_ne!(e.power_revision(), hover_revision, "实际对局事件刷新悬停详情");
 }
 
 #[test]

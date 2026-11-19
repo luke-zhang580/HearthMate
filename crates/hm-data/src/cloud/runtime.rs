@@ -5,7 +5,7 @@ use super::parse::{
     ArenaCardCloudStat, ArenaClassCloudStat, BgHeroCloudStat, CloudFetchSizes,
     ConstructedArchetypeCloudStat, ConstructedSelection,
 };
-use super::service::{ArchetypeRefreshInputs, CloudStatsService};
+use super::service::{ArenaDiscoverSamples, ArchetypeRefreshInputs, CloudStatsService};
 use super::slices::CloudSlice;
 use crate::meta::{MetaStatsDb, MetaStatsSource};
 use crate::net::http_client::HttpClient;
@@ -25,6 +25,9 @@ pub struct CloudState {
     pub arena_ug_cards: Option<Arc<ArenaClassTable>>,
     pub arena_class_normal: Option<Arc<IndexMap<String, ArenaClassCloudStat>>>,
     pub arena_class_ug: Option<Arc<IndexMap<String, ArenaClassCloudStat>>>,
+    /// Windows of the two class overview tables, which can refresh independently.
+    pub arena_class_normal_time: String,
+    pub arena_class_ug_time: String,
     /// 职业分表：`职业键 → 卡表`，按当前英雄职业按需拉。
     pub arena_by_class_normal: IndexMap<String, Arc<ArenaClassTable>>,
     pub arena_by_class_ug: IndexMap<String, Arc<ArenaClassTable>>,
@@ -38,8 +41,11 @@ pub struct CloudState {
     pub arena_class_failed_at: IndexMap<String, i64>,
     pub archetypes: Option<Arc<IndexMap<String, ConstructedArchetypeCloudStat>>>,
     pub constructed_loaded: bool,
+    /// At least one refresh for the currently requested deck and slice has finished.
+    pub constructed_fetch_complete: bool,
     pub constructed_format: String,
     pub constructed_selection: Option<ConstructedSelection>,
+    pub constructed_mulligan: Arc<IndexMap<String, hm_core::overlay_stage::ConstructedMulliganStageStat>>,
     /// 构筑云统计的刷新键：牌表 + 切片 + 环境 + 职业的合成键。
     pub constructed_deck_key: String,
     /// 构筑云统计诊断：已记过「构筑云统计本轮无数据」的刷新键（同一键只记一次）。
@@ -54,8 +60,8 @@ pub struct CloudState {
     pub degraded: bool,
     pub upstream_constructed_patch: Option<String>,
     pub arena_patch_start_ms: Option<i64>,
-    /// 最近一次拿到的竞技场发现池（非空才记；经 宿主引擎同步 挂进引擎）。
-    pub arena_discover_ids: Option<Arc<Vec<String>>>,
+    /// 最近一次拿到的竞技场发现样本及其补丁号。
+    pub arena_discover_samples: Option<Arc<ArenaDiscoverSamples>>,
     /// 最近一次拿到的拼装观测原文件（Q3；关云统计不清，同发现池）。
     pub assemble_files: IndexMap<String, Arc<serde_json::Value>>,
     pub leaderboard_rows: Arc<Vec<super::leaderboard::BgLeaderboardRow>>,
@@ -72,6 +78,8 @@ pub struct CloudState {
 pub struct ConstructedInput {
     /// 当前卡组里 `initial > 0` 的 cardId（已排序）。
     pub preferred_card_ids: Vec<String>,
+    /// Local identity used to match a public catalog row. Never included in an HTTP request.
+    pub deck_fingerprint: Option<String>,
     /// 先后手 / 对阵切片。
     pub mulligan: crate::cloud::parse::ConstructedMulliganSlice,
     /// `standard` / `wild`。
@@ -82,12 +90,17 @@ pub struct ConstructedInput {
 
 impl ConstructedInput {
     pub fn key(&self) -> String {
-        crate::cloud::parse::build_constructed_refresh_key(
+        let mut key = crate::cloud::parse::build_constructed_refresh_key(
             &self.preferred_card_ids,
             &self.mulligan,
             &self.format,
             &self.hero_class,
-        )
+        );
+        if let Some(deck) = &self.deck_fingerprint {
+            key.push_str("\0#deck:");
+            key.push_str(deck);
+        }
+        key
     }
 }
 
@@ -111,6 +124,9 @@ fn same_arena_inputs(a: &CloudState, b: &CloudState) -> bool {
         && same(&a.arena_ug_cards, &b.arena_ug_cards)
         && same(&a.arena_class_normal, &b.arena_class_normal)
         && same(&a.arena_class_ug, &b.arena_class_ug)
+        && a.arena_class_normal_time == b.arena_class_normal_time
+        && a.arena_class_ug_time == b.arena_class_ug_time
+        && a.arena_class_time_slice == b.arena_class_time_slice
         && classes(&a.arena_by_class_normal, &b.arena_by_class_normal)
         && classes(&a.arena_by_class_ug, &b.arena_by_class_ug)
 }
@@ -123,7 +139,7 @@ impl CloudState {
         let fetched = self.leaderboard_fetched_at;
         let failed = self.leaderboard_failed_at;
         let duo = self.leaderboard_duo;
-        let discover = self.arena_discover_ids.take();
+        let discover = self.arena_discover_samples.take();
         let assemble = std::mem::take(&mut self.assemble_files);
         let arena_request_id = self.arena_class_request_id.wrapping_add(1);
         *self = Self::default();
@@ -132,7 +148,7 @@ impl CloudState {
         self.leaderboard_fetched_at = fetched;
         self.leaderboard_failed_at = failed;
         self.leaderboard_duo = duo;
-        self.arena_discover_ids = discover;
+        self.arena_discover_samples = discover;
         self.assemble_files = assemble;
         self.arena_class_request_id = arena_request_id;
     }
@@ -351,10 +367,19 @@ impl CloudService {
             return false;
         }
         let state = &mut inner.state;
+        state.constructed_mulligan = Arc::default();
         let invalidated =
             super::orchestrate::deck_refresh_invalidates_cloud(&state.constructed_deck_key, &key);
         let slice_changed = !invalidated && !state.constructed_deck_key.is_empty();
-        if invalidated {
+        // An aggregate has no deck identity or mulligan slice to invalidate.
+        let keep_aggregate = state.constructed_format == input.format
+            && matches!(
+                state.constructed_selection,
+                Some(ConstructedSelection::Aggregate)
+            );
+        if keep_aggregate {
+            state.constructed_meta_input = None;
+        } else if invalidated {
             state.constructed_loaded = false;
             state.constructed_selection = None;
             state.constructed_meta_input = None;
@@ -367,13 +392,15 @@ impl CloudService {
         }
         state.constructed_deck_key = key;
         state.constructed_input = input;
-        if invalidated {
+        state.constructed_fetch_complete = false;
+        if invalidated && !keep_aggregate {
             let demo_mode = inner.config.demo_mode;
             let meta = Arc::make_mut(&mut inner.meta);
             meta.set_demo_mode(demo_mode);
             meta.clear_external();
             inner.meta_revision += 1;
         } else if slice_changed
+            && !keep_aggregate
             && Arc::make_mut(&mut inner.meta).invalidate_external_mulligan_slice()
         {
             inner.meta_revision += 1;
@@ -410,6 +437,62 @@ impl CloudService {
             self.publish(&inner);
         }
         changed
+    }
+
+    /// Publish same-slice cached stats before the full refresh visits other endpoints.
+    pub fn prime_constructed_cache(&self, now: i64) -> bool {
+        let round = {
+            let inner = lock(&self.inner);
+            if !inner.config.enabled || inner.state.constructed_loaded {
+                return false;
+            }
+            Self::round(&inner, now)
+        };
+        let format = round.service.constructed_format();
+        let Some(cached) = round.service.cached_constructed_card_stats() else {
+            return false;
+        };
+        let Some(stats) = cached.stats.as_ref() else {
+            return false;
+        };
+        let mut inner = lock(&self.inner);
+        let current_format = match inner.state.constructed_input.format.as_str() {
+            "" => inner.config.slice.constructed_format.as_deref(),
+            format => Some(format),
+        };
+        let current_format = if current_format == Some("wild") {
+            "wild"
+        } else {
+            super::parse::CONSTRUCTED_FORMAT
+        };
+        if inner.generation != round.generation
+            || inner.state.constructed_loaded
+            || current_format != format
+        {
+            return false;
+        }
+        tracing::info!(%format, cards = stats.len(), "[cloud] 已装载构筑聚合缓存");
+        let state = &mut inner.state;
+        state.constructed_loaded = true;
+        state.constructed_format = format;
+        state.constructed_selection = cached.selection;
+        state.stats_updated_at = cached.constructed_source_updated_at;
+        state.stats_fetched_at = cached.constructed_updated_at;
+        state.stats_stale_at = cached
+            .constructed_updated_at
+            .filter(|at| {
+                !super::parse::is_cache_fresh(
+                    *at,
+                    now as f64,
+                    super::parse::CLOUD_CACHE_TTL_MS as f64,
+                )
+            })
+            .map(|at| at.min(now as f64));
+        Arc::make_mut(&mut inner.meta).replace_external(stats);
+        inner.meta_revision += 1;
+        inner.revision += 1;
+        self.publish(&inner);
+        true
     }
 
     pub fn retry_delay_ms(&self) -> i64 {
@@ -477,6 +560,15 @@ impl CloudService {
 
 impl CloudService {
     pub fn refresh(&self, http: &dyn HttpClient, now: i64) -> CloudRefreshEffects {
+        self.refresh_with_archetypes(http, now, None)
+    }
+
+    pub fn refresh_with_archetypes(
+        &self,
+        http: &dyn HttpClient,
+        now: i64,
+        archetype_db: Option<&crate::archetypes::ArchetypeDb>,
+    ) -> CloudRefreshEffects {
         let mut round = {
             let mut inner = lock(&self.inner);
             if !inner.config.enabled {
@@ -527,18 +619,24 @@ impl CloudService {
             })
             .collect::<IndexMap<_, _>>();
         let global_times = (c.updated_at, c.stale_updated_at);
-        let constructed = c.get_constructed_card_stats(
+        let upstream = constructed_patch.as_ref().and_then(|patch| patch.version.as_deref());
+        let complete_deck_match = archetype_db
+            .filter(|db| input.deck_fingerprint.is_some() && !db.is_stale(upstream))
+            .and_then(|db| db.match_complete_deck(&input.hero_class, &input.preferred_card_ids));
+        let mut constructed = c.get_constructed_card_stats_with_archetype(
             http,
             &input.preferred_card_ids,
             (!input.mulligan.is_empty()).then_some(&input.mulligan),
             Some(input.hero_class.as_str()).filter(|k| !k.is_empty()),
+            input.deck_fingerprint.as_deref(),
+            complete_deck_match,
         );
         let (service_updated, service_stale, degraded) =
             (c.updated_at, c.stale_updated_at, c.cloud_degraded());
 
         let mut inner = lock(&self.inner);
-        if let Some(ids) = arena_discover.filter(|v| !v.is_empty()) {
-            inner.state.arena_discover_ids = Some(Arc::new(ids));
+        if let Some(samples) = arena_discover {
+            inner.state.arena_discover_samples = Some(Arc::new(samples));
         }
         for (mode, json) in assemble {
             inner.state.assemble_files.insert(mode, json);
@@ -556,6 +654,9 @@ impl CloudService {
         let state = &mut inner.state;
         let current_input = state.constructed_input.key() == input_key;
         let current_format = state.constructed_input.format == input.format;
+        if current_input {
+            state.constructed_fetch_complete = true;
+        }
         let has_constructed =
             current_input && constructed.stats.as_ref().is_some_and(|m| !m.is_empty());
         let sizes = CloudFetchSizes {
@@ -612,6 +713,7 @@ impl CloudService {
             state.bg_trinkets = bg_trinkets.map(Arc::new);
         }
         let fresh_arena_tables = arena.is_some() || arena_ug.is_some();
+        let arena_time = resolved.arena_time_slice.as_deref().unwrap_or("last-patch");
         if arena.is_some() {
             state.arena_cards = arena.map(Arc::new);
         }
@@ -620,9 +722,11 @@ impl CloudService {
         }
         if arena_class.as_ref().is_some_and(|m| !m.is_empty()) {
             state.arena_class_normal = arena_class.map(Arc::new);
+            state.arena_class_normal_time = arena_time.to_owned();
         }
         if arena_class_ug.as_ref().is_some_and(|m| !m.is_empty()) {
             state.arena_class_ug = arena_class_ug.map(Arc::new);
+            state.arena_class_ug_time = arena_time.to_owned();
         }
         // 新一轮全职业表到手时职业分表一并作废，
         // 随后由 `ensure_arena_class_stats` 按当前英雄职业重拉。整轮都没拿到新数据
@@ -632,7 +736,7 @@ impl CloudService {
             state.arena_by_class_ug.clear();
             state.arena_class_fetch_key.clear();
             state.arena_class_request_id = state.arena_class_request_id.wrapping_add(1);
-            state.arena_class_time_slice = resolved.arena_time_slice.clone().unwrap_or_default();
+            state.arena_class_time_slice = arena_time.to_owned();
             // 新一轮全局表到手：上游可能已补上职业表，冷却一并作废（至多 12 h 一次）
             state.arena_class_failed_at.clear();
         }
@@ -661,6 +765,7 @@ impl CloudService {
         if has_constructed {
             state.constructed_loaded = true;
             state.constructed_selection = constructed.selection.clone();
+            state.constructed_mulligan = Arc::new(std::mem::take(&mut constructed.mulligan_observations));
             state.constructed_meta_input = Some(input.clone());
             merge_meta = constructed.stats.as_ref();
         }

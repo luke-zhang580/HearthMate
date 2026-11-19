@@ -142,6 +142,36 @@ fn cast_paying(pid: i64, eid: i64, from: i64, to: i64) -> String {
     )
 }
 
+#[test]
+fn jade_guardians_freezes_each_generated_minions_cost_at_birth() {
+    for (prior, payment) in [(0, 5), (1, 2), (9, 2)] {
+        let mut t = tracker();
+        let deal = (0..prior).map(|i| format!("{}:M_2:2:HAND ", 10 + i)).collect::<String>()
+            + "40:JAIL_474:2:HAND 41:M_2:2:HAND 42:M_2:1:HAND";
+        let mut p = begun(&mut t, &deal);
+        log(&mut t, &mut p, &play_paying(1, 42, 0, 2));
+        log(&mut t, &mut p, OPP_TURN);
+        for i in 0..prior {
+            log(&mut t, &mut p, &play_paying(2, 10 + i, 2 * i, 2 * i + 2));
+        }
+        let spent = 2 * prior + payment;
+        log(&mut t, &mut p, &format!(">PLAY 40 0\n@3 NUM_RESOURCES_SPENT_THIS_GAME={spent}\n@40 z=PLAY\n>POWER 40 0"));
+        log(&mut t, &mut p, "+61\n:p=2\n:z=HAND\n:CREATOR=40\n+62\n:p=2\n:z=HAND\n:DISPLAYED_CREATOR=40\n.\n.");
+        log(&mut t, &mut p, &play_paying(2, 41, spent, spent + 2));
+        let discount = (prior + i64::from(payment == 2)).min(8);
+        for id in [61, 62] {
+            let rec = t.opp_vm().hand.into_iter().find(|r| r.entity_id == id).unwrap();
+            assert_eq!((rec.generation_cost, rec.cost, rec.cost_delta),
+                (Some(8 - discount), Some(8 - discount), (discount > 0).then_some(-discount)),
+                "prior={prior} payment={payment} entity={id} {:?} {:?}", t.history_gap(), t.cs.opp_hand[&id]);
+        }
+        log(&mut t, &mut p, "@61 COST=1\n@62 DISPLAYED_CREATOR=41");
+        let hand = t.opp_vm().hand;
+        assert_eq!(hand.iter().find(|r| r.entity_id == 61).unwrap().cost, Some(1));
+        assert_eq!(hand.iter().find(|r| r.entity_id == 62).unwrap().generation_cost, None);
+    }
+}
+
 /// 把若干 `(dbfId, 张数)` 组成卡组码手动导入。
 fn import_deck(t: &mut Tracker, cards: &[(i64, i64)]) {
     let def = DeckDefinition {

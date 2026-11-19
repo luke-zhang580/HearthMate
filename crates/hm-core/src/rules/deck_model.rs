@@ -5,10 +5,10 @@
 //! | 段 | 含义 | 追踪口径 |
 //! | --- | --- | --- |
 //! | `sideboards` | 备牌区主人 → 备牌区类型 | 见 [`SideboardKind`] |
-//! | `taintOnPlay` | 我方打出后牌库整体变形 / 送进虚空 | 我方卡组模型打「已污染」标记，界面降级（不给错数） |
+//! | `taintOnPlay` | 打出后替换牌库里的牌或将牌送进虚空 | 按打出方标记其牌库模型。法术等待结算，能确认剩余牌全部豁免时保留模型 |
 //!
 //! `taintOnPlay` 的收录口径：卡文「Transform … in your deck」把牌库整体变形的牌
-//! （标准 `EDR_873`；狂野 `DRG_062` / `GIL_694` / `SW_078` / `DMF_108`），以及把牌库送进虚空的
+//! （包括 `EDR_873`、`DRG_062`、`GIL_694`、`SW_078`、`DMF_108` 和 `VAC_941`），以及把牌库送进虚空的
 //! `JAIL_719`。只变形自身的（`DAL_052` / `AV_267`）不收。
 //! | `consumedAtStart` | 开局效果把自己拆掉 | 过了调度即视为不在牌库（剩余归零） |
 //! | `setupDeckCopyCreators` | 开局把对手牌库的复制洗进自己牌库的卡（裂魂者阿扎莉娜） | 发牌期 CREATOR / CREATOR_DBID 指向它的 `CREATED → DECK` 算进牌库 |
@@ -117,7 +117,7 @@ pub struct DeckModelTables {
     sideboards: IndexMap<String, SideboardKind>,
     /// 主人 dbfId → 类型（卡库未载入时的兜底）。
     sideboards_by_dbf: IndexMap<i64, SideboardKind>,
-    /// 打出后污染我方卡组模型的卡（基础 id → 说明）。
+    /// 打出后影响打出方牌库模型的卡（基础 id → 说明）。
     taint_on_play: IndexMap<String, String>,
     /// 开局即把自己拆掉的卡（基础 id → 说明）。
     consumed_at_start: IndexMap<String, String>,

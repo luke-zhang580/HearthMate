@@ -308,7 +308,7 @@ fn reads_arena_choices_packages_and_decks() {
 
     let decks = r.read_draft_decks();
     assert_eq!(decks.underground_active, Some(true));
-    let draft = decks.draft.as_ref().expect("draft slots");
+    let draft = &decks.draft.as_ref().expect("draft slots").slots;
     assert_eq!(draft.len(), 2);
     assert_eq!(draft[0].card_id, "CS2_029");
     assert_eq!(draft[0].count, 2);
@@ -351,7 +351,7 @@ fn empty_draft_deck_still_counts_as_read() {
     let classes = g.classes();
     let r = Reader::new(&g.heap.mem, &classes, OFF);
     let decks = r.read_draft_decks();
-    assert_eq!(decks.draft.as_ref().map(Vec::len), Some(0));
+    assert_eq!(decks.draft.as_ref().map(|deck| deck.slots.len()), Some(0));
     assert!(decks.is_hit(), "空牌集也算读到");
     // DraftDisplay 没加载：候选读不到
     let choices = r.read_arena_choices();
@@ -391,6 +391,43 @@ fn arena_miss_reports_absent_classes() {
         Some("DraftManager:absent|ArenaDraftManager:absent")
     );
     assert!(build_arena_draft(&choices, &decks).is_none());
+}
+
+#[test]
+fn arena_hero_powers_require_three_powers_in_a_named_choices_field() {
+    let mut g = Game::new();
+    let (_, choice_vt) = g.plain_class(
+        "DraftChoice",
+        vec![FieldSpec { name: "m_cardId", offset: 0x10, is_static: false }],
+    );
+    let ids = ["HERO_01bp", "HERO_05bp", "HERO_08bp"];
+    let a = card_object(&mut g, choice_vt, ids[0]);
+    let b = card_object(&mut g, choice_vt, ids[1]);
+    let c = card_object(&mut g, choice_vt, ids[2]);
+    let spell = card_object(&mut g, choice_vt, "CS2_029");
+    let powers = g.heap.list(&[a, b, c]);
+    let mixed = g.heap.list(&[a, b, spell]);
+    let (display, _) = g.singleton_class(
+        "DraftDisplay",
+        vec![
+            FieldSpec { name: "m_choices", offset: 0x20, is_static: false },
+            FieldSpec { name: "m_unrelated", offset: 0x28, is_static: false },
+        ],
+    );
+    g.heap.mem.put_u64(display + 0x20, powers);
+    {
+        let classes = g.classes();
+        let reader = Reader::new(&g.heap.mem, &classes, OFF);
+        assert_eq!(
+            reader.read_arena_choices().choices,
+            Some(ids.map(str::to_owned).to_vec())
+        );
+    }
+    g.heap.mem.put_u64(display + 0x20, mixed);
+    g.heap.mem.put_u64(display + 0x28, powers);
+    let classes = g.classes();
+    let reader = Reader::new(&g.heap.mem, &classes, OFF);
+    assert!(reader.read_arena_choices().choices.is_none());
 }
 
 #[test]

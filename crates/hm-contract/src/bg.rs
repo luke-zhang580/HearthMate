@@ -5,6 +5,34 @@ use serde::{Deserialize, Serialize};
 use crate::macros::contract;
 
 contract! {
+    /// One observed tavern position. Spells occupy a slot without a minion ID.
+    pub struct BgShopSlotVM {
+        pub entity_id: i64,
+        pub position: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub minion_card_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub spell: Option<BgCardRefVM>,
+        /// Normal version when the golden card uses an unrelated card ID.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub normal_card_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub tier: Option<i64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub mechanics: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub races: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub golden: Option<bool>,
+        /// Current friendly source of each recommendation, refreshed every recruit frame.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub card_advice: Option<BgCardRefVM>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub tribe_advice: Option<BgCardRefVM>,
+    }
+}
+
+contract! {
     /// 战绩/剪贴板里的战棋随从快照（字段平铺）。
     pub struct MatchBgCombatMinion {
         // ── 战斗特征 ──
@@ -262,12 +290,37 @@ contract! {
     }
 }
 
+/// Mechanics offered by the minion-pool filter, in display order.
+pub const BG_POOL_MECHANICS: &[(&str, &str)] = &[
+    ("BATTLECRY", "marker.BATTLECRY"),
+    ("DEATHRATTLE", "marker.DEATHRATTLE"),
+    ("END_OF_TURN", "bg.pool.endOfTurn"),
+    ("BACON_RALLY", "bg.pool.rally"),
+    ("CHOOSE_ONE", "marker.CHOOSE_ONE"),
+    ("DISCOVER", "marker.DISCOVER"),
+    ("INTERACTABLE_OBJECT", "bg.pool.activate"),
+    ("DIVINE_SHIELD", "marker.DIVINE_SHIELD"),
+    ("CARES_ABOUT_DISCARDS_THIS_GAME", "bg.pool.discard"),
+    ("TAUNT", "marker.TAUNT"),
+    ("REBORN", "marker.REBORN"),
+    ("MAGNETIC", "marker.MAGNETIC"),
+    ("BACON_BUFFS_TAVERN_SPELL", "bg.pool.tavernSpell"),
+    ("AVENGE", "bg.pool.avenge"),
+    ("START_OF_COMBAT", "bg.pool.startOfCombat"),
+    ("BACON_SPELLCRAFT_ID", "bg.pool.spellcraft"),
+    ("WINDFURY", "marker.WINDFURY"),
+    ("VENOMOUS", "bg.pool.venomous"),
+];
+
 contract! {
     /// 随从池里的一张牌（`BgPoolVM.tiers[].minions[]`）。
     pub struct BgPoolMinionVM {
         pub card_id: String,
         pub name: String,
         pub races: Vec<String>,
+        /// Includes printed mechanics and keywords mentioned by the card.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub mechanics: Vec<String>,
         /// **我方当前占用**的份数（金卡算 3），不是「本局见过的份数」
         #[serde(skip_serializing_if = "Option::is_none")]
         pub seen: Option<i64>,

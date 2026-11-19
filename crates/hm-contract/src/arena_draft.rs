@@ -57,6 +57,8 @@ pub enum ArenaDraftListKind {
     Offer,
     /// 没有三选一、只有重抽参考（重抽的改牌阶段）
     Redraft,
+    /// Complete or partially known deck on the ready-up screen.
+    Ready,
     /// 等待卡（`.waiting-card`），状态行写五档原因
     #[default]
     Waiting,
@@ -201,12 +203,64 @@ arena_draft_contract! {
 }
 
 arena_draft_contract! {
+    /// 已选牌表的一行，以及会与它产生协同的当前选项。
+    pub struct ArenaDraftedCardVM {
+        pub card_id: String,
+        pub name: String,
+        pub cost: i64,
+        pub count: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub rarity: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub pick_rate: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub deck_impact: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub deck_impact_tip: Option<UiText>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub linked_options: Vec<String>,
+        /// Current options involved in a possible discard, separate from support.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub discard_options: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub conditional_options: Vec<ArenaDraftConditionalOption>,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ArenaDraftCondition {
+    WeaponSlot,
+    HeroAttackBonus,
+    DiscoverThenCast,
+    RandomPirate,
+    ObtainCoin,
+    HoldCoin,
+    UpgradeCoin,
+    GenerateOutcast,
+    DrawOutcast,
+    ProvideTreant,
+    ObtainEnemyTargetSpell,
+    TargetEnemyWithQuickdraw,
+    TargetEnemyWithoutQuickdraw,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArenaDraftConditionalOption {
+    pub card_id: String,
+    pub condition: ArenaDraftCondition,
+}
+
+arena_draft_contract! {
     /// 竞技场选秀悬浮层（`AppState.arenaDraft`）：全屏舞台与独立竞技场窗两份展示，各窗口只读自己那份。
     pub struct ArenaDraftVM {
         /// 全屏悬浮层的三选一舞台
         pub stage: ArenaDraftStageVM,
         /// 独立竞技场窗的列表面板
         pub list: ArenaDraftListVM,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub drafted: Vec<ArenaDraftedCardVM>,
     }
 }
 

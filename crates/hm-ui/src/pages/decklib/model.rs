@@ -229,18 +229,18 @@ pub(super) fn record_model(tr: Tr, view: StatsView<'_>) -> RecordModel {
 /* ───────────────────────── 分析面板文案 ───────────────────────── */
 
 /// 指标卡副行的类型分布，数量为零的类型不写。
-pub(super) fn type_breakdown(tr: Tr, types: &DeckAnalysisTypes) -> String {
+pub(super) fn type_breakdown(tr: Tr, types: &DeckAnalysisTypes) -> Vec<String> {
     [
         ("analysis.minion", types.minion),
         ("analysis.spell", types.spell),
         ("analysis.weapon", types.weapon),
         ("analysis.location", types.location),
+        ("analysis.hero", types.hero),
     ]
     .into_iter()
     .filter(|(_, n)| *n > 0)
     .map(|(key, n)| format!("{} {n}", tr.get(key)))
-    .collect::<Vec<_>>()
-    .join(" · ")
+    .collect()
 }
 
 /// 稀有度指标卡的副行：「普通 n · 稀有 n · 史诗 n」。
@@ -975,6 +975,7 @@ mod tests {
             ("analysis.minion", "随从"),
             ("analysis.spell", "法术"),
             ("analysis.weapon", "武器"),
+            ("analysis.hero", "英雄牌"),
             ("rune.blood", "鲜血"),
             ("rune.frost", "冰霜"),
         ]);
@@ -983,9 +984,10 @@ mod tests {
             spell: 12,
             weapon: 2,
             location: 0,
+            hero: 1,
         };
-        assert_eq!(type_breakdown(tr, &types), "随从 14 · 法术 12 · 武器 2");
-        assert_eq!(type_breakdown(tr, &DeckAnalysisTypes::default()), "");
+        assert_eq!(type_breakdown(tr, &types), ["随从 14", "法术 12", "武器 2", "英雄牌 1"]);
+        assert!(type_breakdown(tr, &DeckAnalysisTypes::default()).is_empty());
         let rarity = DeckAnalysisRarity {
             common: 10,
             rare: 10,

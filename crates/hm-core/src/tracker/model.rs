@@ -28,8 +28,14 @@ pub struct GraveEntry {
     pub card_id: String,
     pub count: i64,
     pub kind: GraveKind,
-    pub died_turns: Option<Vec<i64>>,
-    pub last_seq: Option<i64>,
+    pub deaths: Vec<GraveDeath>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GraveDeath {
+    pub entity_id: i64,
+    pub turn: i64,
+    pub seq: i64,
 }
 
 /// 对局内的打出顺序与施放顺序：反制牌保留在打出记录中，但不能进入施放候选。
@@ -623,15 +629,16 @@ pub fn deck_known_vms(
     deck_count: i64,
 ) -> Vec<DeckKnownCardVM> {
     let mut out: Vec<DeckKnownCardVM> = Vec::new();
-    for entry in known.values() {
+    for (&entity, entry) in known {
         if entry.card_id.is_empty() {
             continue;
         }
         let card = cards.get_by_alias(&entry.card_id);
         out.push(DeckKnownCardVM {
+            entity_id: Some(entity),
             card_id: entry.card_id.clone(),
             name: card.map_or_else(|| entry.card_id.clone(), |c| c.name.clone()),
-            cost: card.map_or(0, |c| c.cost),
+            cost: entry.observed_cost.unwrap_or_else(|| card.map_or(0, |c| c.cost)),
             rarity: card.and_then(|c| c.rarity.clone()),
             source: entry.source,
             position: match entry.position {

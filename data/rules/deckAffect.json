@@ -124,6 +124,9 @@
     "TIME_005t2": {"affect": "buff", "source": "hand", "ids": ["TIME_005", "TIME_005t1", "TIME_005t3", "TIME_005t4", "TIME_005t5", "TIME_005t6", "TIME_005t7", "TIME_005t8", "TIME_005t9", "TIME_005t9t"]}
   },
   "playerEffects": {
+    "TIME_619e": { "cardId": "TIME_619t3", "unique": false, "mode": "permanent" },
+    "TIME_619e2": { "cardId": "TIME_619t4", "unique": false, "mode": "permanent" },
+    "TIME_619e3": { "cardId": "TIME_619t5", "unique": false, "mode": "permanent" },
     "AT_086e": {
       "cardId": "AT_086",
       "unique": false,
@@ -816,6 +819,11 @@
       "unique": true,
       "mode": "temporary",
       "target": "enemy"
+    },
+    "UNG_916e": {
+      "cardId": "UNG_916",
+      "unique": false,
+      "mode": "temporary"
     },
     "VAC_332e": {
       "cardId": "VAC_332",

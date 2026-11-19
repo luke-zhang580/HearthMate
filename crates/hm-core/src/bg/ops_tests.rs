@@ -484,6 +484,9 @@ fn attack() -> PowerEvent {
         target_controller: 0,
         target_is_hero: false,
         target_has_divine_shield: None,
+        has_redirect_target: None,
+        attack_resolution: None,
+        secret_action: None,
     }
 }
 
@@ -1563,6 +1566,8 @@ fn next_opponent_only_from_local_player_entity() {
 
 fn discover(choice_id: i64, player_id: i64, source: &str, cards: &[(i64, &str)]) -> PowerEvent {
     PowerEvent::Discover {
+        originating_card_id: None,
+        originating_entity_id: None,
         choice_id,
         player_id: Some(player_id),
         source_card_id: Some(source.to_string()),
@@ -1572,6 +1577,7 @@ fn discover(choice_id: i64, player_id: i64, source: &str, cards: &[(i64, &str)])
             .map(|(entity_id, card_id)| crate::events::DiscoverChoice {
                 entity_id: *entity_id,
                 card_id: (*card_id).to_string(),
+                ..Default::default()
             })
             .collect(),
     }

@@ -4,6 +4,7 @@
 //! 从领域输入直接构造契约行，避免持久化 JSON → 插键 → IPC 反序列化的中间表示。
 
 use hm_contract::ipc::{ArenaRunRow, ArenaRunSideboardRow};
+use hm_contract::presentation::UiText;
 use hm_contract::types::{
     ArenaDeckEntry, ArenaMode, ArenaRedraftVM, ArenaRun, ArenaSeasonModeVM, ArenaSeasonVM,
     ArenaStatContext, ArenaStatsMode,
@@ -35,6 +36,69 @@ pub struct ArenaViewBuilder<'a> {
 }
 
 impl ArenaViewBuilder<'_> {
+    fn basic_power_skin_key(&self, id: &str) -> Option<String> {
+        let skin = self.cards.get(id)?;
+        let root = hm_contract::deck_rules::basic_hero_card_id(skin.card_class.as_deref()?)?;
+        let suffix = id.strip_prefix(root)?.strip_suffix("bp")?;
+        let base = self.cards.get(&format!("{root}bp"))?;
+        (skin.set.as_deref() == Some("HERO_SKINS")
+            && skin.card_type.as_deref() == Some("HERO_POWER")
+            && !suffix.is_empty()
+            && suffix.bytes().all(|b| b.is_ascii_alphabetic())
+            && skin.cost == base.cost
+            && skin.name == base.name)
+            .then(|| base.id.to_ascii_uppercase())
+    }
+
+    pub(super) fn attach_ready_deck_stats(
+        &self,
+        run: &ArenaRun,
+        rows: &mut [hm_contract::arena_draft::ArenaDraftedCardVM],
+    ) {
+        let Some(mode) = run.mode else { return };
+        let (bundle, overview) = match mode {
+            ArenaMode::Normal => (&self.normal, self.classes_normal),
+            ArenaMode::Underground => (&self.underground, self.classes_underground),
+        };
+        let class = score::arena_hero_card_class(run.hero_card_id.as_deref(), |id| {
+            self.cards.class_of(id)
+        });
+        let Some(context) = score::arena_class_context(class.as_deref()) else { return };
+        let Some(stats) = bundle.by_class.and_then(|tables| tables.get(&context)) else { return };
+        let baseline = cloud::arena_class_row(overview, Some(&context)).map(|row| {
+            let power = run.hero_power_card_id.as_deref().and_then(|id| {
+                let card = self.cards.get_by_alias(id)?;
+                let sample = row.hero_powers.get(&id.to_ascii_uppercase())
+                    .or_else(|| row.hero_powers.get(&self.basic_power_skin_key(id)?))?;
+                (sample.games > 0.0).then_some((sample, card.name.as_str()))
+            });
+            power.map_or((row.wr, row.games, None), |(sample, name)| {
+                (100.0 * sample.wins / sample.games, sample.games, Some(name))
+            })
+        });
+        for row in rows {
+            if let Some(stat) = score::lookup_arena_stat(stats, &row.card_id) {
+                row.pick_rate = stat.pick_rate_high_wins.or(stat.pick_rate);
+                if let Some((wr, (base, games, power))) = stat.deck_wr.zip(baseline) {
+                    row.deck_impact = Some(wr - base);
+                    if let Some(deck_n) = stat.deck_n {
+                        let base_label = power.map_or_else(
+                            || UiText::key("arena.readyDeckClassBaseline"),
+                            UiText::raw,
+                        );
+                        row.deck_impact_tip = Some(UiText::with_vars("arena.readyDeckImpactSamples", [
+                            ("wr", UiText::raw(format!("{wr:.2}%"))),
+                            ("deckN", UiText::raw(format!("{deck_n:.0}"))),
+                            ("label", base_label),
+                            ("base", UiText::raw(format!("{base:.2}%"))),
+                            ("baseN", UiText::raw(format!("{games:.0}"))),
+                        ]));
+                    }
+                }
+            }
+        }
+    }
+
     /// 一轮的展示行及进行中重抽的整副排序，两者使用同一份统计口径。
     #[must_use]
     pub fn run_row(
@@ -384,6 +448,7 @@ impl ArenaViewBuilder<'_> {
             Some(hm_contract::types::ArenaOfferVM {
                 cards: list,
                 source: hm_contract::types::ArenaOfferSource::Memory,
+                hero_power_choice: None,
                 stats_mode: picked.stats_mode.map(arena_stats_mode_vm),
                 // `global` / 职业键（`mage` …）→ 契约枚举；不认识的键不下发（与缺省同义）
                 stats_context: picked
@@ -393,6 +458,87 @@ impl ArenaViewBuilder<'_> {
                 class_wr,
             })
         };
+
+        if let Some(choices) = input.choices.as_ref().filter(|choices| choices.len() == 3) {
+            let power_count = choices
+                .iter()
+                .filter(|id| {
+                    score_mod::is_arena_hero_power_id(id)
+                        || cards
+                            .get(id)
+                            .is_some_and(|card| card.card_type.as_deref() == Some("HERO_POWER"))
+                })
+                .count();
+            if power_count > 0 {
+                if power_count != choices.len()
+                    || input
+                        .packages
+                        .as_ref()
+                        .is_some_and(|groups| groups.iter().any(|group| !group.is_empty()))
+                {
+                    return None;
+                }
+                let mode = stats_mode.or(picked.stats_mode);
+                let table = match mode {
+                    Some(score::ArenaStatsMode::Normal) => self.classes_normal,
+                    Some(score::ArenaStatsMode::Underground) => self.classes_underground,
+                    _ => None,
+                };
+                let class = cloud::arena_class_row(table, hero_class.as_deref());
+                let mut list = choices
+                    .iter()
+                    .map(|id| {
+                        let key = id.to_ascii_uppercase();
+                        let basic = self.basic_power_skin_key(id);
+                        let sample = class.and_then(|row| {
+                            row.hero_powers.get(&key)
+                                .or_else(|| row.hero_powers.get(basic.as_deref()?))
+                        });
+                        let global = table.and_then(|rows| {
+                            let counts = |power: &str| {
+                                rows.values().filter_map(|row| row.hero_powers.get(power))
+                                    .fold((0.0, 0.0), |(n, w), value| (n + value.games, w + value.wins))
+                            };
+                            let (mut games, mut wins) = counts(&key);
+                            if games == 0.0 {
+                                (games, wins) = counts(basic.as_deref()?);
+                            }
+                            (games > 0.0).then(|| hm_contract::types::ArenaPowerSample {
+                                wr: 100.0 * wins / games,
+                                n: games as i64,
+                            })
+                        });
+                        let card = cards.get(id);
+                        hm_contract::types::ArenaOfferCard {
+                            card_id: id.clone(),
+                            name: card.map_or_else(|| id.clone(), |card| card.name.clone()),
+                            cost: card.map_or(0, |c| c.cost),
+                            wr: sample.map(|value| 100.0 * value.wins / value.games),
+                            n: sample.map(|value| value.games as i64),
+                            hero_power_global: global,
+                            ..Default::default()
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                if list.iter().all(score_mod::arena_offer_recommendable) {
+                    if let Some(best) = list.iter_mut().max_by(|a, b| {
+                        a.wr.unwrap_or_default().total_cmp(&b.wr.unwrap_or_default())
+                    }) {
+                        best.recommended = Some(true);
+                    }
+                }
+                return Some(hm_contract::types::ArenaOfferVM {
+                    cards: list,
+                    source: hm_contract::types::ArenaOfferSource::Memory,
+                    hero_power_choice: Some(true),
+                    stats_mode: mode.map(arena_stats_mode_vm),
+                    stats_context: score_mod::arena_class_context(hero_class.as_deref())
+                        .as_deref()
+                        .and_then(arena_stats_context_vm),
+                    ..Default::default()
+                });
+            }
+        }
 
         // 真机缺陷 #11：选英雄（三张都是英雄卡，含皮肤 `HERO_09aa`）——卡牌统计表里没有英雄，
         // 按卡库 `cardClass`（皮肤按 `HERO_<两位数>` 回落）查职业总胜率；舞台按英雄三格画（`draft_view`）

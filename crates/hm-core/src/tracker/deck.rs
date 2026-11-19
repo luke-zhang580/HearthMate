@@ -4,8 +4,8 @@ use crate::collate::compare_card_name;
 use crate::deckstring::{decode_deckstring, extract_deckstring};
 use crate::rules::deck_model::SideboardKind;
 use hm_contract::types::{
-    CardLiteVM, CardVM, CreatedCardVM, DeckPositionNamed, DeckRunes, DeckSource, DeckVM,
-    SideboardGroupVM,
+    CardLiteVM, CardVM, CreatedCardVM, DeckPosition, DeckPositionNamed, DeckRunes, DeckSource, DeckVM,
+    OwnHandCardVM, SideboardGroupVM,
 };
 
 use super::model::{deck_known_vms, known_at_deck_edge, replay_deck_history, sideboard_remaining};
@@ -237,9 +237,13 @@ impl Tracker {
     /// 组装当前卡组视图。
     #[must_use]
     pub fn deck_vm(&self) -> Option<DeckVM> {
-        let has_live_hand = self.cs.game.in_game
-            && (!self.cs.my_hand.is_empty() || !self.cs.my_secret_cards.is_empty());
-        if self.active_source == DeckSource::None && self.deck.is_empty() && !has_live_hand {
+        let tracks_deck = !self.bg.bg_mode
+            && !hm_contract::game_type::is_deckless_type(self.cs.meta.game_type.as_deref());
+        let has_live_cards = tracks_deck && self.cs.game.in_game
+            && (!self.cs.my_hand.is_empty() || !self.cs.my_secret_cards.is_empty()
+                || !self.cs.history.deck_known.mine.is_empty()
+                || self.beatrix_deck_faces(hm_contract::types::MatchSide::Me).next().is_some());
+        if self.active_source == DeckSource::None && self.deck.is_empty() && !has_live_cards {
             return None;
         }
         let mut cards: Vec<CardVM> = self
@@ -408,11 +412,32 @@ impl Tracker {
             };
 
         let deck_known = deck_known_vms(
-            &self.cs.history.deck_known.mine,
+            &self.deck_known_with_beatrix(hm_contract::types::MatchSide::Me),
             &*self.cards,
             self.cs.counts.deck.mine,
         );
-
+        let mut unknown_count = self.unknown_in_deck_count();
+        if unknown_count > 0 && !deck_known.is_empty() {
+            // The list and the entity ledger can describe the same copies.
+            // Only a known entity beyond its face's listed count fills a gap.
+            let mut listed = std::collections::HashMap::<&str, i64>::new();
+            for row in &cards {
+                *listed.entry(&row.card_id).or_default() += row.remaining;
+            }
+            for row in &created_cards {
+                let face = self.cards.get_by_alias(&row.card_id).map_or(row.card_id.as_str(), |c| c.id.as_str());
+                *listed.entry(face).or_default() += row.count;
+            }
+            for row in &deck_known {
+                let face = self.cards.get_by_alias(&row.card_id).map_or(row.card_id.as_str(), |c| c.id.as_str());
+                if let Some(count) = listed.get_mut(face).filter(|n| **n > 0) {
+                    *count -= 1;
+                } else {
+                    unknown_count -= 1;
+                    if unknown_count == 0 { break; }
+                }
+            }
+        }
         Some(DeckVM {
             name: self.active_name.clone(),
             source: self.active_source,
@@ -424,13 +449,20 @@ impl Tracker {
                 sum_remaining
             },
             hand_size: self.cs.counts.hand.mine,
+            hand: if tracks_deck { self.own_hand_vms() } else { None },
             cards,
             created_cards,
-            unknown_count: self.unknown_in_deck_count(),
+            unknown_count,
             sideboards,
             // 我方牌库顶 / 底已知牌
             top_known: known_at_deck_edge(&deck_known, DeckPositionNamed::Top),
             bottom_known: known_at_deck_edge(&deck_known, DeckPositionNamed::Bottom),
+            other_known: {
+                let cards: Vec<_> = deck_known.into_iter()
+                    .filter(|card| !matches!(card.position, Some(DeckPosition::Named(_))))
+                    .collect();
+                (!cards.is_empty()).then_some(cards)
+            },
             mulligan_hand,
             runes,
             record: None,
@@ -441,6 +473,48 @@ impl Tracker {
             // 联动键 / 概率列 / 来源注记由帧装配叠（`crate::deck_panel`）
             ..DeckVM::default()
         })
+    }
+
+    fn own_hand_vms(&self) -> Option<Vec<OwnHandCardVM>> {
+        if !self.cs.game.in_game || self.cs.my_hand.is_empty() {
+            return None;
+        }
+        let mut hand: Vec<_> = self.cs.my_hand.iter()
+            .filter(|(entity, id)| !id.is_empty() && !self.cs.pending_hand_exits.contains(*entity))
+            .map(|(&entity, card_id)| {
+                let card = self.cards.get_by_alias(card_id);
+                let base_cost = card.map(|c| c.cost).filter(|cost| *cost >= 0);
+                let cost = self.cs.entity_cost.get(&entity).copied().filter(|cost| *cost >= 0)
+                    .or(base_cost);
+                OwnHandCardVM {
+                    condition_met: match crate::card_id::strip_set_prefix(card_id) {
+                        "WC_803" => self.healed_this_turn(hm_contract::types::MatchSide::Me).then(|| hm_contract::presentation::UiText::key("cond.healedThisTurn")),
+                        "TIME_890t" => self.cs.minions_in_play.values().any(|m| self.cs.my_player_id > 0
+                            && m.controller == self.cs.my_player_id && crate::card_id::strip_set_prefix(&m.card_id) == "TIME_890")
+                            .then(|| hm_contract::presentation::UiText::key("cond.controlMedivh")),
+                        _ => self.condition_met_reason(card_id),
+                    },
+                    entity_id: entity,
+                    card_id: card_id.clone(),
+                    name: card.map_or_else(|| card_id.clone(), |c| {
+                        self.assembled_name(entity, card_id, &c.name).unwrap_or_else(|| c.name.clone())
+                    }),
+                    cost,
+                    base_cost: base_cost.filter(|base| Some(*base) != cost),
+                    rarity: card.and_then(|c| c.rarity.clone()),
+                    pos: self.cs.entity_pos.get(&entity).copied().filter(|&pos| pos > 0),
+                    creator_name: self.cs.history.my_hand_creator.get(&entity).map(|creator| {
+                        self.cards.get_by_alias(creator).map_or_else(|| creator.clone(), |c| c.name.clone())
+                    }),
+                    acquired: self.cs.my_hand_gained.get(&entity)
+                        .is_some_and(|card| card.card_id == *card_id).then_some(true),
+                    forged: self.cs.forged_entities.contains(&entity).then_some(true),
+                    temporary: self.cs.hand_temporary.get(&entity).copied().filter(|value| *value),
+                }
+            })
+            .collect();
+        hand.sort_by_key(|card| (card.pos.unwrap_or(i64::MAX), card.entity_id));
+        (!hand.is_empty()).then_some(hand)
     }
 
     /// 从这一备牌区实际取出的张数，与主卡组出牌历史无关。
@@ -541,6 +615,24 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn identified_deck_entities_do_not_also_appear_as_unknown_cards() {
+        let mut t = empty(vec![card("A", 11, "MINION"), card("B", 12, "MINION")]);
+        let _parser = game(&mut t, "20:A:1:DECK 21:A:1:DECK 22:B:1:DECK 23::1:DECK");
+        for (entity, face) in [(20, "A"), (21, "A"), (22, "B")] {
+            t.note_deck_known(entity, 1, face, hm_contract::types::DeckKnownSource::Reveal, None);
+        }
+        let view = t.deck_vm().expect("known deck entities");
+        assert_eq!(view.total_remaining, 4);
+        assert_eq!(view.other_known.as_ref().map(Vec::len), Some(3));
+        assert_eq!(view.unknown_count, 1);
+
+        t.cs.created.insert("A".into(), 1);
+        assert_eq!(t.deck_vm().unwrap().unknown_count, 1);
+        t.cs.created.insert("C".into(), 1);
+        assert_eq!(t.deck_vm().unwrap().unknown_count, 0);
     }
 
     #[test]

@@ -1284,11 +1284,18 @@ tr.match-detail-row td {
 .meta-deck-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
   padding: 6px 10px;
+  min-height: 44px;
+  cursor: pointer;
 }
 
-.meta-deck-row + .meta-deck-row {
+.meta-deck-row:hover {
+  background: var(--hm-surface-hover);
+}
+
+.meta-deck-entry + .meta-deck-entry {
   border-top: 1px solid var(--hm-line);
 }
 
@@ -1302,6 +1309,50 @@ tr.match-detail-row td {
 
 .meta-deck-stats {
   flex: none;
+}
+
+.meta-deck-preview {
+  padding: 10px;
+  border-top: 1px solid var(--hm-line);
+  background: var(--hm-surface-1);
+}
+
+.deck-preview > h3 {
+  margin: 0 0 6px;
+}
+
+.deck-preview-toggle {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.deck-preview-toggle:focus-visible {
+  outline: 2px solid var(--hm-accent);
+  outline-offset: 2px;
+}
+
+.deck-preview-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 4px 8px;
+  margin-bottom: 12px;
+}
+
+.deck-preview-unknown {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  color: var(--hm-text-2);
+}
+
+.meta-deck-preview-actions {
+  text-align: right;
 }
 
 /* 名次墙预留柱轨道、间距与名次标签的高度。
@@ -1407,20 +1458,45 @@ tr.match-detail-row td {
   background: var(--hm-surface-hover);
 }
 
-/* 卡组条目使用职业方块而非左侧色条；data-klass 选择 tokens.css 的职业色，没有匹配值时使用默认颜色。 */
+.decklib-item {
+  cursor: pointer;
+}
+
+.decklib-preview,
+.decklib-edit-form {
+  cursor: auto;
+}
+
+/* 职业头像加载前与缺图时，显示职业底色和卡组图标。 */
 .decklib-klass-bar {
+  position: relative;
   width: 28px;
   height: 28px;
   flex: none;
+  overflow: hidden;
   border-radius: var(--hm-radius-sm);
   background: var(--klass-soft);
   border: 1px solid var(--klass-line);
+}
+
+.decklib-klass-bar > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .decklib-body {
   flex: 1;
   min-width: 0;
   padding: 8px 0;
+}
+
+.decklib-preview {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hm-line);
 }
 
 .decklib-head {
@@ -1804,114 +1880,6 @@ tr.match-detail-row td {
   background-clip: padding-box;
 }
 
-/* ---------- 主窗卡牌悬停弹层（tokens.css 的 #card-pop 是悬浮层那一个） ---------- */
-#main-card-pop {
-  position: fixed;
-  z-index: var(--z-card-pop);
-  pointer-events: auto;
-  max-width: 280px;
-  max-height: calc(100vh - 16px);
-  overflow: hidden;
-  padding: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  border-radius: var(--hm-radius-md);
-  /* §7.6：弹层必须实心，不跟皮肤底图、不做毛玻璃 */
-  background: var(--hm-pop-bg);
-  border: 1px solid var(--hm-line-strong);
-  box-shadow: var(--hm-shadow-pop);
-}
-
-#main-card-pop.hidden {
-  display: none;
-}
-
-#main-card-pop.is-pinned {
-  box-shadow:
-    0 0 0 1px var(--hm-accent),
-    var(--hm-shadow-pop);
-}
-
-#main-card-pop.has-related {
-  max-width: min(720px, calc(100vw - 16px));
-  width: max-content;
-  flex-direction: row;
-  align-items: flex-start;
-  overflow: auto;
-}
-
-#main-card-pop.has-related .pop-side {
-  min-width: 0;
-}
-
-#main-card-pop.has-related .pop-main {
-  flex: 0 0 auto;
-  width: 256px;
-  max-width: 100%;
-}
-
-#main-card-pop .pop-art img {
-  width: 100%;
-  display: block;
-  border-radius: var(--hm-radius-sm);
-}
-
-#main-card-pop .pop-related-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-#main-card-pop .pop-rel-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 3px;
-}
-
-#main-card-pop .pop-rel-grid.two-col {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-#main-card-pop .pop-rel-grid.gallery {
-  gap: 4px 6px;
-  grid-template-columns: repeat(var(--pop-rel-cols, 4), minmax(0, 1fr));
-}
-
-#main-card-pop .pop-rel-more {
-  color: var(--hm-text-2);
-  font: 400 var(--hm-fs-11)/14px var(--hm-font);
-  text-align: center;
-  padding: 1px 0 2px;
-}
-
-#main-card-pop .pop-gen-pager {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 2px 0 4px;
-}
-
-#main-card-pop .pop-gen-pager .pop-cost-chip:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-#main-card-pop .pop-fallback {
-  width: 100%;
-  min-height: 120px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  padding: 12px;
-  color: var(--hm-text);
-  font: 400 var(--hm-fs-13)/19px var(--hm-font);
-  background: var(--hm-surface-1);
-  border: 1px solid var(--hm-line);
-  border-radius: var(--hm-radius-md);
-}
 
 .hidden {
   display: none !important;

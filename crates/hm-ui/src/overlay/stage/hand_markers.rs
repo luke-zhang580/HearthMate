@@ -2,10 +2,10 @@
 //!
 //! 门与胶囊内容是宿主的：`OverlayVM.panels.oppHandMarkers`（悬浮层与开关都开着、构筑对局中、对手有手牌）+
 //! `OverlayVM.handMarkers`（逐张入手回合 / 来源角标 / 预备 / 宝石 / 卡名缩写 / 增益计数 / 久持，拥挤态已裁好，
-//! `hm_core::overlay_stage`）。`chips[i]` 与 `opp.hand[i]` 同下标：弹层锚点（`data-card-id` / 候选池三件套）
+//! `hm_core::overlay_stage`）。`chips[i]` 与 `opp.hand[i]` 同下标：联动锚点（`data-card-id` / 候选池三件套）
 //! 与悬停键值表读 `opp.hand[i]` 的原始字段（来源档用宿主的 `sourceKind`，入手回合用胶囊上宿主给的 `round`）。
 //!
-//! 前端只做几何：舞台 `min(W,H) × 0.1H` 居中方形条（`hand_markers_stage_rect`，拖过按设置落位），
+//! 前端只做几何：舞台 `min(W,H) × 0.1H` 居中方形条（`hand_markers_stage_rect`，兼容已有的保存位置），
 //! 每枚胶囊 `left: calc(50% + Lvh); top: Tvh`（Firestone 扇形表 `hand_arc_offset_vh`）、`--ohm-z` 叠序，以及拥挤错排：
 //! 量每枚胶囊的实测盒（`offsetWidth` / `offsetHeight`，量不到按 overlay.css 盒模型估），交给
 //! `opp_hand_marker_drops` 排，结果写成 `margin-top` / `data-drop` / `.lower`（`transform` 是 [LOCK]）。
@@ -15,7 +15,7 @@
 //! 胶囊列表是按下标的带键 `<For>`：对手抽 / 打一张只增删末尾那一枚，其余胶囊按值原位改（扇形落位随张数变，本就要改
 //! `left` / `top`），不整列重建。
 //!
-//! [LOCK] 舞台不挂 `.panel`；只有 `.ohm-chip` 与 `.ohm-handle` 吃指针（穿透白名单在 `overlay::geometry`）。
+//! [LOCK] 舞台不挂 `.panel`；只有 `.ohm-chip` 吃指针（穿透白名单在 `hm_contract::overlay`）。
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -26,17 +26,16 @@ use hm_contract::types::OppHandCardVM;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
-use super::{install_stage_style, px, stage_pos, sticky, StageStyle, STAGE_MARGIN};
+use super::{install_stage_style, px, StageStyle, STAGE_MARGIN};
 use crate::i18n::Tr;
 use crate::overlay::ctx::{memo_step, use_overlay, OverlayCtx};
-use crate::overlay::drag::{bind_stage_drag, StageKey};
 use crate::overlay::frame::OvlSettings;
 use crate::overlay::geometry::{
     arena_draft_stage_pos, hand_arc_offset_vh, hand_markers_stage_rect, js_round,
     opp_hand_marker_drops, opp_hand_marker_font_px, OhmChipBox,
 };
 use crate::overlay::layout::{on_frame, settled_epoch, track_settled, use_viewport, Viewport};
-use crate::overlay::opp::hand_drawer;
+use crate::overlay::opp::hand_drawer_tip;
 use crate::pages::js_num;
 use crate::ui_text;
 
@@ -56,6 +55,7 @@ const fn badge_icon(b: OppHandMarkerBadge) -> &'static str {
         OppHandMarkerBadge::Forged => "#i-forge",
         OppHandMarkerBadge::Gift => "#i-gift",
         OppHandMarkerBadge::Created => "#i-sparkle",
+        OppHandMarkerBadge::Recovered => "#i-undo",
     }
 }
 
@@ -64,6 +64,7 @@ const fn source_key(s: OppHandSource) -> &'static str {
     match s {
         OppHandSource::Start => "overlay.oppHandStart",
         OppHandSource::Drawn => "overlay.oppHandDrawn",
+        OppHandSource::Recovered => "overlay.oppHandRecovered",
         OppHandSource::Created => "legend.mark.created",
         OppHandSource::Stolen => "legend.mark.stolen",
     }
@@ -89,57 +90,28 @@ fn markers_vm(ctx: OverlayCtx) -> Memo<Option<OppHandMarkersVM>> {
 }
 
 /// 舞台几何 + `--ohm-scale`。
-/// 位置先过待回显（[`stage_pos`]：松手到回显之前用提交值，宿主拒写超时后回到设置值）。
-fn stage_style(ctx: OverlayCtx, vp: Viewport, el: &web_sys::Element) -> Option<StageStyle> {
+fn stage_style(ctx: OverlayCtx, vp: Viewport) -> Option<StageStyle> {
     let (saved, scale) = ctx.frame.settings.with(|s| {
         s.as_ref()
             .map(|s| (s.overlay_pos_opp_hand_markers.clone(), s.overlay_scale))
     })?;
     let rect = hand_markers_stage_rect(vp.w, vp.h);
-    let saved = stage_pos(el, saved);
     let pos = arena_draft_stage_pos(Some(&saved), &rect, vp.w, vp.h, STAGE_MARGIN);
     Some(StageStyle::new("--ohm-scale", scale, false, &rect, pos))
 }
 
-/// 拖柄文案：跟窗快照缺省时悬浮层按显示器铺满、vh 坐标对不上客户区，提示要拖一次校准。
-fn handle_label_text(tr: Tr, tracked: bool) -> String {
-    if tracked {
-        tr.tracked()
-            .text_or("overlay.dragHandle", "Drag opponent hand markers")
-    } else {
-        tr.get("overlay.oppHandMarkUntracked")
-    }
-}
-
-/// `#opp-hand-markers`：舞台 + 左上角拖柄 + `#opp-hand-markers-chips` 胶囊。
+/// `#opp-hand-markers`：容纳逐张手牌的标记胶囊。
 #[component]
 pub(crate) fn OppHandMarkers() -> AnyView {
     let ctx = use_overlay();
-    let tr = ctx.tr;
     let vm = markers_vm(ctx);
     let shown = Memo::new(move |_| vm.with(Option::is_some));
     let count = Memo::new(move |_| vm.with(|v| v.as_ref().map_or(0, |v| v.chips.len())));
-    let tracked = Memo::new(move |_| {
-        ctx.frame
-            .hs
-            .with(|h| h.as_ref().is_some_and(|h| h.hs_window.is_some()))
-    });
-    // 拖柄的 data-tip / title / aria-label 只在显示路径上写，收起后原样留着
-    let handle_label = Memo::new(move |prev: Option<&Option<String>>| {
-        sticky(shown.get(), prev, || {
-            Some(handle_label_text(tr, tracked.get()))
-        })
-    });
     let vp = use_viewport();
     let layout = RwSignal::new(ChipLayout::default());
     let stage_ref = NodeRef::<leptos::html::Div>::new();
-    let handle_ref = NodeRef::<leptos::html::Div>::new();
     let chips_ref = NodeRef::<leptos::html::Div>::new();
-    install_stage_style(stage_ref, shown, move |el| stage_style(ctx, vp.get(), el));
-    // 独立面板窗用标题栏拖窗口本身，舞台不绑拖拽
-    if ctx.solo.is_none() {
-        bind_stage_drag(StageKey::OppHandMarkers, stage_ref, handle_ref);
-    }
+    install_stage_style(stage_ref, shown, move |_| stage_style(ctx, vp.get()));
     install_relayout(ctx, size_keys(ctx, vm), vp, chips_ref, layout);
 
     view! {
@@ -150,23 +122,6 @@ pub(crate) fn OppHandMarkers() -> AnyView {
             aria-hidden=move || if shown.get() { "false" } else { "true" }
             node_ref=stage_ref
         >
-            <div
-                class="ohm-handle"
-                id="opp-hand-markers-handle"
-                role="button"
-                data-i18n-aria="overlay.dragHandle"
-                aria-label=move || handle_label.get().unwrap_or_else(|| tr.get("overlay.dragHandle"))
-                data-tip=move || handle_label.get()
-                title=move || handle_label.get()
-                node_ref=handle_ref
-            >
-                <svg class="ic xs" aria-hidden="true">
-                    <use href="#i-drag"></use>
-                </svg>
-                <span class="handle-label" data-i18n="overlay.handleLabel.oppHand" aria-hidden="true">
-                    {tr.t("overlay.handleLabel.oppHand")}
-                </span>
-            </div>
             <div class="ohm-chips" id="opp-hand-markers-chips" node_ref=chips_ref>
                 <For
                     each={move || 0..count.get()}
@@ -353,6 +308,8 @@ fn size_key(r: &ChipRow) -> String {
         turn,
         badge,
         prepared,
+        health_payment,
+        temporary,
         gem,
         name,
         buffs,
@@ -378,6 +335,8 @@ fn size_key(r: &ChipRow) -> String {
         (!turn.is_empty()).then_some(turn.as_str()),
         *badge,
         prepared.then_some(""),
+        health_payment.then_some(""),
+        temporary.then_some(""),
         gem.as_deref(),
         name.as_deref(),
         buffs.as_deref(),
@@ -393,8 +352,7 @@ fn size_key(r: &ChipRow) -> String {
 
 /// 逐枚胶囊的量宽键（错排的触发面里「胶囊内容」那一项）：只有某枚胶囊的盒子输入真变了（张数、回合文案、宝石、卡名、
 /// 角标、已知 / 久持）才通知；回合数、悬停提示、候选池这类 VM 字段变了不通知（订阅整份 VM 的话，任一字段变
-/// 都要排一轮 rAF 重量）。用渲染同一个 [`chip_row`] 算（错排未定、不带 `opp.hand[i]`——这两样只进根类 `lower` 与锚点 /
-/// 提示，不进键），字典 / 语言经回合文案订阅。
+/// 都要排一轮 rAF 重量）。用对应手牌与宿主胶囊共同计算可见文字，费用或币名改变时也要重新量宽。
 fn size_keys(ctx: OverlayCtx, vm: Memo<Option<OppHandMarkersVM>>) -> Memo<Vec<String>> {
     let tr = ctx.tr;
     Memo::new(move |_| {
@@ -402,14 +360,13 @@ fn size_keys(ctx: OverlayCtx, vm: Memo<Option<OppHandMarkersVM>>) -> Memo<Vec<St
             vm.with(|v| {
                 let chips = v.as_ref().map(|v| v.chips.as_slice()).unwrap_or_default();
                 let n = chips.len();
-                chips
-                    .iter()
-                    .enumerate()
-                    .map(|(ix, chip)| {
+                ctx.frame.opp.with(|opp| {
+                    chips.iter().enumerate().map(|(ix, chip)| {
                         let slot = Slot { ix, n, drop: None };
-                        size_key(&chip_row(tr, lang, slot, chip, None))
-                    })
-                    .collect::<Vec<String>>()
+                        let card = opp.as_ref().and_then(|opp| opp.hand.get(ix));
+                        size_key(&chip_box_row(tr, lang, slot, chip, card))
+                    }).collect::<Vec<_>>()
+                })
             })
         })
     })
@@ -572,7 +529,7 @@ struct ChipRow {
     margin_top: Option<String>,
     /// `data-drop`
     drop: Option<String>,
-    /// 弹层锚点：身份已知用本体，未知生成牌用创建者
+    /// 联动锚点：身份已知用本体，未知生成牌用创建者
     card_id: Option<String>,
     entity_id: Option<String>,
     opening_coin: bool,
@@ -585,6 +542,8 @@ struct ChipRow {
     /// 来源角标的图标 href
     badge: Option<&'static str>,
     prepared: bool,
+    health_payment: bool,
+    temporary: bool,
     gem: Option<String>,
     name: Option<String>,
     buffs: Option<String>,
@@ -601,23 +560,26 @@ fn chip_class(known: bool, aged: bool, lower: bool) -> String {
     class
 }
 
-/// 弹层锚点：本体 id 缺省时取创建者 id；本体 id 是空串时不算，也不回退到创建者。
+/// 联动锚点：本体 id 缺省时取创建者 id；本体 id 是空串时不算，也不回退到创建者。
 fn pop_anchor_id(c: &OppHandCardVM) -> Option<String> {
-    c.card_id
-        .as_deref()
-        .or(c.creator_card_id.as_deref())
+    c.pool_anchor_id()
         .filter(|id| !id.is_empty())
         .map(str::to_owned)
 }
 
-/// 候选池锚点：未知生成牌（无本体、有创建者）或有候选列表时挂 `data-possible-pool`。
-/// 候选本身不进 DOM，卡牌大图按 `data-entity-id` 回查当前帧（没有候选列表时退回创建者 `related`）。
+/// 候选池锚点：宿主允许实时查询、未知生成牌有创建者，或帧已带候选列表时挂 `data-possible-pool`。
+/// 候选本身不进 DOM，联动描边按 `data-entity-id` 回查当前帧。
 fn possible_pool(c: &OppHandCardVM) -> bool {
-    let unknown_created = c.card_id.as_deref().is_none_or(str::is_empty)
+    let unknown_created = c.live_creator_pool != Some(false) && c.icebelt_draw.is_none() && c.known_card_type.is_none() && c.known_rarity.is_none()
+        && c.card_id.as_deref().is_none_or(str::is_empty)
         && c.creator_card_id
             .as_deref()
             .is_some_and(|id| !id.is_empty());
-    unknown_created || c.possible_cards.as_deref().is_some_and(|l| !l.is_empty())
+    c.live_creator_pool == Some(true)
+        || c.selected_dark_gifts.as_ref().is_some_and(|g| !g.is_empty())
+        || c.unchosen_options.as_ref().is_some_and(|cards| !cards.is_empty())
+        || unknown_created
+        || c.possible_cards.as_deref().is_some_and(|l| !l.is_empty())
 }
 
 /// 具名生成池的名字（`pool.<key>`，表里没有的池退回原始键名）。
@@ -659,16 +621,20 @@ fn chip_tip_rows(tr: Tr, c: &OppHandCardVM, chip: &OppHandMarkerChipVM) -> Vec<(
         .or(c.creator_card_id.as_deref())
         .filter(|s| !s.is_empty());
     if let Some(name) = creator {
-        rows.push((
-            tr.get("legend.mark.created"),
-            tr.fmt("overlay.createdBy", &[("name", name)]),
-        ));
+        rows.push(crate::overlay::opp::hand_creator_tip(tr, c, name));
     }
-    if let Some(drawer) = hand_drawer(c) {
-        rows.push((
-            tr.get("overlay.oppHandDrawn"),
-            tr.fmt("overlay.drawnBy", &[("name", drawer)]),
-        ));
+    rows.extend(hand_drawer_tip(tr, c));
+    rows.extend(crate::overlay::opp::icebelt_draw_tip(tr, c));
+    if let Some(rarity) = crate::overlay::opp::hand_rarity_label(tr, c) {
+        rows.push((tr.get("builder.rarity"), rarity));
+    }
+    rows.extend(crate::overlay::opp::hand_cost_tip(tr, c));
+    rows.extend(crate::overlay::opp::hand_generation_stats_tip(tr, c));
+    if c.health_payment == Some(true) {
+        rows.push((tr.get("overlay.oppHandPayment"), tr.get("overlay.oppHandHealthPayment")));
+    }
+    if c.temporary == Some(true) {
+        rows.push((tr.get("overlay.handTemporary"), tr.get("overlay.handTemporaryExpiry")));
     }
     if let Some(held) = c.turns_in_hand.filter(|&n| n > 0) {
         rows.push((
@@ -676,14 +642,14 @@ fn chip_tip_rows(tr: Tr, c: &OppHandCardVM, chip: &OppHandMarkerChipVM) -> Vec<(
             tr.fmt("overlay.turn", &[("n", &held.to_string())]),
         ));
     }
-    if let Some(buffs) = c.buffs.as_deref().filter(|b| !b.is_empty()) {
-        let names: Vec<&str> = buffs.iter().map(|b| b.name.as_str()).collect();
-        rows.push((tr.get("legend.mark.buffed"), names.join(" · ")));
-    }
+    crate::overlay::opp::hand_buff_tips(tr, c, &mut rows);
     if c.prepared == Some(true) {
         rows.push((
             tr.get("legend.mark.prepared"),
-            tr.get("overlay.oppHandPrepared"),
+            c.prepare_discount.map_or_else(
+                || tr.get("overlay.oppHandPrepared"),
+                |amount| tr.fmt("overlay.oppHandPreparedDiscount", &[("n", &amount.to_string())]),
+            ),
         ));
     }
     if let Some(key) = c.pool_key.as_deref().filter(|k| !k.is_empty()) {
@@ -734,10 +700,24 @@ fn chip_row(
     chip: &OppHandMarkerChipVM,
     card: Option<&OppHandCardVM>,
 ) -> ChipRow {
+    let mut row = chip_box_row(tr, lang, slot, chip, card);
+    if let Some(card) = card {
+        (row.tip_kv, row.tip_title, row.title) = chip_tip(tr, card, chip);
+    }
+    row
+}
+
+fn chip_box_row(
+    tr: Tr,
+    lang: &str,
+    slot: Slot,
+    chip: &OppHandMarkerChipVM,
+    card: Option<&OppHandCardVM>,
+) -> ChipRow {
     let (left_vh, top_vh) = hand_arc_offset_vh(slot.n, slot.ix);
     let drop = slot.drop.map(|(d, _)| d);
-    let (tip_kv, tip_title, title) = card.map_or((None, None, None), |c| chip_tip(tr, c, chip));
     let opening_coin = card.is_some_and(|c| c.opening_coin == Some(true));
+    let coin = opening_coin || card.is_some_and(|c| c.coin == Some(true));
     ChipRow {
         class: chip_class(
             chip.cost.is_some(),
@@ -753,19 +733,28 @@ fn chip_row(
         entity_id: card.map(|c| c.entity_id).map(|id| id.to_string()),
         opening_coin,
         possible_pool: card.is_some_and(possible_pool),
-        tip_kv,
-        tip_title,
-        title,
-        // 幸运币只留卡名，不出回合标签（宿主也不给）；量宽与实际节点共用此结果
-        turn: if opening_coin {
+        tip_kv: None,
+        tip_title: None,
+        title: None,
+        // 幸运币胶囊留卡名。生成的币仍在提示里显示入手回合。
+        turn: if coin {
             String::new()
         } else {
             ui_text::render(tr, &chip.turn, lang)
         },
         badge: chip.badge.map(badge_icon),
         prepared: chip.prepared == Some(true),
-        gem: chip.cost.map(|c| c.to_string()),
-        name: chip.name.clone(),
+        health_payment: chip.health_payment == Some(true),
+        temporary: chip.temporary == Some(true),
+        gem: chip
+            .cost
+            .map(|c| c.to_string())
+            .or_else(|| card.and_then(|card| crate::overlay::opp::hidden_hand_cost(tr, card))),
+        name: chip
+            .name
+            .clone()
+            .or_else(|| coin.then(|| tr.get("overlay.oppHandCoin")))
+            .or_else(|| card.and_then(|c| crate::overlay::opp::unknown_hand_card_name(tr, c))),
         buffs: chip.buffs.map(|b| b.to_string()),
     }
 }
@@ -831,6 +820,24 @@ fn chip_view(r: &ChipRow) -> impl IntoView {
             </span>
         }
     });
+    let health = r.health_payment.then(|| {
+        view! {
+            <span class="ohm-src ohm-health-payment">
+                <svg class="ic" aria-hidden="true">
+                    <use href="#i-heart-f"></use>
+                </svg>
+            </span>
+        }
+    });
+    let temporary = r.temporary.then(|| {
+        view! {
+            <span class="ohm-src ohm-temporary">
+                <svg class="ic" aria-hidden="true">
+                    <use href="#i-timer"></use>
+                </svg>
+            </span>
+        }
+    });
     let gem = r
         .gem
         .clone()
@@ -857,6 +864,7 @@ fn chip_view(r: &ChipRow) -> impl IntoView {
             style=("--ohm-z", r.z.clone())
             style:margin-top=r.margin_top.clone()
             data-card-side="opp"
+            data-opp-hand="1"
             data-card-id=r.card_id.clone()
             data-entity-id=r.entity_id.clone()
             data-opening-coin=r.opening_coin.then_some("1")
@@ -869,6 +877,8 @@ fn chip_view(r: &ChipRow) -> impl IntoView {
             {turn}
             {badge}
             {prep}
+            {health}
+            {temporary}
             {gem}
             {name}
             {buffs}
@@ -879,7 +889,7 @@ fn chip_view(r: &ChipRow) -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{tr_lang_with, tr_with};
+    use crate::test_support::tr_with;
     use hm_contract::types::{CardBuffVM, OppHandOrigin, PossibleCardVM, TrackedMechanic, UiText};
 
     fn tr_zh() -> Tr {
@@ -1025,13 +1035,13 @@ mod tests {
             .collect()
     }
 
-    /// 逐张胶囊、扇形落位、dataset 契约（显隐不在这里测；拖柄文案见 `handle_label_follows_window_tracking`，
+    /// 逐张胶囊、扇形落位、dataset 契约（显隐不在这里测，
     /// 穿透白名单见 `geometry` 里锁定矩形选择器去掉三枚拖柄的那条用例）。
     #[test]
     fn chips_follow_the_ts_dom_contract() {
         let hand = ts_hand();
         let rows = rows_for(&hand, None);
-        // ① 弹层锚点：已知用本体，未知生成牌用创建者，两者皆无则不设（顺序即数组序，不是 pos 序）
+        // ① 联动锚点：已知用本体，未知生成牌用创建者，两者皆无则不设（顺序即数组序，不是 pos 序）
         let ids: Vec<Option<&str>> = rows.iter().map(|r| r.card_id.as_deref()).collect();
         assert_eq!(ids, [Some("A"), Some("B"), Some("CRE"), Some("D"), None]);
         // ② 落位与扇形表逐张一致；中间的牌叠在上层（走自定义属性）
@@ -1060,7 +1070,7 @@ mod tests {
         assert_eq!(stolen.badge, Some("#i-steal"));
         assert_eq!(aged.buffs.as_deref(), Some("1"));
         assert_eq!(aged.class, "ohm-chip aged", "久持（≥4 回合）挂 .aged");
-        // ④ 生成牌挂候选池锚点（候选由卡牌大图按 data-entity-id 回查当前帧）
+        // ④ 生成牌挂候选池锚点（候选由联动描边按 data-entity-id 回查当前帧）
         assert!(created.possible_pool);
         assert!(!known.possible_pool);
         // 键值表：有来源行；标题是卡名，未知牌不写标题
@@ -1175,6 +1185,12 @@ mod tests {
         c.creator_card_id = Some("CRE".to_owned());
         assert_eq!(pop_anchor_id(&c).as_deref(), Some("CRE"));
         assert!(possible_pool(&c), "未知生成牌（有创建者）挂 possible-pool");
+        c.known_card_type = Some("WEAPON".into());
+        c.live_creator_pool = Some(true);
+        assert!(possible_pool(&c), "已知类型的暗牌仍可展开候选");
+        c.live_creator_pool = None;
+        assert!(!possible_pool(&c));
+        c.known_card_type = None;
         // 本体优先、没有才取创建者（`pop_anchor_id`）：本体是空串时取到的就是空串，不设锚点也不回退到创建者
         c.card_id = Some(String::new());
         assert_eq!(pop_anchor_id(&c), None);
@@ -1733,23 +1749,5 @@ mod tests {
         let stacked = [b(0.0, 0.0), b(0.0, 0.0), b(0.0, 0.0)];
         assert_eq!(opp_hand_marker_drops(&stacked, 22.0, MAX_DROP), [0, 1, 2]);
         assert_eq!(opp_hand_marker_drops(&stacked, 22.0, 1), [0, 1, 1]);
-    }
-
-    /// 跟窗时拖柄写「拖动对手手牌标记」，跟窗快照缺省时提示要拖动校准。
-    #[test]
-    fn handle_label_follows_window_tracking() {
-        let tr = tr_with(&[
-            ("overlay.dragHandle", "拖动对手手牌标记"),
-            ("overlay.oppHandMarkUntracked", "未跟踪炉石窗口"),
-        ]);
-        assert_eq!(handle_label_text(tr, true), "拖动对手手牌标记");
-        assert_eq!(handle_label_text(tr, false), "未跟踪炉石窗口");
-        // 字典缺键：跟窗那句退回英文，未跟窗那句显示键名
-        let bare = tr_lang_with("en-US", &[]);
-        assert_eq!(handle_label_text(bare, true), "Drag opponent hand markers");
-        assert_eq!(
-            handle_label_text(bare, false),
-            "overlay.oppHandMarkUntracked"
-        );
     }
 }

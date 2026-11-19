@@ -15,6 +15,7 @@ fn cognitive_complexity_expect_sites_do_not_grow_silently() {
         "players.rs",
         "rewind.rs",
         "tags.rs",
+        "trust_fall.rs",
     ];
     let mut actual: Vec<_> = std::fs::read_dir(&dir)
         .expect("power 生产模块目录应存在")
@@ -32,7 +33,7 @@ fn cognitive_complexity_expect_sites_do_not_grow_silently() {
         actual, children,
         "power 直属生产模块变化时须更新复杂度守卫读取清单"
     );
-    // 这八份文件按平铺生产模块组织；测试模块在同级 power_tests.rs。
+    // 生产模块按文件平铺，测试模块在同级 power_tests.rs。
     // 拒绝内联模块和测试函数，避免未来把内联 cfg(test) 内容混入生产计数。
     let inline_tests = regex::Regex::new(
         r"(?m)^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+[A-Za-z_]\w*\s*\{|^\s*#\[(?:\w+::)*test\]",
@@ -708,6 +709,87 @@ fn run_lines(p: &mut PowerLogParser, text: &str) -> Vec<PowerEvent> {
     events
 }
 
+#[test]
+fn chosen_hand_entity_keeps_only_its_public_sibling_options() {
+    use crate::test_support::scenario;
+    for (chosen, discarded_creator, start_zone, expected) in [
+        (81, 50, "SETASIDE", Some("B")), (85, 50, "SETASIDE", None),
+        (81, 99, "SETASIDE", None), (81, 50, "HAND", None),
+    ] {
+        let mut parser = scenario::effect_parser();
+        let mut events = run_lines(&mut parser, &format!("@1 STEP=MAIN_READY\n+50 SOURCE\n:p=2\n:z=PLAY\n\
+            +81\n:p=2\n:z={start_zone}\n:CREATOR=50\n+82\n:p=2\n:z=SETASIDE\n\
+            +83\n:p=2\n:z=SETASIDE\n:CREATOR=50\n>TRIGGER 50 0"));
+        for body in ["id=8 Player=Bob#222 ChoiceType=GENERAL CountMin=1 CountMax=1", "Source=50",
+            "Entities[0]=81", "Entities[1]=82", "Entities[2]=83"] {
+            scenario::parse(&mut parser, &mut events, "EntityChoices", body);
+        }
+        scenario::parse(&mut parser, &mut events, "EntitiesChosen", "id=8 Player=Bob#222 EntitiesCount=1");
+        scenario::parse(&mut parser, &mut events, "EntitiesChosen", &format!("Entities[0]={chosen}"));
+        events.extend(run_lines(&mut parser, &format!("~82 B\n:p=2\n:z=SETASIDE\n:CREATOR={discarded_creator}\n@81 z=HAND\n.")));
+        let groups: Vec<_> = events.into_iter().filter_map(|event| match event {
+            PowerEvent::UnchosenHandOptions { target: 81, source: 50, source_card, cards, .. } if source_card == "SOURCE" => Some(cards),
+            _ => None,
+        }).collect();
+        assert_eq!(groups, expected.map(|id| vec![vec![id.to_owned()]]).unwrap_or_default());
+    }
+}
+
+#[test]
+fn vizier_discount_uses_the_revealed_play_and_selected_entity() {
+    use crate::test_support::scenario;
+    for (activation, creator, expected) in [
+        (":POWERED_UP=1", 50, Some(-2)),
+        (":POWERED_UP=0", 50, None),
+        (":POWERED_UP=1", 98, None),
+    ] {
+        let mut parser = scenario::effect_parser();
+        let mut events = run_lines(&mut parser, &format!(
+            "@1 STEP=MAIN_READY\n+50\n:p=2\n:z=HAND\n>PLAY 50 0\n~50 RLK_834\n:p=2\n:t=M\n:z=PLAY\n{activation}\n\
+             @50 POWERED_UP=0\n>POWER 50 0\n+81\n:p=2\n:z=SETASIDE\n+82\n:p=2\n:z=SETASIDE\n+83\n:p=2\n:z=SETASIDE"
+        ));
+        for body in ["id=8 Player=Bob#222 ChoiceType=GENERAL CountMin=1 CountMax=1", "Source=50",
+            "Entities[0]=81", "Entities[1]=82", "Entities[2]=83"] {
+            scenario::parse(&mut parser, &mut events, "EntityChoices", body);
+        }
+        scenario::parse(&mut parser, &mut events, "EntitiesChosen", "id=8 Player=Bob#222 EntitiesCount=1");
+        scenario::parse(&mut parser, &mut events, "EntitiesChosen", "Entities[0]=81");
+        events.extend(run_lines(&mut parser, &format!("@81 z=HAND\n@81 DISPLAYED_CREATOR={creator}\n.\n.")));
+        let discount = events.iter().find_map(|event| match event {
+            PowerEvent::UnchosenHandOptions { target: 81, source: 50, cost_delta, .. } => *cost_delta,
+            _ => None,
+        });
+        assert_eq!(discount, expected);
+    }
+}
+
+#[test]
+fn dark_gift_requires_a_resolved_spell_and_matching_proxy_link() {
+    for (zone, block, creator, linked, expected) in [
+        ("HAND", "POWER", 152, 155, 1),
+        ("DECK", "POWER", 152, 155, 1),
+        ("PLAY", "POWER", 152, 155, 0),
+        ("HAND", "TRIGGER", 152, 155, 0),
+        ("HAND", "POWER", 153, 155, 0),
+        ("HAND", "POWER", 152, 156, 0),
+    ] {
+        let mut parser = crate::test_support::scenario::effect_parser();
+        let stream = format!("@1 STEP=MAIN_READY\n+155\n:p=2\n:z={zone}\n\
+            +152 EDR_102t\n:t=S\n:p=2\n:z=PLAY\n\
+            +158 EDR_100t2\n:t=S\n:p=2\n:z=PLAY\n:CREATOR={creator}\n\
+            :IS_NIGHTMARE_BONUS=1\n:TAG_SCRIPT_DATA_NUM_1=155\n\
+            >POWER 152 0\n>{block} 158 0\n.\n@152 LINKED_ENTITY={linked}\n@152 LINKED_ENTITY={linked}\n.");
+        let grants = run_lines(&mut parser, &stream).into_iter().filter_map(|event| {
+            if let PowerEvent::DarkGiftGranted { target, effect, controller, card_id } = event {
+                Some((target, effect, controller, card_id))
+            } else {
+                None
+            }
+        }).collect::<Vec<_>>();
+        assert_eq!(grants, vec![(155, 158, 2, "EDR_100t2".to_owned()); expected], "{stream}");
+    }
+}
+
 fn zone_at(events: &[PowerEvent], id: i64, from_zone: &str, to_zone: &str) -> Option<usize> {
     events.iter().position(|e| {
         matches!(e, PowerEvent::Zone { entity_id, from, to, .. }
@@ -741,7 +823,7 @@ fn opponent_play_reveal_follows_its_deferred_zone() {
         minion("DRAKE", 9001, &["DRAGON"], &[]),
         minion("GHOUL", 9002, &[], &["DEATHRATTLE"]),
     ]);
-    let events = run!(p, t, 1; "@1 STEP=MAIN_READY
+    let mut events = run!(p, t, 1; "@1 STEP=MAIN_READY
 +40
 :p=2
 :z=HAND
@@ -753,15 +835,19 @@ fn opponent_play_reveal_follows_its_deferred_zone() {
 :t=M
 :p=2
 :z=PLAY
->POWER 40 0
-.
+>POWER 40 0");
+    let visible = t.opp_vm().hand;
+    assert!(!visible.iter().any(|card| card.entity_id == 40));
+    assert!(visible.iter().any(|card| card.entity_id == 41));
+    assert!(zone_at(&events, 40, "HAND", "PLAY").is_none());
+    events.extend(run!(p, t, 1; ".
 .
 >PLAY 41 0
 ~41 GHOUL
 :t=M
 :p=2
 :z=PLAY
-.");
+."));
     for (id, card) in [(40, "DRAKE"), (41, "GHOUL")] {
         let zone = zone_at(&events, id, "HAND", "PLAY");
         assert!(
@@ -1607,6 +1693,30 @@ Info[0] = [entityName=X id=77 zone=HAND zonePos=1 cardId=BG_X player=1]
             countered: false
         }
     );
+}
+
+#[test]
+fn dark_gift_choices_keep_the_proxy_and_identify_only_a_consistent_parent() {
+    use crate::test_support::scenario;
+    for (displayed, owner, expected) in [(50, 1, Some("EDR_105")), (51, 1, None), (50, 2, None)] {
+        let mut p = scenario::effect_parser();
+        scenario::lines(&mut p, &format!("+50 EDR_105\n:p={owner}\n:z=PLAY\n+51 EDR_105\n:p=1\n:z=PLAY\n\
+            +52 EDR_102t\n:p=1\n:z=SETASIDE\n:CREATOR=50\n@52 DISPLAYED_CREATOR={displayed}"));
+        let mut events = Vec::new();
+        for body in [
+            "id=4 Player=Alice#111 TaskList=12 ChoiceType=GENERAL CountMin=1 CountMax=1",
+            "Source=[entityName=Dark Gift id=52 zone=SETASIDE zonePos=0 cardId=EDR_102t player=1]",
+            "Entities[0]=[entityName=Acolyte id=53 zone=SETASIDE zonePos=0 cardId=CORE_EX1_007 player=1]",
+        ] {
+            scenario::parse(&mut p, &mut events, "EntityChoices", body);
+        }
+        let source = events.iter().find_map(|ev| match ev {
+            PowerEvent::Discover { source_entity_id: Some(52), source_card_id, originating_card_id, .. }
+                if source_card_id.as_deref() == Some("EDR_102t") => Some(originating_card_id.as_deref()),
+            _ => None,
+        });
+        assert_eq!(source, Some(expected));
+    }
 }
 
 /// LOG-08：`TaskList=` 这类空值键不能被吞进玩家名。
@@ -3483,6 +3593,8 @@ SUB_SPELL_END
         source_card_id: "CATA_720".into(),
         controller: 1,
         targets: vec![61, 62],
+        result_entity_id: None,
+        aya_coin_batch: None,
     }];
     for (mode, events) in run_both_ways(SCRIPT).iter().enumerate() {
         assert_eq!(block_end_events(events), expected, "mode {mode}");
@@ -3493,6 +3605,44 @@ SUB_SPELL_END
             end_at > zone_at(events, 62, "DECK", "GRAVEYARD"),
             "只在 SUB_SPELL_END 发，mode {mode}"
         );
+    }
+}
+
+#[test]
+fn bwonsamdi_boon_only_identifies_an_unambiguous_friendly_target() {
+    for source in ["TIME_619", "TIME_619t2"] {
+        let script = format!("+90 {source}
+:p=2
+:z=PLAY
++110
+:p=2
+:z=HAND
++111
+:p=1
+:t=M
+:z=PLAY
+>POWER 90 0
+SUB_SPELL_START - SpellPrefabGUID=Fixture:0 Source=90 TargetCount=1
+Targets[0] = 111
+SUB_SPELL_END
+SUB_SPELL_START - SpellPrefabGUID=Fixture:0 Source=90 TargetCount=2
+Targets[0] = 110
+SUB_SPELL_END
+SUB_SPELL_START - SpellPrefabGUID=Fixture:0 Source=90 TargetCount=1
+Source = 111
+Targets[0] = 110
+SUB_SPELL_END
+SUB_SPELL_START - SpellPrefabGUID=Fixture:0 Source=90 TargetCount=1
+Targets[0] = 110
+SUB_SPELL_END
+.");
+        for events in run_both_ways(&script) {
+            let recipients: Vec<_> = events.iter().filter_map(|event| match event {
+                PowerEvent::SubSpellEnd { result_entity_id, .. } => *result_entity_id,
+                _ => None,
+            }).collect();
+            assert_eq!(recipients, [110], "{source}");
+        }
     }
 }
 
@@ -3517,6 +3667,8 @@ SUB_SPELL_END";
             source_card_id: "MEND_304".into(),
             controller: 2,
             targets: Vec::new(),
+            result_entity_id: None,
+            aya_coin_batch: None,
         },
         PowerEvent::PowerBlockEnd {
             entity_id: 70,
@@ -3531,6 +3683,8 @@ SUB_SPELL_END";
             source_card_id: String::new(),
             controller: 0,
             targets: Vec::new(),
+            result_entity_id: None,
+            aya_coin_batch: None,
         },
     ];
     for (mode, events) in run_both_ways(SCRIPT).iter().enumerate() {
@@ -3558,6 +3712,8 @@ SUB_SPELL_END
         source_card_id: "CATA_720".into(),
         controller: 1,
         targets: Vec::new(),
+        result_entity_id: None,
+        aya_coin_batch: None,
     }];
     assert_eq!(published("GT_RANKED"), [ranked.clone(), ranked], "构筑照发");
     assert_eq!(
@@ -3612,5 +3768,53 @@ fn sub_spell_lines_still_close_entity_definitions() {
             zone_at(&closed, id, "CREATED", "HAND").is_some(),
             "{closer}：这一行关闭定义块，{closed:?}"
         );
+    }
+}
+
+#[test]
+fn delayed_assembly_requires_the_selected_options_consistent_creator() {
+    use crate::test_support::scenario;
+    for displayed_creator in [0, 153, 152] {
+        let mut parser = scenario::effect_parser();
+        scenario::lines(&mut parser, "+156\n:p=2\n:z=HAND\n:DISPLAYED_CREATOR=153\n+159 CS3_025\n:p=2\n:z=SETASIDE\n:CRAFTABLE_SECOND_HALF_DBID=1\nSUB_SPELL_END");
+        parser.entity_mut(159).unwrap().pending_assembly = Some(Box::new(super::PendingAssembly {
+            target: 156, source: 153, controller: 2,
+        }));
+        let set = |parser: &mut PowerLogParser, tag, value| scenario::lines(parser,
+            &format!("TAG_CHANGE Entity=159 tag={tag} value={value}"));
+        set(&mut parser, "385", displayed_creator);
+        let mut events = set(&mut parser, "313", 153);
+        events.extend(set(&mut parser, "385", 153));
+        events.extend(set(&mut parser, "313", 153));
+        let selected: Vec<_> = events.iter().filter_map(|event| match event {
+            PowerEvent::AssemblyOptionRevealed { target: 156, source: 153, controller: 2, option: 159, donor }
+                => Some((donor.half, donor.card_id.as_str())),
+            _ => None,
+        }).collect();
+        if displayed_creator == 152 {
+            assert!(selected.is_empty());
+        } else {
+            assert_eq!(selected, [(1, "CS3_025")]);
+        }
+    }
+}
+
+#[test]
+fn delayed_assembly_uses_the_final_state_of_a_revealing_reference() {
+    use crate::test_support::scenario;
+    for (tag, value, expected) in [("ATK", "3", true), ("313", "152", false), ("ZONE", "HAND", false)] {
+        let mut parser = scenario::effect_parser();
+        scenario::lines(&mut parser, "+156\n:p=2\n:z=HAND\n:DISPLAYED_CREATOR=153\n+159\n:p=2\n:z=SETASIDE\n:CREATOR=153\n:CRAFTABLE_SECOND_HALF_DBID=1\nSUB_SPELL_END");
+        parser.entity_mut(159).unwrap().pending_assembly = Some(Box::new(super::PendingAssembly {
+            target: 156, source: 153, controller: 2,
+        }));
+        let line = format!("TAG_CHANGE Entity=[entityName=Runthak id=159 zone=SETASIDE zonePos=0 cardId=CS3_025 player=2] tag={tag} value={value}");
+        let mut events = scenario::lines(&mut parser, &line);
+        if tag == "ZONE" {
+            events.extend(scenario::lines(&mut parser, "TAG_CHANGE Entity=159 tag=ZONE value=SETASIDE"));
+        }
+        assert_eq!(events.iter().any(|event| matches!(event,
+            PowerEvent::AssemblyOptionRevealed { target: 156, option: 159, donor, .. }
+                if donor.card_id == "CS3_025" && donor.half == 1)), expected, "{tag}");
     }
 }

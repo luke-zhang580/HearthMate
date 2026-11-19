@@ -17,7 +17,7 @@ use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 
 use crate::card_id::strip_set_prefix;
-use crate::cards_db::matches_minion_race;
+use crate::cards_db::{matches_minion_race, CardData, CardsDb};
 
 use super::data::RuleLoader;
 #[cfg(any(test, feature = "test-support"))]
@@ -30,6 +30,41 @@ pub use crate::cards_db::pool_filter::{
     GenPoolBranch, GenPoolCostSource, GenPoolCostState, GenPoolFilter, GenPoolFormat,
     GenPoolRelativeCost, GenPoolSource, GenPoolTargeting,
 };
+
+/// An empty class Discover pool can retry using the source card's single class.
+/// Check emptiness after self-exclusion and preserve the other pool criteria.
+pub(crate) fn discover_source_class_on_empty_pool<'a>(
+    db: &'a dyn CardsDb,
+    source: &str,
+    filter: &GenPoolFilter,
+    klass: Option<&str>,
+    cards: &[CardData],
+) -> Option<&'a str> {
+    if !discover_class_fallback_applies(filter)
+        || cards.iter().any(|card| strip_set_prefix(&card.id) != strip_set_prefix(source))
+    {
+        return None;
+    }
+    let card = db.get_by_alias(source)?;
+    let fallback = match card.classes.as_deref().filter(|classes| !classes.is_empty()) {
+        Some([fallback]) => Some(fallback.as_str()),
+        None => card.card_class.as_deref(),
+        _ => None,
+    };
+    fallback.filter(|c| *c != "NEUTRAL" && Some(*c) != klass.filter(|k| !k.is_empty()))
+}
+
+fn discover_class_fallback_applies(filter: &GenPoolFilter) -> bool {
+    matches!(
+        filter.source.unwrap_or(GenPoolSource::Collectible),
+        GenPoolSource::Collectible | GenPoolSource::Past
+    ) && filter.exclude_self != Some(false)
+        && filter.any_class != Some(true)
+        && filter.exclude_player_class != Some(true)
+        && filter.pool_classes.as_deref().is_none_or(|classes| classes.is_empty())
+        && filter.any.iter().flatten()
+            .all(|sub| discover_class_fallback_applies(&filter.merged_for_any_branch(sub)))
+}
 
 /// 卡库卡面投影成生成池判定所需字段。
 #[must_use]
@@ -210,6 +245,11 @@ pub fn card_matches_gen_pool_shape_known(
 fn card_matches_gen_pool_fields(card: &GenPoolCard, filter: &GenPoolFilter) -> bool {
     if filter.card_type.is_some() && card.card_type != filter.card_type {
         return false;
+    }
+    if let Some(excluded) = &filter.exclude_type {
+        if card.card_type.as_ref().is_none_or(|kind| kind.is_empty() || kind == "INVALID" || kind == excluded) {
+            return false;
+        }
     }
     if filter.exclude_mechanic.as_ref().is_some_and(|excluded| {
         card.mechanics

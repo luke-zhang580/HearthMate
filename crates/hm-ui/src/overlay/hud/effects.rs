@@ -7,9 +7,9 @@ use hm_contract::overlay::OverlayFoldKey;
 use hm_contract::types::{EffectKind, EffectVM};
 use leptos::prelude::*;
 
-use super::{fold_block, row_class, rows_shape, swap_block, HudRowData, RowMarks, Side};
+use super::{fold_block, hud_row, row_class, rows_shape, swap_block, HudRowData, RowMarks, Side};
 use crate::i18n::Tr;
-use crate::overlay::ctx::use_overlay;
+use crate::overlay::ctx::{times, use_overlay, FoldHead};
 use crate::ui_text;
 
 fn fold_key(side: Side) -> &'static str {
@@ -82,6 +82,7 @@ pub(super) fn effect_row(tr: Tr, lang: &str, e: &EffectVM) -> HudRowData {
     let tip = (!labels.is_empty()).then(|| labels.join(" · "));
     HudRowData {
         entity_id: e.entity_id,
+        card_zone: matches!(e.kind, EffectKind::Weapon | EffectKind::Location).then_some("board"),
         cost: e.cost,
         name: e.name.clone(),
         right,
@@ -146,6 +147,90 @@ pub(crate) fn EffectsSection(side: Side) -> impl IntoView {
         model,
         |m: &EffectsModel| rows_shape(m.collapsed, m.rows.iter().map(|r| r.card_id.as_str())),
         move |m| fold_block("effects-block", "sep effects-head", key, m.title, m.rows),
+        side.refit(),
+    )
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct SpecialZoneModel {
+    section: EffectsModel,
+    hidden: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SpecialZone {
+    Void,
+    Godfrey,
+}
+
+/// Cards awaiting a delayed return have their own section.
+#[component]
+pub(crate) fn SpecialZoneSection(side: Side, kind: SpecialZone) -> impl IntoView {
+    let ctx = use_overlay();
+    let tr = ctx.tr;
+    let key = match (kind, side) {
+        (SpecialZone::Void, Side::Mine) => OverlayFoldKey::VoidMine.as_str(),
+        (SpecialZone::Void, Side::Opp) => OverlayFoldKey::VoidOpp.as_str(),
+        (SpecialZone::Godfrey, Side::Mine) => OverlayFoldKey::GodfreyMine.as_str(),
+        (SpecialZone::Godfrey, Side::Opp) => OverlayFoldKey::GodfreyOpp.as_str(),
+    };
+    let marker = match kind { SpecialZone::Void => "void", SpecialZone::Godfrey => "godfrey" };
+    let model = Memo::new(move |_| {
+        if !ctx.frame.opp_panel.with(|p| p.as_ref().is_some_and(|p| p.sections.effects)) {
+            return None;
+        }
+        let collapsed = ctx.ui.collapsed(key);
+        ctx.frame.effects.with(|effects| {
+            let effects = effects.as_ref()?;
+            let zone = match kind {
+                SpecialZone::Void => side.of(&effects.void_mine, &effects.void_opp),
+                SpecialZone::Godfrey => side.of(&effects.godfrey_mine, &effects.godfrey_opp),
+            }.as_ref()?;
+            let count = zone.cards.iter().fold(zone.hidden_count, |total, card| total.saturating_add(card.count));
+            let title_key = match kind {
+                SpecialZone::Void if zone.partial => "overlay.voidConfirmed",
+                SpecialZone::Void => "overlay.voidCount",
+                SpecialZone::Godfrey => "overlay.godfreyQueue",
+            };
+            let title = tr.fmt(title_key, &[("n", &count.to_string())]);
+            let rows = if collapsed {
+                Vec::new()
+            } else {
+                zone.cards.iter().map(|card| HudRowData {
+                    card_id: card.card_id.clone(),
+                    name: card.name.clone(),
+                    cost: card.cost,
+                    right: times(card.count),
+                    class: row_class(false, &[]),
+                    ..HudRowData::default()
+                }).collect()
+            };
+            let hidden = (!collapsed && zone.hidden_count > 0)
+                .then(|| tr.fmt("overlay.specialZoneHidden", &[("n", &zone.hidden_count.to_string())]));
+            Some(SpecialZoneModel { section: EffectsModel { title, collapsed, rows }, hidden })
+        })
+    });
+    swap_block(
+        model,
+        |m: &SpecialZoneModel| {
+            rows_shape(
+                m.section.collapsed,
+                m.section.rows.iter().map(|r| r.card_id.as_str())
+                    .chain(m.hidden.as_ref().map(|_| "")),
+            )
+        },
+        move |m| {
+            let rows = m.section.rows.into_iter().map(hud_row).collect_view();
+            view! {
+                <div class="effects-block" data-special-zone=marker>
+                    <FoldHead key=key.to_owned() class="sep effects-head">
+                        {m.section.title}
+                    </FoldHead>
+                    {rows}
+                    {m.hidden.map(|text| view! { <div class="special-zone-hidden">{text}</div> })}
+                </div>
+            }.into_any()
+        },
         side.refit(),
     )
 }

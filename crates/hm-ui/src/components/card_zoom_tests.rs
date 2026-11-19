@@ -16,6 +16,8 @@ fn highlight_is_visible_alongside_every_dynamic_shape() {
         let mut detail = CardDetailVM {
             dynamic_parts: parts,
             highlight: Some(hm_contract::types::HighlightVM {
+                excludes_source: false,
+                scoped_only: false,
                 cards: highlight.cards.clone(),
                 targets: Vec::new(),
             }),

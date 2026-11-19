@@ -15,13 +15,15 @@
 //!   张次（同名多张的建议相同，按张次计）；
 //! - **样本不足**：分出胜负的局数低于 [`MULLIGAN_MIN_SAMPLE`] 时 `reliable = false`，界面灰显。
 
+use hm_contract::game_type::{FormatType, GameType};
 use hm_contract::mulligan::{
     MatchMulligan, MatchMulliganCard, MatchMulliganViewVM, MulliganAdvice, MulliganCardStat,
     MulliganDecisionVM, MulliganGroupStat, MulliganSummary,
 };
-use hm_contract::types::MatchRecord;
+use hm_contract::types::{CoinPlay, GameVM, MatchRecord};
 use hm_core::collate::compare_card_name;
 use indexmap::IndexMap;
+use std::collections::HashMap;
 
 /// 留牌统计的样本下限（分出胜负的局数）：低于它的行灰显「样本不足」。
 ///
@@ -71,8 +73,7 @@ struct CardDecision<'a> {
     advice: Option<MulliganAdvice>,
 }
 
-/// 这局计不计入留牌统计：起手非空（[`decisions_of`] 才不空）。战绩页留牌统计卡（[`mulligan_summary`]）与悬浮层原因胶囊
-/// 的「战绩页有本机留牌统计」（`MatchLite::mulligan_stats`）共用这一个门槛。
+/// 战绩页和局内个人留牌统计都要求已记录起手。
 pub(crate) fn counts_for_mulligan_stats(m: &MatchMulligan) -> bool {
     !m.initial.is_empty()
 }
@@ -99,6 +100,141 @@ fn decisions_of(m: &MatchMulligan) -> Vec<CardDecision<'_>> {
         d.kept = (d.offered - replaced.min(d.offered)).max(0);
     }
     out
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PersonalMulliganCounts {
+    pub offered: i64,
+    pub kept: i64,
+    pub kept_wins: i64,
+    pub kept_decided: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct PersonalMulliganScope {
+    pub opponent: Option<String>,
+    pub coin: Option<bool>,
+}
+
+type PersonalMulliganDecks = HashMap<(FormatType, GameType, String), PersonalMulliganDeck>;
+type PersonalMulliganDeck = HashMap<PersonalMulliganScope, HashMap<String, PersonalMulliganCounts>>;
+
+/// Active match history, partitioned by deck list, format and queue. Built with
+/// the match snapshot so opening-hand frames only look up the offered cards.
+#[derive(Debug, Default)]
+pub struct PersonalMulliganIndex(PersonalMulliganDecks);
+
+fn constructed_scope(format: Option<&str>, mode: Option<&str>) -> Option<(FormatType, GameType)> {
+    let format = FormatType::of(format)?;
+    let mode = GameType::of(mode)?;
+    (matches!(format, FormatType::Standard | FormatType::Wild)
+        && matches!(
+            mode,
+            GameType::Ranked | GameType::Casual | GameType::VsFriend
+        ))
+    .then_some((format, mode))
+}
+
+fn personal_scopes(
+    opponent: Option<&str>,
+    coin: Option<bool>,
+) -> impl Iterator<Item = PersonalMulliganScope> {
+    let opponent = opponent
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_uppercase);
+    [
+        opponent
+            .as_ref()
+            .zip(coin)
+            .map(|(opponent, coin)| PersonalMulliganScope {
+                opponent: Some(opponent.clone()),
+                coin: Some(coin),
+            }),
+        opponent.map(|opponent| PersonalMulliganScope {
+            opponent: Some(opponent),
+            coin: None,
+        }),
+        coin.map(|coin| PersonalMulliganScope {
+            opponent: None,
+            coin: Some(coin),
+        }),
+        Some(PersonalMulliganScope::default()),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+impl PersonalMulliganIndex {
+    pub(crate) fn record(&mut self, record: &MatchRecord, fingerprint: Option<&str>) {
+        let Some((format, mode)) =
+            constructed_scope(record.format_type.as_deref(), record.game_type.as_deref())
+        else {
+            return;
+        };
+        let Some(deck_key) = fingerprint
+            .or(record.deck_code.as_deref())
+            .filter(|s| !s.is_empty())
+        else {
+            return;
+        };
+        let Some(mulligan) = record
+            .mulligan
+            .as_ref()
+            .filter(|m| counts_for_mulligan_stats(m))
+        else {
+            return;
+        };
+        let decisions = decisions_of(mulligan);
+        let coin = record
+            .coin_play
+            .map(|p| p == CoinPlay::Coin)
+            .or(mulligan.coin.then_some(true));
+        let deck = self
+            .0
+            .entry((format, mode, deck_key.to_owned()))
+            .or_default();
+        for scope in personal_scopes(record.opp_class.as_deref(), coin) {
+            let cards = deck.entry(scope).or_default();
+            for decision in &decisions {
+                let counts = cards.entry(decision.card_id.to_owned()).or_default();
+                counts.offered += decision.offered;
+                counts.kept += decision.kept;
+                if decision.kept > 0 {
+                    counts.kept_wins += i64::from(record.result == "WON");
+                    counts.kept_decided +=
+                        i64::from(matches!(record.result.as_str(), "WON" | "LOST"));
+                }
+            }
+        }
+    }
+
+    pub fn for_opening<'a>(
+        &self,
+        game: &GameVM,
+        code: &str,
+        opponent: Option<&str>,
+        cards: impl IntoIterator<Item = &'a str>,
+    ) -> Option<IndexMap<String, (PersonalMulliganCounts, PersonalMulliganScope)>> {
+        let (format, mode) =
+            constructed_scope(game.format_type.as_deref(), game.game_type.as_deref())?;
+        let key = hm_core::deckstring::deck_list_fingerprint(Some(code))
+            .unwrap_or_else(|| code.to_owned());
+        let deck = self.0.get(&(format, mode, key))?;
+        let scopes: Vec<_> = personal_scopes(opponent, game.coin_play.map(|p| p == CoinPlay::Coin))
+            .filter_map(|scope| Some((deck.get(&scope)?, scope)))
+            .collect();
+        Some(
+            cards
+                .into_iter()
+                .filter_map(|card| {
+                    let (counts, scope) = scopes
+                        .iter()
+                        .find_map(|(counts, scope)| Some((*counts.get(card)?, scope)))?;
+                    Some((card.to_owned(), (counts, scope.clone())))
+                })
+                .collect(),
+        )
+    }
 }
 
 impl GroupAcc {

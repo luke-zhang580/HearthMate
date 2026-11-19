@@ -9,7 +9,7 @@
 //!   英雄技能的 id 以 `bp` 结尾（如 `HERO_06bp`），既不是英雄也不是卡组牌
 //! - 选英雄时 `Client chooses: 名字 (HERO_…)` 只是点开查看，选定是
 //!   `DraftManager.OnChosen(): hero=HERO_…`（2026 客户端；旧客户端是 `OnHeroChosen - Hero Card =`）
-//! - `SetDraftMode - IN_REWARDS / NO_ACTIVE_DRAFT` 表示本轮结束
+//! - `SetDraftMode - IN_REWARDS` 表示本轮结束。`NO_ACTIVE_DRAFT` 也会在切换到无轮次的模式时出现。
 //!
 //! # 接口：IO 留给宿主
 //!
@@ -102,15 +102,15 @@ pub fn arena_should_flush_contains_on_event(ev: &ArenaEvent, timer_active: bool)
         )
 }
 
-/// `SetDraftMode IN_REWARDS / NO_ACTIVE_DRAFT` 表示本轮结束。
+/// `IN_REWARDS` confirms a finished run. `NO_ACTIVE_DRAFT` describes the selected mode.
 #[must_use]
 pub fn arena_draft_mode_ends_run(mode: &str) -> bool {
-    mode == "IN_REWARDS" || mode == "NO_ACTIVE_DRAFT"
+    mode == "IN_REWARDS"
 }
 
 /// 选秀态 / 三选一评分的共用谓词：`SetDraftMode=DRAFTING`，以及地下竞技场输后重抽的
 /// `REDRAFTING`（35.2 真实日志先打它再打 `Client chooses`，重抽的 5 抓也要评分）。
-/// `ACTIVE_DRAFT_DECK`（做好准备）/ `IN_REWARDS` / `NO_ACTIVE_DRAFT` 等一律隐藏；
+/// `ACTIVE_DRAFT_DECK`（做好准备）等模式不显示选秀选项；
 /// mode 未知时不禁（等 Arena.log 或侧车候选）。
 ///
 /// `ArenaStore::set_draft_mode`、`resolve_arena_live_offer` 与
@@ -124,6 +124,12 @@ pub fn arena_offer_ui_drafting(mode: Option<&str>) -> bool {
         None | Some("") => true,
         Some(m) => m == "DRAFTING" || m == ARENA_REDRAFTING_MODE,
     }
+}
+
+/// Ready-up and deck inspection share the DRAFT scene and active deck mode.
+#[must_use]
+pub fn arena_ready_deck(scene: Option<&str>, mode: Option<&str>, in_game: bool) -> bool {
+    !in_game && scene == Some("DRAFT") && mode == Some("ACTIVE_DRAFT_DECK")
 }
 
 /// 地下竞技场输后重抽的 `SetDraftMode` 值。
@@ -648,7 +654,7 @@ mod tests {
     #[test]
     fn mode_end_signals() {
         assert!(arena_draft_mode_ends_run("IN_REWARDS"));
-        assert!(arena_draft_mode_ends_run("NO_ACTIVE_DRAFT"));
+        assert!(!arena_draft_mode_ends_run("NO_ACTIVE_DRAFT"));
         assert!(!arena_draft_mode_ends_run("DRAFTING"));
         assert!(!arena_draft_mode_ends_run("ACTIVE_DRAFT_DECK"));
     }

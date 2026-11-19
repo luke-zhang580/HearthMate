@@ -167,10 +167,18 @@ pub(super) fn write(
         .chain(SUPPLEMENT_ACTIONS)
         .collect();
     tags.sort_unstable();
-    let entry = json!({
-        "source": source, "cardDefsSha256": node::sha256_hex(xml.as_bytes()), "tags": tags,
+    let card_defs_sha256 = node::sha256_hex(xml.as_bytes());
+    let mut entry = json!({
+        "source": source, "cardDefsSha256": card_defs_sha256, "tags": tags,
         "cards": cards,
     });
+    if let Some(reviewed) = doc["builds"]
+        .get(&key)
+        .filter(|prior| prior["cardDefsSha256"] == entry["cardDefsSha256"])
+        .and_then(|prior| prior.get("reviewedPrintedKeywords"))
+    {
+        entry["reviewedPrintedKeywords"] = reviewed.clone();
+    }
     if !force
         && doc["builds"]
             .get(&key)

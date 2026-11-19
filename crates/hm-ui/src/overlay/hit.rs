@@ -4,7 +4,7 @@
 //! DOM 观察与 rAF 采样避免每个宿主帧都强制布局。
 //!
 //! Tauri 宿主按上报的可交互矩形以 60 fps 做命中测试（矩形为空一律穿透），webview 自己的结论 `ignore` 一并报上去。
-//! 矩形选择器与 webview 判穿透用的白名单是**同一张表**（`geometry::OVERLAY_IGNORE_CLOSEST_SEL`，锁定态去掉三枚拖柄
+//! 矩形选择器与 webview 判穿透用的白名单是**同一张表**（`geometry::OVERLAY_IGNORE_CLOSEST_SEL`，锁定态去掉两枚拖柄
 //! = `overlay_rect_selector(true)`）：webview 认为「可点」而宿主没收到矩形，点击就会穿到游戏里；反之多出一块黑洞。
 //!
 //! 首次 set_ignore 后开始观察 html 子树的
@@ -47,7 +47,9 @@ const FRAME_JITTER_MS: f64 = 4.0;
 /// 面板根（落位引擎的四块面板，`ctx::panel_root_class` 恒带 `panel`）：内部变更交给尺寸观察。
 const PANEL_SEL: &str = ".panel";
 /// 观察的属性：`data-locked` 翻转时拖柄进出上报集合，必须重采一次。
-const OBSERVED_ATTRS: [&str; 4] = ["class", "style", "hidden", "data-locked"];
+const OBSERVED_ATTRS: [&str; 6] = [
+    "class", "style", "hidden", "data-locked", "data-scroll", "data-played-request",
+];
 
 /// 穿透：壳根组件里调用一次，启动「指针命中 → setIgnore」与命中矩形上报（矩形集合变化才发 `overlay-set-ignore`）。
 ///
@@ -82,8 +84,20 @@ pub(crate) fn install_hit_testing(locked: Memo<bool>, peek: RwSignal<bool>) {
 
 /* ───────────────────────── 模块状态 ───────────────────────── */
 
+const OPP_DETAIL_ROWS: [&str; 2] = ["opp-played-rows", "opp-summoned-rows"];
+const OPP_DETAIL_ROWS_SEL: &str = "#opp-played-rows, #opp-summoned-rows";
+const PLAYED_GRID_ID: &str = "hm-played-pool";
+const HOVER_GRID_ID: &str = "hm-pool-tooltip";
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct HitRects {
+    regular: Vec<OverlayRectVM>,
+    direct: Vec<OverlayRectVM>,
+    played_pool: Option<u64>,
+}
+
 /// 上报去重键：穿透结论与所有矩形的整数坐标。
-type RectKey = (bool, Vec<[f64; 4]>);
+type RectKey = (bool, HitRects);
 
 struct HitState {
     /// 穿透状态去重记忆：clickThroughLocked 翻转时上次已发值失效
@@ -275,6 +289,7 @@ fn send() {
         schedule();
         return;
     }
+    super::synergy::pool_tooltip::sync_played_anchor();
     let rects = collect_rects();
     let key = HIT.with_borrow_mut(|h| claim_send(h, rects, js_sys::Date::now()));
     let Some(key) = key else {
@@ -282,23 +297,16 @@ fn send() {
     };
     let req = OverlayIgnoreRequest {
         ignore: key.0,
-        rects: key
-            .1
-            .iter()
-            .map(|r| OverlayRectVM {
-                x: r[0],
-                y: r[1],
-                w: r[2],
-                h: r[3],
-            })
-            .collect(),
+        rects: key.1.regular.clone(),
+        direct_rects: key.1.direct.clone(),
+        played_pool: key.1.played_pool,
     };
     super::host::report_ignore(&req, move |resend| on_report_settled(key, resend));
 }
 
 /// [`send`] 的去重（原生单测）：这次采样的内容（穿透结论 + 矩形）与去重记录相同就不发（`None`：不发 IPC、也就不会
 /// 有失败日志）；不同就记下、返回要发的内容。
-fn claim_send(h: &mut HitState, rects: Vec<[f64; 4]>, now: f64) -> Option<RectKey> {
+fn claim_send(h: &mut HitState, rects: HitRects, now: f64) -> Option<RectKey> {
     let key: RectKey = (h.ignore, rects);
     if h.last_sent.as_ref() == Some(&key) {
         return None;
@@ -363,9 +371,9 @@ fn reopen_record(h: &mut HitState, key: &RectKey) -> bool {
 /// 从命中节点缓存取视口矩形，跳过零尺寸或已摘下的节点。
 /// 新增命中节点或锁定翻转时重查缓存；已退出白名单的节点
 /// 这里按当前选择器 `matches` 滤掉，结果与现查一遍相同。
-fn collect_rects() -> Vec<[f64; 4]> {
+fn collect_rects() -> HitRects {
     let Some(doc) = document() else {
-        return Vec::new();
+        return HitRects::default();
     };
     let locked_attr = doc
         .document_element()
@@ -375,29 +383,62 @@ fn collect_rects() -> Vec<[f64; 4]> {
         requery(&doc);
     }
     HIT.with_borrow(|h| {
-        h.nodes
-            .iter()
-            .flatten()
-            .filter(|el| el.matches(sel).unwrap_or(false))
-            .filter_map(|el| {
-                let r = el.get_bounding_client_rect();
-                rounded_rect(r.left(), r.top(), r.width(), r.height())
-            })
-            .collect()
+        let mut hit = HitRects::default();
+        for el in h.nodes.iter().flatten() {
+            let id = el.id();
+            let detail_rows = OPP_DETAIL_ROWS.contains(&id.as_str());
+            let regular = !detail_rows && el.matches(sel).unwrap_or(false);
+            let direct = locked_attr.as_deref() == Some("true")
+                && (detail_rows || id == PLAYED_GRID_ID || (regular && id == HOVER_GRID_ID));
+            if !direct && !regular {
+                continue;
+            }
+            let rect = el.get_bounding_client_rect();
+            let (mut l, mut t, mut r, mut b) = (rect.left(), rect.top(), rect.right(), rect.bottom());
+            if detail_rows {
+                let Some(body) = el.closest("#opp-body").ok().flatten() else { continue };
+                let clip = body.get_bounding_client_rect();
+                (l, t, r, b) = (l.max(clip.left()), t.max(clip.top()), r.min(clip.right()), b.min(clip.bottom()));
+            }
+            let Some([x, y, w, h]) = rounded_rect(l, t, r - l, b - t) else { continue };
+            let rect = OverlayRectVM { x, y, w, h };
+            if id == PLAYED_GRID_ID {
+                hit.played_pool = el
+                    .get_attribute("data-played-request")
+                    .and_then(|value| value.parse().ok());
+            }
+            if direct {
+                hit.direct.push(rect);
+            }
+            if regular {
+                hit.regular.push(rect);
+            }
+        }
+        hit
     })
+}
+
+/// Scrolling changes the visible part of the play list without resizing it.
+pub(super) fn opponent_body_scrolled() {
+    if layout::is_solo() {
+        super::synergy::pool_tooltip::sync_played_anchor();
+    } else {
+        schedule();
+    }
 }
 
 /// 重查命中节点表（整张白名单，锁定态的拖柄由 [`collect_rects`] 滤掉），尺寸观察器整份换成新表；并判面板内部的变更能不能
 /// 交给尺寸观察（`HitState.exempt`：有观察器、且没有命中节点嵌在某块面板里——嵌着的话面板内的增删可能只挪它不改面板尺寸）。
 fn requery(doc: &Document) {
-    let nodes: Vec<Element> = match doc.query_selector_all(OVERLAY_IGNORE_CLOSEST_SEL) {
+    let mut nodes: Vec<Element> = match doc.query_selector_all(OVERLAY_IGNORE_CLOSEST_SEL) {
         Ok(list) => (0..list.length())
             .filter_map(|i| list.item(i)?.dyn_into::<Element>().ok())
             .collect(),
         Err(_) => Vec::new(),
     };
+    nodes.extend(OPP_DETAIL_ROWS.into_iter().filter_map(|id| doc.get_element_by_id(id)));
     let nested = nodes.iter().any(|n| {
-        n.parent_element()
+        !OPP_DETAIL_ROWS.contains(&n.id().as_str()) && n.parent_element()
             .is_some_and(|p| matches!(p.closest(PANEL_SEL), Ok(Some(_))))
     });
     HIT.with_borrow_mut(|h| {
@@ -508,8 +549,10 @@ enum RecKind {
     Class,
     /// `hidden`
     Hidden,
-    /// `data-locked`（窗壳 html 上，锁定翻转）
+    /// `data-locked` or `data-scroll`, which change the hit-test selector.
     Locked,
+    /// The same grid has switched to a different request.
+    PlayedRequest,
 }
 
 /// 一条变更记录的影响：`moves` = 命中矩形可能变了（排一次采样），`stale` = 可能新增了命中节点（节点表重查）。
@@ -547,6 +590,10 @@ fn impact(r: &impl RecFacts, exempt: bool) -> Impact {
             moves: true,
             stale: true,
         },
+        RecKind::PlayedRequest => Impact {
+            moves: true,
+            stale: false,
+        },
         RecKind::Style => Impact {
             moves: r.style_moves(),
             stale: false,
@@ -578,6 +625,11 @@ struct DomRec<'a> {
 
 fn has_hit(el: &Element) -> bool {
     matches!(el.query_selector(OVERLAY_IGNORE_CLOSEST_SEL), Ok(Some(_)))
+        || matches!(el.query_selector(OPP_DETAIL_ROWS_SEL), Ok(Some(_)))
+}
+
+fn is_hit(el: &Element) -> bool {
+    OPP_DETAIL_ROWS.contains(&el.id().as_str()) || el.matches(OVERLAY_IGNORE_CLOSEST_SEL).unwrap_or(true)
 }
 
 impl RecFacts for DomRec<'_> {
@@ -589,11 +641,12 @@ impl RecFacts for DomRec<'_> {
             Some("style") => RecKind::Style,
             Some("class") => RecKind::Class,
             Some("hidden") => RecKind::Hidden,
+            Some("data-played-request") => RecKind::PlayedRequest,
             _ => RecKind::Locked,
         }
     }
     fn target_is_hit(&self) -> bool {
-        self.el.matches(OVERLAY_IGNORE_CLOSEST_SEL).unwrap_or(true)
+        is_hit(&self.el)
     }
     fn target_cached(&self) -> bool {
         self.nodes.contains(&self.el)
@@ -606,13 +659,15 @@ impl RecFacts for DomRec<'_> {
         (0..added.length()).any(|i| {
             added.item(i).is_some_and(|n| {
                 n.dyn_ref::<Element>().is_some_and(|el| {
-                    el.matches(OVERLAY_IGNORE_CLOSEST_SEL).unwrap_or(true) || has_hit(el)
+                    is_hit(el) || has_hit(el)
                 })
             })
         })
     }
     fn in_panel(&self) -> bool {
+        // Changes in an earlier opponent section can move the play list within a fixed-height body.
         matches!(self.el.closest(PANEL_SEL), Ok(Some(_)))
+            && !matches!(self.el.closest("#opp-body"), Ok(Some(_)))
     }
     fn style_moves(&self) -> bool {
         style_moves_rects(&self.el)
@@ -631,11 +686,11 @@ fn style_moves_rects(el: &Element) -> bool {
             return true;
         }
     }
-    if el.matches(OVERLAY_IGNORE_CLOSEST_SEL).unwrap_or(true) {
+    if is_hit(el) {
         return true;
     }
     match el.query_selector(OVERLAY_IGNORE_CLOSEST_SEL) {
-        Ok(found) => found.is_some(),
+        Ok(found) => found.is_some() || matches!(el.query_selector(OPP_DETAIL_ROWS_SEL), Ok(Some(_))),
         Err(_) => true,
     }
 }
@@ -644,6 +699,13 @@ fn style_moves_rects(el: &Element) -> bool {
 mod tests {
     use super::super::geometry::OVERLAY_DRAG_HANDLE_SELS;
     use super::*;
+
+    fn regular_rect(x: f64, y: f64, w: f64, h: f64) -> HitRects {
+        HitRects {
+            regular: vec![OverlayRectVM { x, y, w, h }],
+            ..HitRects::default()
+        }
+    }
 
     #[test]
     fn lock_sync_follows_ts_branches() {
@@ -696,7 +758,10 @@ mod tests {
 
     #[test]
     fn observed_attributes_match_ts_filter() {
-        assert_eq!(OBSERVED_ATTRS, ["class", "style", "hidden", "data-locked"]);
+        assert_eq!(
+            OBSERVED_ATTRS,
+            ["class", "style", "hidden", "data-locked", "data-scroll", "data-played-request"]
+        );
     }
 
     /// 假的变更记录：每件事直接给答案，`asked` 记下问过哪些（锁「按需短路」：面板外的记录不问在不在面板里）。
@@ -869,7 +934,7 @@ mod tests {
     /// `on_mutations` 会碰 JS（原生环境直接 panic），`schedule` 会把 `scheduled` 置上，`on_report_settled` 会挂退避计时。
     #[test]
     fn sampling_entries_stop_after_panic() {
-        let key: RectKey = (false, vec![[1.0, 2.0, 3.0, 4.0]]);
+        let key: RectKey = (false, regular_rect(1.0, 2.0, 3.0, 4.0));
         HIT.with_borrow_mut(|h| h.last_sent = Some(key.clone()));
         crate::fatal::mark_panicked();
         send();
@@ -887,8 +952,8 @@ mod tests {
     /// 重发）；成功 / 无宿主不动记录并清零计数。
     #[test]
     fn rejected_report_is_resent_on_next_sample() {
-        let a: RectKey = (false, vec![[1.0, 2.0, 3.0, 4.0]]);
-        let b: RectKey = (true, Vec::new());
+        let a: RectKey = (false, regular_rect(1.0, 2.0, 3.0, 4.0));
+        let b: RectKey = (true, HitRects::default());
         let mut h = HitState {
             last_sent: Some(a.clone()),
             ..HitState::default()
@@ -937,7 +1002,7 @@ mod tests {
     /// 内容变了照常发一次，被拒也不再补排、同内容不再重发；成功一次后计数清零，又能补排。
     #[test]
     fn exhausted_resends_stop_sending_the_same_rects() {
-        let rects = vec![[1.0, 2.0, 3.0, 4.0]];
+        let rects = regular_rect(1.0, 2.0, 3.0, 4.0);
         let mut h = HitState {
             ignore: false,
             ..HitState::default()
@@ -967,7 +1032,7 @@ mod tests {
         assert_eq!(settle_record(&mut h, &flipped, true), None);
         assert_eq!(claim_send(&mut h, rects.clone(), 0.0), None);
         // 矩形变了：照常发；这次成功，计数清零
-        let moved = vec![[5.0, 6.0, 7.0, 8.0]];
+        let moved = regular_rect(5.0, 6.0, 7.0, 8.0);
         let key = claim_send(&mut h, moved.clone(), 0.0).expect("矩形变了照常发");
         assert_eq!(settle_record(&mut h, &key, false), None);
         assert_eq!(h.resends, 0);

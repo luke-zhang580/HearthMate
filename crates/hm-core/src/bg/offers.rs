@@ -338,6 +338,7 @@ mod tests {
         DiscoverChoice {
             entity_id,
             card_id: card_id.to_string(),
+            ..Default::default()
         }
     }
 

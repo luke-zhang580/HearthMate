@@ -25,8 +25,11 @@ pub struct DeckLibLite {
 /// `DataPlane::collect` 准备查表面后，`compose_frame` 在引擎锁与上下文锁外按键叠加。
 #[derive(Debug, Default)]
 pub struct StoreLookups {
+    /// 卡组库版本，与 `deck_lib` 来自同一份存储快照。
+    pub deck_lib_revision: u64,
     /// 活动集战绩（`MatchStore::list` 的极简投影）
     pub matches: Arc<Vec<MatchLite>>,
+    pub personal_mulligan: Arc<crate::matches::insights::PersonalMulliganIndex>,
     /// 发现助手抽到胜率：键与 `MetaStatsDb` 内部的 `cards` 同键，查询侧复现它的归一化回退
     pub discover_wr: Arc<IndexMap<String, (f64, Option<f64>)>>,
     /// 云端战棋英雄场均 / 前四 / 第一
@@ -137,8 +140,13 @@ pub fn attach_store_lookups(snapshot: &mut hm_contract::types::AppState, lk: &St
 
     // `discover.cards[].wr`：发现助手的抽到胜率。样本库与 `wrReliable === false` 在
     // 预取时就已经被 `discover_wr_from_stats` 挡掉了，这里查到什么就是什么。
-    if let Some(discover) = snapshot.discover.as_mut() {
+    if let Some(discover) = snapshot.discover.as_mut().filter(|_| {
+        !hm_contract::game_type::is_arena_type(snapshot.game.game_type.as_deref())
+    }) {
         for card in &mut discover.cards {
+            if card.assemble_half.is_some() {
+                continue;
+            }
             if let Some((wr, n)) = lk.discover_wr_of(&card.card_id) {
                 card.wr = Some(wr);
                 card.wr_n = n.map(|v| v as i64);

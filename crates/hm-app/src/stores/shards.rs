@@ -87,7 +87,9 @@ impl Stores {
             })
             .collect::<Vec<_>>();
         let out = Arc::new(StoreLookups {
+            deck_lib_revision: library.revision,
             matches,
+            personal_mulligan: Arc::clone(&match_snapshot.personal_mulligan),
             discover_wr,
             bg_heroes,
             leaderboard,
@@ -241,8 +243,16 @@ impl Stores {
         state: &'a CloudState,
         a: &ArenaMetaInput,
     ) -> Option<&'a ArenaClassTable> {
+        let (class, global) = Self::arena_stat_tables(state, a);
+        class.or(global)
+    }
+
+    pub(crate) fn arena_stat_tables<'a>(
+        state: &'a CloudState,
+        a: &ArenaMetaInput,
+    ) -> (Option<&'a ArenaClassTable>, Option<&'a ArenaClassTable>) {
         if !a.cloud_enabled {
-            return None;
+            return (None, None);
         }
         let (global, classes) = match a.mode {
             hm_contract::types::ArenaMode::Normal => {
@@ -252,11 +262,11 @@ impl Stores {
                 (&state.arena_ug_cards, &state.arena_by_class_ug)
             }
         };
-        hm_data::arena_pick_score::arena_class_context(a.hero_class.as_deref())
+        let class = hm_data::arena_pick_score::arena_class_context(a.hero_class.as_deref())
             .and_then(|class| classes.get(&class))
             .filter(|m| !m.is_empty())
-            .map(Arc::as_ref)
-            .or(global.as_deref())
+            .map(Arc::as_ref);
+        (class, global.as_deref().filter(|m| !m.is_empty()))
     }
 
     /// 调度建议快照：按此刻的 meta 给战绩的起手逐张写「建议留 / 换 / 中性」
@@ -360,6 +370,7 @@ impl Stores {
             });
         Some(ConstructedInput {
             preferred_card_ids: ids,
+            deck_fingerprint: hm_core::deckstring::deck_list_fingerprint(Some(&code)),
             mulligan: parse::constructed_mulligan_slice_from(
                 coin.map(|coin| if coin { "coin" } else { "play" }),
                 record.opp_class.as_deref(),

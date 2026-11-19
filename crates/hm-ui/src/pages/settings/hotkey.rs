@@ -15,7 +15,7 @@
 //! 行内错误挂在 `.ctl` 之外（行根的最后一个子节点），组件自己的视图够不着，用 DOM 接口就地增删（锚点是捕获框，
 //! `closest('.setting-row, .row')`）。
 
-use hm_contract::hotkey::{capture_keydown, hotkey_clash, HotkeyCapture, HotkeyKeydown};
+use hm_contract::hotkey::{capture_keydown, hotkey_clash, main_key_of, HotkeyCapture, HotkeyKeydown, POOL_HOLD_SETTING};
 use hm_contract::settings_ui::{SettingControl, SettingRowSchema};
 use hm_contract::types::HotkeyFailureReason;
 use leptos::prelude::*;
@@ -47,6 +47,9 @@ const HOTKEY_KEYS: [&str; 7] = [
 
 /// 行的设置键收成 `'static`（闭包可 `Copy`）；不是热键键回空串（这一行不写）。
 fn static_key(key: &str) -> &'static str {
+    if key == POOL_HOLD_SETTING {
+        return POOL_HOLD_SETTING;
+    }
     HOTKEY_KEYS
         .iter()
         .copied()
@@ -56,7 +59,7 @@ fn static_key(key: &str) -> &'static str {
 
 /// 热键设置键 → 帧里的当前值。
 fn hotkey_value<'a>(s: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
-    if !HOTKEY_KEYS.contains(&key) {
+    if static_key(key).is_empty() {
         return None;
     }
     s.get(key)?.as_str()
@@ -215,6 +218,7 @@ struct Cap {
     /// 本行生效值（帧 ⊕ 设置页待确认层：刚录的组合在写回期间先回显）
     value: Signal<String>,
     capturing: RwSignal<bool>,
+    bare_modifier: RwSignal<Option<&'static str>>,
     /// 本页被拒的重复组合
     dup: RwSignal<Option<String>>,
     input: NodeRef<leptos::html::Input>,
@@ -230,6 +234,7 @@ impl Cap {
 
     fn stop(self) {
         self.capturing.set(false);
+        self.bare_modifier.set(None);
     }
 
     fn blur(self) {
@@ -260,14 +265,31 @@ impl Cap {
         }
         ev.prevent_default();
         let (key, code) = (ev.key(), ev.code());
-        let verdict = capture_keydown(&HotkeyKeydown {
+        let input = HotkeyKeydown {
             key: &key,
             code: &code,
             ctrl_key: ev.ctrl_key(),
             alt_key: ev.alt_key(),
             shift_key: ev.shift_key(),
             meta_key: ev.meta_key(),
-        });
+        };
+        let mut verdict = capture_keydown(&input);
+        if self.key == POOL_HOLD_SETTING && !ev.repeat() {
+            let bare = match (input.key, input.ctrl_key, input.alt_key, input.shift_key, input.meta_key) {
+                ("Control", true, false, false, false) => Some("Ctrl"),
+                ("Alt", false, true, false, false) => Some("Alt"),
+                ("Shift", false, false, true, false) => Some("Shift"),
+                _ => None,
+            };
+            self.bare_modifier.set(bare);
+            if matches!(verdict, HotkeyCapture::Ignore)
+                && !input.ctrl_key && !input.alt_key && !input.shift_key && !input.meta_key
+            {
+                if let Some(key) = main_key_of(input.code) {
+                    verdict = HotkeyCapture::Accel(key.to_owned());
+                }
+            }
+        }
         match verdict {
             HotkeyCapture::Ignore => {}
             HotkeyCapture::Cancel => {
@@ -283,18 +305,42 @@ impl Cap {
                     self.ask_clear();
                 }
             }
-            HotkeyCapture::Accel(accel) => {
-                if self.clashes(&accel) {
-                    // 与本应用另一行重复——就地说「已被『X』使用」且不写入
-                    self.dup.set(Some(accel));
-                } else {
-                    self.dup.set(None);
-                    self.write(accel);
-                }
-                self.stop();
-                self.blur();
-            }
+            HotkeyCapture::Accel(accel) => self.commit(accel),
         }
+    }
+
+    fn on_key_up(self, ev: &web_sys::KeyboardEvent) {
+        let Some(bare) = self.bare_modifier.get_untracked() else { return };
+        let released = ev.key();
+        if bare == released || (bare == "Ctrl" && released == "Control") {
+            ev.prevent_default();
+            self.commit(bare.to_owned());
+        }
+    }
+
+    fn on_mouse(self, ev: &web_sys::MouseEvent) {
+        if self.key != POOL_HOLD_SETTING || !self.capturing.get_untracked() {
+            return;
+        }
+        let binding = match ev.button() {
+            1 => "MouseMiddle",
+            3 => "Mouse4",
+            4 => "Mouse5",
+            _ => return,
+        };
+        ev.prevent_default();
+        self.commit(binding.to_owned());
+    }
+
+    fn commit(self, accel: String) {
+        if self.clashes(&accel) {
+            self.dup.set(Some(accel));
+        } else {
+            self.dup.set(None);
+            self.write(accel);
+        }
+        self.stop();
+        self.blur();
     }
 
     /// 写本行：走设置页写回事务 `SettingsCtx::write`——亮保存点、刚录的组合经待确认层先回显、
@@ -315,6 +361,11 @@ impl Cap {
     /// 清空前先确认（清掉唯一的键盘通道前先问一句；取消则回到捕获框）。
     fn ask_clear(self) {
         if self.value.get_untracked().trim().is_empty() {
+            return;
+        }
+        if self.key == POOL_HOLD_SETTING {
+            self.dup.set(None);
+            self.write(String::new());
             return;
         }
         let dict = self.env.app.tr.now();
@@ -380,6 +431,7 @@ pub(crate) fn HotkeyRow(
         key,
         value,
         capturing,
+        bare_modifier: RwSignal::new(None),
         dup,
         input,
     };
@@ -414,6 +466,9 @@ pub(crate) fn HotkeyRow(
     let ph_key = placeholder_key.clone();
     let placeholder = move || {
         if capturing.get() {
+            if key == POOL_HOLD_SETTING {
+                return tr.get("settings.poolScrollCapture");
+            }
             t_or(
                 tr,
                 "settings.hotkeyCapture",
@@ -447,6 +502,8 @@ pub(crate) fn HotkeyRow(
             on:click=move |_| cap.start()
             on:blur=move |_| cap.stop()
             on:keydown=move |ev: web_sys::KeyboardEvent| cap.on_key(&ev)
+            on:keyup=move |ev: web_sys::KeyboardEvent| cap.on_key_up(&ev)
+            on:mousedown=move |ev: web_sys::MouseEvent| cap.on_mouse(&ev)
         />
         <button
             type="button"

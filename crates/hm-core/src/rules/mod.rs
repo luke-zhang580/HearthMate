@@ -14,6 +14,7 @@
 //! [`crate::rules::RuleSet::load`] 与 [`crate::rules::RuleSet::load_from_dirs`] 会读取规则文件；
 //! 完全无文件 IO 的调用方使用 [`crate::rules::RuleSet::from_texts`]。
 
+pub mod arena_draft;
 pub mod assemble;
 pub mod data;
 pub mod deck_affect;
@@ -259,6 +260,10 @@ impl RuleSet {
         self.secrets.normalize_secret_id(card_id)
     }
 
+    pub(crate) fn fixed_creator_secrets(&self, card_id: &str) -> Option<&[String]> {
+        self.secrets.fixed_creator_secrets(card_id)
+    }
+
     /// 查询奥秘的触发规则。
     #[must_use]
     pub fn secret_trigger_info(&self, card_id: &str) -> SecretTriggerInfo {
@@ -484,13 +489,17 @@ mod tests {
         assert_eq!(rules.rule_game_build(), "256589");
         // R21c / R21d：毒镖陷阱、非公平游戏、扰咒术 + Tavish 的 9 张强化奥秘（70 → 82）；条件 +2、强化版 +6（45 → 53）
         assert_eq!(rules.secrets().triggers().len(), 82);
-        assert_eq!(rules.secrets().conditions().len(), 53);
-        assert_eq!(rules.secrets().manual_only_ids().len(), 5);
+        assert_eq!(rules.secrets().conditions().len(), 56);
+        assert_eq!(rules.secrets().manual_only_ids().len(), 1);
         // 生成段与手写段分别锁定数量；明确身份可保留经典与复刻版本，不按同名合并规则键。
-        assert_eq!(rules.gen_pool().generated().len(), 430);
+        assert_eq!(rules.gen_pool().generated().len(), 400);
         // 手写段承载生成器无法表达的过滤条件与分支；查询卡规则以实际表项为准。
         // 秘制配料 JAIL_201 的随机德鲁伊牌不限类型，保留手写定义。
-        assert_eq!(rules.gen_pool().manual().len(), 626);
+        assert_eq!(rules.gen_pool().manual().len(), 696);
+        for source in ["UNG_916e", "VAC_941", "TIME_619t"] {
+            assert!(rules.gen_pool().manual().contains_key(source), "{source} 须保留手写候选");
+            assert!(!rules.gen_pool().generated().contains_key(source));
+        }
         assert_eq!(rules.oracles().rules().len(), 10);
         // HSJSON 256589 卡文带“每局一次”的 7 张
         assert_eq!(rules.once_per_game().rules().len(), 7);
@@ -535,7 +544,8 @@ mod tests {
         // Q16（card-support-questions.md）：牌库清单与条件规则分别计数；
         // 条件包含当前牌库、起始卡组和手牌状态，不能互换查询时点。
         assert_eq!(table_len("DECK_LIST_RULES"), Some(2));
-        assert_eq!(table_len("DECK_CONDITION_RULES"), Some(61));
+        // Includes the eight cards whose effect requires ten permanent mana crystals.
+        assert_eq!(table_len("DECK_CONDITION_RULES"), Some(87));
         // 给手牌赋予亡语的附魔——骑士塔瑞萨 `DRG_235e`、装备瓦兰奈尔 `LOOT_500e`（卡文核过：
         // 附魔自带 Deathrattle，来源卡写「in your hand」；给场上随从的不收）
         assert_eq!(table_len("DEATHRATTLE_GRANTING_ENCHANTMENTS"), Some(2));
@@ -549,15 +559,17 @@ mod tests {
         assert_eq!(rules.deck_model().setup_deck_copy_creators().len(), 1);
         // Standard 16 and wild 37 rows normalize to 50 distinct creator keys.
         assert_eq!(rules.deck_model().unreliable_creators().len(), 50);
-        assert_eq!(rules.deck_model().creator_display_parents().len(), 30);
+        let parents = rules.deck_model().creator_display_parents();
+        assert_eq!(parents.len(), 32);
+        assert_eq!(parents.get("GDB_874e").map(String::as_str), Some("GDB_874"));
         // `card-support-questions.md` Q17 第 4 批：治疗量 `AMOUNT_HEALED_THIS_GAME`（23 → 24）；
         // 第 5a 批：魔网额外触发、小行星额外伤害（24 → 26）；第 5b 批：塔雅的 `EXTRA_ANIMAL_COMPANION`（26 → 27）
         assert_eq!(rules.special_counters().player_counter_tags().len(), 27);
         assert_eq!(rules.deck_model().sideboards().len(), 4);
-        assert_eq!(rules.deck_model().taint_on_play().len(), 6);
+        assert_eq!(rules.deck_model().taint_on_play().len(), 7);
         assert_eq!(rules.deck_model().consumed_at_start().len(), 1);
         // 静态高亮表按来源卡号登记，多分支保留各自区域。
-        assert_eq!(rules.highlights().rules().len(), 688);
+        assert_eq!(rules.highlights().rules().len(), 901);
         assert_eq!(
             rules
                 .highlights()
@@ -565,7 +577,7 @@ mod tests {
                 .values()
                 .filter(|r| r.branches.is_some())
                 .count(),
-            28
+            101
         );
 
         let (tables, bad) = rules.rule_tables_checked();

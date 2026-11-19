@@ -125,6 +125,8 @@ pub struct ShellState {
     pub overlay_ignoring_applied: Option<bool>,
     /// 前端上报的可交互矩形（`overlay-set-ignore`）
     pub overlay_rects: Vec<hm_core::overlay_vm::OverlayRectVM>,
+    pub overlay_direct_rects: Vec<hm_core::overlay_vm::OverlayRectVM>,
+    pub overlay_played_pool: Option<u64>,
     /// 前台窗口是本进程的悬浮层 / 独立面板（写：跟窗采样，Windows 上每拍比对前台句柄）
     pub own_overlay_foreground: bool,
 
@@ -486,6 +488,7 @@ pub struct AppContext {
     /// 锁定态「按住 Alt 临时交互」是否生效中。原子量、锁外：
     /// 60 fps 穿透轮询写，`overlay-set-ignore` 命令线程读（见 [`AppContext::overlay_peek`]）。
     overlay_peek: AtomicBool,
+    overlay_pool_held: AtomicBool,
     /// `get-match-replay` 的请求闸：同键合并、全局限并发、无人等待不开工，见
     /// [`crate::replay_gate::ReplayGate`]。闸内自带叶子锁，与别的锁无嵌套。
     replay_gate: crate::replay_gate::MatchReplayGate,
@@ -542,6 +545,8 @@ impl AppContext {
                     overlay_ignoring: true,
                     overlay_ignoring_applied: None,
                     overlay_rects: Vec::new(),
+                    overlay_direct_rects: Vec::new(),
+                    overlay_played_pool: None,
                     own_overlay_foreground: false,
                     onboard: OnboardDiag::default(),
                 },
@@ -575,6 +580,7 @@ impl AppContext {
             renderer_log_gate: Mutex::new(crate::renderer_log_gate::RendererLogGate::default()),
             skin: Arc::default(),
             overlay_peek: AtomicBool::new(false),
+            overlay_pool_held: AtomicBool::new(false),
             replay_gate: crate::replay_gate::MatchReplayGate::new(
                 crate::replay_gate::REPLAY_MAX_CONCURRENT,
             ),
@@ -599,6 +605,10 @@ impl AppContext {
     /// 写入 Alt 临时交互态；返回是否真的变了（变了由调用方推 `overlay-peek` 事件）。
     pub fn set_overlay_peek(&self, on: bool) -> bool {
         self.overlay_peek.swap(on, Ordering::Relaxed) != on
+    }
+
+    pub(crate) fn set_overlay_pool_held(&self, on: bool) -> bool {
+        self.overlay_pool_held.swap(on, Ordering::Relaxed) != on
     }
 
     /// 借出锁内状态。**闭包里不要 emit / 动窗口**（见模块头的锁约定）。

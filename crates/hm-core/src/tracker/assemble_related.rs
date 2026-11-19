@@ -4,6 +4,7 @@ use crate::rules::assemble::AssembleRelation;
 use hm_contract::types::{CardDynamicPartVM, CardQueryContext};
 
 use super::assemble::Half;
+use super::session::PlayedPoolEvidence;
 use super::{card_details::CardRelatedContext, Tracker};
 
 impl Tracker {
@@ -11,6 +12,7 @@ impl Tracker {
         &self,
         id: &str,
         query: &CardQueryContext,
+        played_pool: Option<&PlayedPoolEvidence>,
         result: &mut CardRelatedContext,
     ) {
         result.effect_id = None;
@@ -54,6 +56,9 @@ impl Tracker {
             );
             for relation in relations {
                 let dynamic = match relation {
+                    AssembleRelation::Printed if source.id == id && played_pool.is_some() => {
+                        played_pool.and_then(|evidence| self.played_pool_related(id, evidence))
+                    }
                     AssembleRelation::Printed => {
                         self.dynamic_related_for(&source.id, query.side, query.entity_id)
                     }

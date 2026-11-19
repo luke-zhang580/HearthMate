@@ -45,6 +45,47 @@ use crate::overlay::frame::{OvlBg as BgVM, OvlBgHero as BgHeroVM};
 /// 指针移出英雄行后，交手阵容保留 150 ms 的 `.linger` 宽限。
 const LINGER: Duration = Duration::from_millis(150);
 
+/// Marker-only layer over the live game board. It shares the panel's visibility and pins.
+#[component]
+pub(crate) fn BgShopStage() -> AnyView {
+    let ctx = use_overlay();
+    if ctx.solo.is_some() {
+        return ().into_any();
+    }
+    let marks = Memo::new(move |_| {
+        if !ctx.panel_shown(PanelName::Bg) {
+            return None;
+        }
+        ctx.frame.bg_panel.with(|panel| panel.as_ref()?.shop_marks.clone())
+    });
+    view! {
+        <Show when=move || marks.with(Option::is_some)>
+            <div id="bg-shop-stage" aria-hidden="true">
+                <For each=move || marks.get().unwrap_or_default()
+                    key=|slot| (slot.entity_id, slot.pinned, slot.triple, slot.suggested)
+                    children=|slot| view! {
+                        <div class="bg-shop-slot" data-entity=slot.entity_id>
+                            {(slot.pinned || slot.triple || slot.suggested == Some(true)).then(|| view! {
+                                <div class="bg-shop-marks">
+                                    {slot.pinned.then(|| view! {
+                                        <svg class="bg-shop-mark bg-shop-mark-pin"><use href="#i-pin"/></svg>
+                                    })}
+                                    {slot.triple.then(|| view! {
+                                        <svg class="bg-shop-mark bg-shop-mark-triple"><use href="#i-star-f"/></svg>
+                                    })}
+                                    {(slot.suggested == Some(true)).then(|| view! {
+                                        <svg class="bg-shop-mark bg-shop-mark-suggested"><use href="#i-sparkle"/></svg>
+                                    })}
+                                </div>
+                            })}
+                        </div>
+                    }
+                />
+            </div>
+        </Show>
+    }.into_any()
+}
+
 /// 渲染层视图状态建在面板组件体里，面板显隐与换局都不复位。
 #[derive(Clone, Copy)]
 struct BgView {
@@ -54,6 +95,8 @@ struct BgView {
     open_tiers: RwSignal<Vec<i64>>,
     /// 种族筛选的原始选择：`None` / `ALL` 表示全部，生效值经 `bg_pool_effective_race` 判断。
     race: RwSignal<Option<String>>,
+    pool_mechanic: RwSignal<Option<&'static str>>,
+    pool_query: RwSignal<String>,
     /// 上次战斗区块的折叠态，缺省收起。
     combat_collapsed: RwSignal<bool>,
 }
@@ -77,6 +120,8 @@ pub(crate) fn BgPanel() -> AnyView {
         pool_collapsed: RwSignal::new(true),
         open_tiers: RwSignal::new(Vec::new()),
         race: RwSignal::new(None),
+        pool_mechanic: RwSignal::new(None),
+        pool_query: RwSignal::new(String::new()),
         combat_collapsed: RwSignal::new(true),
     };
     // 告警行：三条已由宿主排好，形状同卡组面板告警行。用 Memo：

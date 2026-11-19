@@ -26,7 +26,7 @@ use crate::bg::hp_curve::{snapshot_bg_hp, BG_HP_CURVE_MAX};
 use crate::bg::offers::{
     bg_offer_vm, classify_bg_offer, dark_gift_attached, pick_dark_gift, pick_trinket,
 };
-use crate::bg::pool::{bg_pool_base_of, build_bg_pool_vm, BgPoolCache};
+use crate::bg::pool::{bg_pool_base_of, bg_shop_slot, build_bg_pool_vm, BgPoolCache};
 use crate::bg::session::{
     bg_hero_eliminated, bg_hero_hp, is_bg_anomaly_card, is_bg_ghost_hero, is_bg_hero_placeholder,
     is_bg_trinket_card, is_bg_trinket_slot, is_bob_hero_card, is_golden_card_id,
@@ -741,27 +741,32 @@ impl BgOps {
             from,
             to,
             card_type,
+            premium,
+            block_ctx,
             ..
         } = ev
         else {
             return;
         };
-        if from == "PLAY" && to != "PLAY" {
+        let on_tavern_side = to == "PLAY" && self.is_enemy_seat(*controller, ctx);
+        if from == "PLAY" && !on_tavern_side {
             self.session.bg_shop.shift_remove(entity_id);
+            self.session.bg_shop_slots.shift_remove(entity_id);
         }
-        if card_id.is_empty()
-            || to != "PLAY"
-            || self.session.bg_in_combat
-            || !self.is_enemy_seat(*controller, ctx)
-        {
+        if card_id.is_empty() || !on_tavern_side || self.session.bg_in_combat {
             return;
         }
         let card = ctx.cards.get_by_alias(card_id);
-        let explicit_type = explicit_card_type(card_type.as_deref());
-        let is_minion = match explicit_type {
-            Some(t) => t == "MINION",
-            None => card.and_then(|c| c.card_type.as_deref()) == Some("MINION"),
-        };
+        let kind = explicit_card_type(card_type.as_deref())
+            .or_else(|| card.and_then(|c| c.card_type.as_deref()));
+        let is_minion = kind == Some("MINION");
+        if is_minion || kind == Some("BATTLEGROUND_SPELL") {
+            self.session.bg_shop_slots.insert(
+                *entity_id,
+                bg_shop_slot(*entity_id, block_ctx.bg_play_position.map_or(0, |pos| pos.get()),
+                    card_id, is_minion, *premium == 1, ctx.cards),
+            );
+        }
         if !is_minion {
             return;
         }
@@ -2333,6 +2338,23 @@ impl BgOps {
             });
             out.shop = Some(shop);
         }
+        if ctx.in_game && ctx.turn > 0 && !self.session.bg_in_combat {
+            let mut slots: Vec<_> = self.session.bg_shop_slots.values().collect();
+            slots.sort_by_key(|slot| slot.position);
+            // A purchase and the positions of its neighbours can arrive on separate lines.
+            // Wait for a complete ordering before putting pins back on the board.
+            if !slots.is_empty()
+                && slots.iter().map(|slot| slot.position).eq(1..=slots.len() as i64)
+            {
+                let tier = out.heroes.iter().find(|hero| hero.is_mine == Some(true))
+                    .and_then(|hero| hero.tech_level);
+                let advice = crate::bg::shop_advice::ShopAdvice::new(&self.session, ctx.my_player_id, tier);
+                out.shop_slots = Some(slots.into_iter().cloned().map(|mut slot| {
+                    advice.apply(&mut slot, ctx.cards);
+                    slot
+                }).collect());
+            }
+        }
         if self.session.my_combat_board.is_some() {
             out.my_combat_board = self.session.my_combat_board.clone();
         }
@@ -2548,6 +2570,7 @@ impl BgOps {
             &by_tier,
             self.pool_seen_rev,
             is_duo,
+            ctx.my_player_id,
             &mut self.pool_cache,
         );
         Some(vm)

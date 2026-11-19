@@ -1,17 +1,17 @@
 //! 内存侧车协议到竞技场服务输入的转换。
 
 pub use hm_data::arena::memory_deck::ArenaDeckFrameStats;
-use hm_data::arena::memory_deck::{ArenaMemoryDecks, ArenaMemoryDraft};
+use hm_data::arena::memory_deck::{ArenaMemoryDeck, ArenaMemoryDecks, ArenaMemoryDraft};
 
-fn deck_slots(slots: &hm_memory::protocol::DeckSlots) -> Vec<hm_contract::types::ArenaDeckEntry> {
-    slots
-        .slots
-        .iter()
-        .map(|slot| hm_contract::types::ArenaDeckEntry {
+fn memory_deck(slots: &hm_memory::protocol::DeckSlots) -> ArenaMemoryDeck {
+    ArenaMemoryDeck {
+        cards: slots.slots.iter().map(|slot| hm_contract::types::ArenaDeckEntry {
             card_id: slot.card_id.clone(),
             count: i64::from(slot.count),
-        })
-        .collect()
+        }).collect(),
+        deck_id: slots.deck_id,
+        hero_power_card_id: slots.hero_power_card_id.clone(),
+    }
 }
 
 /// 将侧车协议转换为数据层输入；去重、模式选择和帧统计由服务统一维护。
@@ -24,9 +24,9 @@ pub fn apply_memory_arena_deck(
     let input = ArenaMemoryDraft {
         underground_active: draft.underground_active,
         decks: draft.decks.as_ref().map(|decks| ArenaMemoryDecks {
-            draft: decks.draft.as_ref().map(deck_slots),
-            underground_draft: decks.underground_draft.as_ref().map(deck_slots),
-            underground_redraft: decks.underground_redraft.as_ref().map(deck_slots),
+            draft: decks.draft.as_ref().map(memory_deck),
+            underground_draft: decks.underground_draft.as_ref().map(memory_deck),
+            underground_redraft: decks.underground_redraft.as_ref().map(memory_deck),
         }),
     };
     stores.arena().apply_memory_draft(&input, scene, now)
@@ -42,6 +42,7 @@ mod tests {
                 card_id: tag.to_string(),
                 count: 2,
             }],
+            ..DeckSlots::default()
         }
     }
 
@@ -168,6 +169,7 @@ mod tests {
                             count: *count,
                         })
                         .collect(),
+                    ..DeckSlots::default()
                 }),
                 ..ArenaDecks::default()
             }),
@@ -237,7 +239,7 @@ mod tests {
         s.with_arena(|a| {
             a.begin_run(Some("draft:1"), Some(t0), false);
         });
-        let empty = DeckSlots { slots: Vec::new() };
+        let empty = DeckSlots::default();
         assert!(super::apply_memory_arena_deck(
             &s,
             &with_draft(Some(empty)),

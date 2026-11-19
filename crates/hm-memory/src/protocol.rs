@@ -90,6 +90,10 @@ pub struct DeckSlot {
 #[derive(Serialize, Clone, PartialEq, Eq, Debug, Default)]
 pub struct DeckSlots {
     pub slots: Vec<DeckSlot>,
+    #[serde(rename = "deckId", skip_serializing_if = "Option::is_none")]
+    pub deck_id: Option<i64>,
+    #[serde(rename = "heroPowerCardId", skip_serializing_if = "Option::is_none")]
+    pub hero_power_card_id: Option<String>,
 }
 
 #[derive(Serialize, Clone, PartialEq, Eq, Debug, Default)]
@@ -262,6 +266,12 @@ impl HsWindow {
 }
 
 /// 快照帧。字段顺序 = HmReader.cs `Snapshot.Capture` 的拼接顺序。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HoverEntity {
+    pub id: i32,
+    pub controller: i32,
+}
+
 #[derive(Serialize, Clone, PartialEq, Eq, Debug)]
 pub struct Frame {
     pub ok: bool,
@@ -294,6 +304,9 @@ pub struct Frame {
     pub arena_draft: Option<ArenaDraft>,
     #[serde(rename = "hoverCard", skip_serializing_if = "Option::is_none")]
     pub hover_card: Option<String>,
+    /// In-process host input for binding this hover to a live entity.
+    #[serde(skip)]
+    pub hover_entity: Option<HoverEntity>,
     /// 对局中读不到悬停卡的结构性原因（输入单例 / 字段缺失、对象解不出卡号；没悬停不算），真机缺陷 #10
     #[serde(rename = "hoverMiss", skip_serializing_if = "Option::is_none")]
     pub hover_miss: Option<String>,
@@ -333,6 +346,7 @@ impl Default for Frame {
             arena_miss: None,
             arena_draft: None,
             hover_card: None,
+            hover_entity: None,
             hover_miss: None,
             assemble: None,
             assemble_miss: None,
@@ -459,6 +473,7 @@ mod tests {
                         card_id: "CS2_029".into(),
                         count: 2,
                     }],
+                    ..DeckSlots::default()
                 }),
                 underground_draft: Some(DeckSlots::default()),
                 underground_redraft: None,

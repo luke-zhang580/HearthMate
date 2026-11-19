@@ -313,6 +313,9 @@ pub fn map_hsjson_card(value: &Value) -> Result<CardDataWire, CardsPayloadError>
             mapped.bg_pool = Some(flag.as_bool().unwrap_or(false));
         }
     }
+    if mapped.bg_pool == Some(true) {
+        mapped.bg_referenced_tags = c.get("referencedTags").and_then(as_string_array);
+    }
     if let Some(a) = c.get("attack").and_then(Value::as_f64) {
         mapped.attack = Some(a);
     }

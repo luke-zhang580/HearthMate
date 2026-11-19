@@ -6,6 +6,7 @@
   "overlayOpacity": 0.94,
   "overlayFontScale": 1,
   "clickThroughLocked": true,
+  "poolScrollBinding": "Alt",
   "showOpponentPanel": true,
   "showSecrets": true,
   "showOppHandMarkers": true,
@@ -396,6 +397,10 @@
     "x": -1,
     "y": -1
   },
+  "overlayPosArenaDeck": {
+    "x": -1,
+    "y": -1
+  },
   "overlayPosMulligan": {
     "x": -1,
     "y": -1
@@ -508,7 +513,12 @@
   "lastSeenVersion": "",
   "bgPinnedMinions": [],
   "bgPinnedRaces": [],
+  "bgPinnedTiers": [],
+  "bgPinnedMechanics": [],
   "bgPinsRemember": false,
+  "bgShopHighlightGolden": false,
+  "bgShopSuggestCards": false,
+  "bgShopSuggestTribes": false,
   "settingsVersion": 3,
   "mainWinBounds": {
     "x": -1,

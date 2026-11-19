@@ -624,7 +624,6 @@ const STAGE_PROBE_JS: &str = r#"(() => {
     const mh = document.getElementById('mulligan-handle');
     const ohm = document.getElementById('opp-hand-markers');
     const chips = [...document.querySelectorAll('#opp-hand-markers-chips .ohm-chip')].filter((c) => c.getClientRects().length > 0);
-    const oh = document.getElementById('opp-hand-markers-handle');
     const opts = document.getElementById('mulligan-options');
     return {
       vh: innerHeight,
@@ -636,9 +635,9 @@ const STAGE_PROBE_JS: &str = r#"(() => {
         return { pe: cs(c).pointerEvents, hit: !!at && c.contains(at) };
       }),
       optsTop: opts && mull ? opts.getBoundingClientRect().top - mull.getBoundingClientRect().top : null,
-      ohm: through(ohm, [...chips, oh].filter(Boolean)),
+      ohm: through(ohm, chips),
       chips: chips.slice(0, 3).map((c) => ({ display: cs(c).display, radius: cs(c).borderTopLeftRadius, h: c.offsetHeight })),
-      handles: { mull: !!mh && mh.getClientRects().length > 0, ohm: !!oh && oh.getClientRects().length > 0 },
+      handDragHandle: !!document.querySelector('#opp-hand-markers-handle, .ohm-handle'),
     };
   };
   // 胶囊在屏上的落点：中心 = 槽位 left（包含块左缘 + offsetLeft），屏上宽 = offsetWidth × --ohm-scale；
@@ -737,12 +736,10 @@ impl Smoke {
                         .await?;
                     raf_settle(tab, STEP_MS).await?;
                     let mut drags = jobj! {};
-                    for (handle, key) in [
-                        ("mulligan-handle", "overlayPosMulligan"),
-                        ("opp-hand-markers-handle", "overlayPosOppHandMarkers"),
-                    ] {
-                        drags.set(handle, drag_writes(tab, handle, key).await?);
-                    }
+                    drags.set(
+                        "mulligan-handle",
+                        drag_writes(tab, "mulligan-handle", "overlayPosMulligan").await?,
+                    );
                     res.set("drags", drags);
                     res.set("crash", strs(crash_logs(tab)));
                     Ok(res)
@@ -758,7 +755,7 @@ impl Smoke {
                 },
                 async |tab: &Tab| {
                     tab.wait_for(
-                        "document.documentElement.hasAttribute('data-calib')",
+                        "document.documentElement.hasAttribute('data-overlay-ready')",
                         10_000,
                     )
                     .await?;
@@ -780,7 +777,7 @@ impl Smoke {
              悬浮层大小 1.25 时每枚胶囊屏上中心 = 槽位 left（±1px）、屏上宽 = offsetWidth × 1.25（±1px）；\
              胶囊内 .ohm-gem 计算 display flex（inline-flex 作胶囊子项块化后）且圆角 px ≥ 高 / 2、.ohm-name ellipsis + overflow-x hidden、.ohm-turn 字色 = --hm-text-2；\
              卡组行挂 .linked / .known 时 ::before 为 2px 宽绝对定位的 --hm-accent 线，挂 .gift 时字色 = --hm-text（普通行不是），挂 .age-old 时数量胶囊 = --hm-text-3；\
-             两枚拖柄按住拖 40px 松手后各写一次自己的落盘键（overlayPosMulligan / overlayPosOppHandMarkers）；\
+             留牌拖柄拖 40px 松手后写入 overlayPosMulligan；手牌标记层无拖柄；\
              奥秘候选浮窗（对局帧）：外层 pointer-events none、列表以外的区域穿透、左缘在屏幕中线右侧、顶边 11vh（±2px）、max-height 20vh、底边 ≤ 31vh + 2px（对手随从行之上）",
         ))
     }
@@ -841,6 +838,9 @@ fn judge_cells(bad: &mut Vec<String>, cells: &Value) {
 fn judge_stage(r: &Value) -> Vec<String> {
     let mut bad = Vec::new();
     let stage = r.prop("stage");
+    if stage.prop("handDragHandle").truthy() {
+        bad.push("手牌标记层仍有拖柄节点".to_owned());
+    }
     for (name, s) in [
         ("留牌舞台", stage.prop("mull")),
         ("手牌标记层", stage.prop("ohm")),
@@ -1082,7 +1082,7 @@ impl Smoke {
         };
         let r = self
             .with_page("ovl-constructed", opts, async |tab: &Tab| {
-                tab.wait_for("document.documentElement.hasAttribute('data-calib')", 10_000)
+                tab.wait_for("document.documentElement.hasAttribute('data-overlay-ready')", 10_000)
                     .await?;
                 tab.settle(400).await?;
                 tab.eval(

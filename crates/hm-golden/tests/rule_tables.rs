@@ -971,7 +971,7 @@ fn highlight_rules_exist_in_the_snapshot_and_are_not_self_contradictory() {
     let names = snapshot_en_names();
     let set = rules();
     let table = set.highlights();
-    assert_eq!(table.rules().len(), 688, "协同高亮表的登记数量");
+    assert_eq!(table.rules().len(), 899, "协同高亮表的登记数量");
     let mut problems = Vec::new();
     for (id, rule) in table.rules() {
         if !names.contains_key(id) {
@@ -1642,10 +1642,9 @@ const SUMMON_INTO_PLAY_TEXT: [&str; 5] = [
     r#"(?i)\btransforms?\b[^.;"]*\b(?:random|that costs?|ones that cost|into ones)\b"#,
 ];
 
-/// 命中 [`SUMMON_INTO_PLAY_TEXT`]、却不是场上生成的规则，附理由：变形发生在手牌 / 牌库里，结果不上场，
-/// 巨型照常可出（`card-support-questions.md` Q8 的口径只管直接上场）。登记的例外必须仍然命中且仍然
-/// 没写禁配，不然就是陈旧条目。
-const COLOSSAL_GUARD_EXCEPTIONS: [(&str, &str); 9] = [
+/// 命中 [`SUMMON_INTO_PLAY_TEXT`] 而允许巨型的来源。手牌 / 牌库变形不直接上场；王冠的发现池有多次实盘观测。
+/// 登记的例外必须仍然命中且没有写禁配。
+const COLOSSAL_GUARD_EXCEPTIONS: [(&str, &str); 10] = [
     ("DRG_062", "牌库里的中立牌变形成随机本职业牌，不上场"),
     ("DRG_092", "抽到的牌在手牌里变形成随机传说随从，不上场"),
     ("EDR_493", "手牌里的随从变形成随机恶魔，不上场"),
@@ -1655,6 +1654,7 @@ const COLOSSAL_GUARD_EXCEPTIONS: [(&str, &str); 9] = [
     ("WON_039", "每回合在手牌里变形成随机 2 费随从，不上场"),
     ("WON_077", "每回合在手牌里变形成随机 4 费随从，不上场"),
     ("TTN_485", "手牌里的随从按费用变形，不上场"),
+    ("VAC_702t", "Firestone 256589 的发现观测含 10 张可收藏巨型传说随从，共 194 次"),
 ];
 
 /// 收藏源 / 过去源的随从叶子（分支各算一片、`any` 子池按运行期 `merged_for_any_branch` 合并）
@@ -1907,8 +1907,8 @@ fn explicit_gen_pool_ids_never_name_hero_skins() {
 }
 
 fn is_exact_coin_highlight(id: &str, rule: &hm_core::rules::highlights::HighlightRule) -> bool {
-    id == "JAIL_503"
-        && rule.zones == [hm_core::rules::highlights::HighlightZone::Hand]
+    use hm_core::rules::highlights::HighlightZone::{Deck, Hand};
+    matches!((id, rule.zones.as_slice()), ("JAIL_503", [Hand]) | ("JAIL_504", [Hand, Deck]))
         && rule.branches.is_none()
         && rule.filter.as_ref()
             == Some(&GenPoolFilter {
@@ -1933,6 +1933,21 @@ fn every_highlight_branch_matches_a_collectible_card_or_the_exact_coin_set() {
     let entries = table["builds"]["19.3.2@2026-11-07"]["cards"]
         .as_object()
         .expect("exact entries");
+    // Generated treasures can be held alongside collectible copy sources.
+    // Check the exact IDs reach the runtime database through both identity gates.
+    let mut copy_sources = std::collections::BTreeSet::new();
+    for (id, row) in entries {
+        if !row["tags"].as_array().expect("tags").iter().any(|v| v == "COPIES_FROM_OPPONENT") {
+            continue;
+        }
+        let card = db.get(id).expect("copy supplier exists in bundled snapshot");
+        assert_eq!(card.id, *id);
+        assert_eq!(Some(card.dbf_id), row["dbfId"].as_i64());
+        assert!(db.highlight_tags(id).expect("exact tag facts").iter().any(|t| t == "COPIES_FROM_OPPONENT"));
+        copy_sources.insert(id.as_str());
+    }
+    assert_eq!(copy_sources.len(), 56);
+    assert!(copy_sources.contains("VAC_464t10") && copy_sources.contains("ONY_005ta10"));
     let coins: Vec<_> = entries
         .iter()
         .filter(|(_, row)| {
@@ -1962,6 +1977,7 @@ fn every_highlight_branch_matches_a_collectible_card_or_the_exact_coin_set() {
         .highlight_of("JAIL_503")
         .expect("coin source");
     assert!(is_exact_coin_highlight("JAIL_503", coin_rule));
+    assert!(is_exact_coin_highlight("JAIL_504", set.highlights().highlight_of("JAIL_504").unwrap()));
     assert!(
         !is_exact_coin_highlight("OTHER", coin_rule),
         "ordinary empty rules have no token exception"
@@ -1983,7 +1999,16 @@ fn every_highlight_branch_matches_a_collectible_card_or_the_exact_coin_set() {
             };
             let regular = candidates.iter().any(matches);
             let exact_coins = is_exact_coin_highlight(id, rule) && coins.iter().all(matches);
-            if !regular && !exact_coins {
+            let fixed_token = match id.as_str() {
+                "CAP_401" | "CAP_406" | "CAP_406e" => Some("CAP_400t2t"),
+                "CAP_103" | "CAP_106" | "CAP_107" => Some("CAP_107t"),
+                _ => None,
+            };
+            let exact_token = fixed_token.is_some_and(|token| {
+                filter == &GenPoolFilter { ids: Some(vec![token.to_owned()]), ..Default::default() }
+                    && db.get(token).as_ref().is_some_and(matches)
+            });
+            if !regular && !exact_coins && !exact_token {
                 empty.push(format!("{id} branch {index}"));
             }
         }

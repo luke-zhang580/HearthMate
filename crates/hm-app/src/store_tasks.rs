@@ -44,14 +44,10 @@ pub fn sync_engine_cards(app: &AppHandle) {
     ctx.engine().set_cards(revision, snapshot, locale);
 }
 
-/// 把最近一轮云刷新拿到的竞技场发现池挂进对局引擎。还没拿到过就不动（只在非空时设）。
+/// 把最近一轮竞技场发现样本及补丁号交给对局引擎。
 pub fn sync_engine_arena_discover(stores: &Stores, engine: &mut crate::engine::Engine) {
-    apply_arena_discover(engine, stores.arena_discover_ids().as_deref());
-}
-
-fn apply_arena_discover(engine: &mut crate::engine::Engine, ids: Option<&[String]>) {
-    if let Some(ids) = ids.filter(|v| !v.is_empty()) {
-        engine.tracker_mut().set_arena_discover_ids(Some(ids));
+    if let Some(samples) = stores.arena_discover_samples() {
+        engine.tracker_mut().set_arena_discover_samples(&samples.card_ids, samples.patch);
     }
 }
 
@@ -461,13 +457,24 @@ pub fn ensure_arena_class_stats(app: &AppHandle) {
 pub async fn refresh_cloud_stats(app: &AppHandle) {
     let Some(stores) = stores_of(app) else { return };
     let stores_bg = Arc::clone(&stores);
+    let cached = crate::supervise::blocking_logged("[cloud] 装载构筑聚合缓存", move || {
+        stores_bg
+            .cloud()
+            .prime_constructed_cache(Clock::System.now_ms())
+    })
+    .await
+    .unwrap_or(false);
+    if cached {
+        crate::bus::broadcast(app);
+    }
+    let stores_bg = Arc::clone(&stores);
     crate::supervise::blocking_logged("[cloud] 云统计刷新", move || {
         refresh_cloud_stats_blocking(&stores_bg);
     })
     .await;
     // 全局发现池不受云统计切片代际约束：统计结果过期时，已发布卡池仍需同步给引擎。
     sync_engine_cards(app);
-    let discover = stores.arena_discover_ids();
+    let discover = stores.arena_discover_samples();
     if let Some(ctx) = app.try_state::<AppContext>() {
         ctx.engine().set_discover(discover);
     }

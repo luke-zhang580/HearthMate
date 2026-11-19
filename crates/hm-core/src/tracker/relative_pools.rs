@@ -7,6 +7,78 @@ use hm_contract::types::{EffectKind, MatchSide};
 use super::Tracker;
 
 impl Tracker {
+    pub(super) fn played_hand_transforms(
+        &self,
+        effect: crate::events::HandCostEffect,
+        hero: &super::session::GenerationHero,
+        targets: &indexmap::IndexMap<i64, crate::events::HandCostTransform>,
+        revealed: &indexmap::IndexMap<i64, String>,
+    ) -> Option<hm_contract::types::DynamicRelatedVM> {
+        use hm_contract::types::{DynamicRelatedBranchVM, DynamicRelatedKind, DynamicRelatedVM};
+        use std::collections::BTreeMap;
+
+        let mut branches = Vec::new();
+        let public_cards: Vec<_> = revealed.values().filter_map(|face| self.cards.get_by_alias(face))
+            .map(|card| card.to_lite()).collect();
+        if !public_cards.is_empty() {
+            branches.push(DynamicRelatedBranchVM {
+                label: "handTransformRevealed".into(), cards: public_cards, ..Default::default()
+            });
+        }
+        let source = effect.card_id();
+        let pool = self.rules.gen_pool_of(source).cloned().and_then(|mut filter| {
+            let rule = filter.relative_cost.take()?;
+            let cards = self.supports_opponent_creator_pool()
+                .then(|| self.related_filter_for_hero(source, &filter, MatchSide::Opp, hero, None))??.cards;
+            Some((rule, cards))
+        });
+        let mut by_cost = BTreeMap::<i64, i64>::new();
+        let mut unresolved = 0;
+        for change in targets.values() {
+            match change.previous_cost.filter(|_| self.known_hand_transform_cost(*change)) {
+                Some(cost) => *by_cost.entry(cost).or_default() += 1,
+                None => unresolved += 1,
+            }
+        }
+        for (cost, count) in by_cost {
+            let candidates = pool.as_ref().and_then(|(rule, pool)| {
+                let wanted = next_pool_cost(cost, self.transform_offset(source, rule.offset), rule.evolve)?;
+                let cards: Vec<_> = pool.iter().filter(|card| card.cost == wanted).cloned().collect();
+                (!cards.is_empty()).then_some((wanted, cards))
+            });
+            if let Some((wanted, cards)) = candidates {
+                branches.push(DynamicRelatedBranchVM {
+                    label: format!("handTransformCost:{cost}:{wanted}"), cards, ..Default::default()
+                });
+            } else {
+                unresolved += count;
+            }
+        }
+        if unresolved > 0 {
+            branches.push(DynamicRelatedBranchVM {
+                label: "handTransformUncertain".into(), unknown_count: Some(unresolved), ..Default::default()
+            });
+        }
+        (!branches.is_empty()).then_some(DynamicRelatedVM {
+            kind: DynamicRelatedKind::Genpool, branches: Some(branches), ..Default::default()
+        })
+    }
+
+    pub(super) fn transform_offset(&self, card: &str, default: i64) -> i64 {
+        if card == "RLK_545" && self.cs.meta.build_number.is_some_and(|n| n > 0 && n < 194_648) { 2 } else { default }
+    }
+
+    pub(super) fn known_hand_transform_cost(&self, change: crate::events::HandCostTransform) -> bool {
+        use crate::events::HandCostEffect;
+        let Some(cost) = change.previous_cost else { return false };
+        let build = self.cs.meta.build_number.filter(|&n| n > 0);
+        match change.effect {
+            HandCostEffect::EnergyShaper => build.is_some(),
+            // Patch 32.2 established the modern behavior at and above the ten-mana ceiling.
+            HandCostEffect::TheStarsAlign => cost <= 7 || build.is_some_and(|n| n >= 219_846),
+        }
+    }
+
     pub(super) fn relative_pool_costs(
         &self,
         rule: &GenPoolRelativeCost,
@@ -138,7 +210,7 @@ impl Tracker {
                                 .get(eid)
                                 .is_some_and(|(_, here)| here.abs_diff(pos) == 1)
                         });
-                    if !placed || !self.relative_minion_counts(*eid, m, player, rule)? {
+                    if !placed || !self.board_minion_targetable(*eid, m, player, rule.targeting)? {
                         continue;
                     }
                     let offset = if m.controller == player {
@@ -254,31 +326,31 @@ impl Tracker {
 
     /// 场上随从算不算进费用来源：休眠的不算；要指定目标时，对方的潜行 / 免疫挡住，扰魔挡住非战吼。
     /// 关键词拿不准、且会改变结论时为 `None`。
-    fn relative_minion_counts(
+    pub(super) fn board_minion_targetable(
         &self,
         entity: i64,
         minion: &super::session::MinionInPlay,
         player: i64,
-        rule: &GenPoolRelativeCost,
+        targeting: Option<GenPoolTargeting>,
     ) -> Option<bool> {
         let lacks = |tag| {
             self.relative_keyword(entity, &minion.card_id, tag)
                 .map(|v| !v)
         };
-        let targetable = if rule.targeting.is_none() {
-            Some(true)
-        } else {
+        let targetable = if let Some(kind) = targeting {
             let visible = if minion.controller == player {
                 Some(true)
             } else {
-                all_known([lacks("STEALTH"), lacks("IMMUNE")])
+                all_known([lacks("STEALTH"), lacks("IMMUNE"), lacks("CANT_BE_TARGETED_BY_OPPONENTS")])
             };
-            let reachable = if rule.targeting == Some(GenPoolTargeting::Battlecry) {
-                Some(true)
-            } else {
-                lacks("ELUSIVE")
+            let reachable = match kind {
+                GenPoolTargeting::Battlecry => lacks("CANT_BE_TARGETED_BY_BATTLECRIES"),
+                GenPoolTargeting::Spell => all_known([lacks("ELUSIVE"), lacks("CANT_BE_TARGETED_BY_SPELLS")]),
+                GenPoolTargeting::HeroPower => all_known([lacks("ELUSIVE"), lacks("CANT_BE_TARGETED_BY_HERO_POWERS")]),
             };
-            all_known([visible, reachable])
+            all_known([visible, reachable, lacks("CANT_BE_TARGETED")])
+        } else {
+            Some(true)
         };
         all_known([lacks("DORMANT"), targetable])
     }
@@ -351,19 +423,7 @@ pub(super) fn restrict_costs(
         }
         for _ in 0..rule.steps.unwrap_or(1).clamp(1, 3) {
             // Official 32.2: evolve <=10 caps at10; >10 retains its cost.
-            let desired = if rule.evolve && offset > 0 {
-                if cost > 10 {
-                    cost
-                } else {
-                    cost.saturating_add(offset).min(10)
-                }
-            } else {
-                let desired = cost.checked_add(offset)?;
-                if desired < 0 {
-                    return None;
-                }
-                desired
-            };
+            let desired = next_pool_cost(cost, offset, rule.evolve)?;
             // Devolve gaps search DOWN, not toward the old cost or the nearest bucket.
             let result = if rule.evolve && offset < 0 {
                 available.range(..=desired).next_back().copied()
@@ -383,6 +443,14 @@ pub(super) fn restrict_costs(
     }
     cards.retain(|c| wanted.contains(&c.cost));
     Some(cards)
+}
+
+pub(super) fn next_pool_cost(cost: i64, offset: i64, evolve: bool) -> Option<i64> {
+    if evolve && offset > 0 {
+        Some(if cost > 10 { cost } else { cost.saturating_add(offset).min(10) })
+    } else {
+        cost.checked_add(offset).filter(|&n| n >= 0)
+    }
 }
 
 #[cfg(test)]

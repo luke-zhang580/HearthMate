@@ -518,11 +518,12 @@ fn fresh_cloud_cache_is_loaded_before_startup_waits_for_ttl() {
     );
 }
 
-/// 云刷新拿到的竞技场发现池要挂进对局引擎，
-/// 否则发现池过滤恒关。离线时走陈旧缓存回落，同样生效；新装配的引擎也补挂。
+/// 竞技场发现样本从离线缓存进入新引擎，并保留原始卡号和统计补丁。
 #[test]
 fn arena_discover_pool_reaches_engine_tracker() {
     use crate::test_support::GatedHttp;
+    use hm_core::events::{DiscoverChoice, PowerEvent};
+    use hm_core::log::power::PowerLogParser;
     let dir = tempfile::tempdir().expect("临时目录");
     let stores = open(dir.path());
     let (http, _entered) = GatedHttp::failing();
@@ -541,7 +542,7 @@ fn arena_discover_pool_reaches_engine_tracker() {
             .join("arena-discover-latest.json"),
         json!({
             "fetchedAt": hm_data::clock::system_now_ms() as f64 - 1000.0,
-            "data": { "cards": [{ "cardId": "CORE_CS2_029" }, { "cardId": "EX1_001" }] }
+            "data": { "patch": 255130, "cards": [{ "cardId": "TIME_054" }, { "cardId": "CORE_EDR_001" }, { "cardId": "CORE_CS1_112" }] }
         })
         .to_string(),
     )
@@ -554,15 +555,46 @@ fn arena_discover_pool_reaches_engine_tracker() {
     );
     assert_eq!(engine.tracker().arena_discover_pool_size(), 0);
     crate::store_tasks::sync_engine_arena_discover(&stores, &mut engine);
-    assert!(
-        engine.tracker().arena_discover_pool_size() >= 2,
-        "发现池没挂进引擎"
-    );
+    assert_eq!(engine.tracker().arena_discover_pool_size(), 3);
+
+    let log = include_str!("../../../fixtures/golden/power/real-arena-underground-2026-09-10/input.log");
+    let mut parser = PowerLogParser::new();
+    let mut events = Vec::new();
+    let mut seen = None;
+    let tracker = engine.tracker_mut();
+    for line in log.lines().take(2647) {
+        parser.handle_line_into(line, &mut events);
+        for event in events.drain(..) {
+            tracker.on_power(&event);
+            if matches!(&event, PowerEvent::Discover { choice_id: 4, cards, .. } if cards.len() == 3) {
+                seen = tracker.discover_vm();
+            }
+        }
+    }
+    let seen = seen.expect("三张旧地下竞技场实际选项");
+    assert_eq!(seen.cards.iter().map(|card| card.card_id.as_str()).collect::<Vec<_>>(),
+        ["CAP_104", "CAP_107", "TIME_054"]);
+    assert_eq!(seen.cards[2].arena_discover_sample_patch, Some(255130));
+    assert_eq!(seen.cards[0].in_arena_pool, None);
+
+    tracker.on_power(&PowerEvent::Discover {
+        choice_id: 5,
+        player_id: tracker.local_player_id(),
+        source_card_id: None,
+        source_entity_id: None,
+        originating_card_id: None,
+        originating_entity_id: None,
+        cards: ["CORE_EDR_001", "EDR_001", "CORE_CS1_112", "VAN_CS1_112"].into_iter().enumerate()
+            .map(|(i, card_id)| DiscoverChoice { card_id: card_id.into(), entity_id: 100 + i as i64, ..Default::default() })
+            .collect(),
+    });
+    let prints = tracker.discover_vm().expect("分别核对核心版和其他版本");
+    assert_eq!(prints.cards[0].arena_discover_sample_patch, Some(255130));
+    assert_eq!(prints.cards[1].in_arena_pool, None);
+    assert_eq!(prints.cards[2].arena_discover_sample_patch, Some(255130));
+    assert_eq!(prints.cards[3].in_arena_pool, None);
     stores.apply_cloud_settings(&SettingsSnapshot::default());
-    assert!(
-        stores.arena_discover_ids().is_some(),
-        "全局发现池不随统计切片清空"
-    );
+    assert_eq!(stores.arena_discover_samples().and_then(|samples| samples.patch), Some(255130));
 }
 
 /// 手动填 socks5 代理时，出网真的走 SOCKS5 握手（而不是把它当 HTTP 代理）。
@@ -2257,6 +2289,7 @@ fn production_cloud_and_meta_sources_cover_every_ts_field() {
             games: 100.0,
             wins: 55.0,
             wr: 55.0,
+            ..ArenaClassCloudStat::default()
         };
         st.arena_class_normal = Some(Arc::new(IndexMap::from([(
             "MAGE".to_string(),
@@ -2382,7 +2415,6 @@ fn shares_deck_list_matches_the_core_predicate() {
         opp_name: None,
         result: "WON".to_string(),
         game_type: None,
-        mulligan_stats: false,
     };
     let cases: [(Option<&str>, &str); 8] = [
         (Some(A), A),       // 逐字相等
@@ -2457,6 +2489,7 @@ fn constructed_refresh_debounces_and_invalidates_by_identity() {
         mulligan: hm_data::cloud::parse::constructed_mulligan_slice_from(coin, None),
         format: format.to_string(),
         hero_class: "MAGE".to_string(),
+        ..ConstructedInput::default()
     };
     // 装一份「已经刷过」的云状态，好看出作废
     s.with_cloud_state_mut_for_test(|st| {
@@ -2549,10 +2582,12 @@ fn mulligan_advice_snapshot_follows_meta_trust() {
         preferred_card_ids: vec!["CS2_029".into(), "EX1_066".into()],
         format: "standard".into(),
         hero_class: "MAGE".into(),
+        deck_fingerprint: hm_core::deckstring::deck_list_fingerprint(Some(&deck_code(vec![(315, 2), (906, 2)]))),
         mulligan: hm_data::cloud::parse::constructed_mulligan_slice_from(
             Some("play"),
             Some("ROGUE"),
         ),
+        ..ConstructedInput::default()
     };
     let stat = |keep: f64| hm_data::meta::MetaCardStats {
         mull_keep: Some(keep),
@@ -2697,6 +2732,7 @@ fn reload_local_meta_keeps_cloud_until_deck_invalidates() {
         mulligan: hm_data::cloud::parse::constructed_mulligan_slice_from(None, None),
         format: "standard".to_string(),
         hero_class: "MAGE".to_string(),
+        ..ConstructedInput::default()
     };
     assert!(s.schedule_constructed_refresh(input("A"), 1_000));
     assert!(s.schedule_constructed_refresh(input("B"), 2_000));
@@ -2788,6 +2824,7 @@ fn hero_choice_offer_uses_class_winrates() {
         games: 2000.0,
         wins: wr * 20.0,
         wr,
+        ..hm_data::cloud::parse::ArenaClassCloudStat::default()
     };
     s.with_cloud_state_mut_for_test(|st| {
         st.arena_class_normal = Some(Arc::new(IndexMap::from([
@@ -3756,7 +3793,12 @@ fn arena_offer_is_memoized_for_identical_inputs() {
     let _ = s.build_arena_offer(&other, true);
     assert_eq!(s.arena_offer_builds(), 2, "候选换了重算一次");
     s.with_arena(|a| a.add_pick("CS2_032", "x", None));
-    let _ = s.build_arena_offer(&other, true);
+    assert!(s.build_arena_offer(&other, true).is_none(), "上一抓的内存帧仍在，不能再评分");
+    let next = ArenaOfferInput {
+        choices: Some(vec!["CS2_032".into(), "CS2_029".into(), "CS2_033".into()]),
+        ..input.clone()
+    };
+    assert!(s.build_arena_offer(&next, true).is_some());
     assert_eq!(
         s.arena_offer_builds(),
         3,
@@ -3768,7 +3810,7 @@ fn arena_offer_is_memoized_for_identical_inputs() {
             { "id": "CS2_032", "dbfId": 1004, "name": "新名", "cost": 6 }
         ]),
     );
-    let refreshed = s.build_arena_offer(&other, true).expect("三选一");
+    let refreshed = s.build_arena_offer(&next, true).expect("三选一");
     assert_eq!(s.arena_offer_builds(), 4, "同卡数更新也重算一次");
     assert_eq!(
         refreshed

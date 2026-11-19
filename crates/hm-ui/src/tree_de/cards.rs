@@ -1,7 +1,7 @@
 //! 大卡牌子树共用字段读取器；保持契约声明顺序与缺字段规则。
 
 use hm_contract::types::{
-    ArenaOfferCard, ArenaOfferVM, ArenaPackageHintVM, AssembleComponentVM, AssemblePoolVM,
+    ArenaOfferCard, ArenaOfferVM, ArenaPackageHintVM, ArenaPowerSample, AssembleComponentVM, AssemblePoolVM,
     CardDetailVM, CardDynamicPartVM, CardLiteVM, CardVM, CreatedCardVM, DeckKnownCardVM,
     DeckPosition, DeckPositionNamed, DynamicRelatedBranchVM, DynamicRelatedVM, HighlightVM,
     OppCardVM, OppGuessCardVM, OppHandCardVM, OppSummonedVM, PossibleCardVM, SideboardGroupVM,
@@ -45,6 +45,9 @@ fn lite_fields(f: &Fields<'_>) -> Result<CardLiteVM, Error> {
         card_id,
         name,
         cost,
+        retained_cost: f.opt("retainedCost")?,
+        generation_cost: f.opt("generationCost")?,
+        generation_discount: f.opt("generationDiscount")?,
         card_type: f.opt("type")?,
         rarity: f.opt("rarity")?,
         attack: f.opt("attack")?,
@@ -59,6 +62,9 @@ struct_readers! {
         req card_id,
         req name,
         req cost,
+        opt retained_cost,
+        opt generation_cost,
+        opt generation_discount,
         opt card_type as "type",
         opt rarity,
         opt attack,
@@ -92,6 +98,7 @@ pub(super) fn deck_known_card(v: &Value) -> Result<DeckKnownCardVM, Error> {
     let f = Fields::of(v, "DeckKnownCardVM")?;
     let lite = lite_fields(&f)?;
     Ok(DeckKnownCardVM {
+        entity_id: f.opt("entityId")?,
         card_id: lite.card_id,
         name: lite.name,
         cost: lite.cost,
@@ -131,6 +138,30 @@ pub(crate) fn card_detail(v: &Value) -> Result<Option<CardDetailVM>, Error> {
         query_side: f.opt_with("querySide", enums::match_side)?,
         assemble: f.opt_with("assemble", assemble_component)?,
         dynamic_parts: f.opt_with("dynamicParts", |v| seq_with(v, dynamic_part))?,
+        discover_selected: f.opt_with("discoverSelected", card_lites)?.unwrap_or_default(),
+        discover_shuffled: f.opt_with("discoverShuffled", card_lites)?.unwrap_or_default(),
+        earlier_discover_selected: f.opt_with("earlierDiscoverSelected", card_lites)?.unwrap_or_default(),
+        earlier_discover_shuffled: f.opt_with("earlierDiscoverShuffled", card_lites)?.unwrap_or_default(),
+        played_summons: f.opt_with("playedSummons", card_lites)?.unwrap_or_default(),
+        earlier_play_summons: f.opt_with("earlierPlaySummons", card_lites)?.unwrap_or_default(),
+        played_equips: f.opt_with("playedEquips", card_lites)?.unwrap_or_default(),
+        earlier_play_equips: f.opt_with("earlierPlayEquips", card_lites)?.unwrap_or_default(),
+        equipped_for_us: f.opt_with("equippedForUs", card_lites)?.unwrap_or_default(),
+        earlier_equipped_for_us: f.opt_with("earlierEquippedForUs", card_lites)?.unwrap_or_default(),
+        given_to_us: f.opt_with("givenToUs", card_lites)?.unwrap_or_default(),
+        earlier_given_to_us: f.opt_with("earlierGivenToUs", card_lites)?.unwrap_or_default(),
+        later_summons: f.opt_with("laterSummons", card_lites)?.unwrap_or_default(),
+        deck_casts: f.opt_with("deckCasts", card_lites)?.unwrap_or_default(),
+        earlier_deck_casts: f.opt_with("earlierDeckCasts", card_lites)?.unwrap_or_default(),
+        triggered_deck_casts: f.opt_with("triggeredDeckCasts", card_lites)?.unwrap_or_default(),
+        played_reveals: f.opt_with("playedReveals", card_lites)?.unwrap_or_default(),
+        earlier_play_reveals: f.opt_with("earlierPlayReveals", card_lites)?.unwrap_or_default(),
+        location_reveals: f.opt_with("locationReveals", card_lites)?.unwrap_or_default(),
+        trigger_reveals: f.opt_with("triggerReveals", card_lites)?.unwrap_or_default(),
+        observed_choices: f.opt_with("observedChoices", dynamic_related)?,
+        played_choice: f.opt_with("playedChoice", card_lite)?,
+        followup_discovers: f.opt_with("followupDiscovers", |v| seq_with(v, dynamic_related))?.unwrap_or_default(),
+        next_hand_form: f.opt_with("nextHandForm", dynamic_related)?,
         card: f.opt_with("card", card_lite)?,
         parents: f.req_with("parents", card_lites)?,
         related: f.req_with("related", card_lites)?,
@@ -138,12 +169,15 @@ pub(crate) fn card_detail(v: &Value) -> Result<Option<CardDetailVM>, Error> {
         premium_image: f.opt("premiumImage")?,
         dynamic: f.opt_with("dynamic", dynamic_related)?,
         condition: f.opt_with("condition", dynamic_related)?,
+        condition_note: f.opt("conditionNote")?,
         highlight: f.opt_with("highlight", highlight)?,
     }))
 }
 
 struct_readers! {
     fn highlight -> HighlightVM {
+        opt excludes_source,
+        opt scoped_only,
         req cards: card_lites,
         opt targets,
     }
@@ -180,11 +214,17 @@ struct_readers! {
         opt unknown_count,
     }
 
+    pub(super) fn arena_power_sample -> ArenaPowerSample {
+        req wr,
+        req n,
+    }
+
     pub(super) fn arena_offer_card -> ArenaOfferCard {
         req card_id,
         req name,
         req cost,
         opt wr,
+        opt hero_power_global: arena_power_sample,
         opt wr_kind: enums::arena_wr_kind,
         opt wr_tone: enums::wr_tone,
         opt n,
@@ -221,6 +261,7 @@ struct_readers! {
     pub(super) fn arena_offer -> ArenaOfferVM {
         req cards: arena_offer_cards,
         req source: enums::arena_offer_source,
+        opt hero_power_choice,
         opt stats_mode: enums::arena_stats_mode,
         opt stats_context: enums::arena_stat_context,
         opt class_wr,
@@ -255,10 +296,27 @@ struct_readers! {
         req turn,
         req origin,
         opt opening_coin,
+        opt live_creator_pool,
+        opt shifting_source_card_id,
+        opt transform_class,
+        opt transform_faction_hero,
+        opt mirror_roll,
+        opt coin,
+        opt known_card_type,
+        opt known_rarity,
+        opt icebelt_draw,
+        opt health_payment,
+        opt temporary,
         opt pos,
         opt card_id,
         opt name,
         opt cost,
+        opt generation_cost,
+        opt discovered_printed_cost,
+        opt minimum_discovered_cost,
+        opt previous_printed_cost,
+        opt generation_stats,
+        opt generation_stat_bonus,
         opt creator_card_id,
         opt creator_name,
         opt drawer_card_id,
@@ -270,8 +328,12 @@ struct_readers! {
         opt gift,
         opt markers,
         opt buffs,
+        opt selected_dark_gifts: card_lites,
+        opt unchosen_options: card_lites,
+        opt choice_source_name,
         opt pool_key,
         opt prepared,
+        opt prepare_discount,
         opt cost_delta,
         req source_kind,
         opt known,
@@ -288,6 +350,8 @@ struct_readers! {
     pub(super) fn summoned -> OppSummonedVM {
         (card_id, name, cost) = card_head,
         req count,
+        opt transformed_count,
+        opt rarity,
         opt creator_card_id,
         opt creator_name,
         opt possible_cards: possible_cards,
@@ -304,6 +368,7 @@ struct_readers! {
     pub(super) fn played -> OppCardVM {
         (card_id, name, cost) = card_head,
         req count,
+        opt rarity,
         opt premium,
     }
 }
@@ -382,6 +447,8 @@ mod tests {
         use hm_contract::types::{HighlightTargetVM, HighlightTargetZone, HighlightVM};
         let detail = CardDetailVM {
             highlight: Some(HighlightVM {
+                excludes_source: false,
+                scoped_only: true,
                 cards: Vec::new(),
                 targets: [
                     HighlightTargetZone::Hand,
@@ -390,8 +457,14 @@ mod tests {
                 ]
                 .into_iter()
                 .map(|zone| HighlightTargetVM {
+                    spell_school: None,
+                    known_deck_only: false,
+                    side: hm_contract::types::MatchSide::Me,
+                    hand_position: None,
+                    entity_id: Some(123),
                     card_id: "VAN_EX1_259".into(),
                     zone,
+                    secondary: false,
                 })
                 .collect(),
             }),
@@ -428,6 +501,7 @@ mod tests {
             dynamic: Some(DynamicRelatedVM::default()),
             dynamic_parts: Some(vec![CardDynamicPartVM::default()]),
             condition: Some(DynamicRelatedVM::default()),
+            condition_note: Some(hm_contract::types::UiText::key("pop.yshaarjReady")),
             highlight: Some(HighlightVM::default()),
             ..CardDetailVM::default()
         };

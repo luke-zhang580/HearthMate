@@ -31,8 +31,6 @@ struct_readers! {
         opt discover: super::combat::discover,
         opt bg,
         opt bg_pool,
-        opt meta_stats,
-        req meta_stats_sample,
         opt overlay: overlay_vm,
         opt counter_badges: super::combat::counter_badges,
         opt skin: super::skin::skin_frame,
@@ -76,6 +74,10 @@ struct_readers! {
         req sub,
         opt gold_tip,
         opt env,
+        opt shop_marks,
+        opt highlight_golden,
+        opt suggest_cards,
+        opt suggest_tribes,
         opt hp_curve,
         opt hero_picks,
         opt offer,
@@ -103,6 +105,7 @@ struct_readers! {
         req auto_expand,
         opt mulligan: mulligan_stage,
         opt hand_markers: hand_markers,
+        opt power_revision,
     }
 
     fn overlay_panels -> OverlayPanelsVM {
@@ -110,6 +113,7 @@ struct_readers! {
         req opp,
         req bg,
         req arena_stage,
+        opt arena_deck,
         req secret_cands,
         req mulligan_stage,
         req opp_hand_markers,
@@ -138,6 +142,10 @@ struct_readers! {
         req advice,
         req keep_text,
         req wr_text,
+        opt wr_label,
+        opt wr_impact,
+        opt wr_impact_label,
+        opt personal_keep,
         opt sample,
         opt tip,
     }
@@ -151,6 +159,8 @@ struct_readers! {
         req turn,
         opt badge,
         opt prepared,
+        opt health_payment,
+        opt temporary,
         opt cost,
         opt name,
         opt buffs,
@@ -161,6 +171,7 @@ struct_readers! {
     fn arena_draft -> ArenaDraftVM {
         req stage: arena_stage,
         req list: arena_list,
+        opt drafted,
     }
 
     fn arena_stage -> ArenaDraftStageVM {

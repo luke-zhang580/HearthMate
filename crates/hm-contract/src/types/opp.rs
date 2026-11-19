@@ -11,6 +11,8 @@ contract! {
         pub name: String,
         pub cost: i64,
         pub count: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub rarity: Option<String>,
         /// 品质：1 金色 / 2 钻石 / 3 异画（无则普通）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub premium: Option<i64>,
@@ -38,6 +40,13 @@ pub enum OppHandOrigin {
     Created,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IcebeltDrawHint {
+    PairContainsNonMinion,
+    NonMinion,
+}
+
 contract! {
     /// ATTACHED 附魔（对手手牌上的 buff）。`OppHandCardVM.buffs` 的内联对象。
     pub struct CardBuffVM {
@@ -59,6 +68,38 @@ contract! {
         /// 根据开局发牌过程确认是系统给后手的幸运币，而非普通效果生成。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub opening_coin: Option<bool>,
+        /// On-demand relations for a known hand card or its public creator.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub live_creator_pool: Option<bool>,
+        /// Public effect that transformed this hidden card. Its creator is recorded separately.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub shifting_source_card_id: Option<String>,
+        /// Public class and active faction hero when the current form was rolled.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub transform_class: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub transform_faction_hero: Option<String>,
+        /// Public trigger sequence of a hand/deck copy; refresh even if the hero stayed the same.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub mirror_roll: Option<i64>,
+        /// A generated or drawn Coin identified by a public tag or card ID.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub coin: Option<bool>,
+        /// A public card type even when the card's identity is still hidden.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub known_card_type: Option<String>,
+        /// Printed rarity guaranteed by the confirmed effect that produced this hidden card.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub known_rarity: Option<String>,
+        /// Information about the two cards drawn by one Icebelt Magi battlecry.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub icebelt_draw: Option<IcebeltDrawHint>,
+        /// This generated card pays with health during the current turn.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub health_payment: Option<bool>,
+        /// This card is temporary and will be discarded at the end of its holder's turn.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub temporary: Option<bool>,
         /// 实际手牌左右位置（ZONE_POSITION，1 起）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pos: Option<i64>,
@@ -68,12 +109,30 @@ contract! {
         pub name: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub cost: Option<i64>,
+        /// Cost at generation, established by the confirmed effect for this hand entity.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub generation_cost: Option<i64>,
+        /// Printed mana cost required by the Discover effect, before it reprices the result.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub discovered_printed_cost: Option<i64>,
+        /// Minimum discovery cost inferred when Ivory Knight healed its hero to full health.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub minimum_discovered_cost: Option<i64>,
+        /// Printed cost of the spell before Ascent replaced it, independent of its actual hand cost.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub previous_printed_cost: Option<i64>,
+        /// Attack and health set by the confirmed creation effect, before later modifiers.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub generation_stats: Option<[i64; 2]>,
+        /// Attack/health (attack/durability for a weapon) granted by the confirmed source.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub generation_stat_bonus: Option<[i64; 2]>,
         /// 生成该牌的创建者卡牌 id（来自日志 CREATOR）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub creator_card_id: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub creator_name: Option<String>,
-        /// 公开效果将此牌从牌库抽入手牌的来源；与 CREATOR 独立。
+        /// 公开效果抽到或取回此牌的来源；与 CREATOR 独立。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub drawer_card_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -99,12 +158,23 @@ contract! {
         /// ATTACHED 附魔（对手手牌上的 buff）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub buffs: Option<Vec<CardBuffVM>>,
+        /// Publicly selected Dark Gifts, independent of subsequent enchantment visibility.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub selected_dark_gifts: Option<Vec<CardLiteVM>>,
+        /// Other publicly revealed options from the choice that produced this hand card.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub unchosen_options: Option<Vec<CardLiteVM>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub choice_source_name: Option<String>,
         /// Firestone 具名生成池（CONCOCTIONS / 动物伙伴等）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pool_key: Option<String>,
-        /// 对手把这张牌「预备」过（PREPARE_REVEALED）：下回合它会减费
+        /// 对手把这张手牌「预备」过。
         #[serde(skip_serializing_if = "Option::is_none")]
         pub prepared: Option<bool>,
+        /// 公开预备动作给出的减费量，独立于其他费用修正与最终费用。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub prepare_discount: Option<i64>,
         /// 纯净圣母 `BE_036` 给这张手牌的累计费用修正：负数是减了几费；0 或没有时缺省。
         /// 只记我们从 POWER 块里算出来的那部分，不是实体当前费用（对手手牌费用日志不给）。
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -125,13 +195,33 @@ contract! {
     }
 }
 
+impl OppHandCardVM {
+    pub fn pool_anchor_id(&self) -> Option<&str> {
+        self.card_id.as_deref().or(self.shifting_source_card_id.as_deref()).or(self.creator_card_id.as_deref())
+    }
+
+    /// A hidden card can have a public COST tag before its identity is revealed.
+    /// Ignore incomplete identities: their cost may be a catalog fallback.
+    pub fn visible_cost(&self) -> Option<i64> {
+        if self.known == Some(true) || self.card_id.is_none() {
+            self.cost
+        } else {
+            None
+        }
+    }
+}
+
 contract! {
-    /// 衍生 / 召唤进场的牌（非从手牌打出）。
+    /// 非从手牌打出的公开衍生牌，分别计入场和在场变形次数。
     pub struct OppSummonedVM {
         pub card_id: String,
         pub name: String,
         pub cost: i64,
         pub count: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub transformed_count: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub rarity: Option<String>,
         /// 创建者卡牌 id（有 CREATOR 时）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub creator_card_id: Option<String>,
@@ -190,6 +280,9 @@ contract! {
     ///
     /// 已知位置的牌；`CardLiteVM` 字段在此平铺。
     pub struct DeckKnownCardVM {
+        /// Identity of this publicly known deck copy, when supplied by the tracker.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub entity_id: Option<i64>,
         // ── 以下 8 个字段来自 CardLiteVM（序列化为同层字段） ──
         pub card_id: String,
         pub name: String,
@@ -294,7 +387,7 @@ contract! {
         pub hand_size: i64,
         pub deck_count: i64,
         pub played: Vec<OppCardVM>,
-        /// 衍生/召唤进场的牌（非从手牌打出：token/复活/从牌库拉出）
+        /// 衍生/召唤进场的牌及公开变形结果。
         pub summoned: Vec<OppSummonedVM>,
         pub hand: Vec<OppHandCardVM>,
         pub mulligan_count: i64,

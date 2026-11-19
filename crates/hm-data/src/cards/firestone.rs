@@ -724,11 +724,78 @@ fn related_table_bodies(src: &str) -> Result<Vec<&str>, FirestoneExtractError> {
     Ok(out)
 }
 
+/// Resolve the bundle expression without running code from the installed extension.
+fn filtered_fable_packages(
+    src: &str,
+    expression: &str,
+    card_ids: &IndexMap<String, String>,
+) -> Option<Vec<String>> {
+    let conditions = expression
+        .strip_prefix("FABLE_PACKAGES.filter(p => ")?
+        .split_once(").flat()")?;
+    if !matches!(conditions.1.trim_start().chars().next(), None | Some(',')) {
+        return None;
+    }
+    let module = src
+        .split_once("const FABLE_PACKAGES = ")?
+        .1
+        .split_once(".fablePackages;")?
+        .0;
+    if module.is_empty()
+        || !module
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return None;
+    }
+    let prefix = format!("p !== {module}.");
+    let mut excluded: IndexSet<&str> = conditions
+        .0
+        .split("&&")
+        .map(|part| part.trim().strip_prefix(&prefix))
+        .collect::<Option<_>>()?;
+    let exported_array = |name: &str| {
+        let needle = format!("exports.{name} = [");
+        let open = src.find(&needle)? + needle.len() - 1;
+        let close = matching_bracket(src, open, '[', ']')?;
+        Some(&src[open + 1..close])
+    };
+    let mut rest = exported_array("fablePackages")?.trim();
+    let mut ids = Vec::new();
+    while !rest.is_empty() {
+        let (bundle, tail) = if rest.starts_with('[') {
+            let end = matching_bracket(rest, 0, '[', ']')?;
+            (Some(&rest[1..end]), &rest[end + 1..])
+        } else {
+            let end = rest.find(',').unwrap_or(rest.len());
+            let name = rest[..end].trim().strip_prefix("exports.")?;
+            let bundle = if excluded.shift_remove(name) {
+                None
+            } else {
+                Some(exported_array(name)?)
+            };
+            (bundle, &rest[end..])
+        };
+        if let Some(bundle) = bundle {
+            for member in bundle.split(',') {
+                let (_, name) = member.trim().split_once(".CardIds.")?;
+                ids.push(card_ids.get(name)?.clone());
+            }
+        }
+        rest = match tail.trim() {
+            "" => break,
+            more => more.strip_prefix(',')?.trim_start(),
+        };
+    }
+    excluded.is_empty().then_some(ids)
+}
+
 fn parse_related_object(
+    src: &str,
     body: &str,
     card_ids: &IndexMap<String, String>,
     named: &IndexMap<String, Vec<String>>,
-) -> IndexMap<String, Vec<String>> {
+) -> Result<IndexMap<String, Vec<String>>, FirestoneExtractError> {
     static KEY_RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\[(?:[\w$]+)\.CardIds\.([\p{L}\p{N}_]+)\]\s*:").expect("constant regex")
     });
@@ -754,6 +821,13 @@ fn parse_related_object(
                 };
                 parse_list_body(&body[i + 1..end], card_ids, named)
             }
+            _ if body[i..].starts_with("FABLE_PACKAGES.filter(") => Some(
+                filtered_fable_packages(src, &body[i..], card_ids).ok_or_else(|| {
+                    FirestoneExtractError::Shape(format!(
+                        "unresolved Fabled bundles for {source_id}"
+                    ))
+                })?,
+            ),
             _ => ident_re
                 .captures(&body[i..])
                 .and_then(|c| c.get(1))
@@ -775,7 +849,7 @@ fn parse_related_object(
         }
     }
     out.retain(|_, ids| !ids.is_empty());
-    out
+    Ok(out)
 }
 
 fn merge_related(
@@ -845,7 +919,8 @@ pub fn extract_firestone_pack_from_source(
     let related = merge_related(
         related_table_bodies(related_js)?
             .into_iter()
-            .map(|body| parse_related_object(body, &card_ids, &lookup)),
+            .map(|body| parse_related_object(related_js, body, &card_ids, &lookup))
+            .collect::<Result<Vec<_>, _>>()?,
     );
     let endpoints = main_js
         .map(extract_endpoints_from_main)
@@ -1070,6 +1145,32 @@ mod tests {
             !pack.groups.contains_key("CANNONEER"),
             "单张牌的常量不进组表"
         );
+    }
+
+    #[test]
+    fn filtered_fabled_bundle_keeps_only_included_packages() {
+        let js = r#"
+            CardIds["Dragon"] = "TOT_332";
+            CardIds["One"] = "TIME_009";
+            CardIds["Two"] = "TIME_009t1";
+            CardIds["Three"] = "TIME_005";
+            CardIds["Skip"] = "TIME_020";
+            exports.kept = [api.CardIds.Three];
+            exports.skipped = [api.CardIds.Skip];
+            exports.fablePackages = [[api.CardIds.One, api.CardIds.Two], exports.skipped, exports.kept];
+            const FABLE_PACKAGES = utils.fablePackages;
+            exports.RELATED_CARDS_DATA = {
+              [api.CardIds.Dragon]: FABLE_PACKAGES.filter(p => p !== utils.skipped).flat()
+            };
+        "#;
+        let extract =
+            |source: &str| extract_firestone_pack_from_source(source, "19.3.2", None, 1.0);
+        assert_eq!(
+            extract(js).unwrap().related["TOT_332"],
+            ["TIME_009", "TIME_009t1", "TIME_005"]
+        );
+        assert!(extract(&js.replace("!== utils.skipped", "!== utils.unknown")).is_err());
+        assert!(extract(&js.replace("api.CardIds.Three]", "api.CardIds.Unknown]")).is_err());
     }
 
     /// 合并哪些分表只看 `RELATED_CARDS_DATA` 对象层的展开（分表里再展开的也跟进去）；

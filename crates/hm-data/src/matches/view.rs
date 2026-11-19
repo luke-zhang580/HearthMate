@@ -1393,8 +1393,6 @@ pub struct MatchLite {
     /// 对局类型：战棋 / 佣兵的旧记录可能带着上一局构筑的卡组码，
     /// 卡组战绩读时按它排除；战棋「前四记 WON」也不进重逢战绩。
     pub game_type: Option<String>,
-    /// 这局计入战绩页留牌统计（`insights::counts_for_mulligan_stats`）。
-    pub mulligan_stats: bool,
 }
 
 impl MatchLite {

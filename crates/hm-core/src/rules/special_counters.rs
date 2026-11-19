@@ -379,8 +379,8 @@ impl SpecialCounterTables {
             );
             push(
                 "TREANT_TOKEN_IDS",
-                HSJSON,
-                RuleExpect::name("(?i)^treant$").with_types(&["MINION"]),
+                "Firestone card data 256589 isTreant + HSJSON enUS cards.json",
+                RuleExpect::name(r"(?i)\btreant\b").with_types(&["MINION"]),
             );
             push("TREANT_COUNTER_CARDS", FS, RuleExpect::text("(?i)treant"));
             push(

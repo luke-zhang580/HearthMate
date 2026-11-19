@@ -206,10 +206,19 @@ fn deck_order_imp_gangster_bottom_and_frame_up_top_follow_real_log_order() {
         "D 10:00:01.0000000 GameState.DebugPrintEntityChoices() - Entities[0]=[entityName=小鬼奶奶 id=135 zone=SETASIDE zonePos=0 cardId=JAIL_399t1 player=2]".into(),
     ];
     feed(&mut t, &parse(&mut parser, &choice));
-    let chosen = [
+    let chosen: [String; 2] = [
         "D 10:00:02.0000000 GameState.DebugPrintEntitiesChosen() - id=3 Player=Opp#456 EntitiesCount=1".into(),
         "D 10:00:02.0000000 GameState.DebugPrintEntitiesChosen() - Entities[0]=[entityName=小鬼奶奶 id=135 zone=SETASIDE zonePos=0 cardId=JAIL_399t1 player=2]".into(),
     ];
+    // A linked copy from a different choice cannot move a second real card.
+    feed(&mut t, &parse(&mut parser, &[
+        pw("FULL_ENTITY - Creating ID=136 CardID=JAIL_399t1"),
+        pw("    tag=CONTROLLER value=2"), pw("    tag=ZONE value=SETASIDE"),
+        pw("TAG_CHANGE Entity=136 tag=LINKED_ENTITY value=111"),
+        chosen[0].clone(), chosen[1].replace("id=135 ", "id=136 "),
+    ]));
+    assert!(known_edge(&t, true, Top).is_empty());
+    feed(&mut t, &parse(&mut parser, &choice[3..]));
     // head 和选中实体跨轮询批次也要识别，不能把未选中的发现选项都记成顶牌。
     feed(&mut t, &parse(&mut parser, &chosen[..1]));
     assert!(known_edge(&t, true, Top).is_empty());
@@ -394,6 +403,7 @@ fn b1_09_damage_on_turn_saturates() {
         attacker_entity_id: None,
         attacker_controller: None,
         attacker_is_minion: None,
+        secret_action: None,
     };
     feed(&mut t, &[hit.clone(), hit]);
     assert_eq!(t.cs.history.damage_on_turn.mine, i64::MAX);
@@ -1435,6 +1445,31 @@ fn deck_reveal(entity_id: i64, card_id: &str) -> PowerEvent {
     }
 }
 
+#[test]
+fn unbound_original_and_generated_copies_have_separate_deck_evidence() {
+    let (mut t, mut p) = begun(
+        tracker(vec![named_card(2, "A", 11, "MINION")]),
+        "20:A:1:DECK 21::1:DECK 39:SRC:1:PLAY",
+    );
+    log(&mut t, &mut p, &shuffled_in("40:A"));
+    feed(&mut t, &[deck_reveal(20, "A"), deck_reveal(20, "A")]);
+    assert_eq!(t.cs.created.get("A"), Some(&1));
+    log(&mut t, &mut p, "@20 z=HAND");
+    assert!(!t.cs.my_hand_gained.contains_key(&20));
+    assert_eq!(t.cs.created.get("A"), Some(&1));
+    log(&mut t, &mut p, "@20 z=DECK");
+    let view = t.deck_vm().unwrap();
+    let known = view.other_known.unwrap();
+    assert_eq!(known.iter().filter(|c| c.card_id == "A").count(), 2);
+    assert_eq!(view.unknown_count, 1);
+    assert_eq!(t.cs.created.get("A"), Some(&1));
+    log(&mut t, &mut p, "@40 z=HAND");
+    assert!(t.cs.my_hand_gained.contains_key(&40));
+    assert_eq!(t.cs.created.get("A"), Some(&0));
+    assert!(t.cs.history.deck_known.mine.contains_key(&20));
+    assert!(!t.cs.history.deck_known.mine.contains_key(&40));
+}
+
 /// 已知身份的生成牌在牌库里被再次揭示（Xavius / 拼点 / 疏浚），created 被重复计数；
 /// 两张都抽走后牌库面板还剩 1 张幽灵 X。
 #[test]
@@ -1485,7 +1520,7 @@ fn b2_08_hidden_created_card_goes_to_unknown_bucket_then_converts() {
     assert_eq!(t.cs.created.get("?"), Some(&0));
 }
 
-/// 「从牌库发现」的生成池（Xavius EDR_856，source=deck）不含已知身份的洗入牌。
+/// 「从牌库发现」需要包括已知身份的洗入牌。
 #[test]
 fn b2_19_deck_gen_pool_includes_known_shuffled_cards() {
     let (mut t, mut p) = begun(
@@ -1503,6 +1538,37 @@ fn b2_19_deck_gen_pool_includes_known_shuffled_cards() {
     let ids: Vec<&str> = related.cards.iter().map(|c| c.card_id.as_str()).collect();
     assert!(ids.contains(&"A"), "卡组条目在池里：{ids:?}");
     assert!(ids.contains(&"X"), "已知身份的洗入牌也在牌库里：{ids:?}");
+}
+
+#[test]
+fn held_xavius_shows_only_confirmed_deck_minions_without_a_deck_list() {
+    use hm_contract::types::{CardQueryContext, MatchSide};
+    let (mut t, mut p) = begun(
+        tracker(vec![
+            named_card(2, "EDR_856", 500, "MINION"),
+            named_card(2, "M", 11, "MINION"),
+            named_card(2, "S", 12, "SPELL"),
+        ]).with_rules(Box::new(repo_rules())),
+        "20:EDR_856:1:HAND 21:M:1:HAND 22:S:1:HAND 23::1:DECK",
+    );
+    log(&mut t, &mut p, "@21 z=DECK\n@22 z=DECK");
+    let preview = |tracker: &Tracker, side, entity_id| {
+        tracker.card_related_context("EDR_856", Some(&CardQueryContext {
+            side, entity_id, match_started_at: tracker.match_started_at().unwrap(),
+        })).dynamic
+    };
+    let pool = preview(&t, MatchSide::Me, Some(20)).unwrap();
+    assert_eq!(pool.title_key.as_deref(), Some("pop.confirmedDeckCandidates"));
+    assert_eq!(pool.cards.iter().map(|c| c.card_id.as_str()).collect::<Vec<_>>(), ["M"]);
+    assert_eq!(pool.unknown_count, None);
+    assert!(t.dynamic_related_for("EDR_856", MatchSide::Me, Some(20)).is_none());
+    assert!(preview(&t, MatchSide::Me, None).is_none());
+    assert!(preview(&t, MatchSide::Opp, Some(20)).is_none());
+    t.cs.deck_model_tainted.mine = true;
+    assert!(preview(&t, MatchSide::Me, Some(20)).is_none());
+    t.cs.deck_model_tainted.mine = false;
+    log(&mut t, &mut p, "@21 z=HAND");
+    assert!(preview(&t, MatchSide::Me, Some(20)).is_none());
 }
 
 /* ─────────────── 洗入的复制 / 偷来的牌从牌库抽到后打出 ─────────────── */
@@ -1553,15 +1619,22 @@ fn b2_13_original_deck_card_is_not_counted() {
         !t.cs.my_hand_gained.contains_key(&40),
         "原牌换控回来仍保留自己的牌库来源"
     );
-    let evs = scenario::lines(&mut p, "@40 z=DECK\n@40 CONTROLLER=2\n@40 CONTROLLER=1");
+    log(&mut t, &mut p, "@40 z=DECK");
+    assert!(t.cs.history.deck_known.mine.contains_key(&40));
+    let evs = scenario::lines(&mut p, "@40 CONTROLLER=2");
     assert_eq!(
         evs.iter()
             .filter(|e| matches!(e, PowerEvent::ControlChange { zone, .. } if zone == "DECK"))
             .count(),
-        2,
+        1,
         "{evs:?}"
     );
     feed(&mut t, &evs);
+    assert!(!t.cs.history.deck_known.mine.contains_key(&40));
+    assert!(t.cs.history.deck_known.opp.contains_key(&40));
+    log(&mut t, &mut p, "@40 CONTROLLER=1");
+    assert!(!t.cs.history.deck_known.opp.contains_key(&40));
+    assert!(t.cs.history.deck_known.mine.contains_key(&40));
     assert_eq!(
         t.deck.get(11).map(|e| e.remaining),
         Some(2),

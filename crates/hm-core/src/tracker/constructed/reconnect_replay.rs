@@ -42,8 +42,8 @@ impl Tracker {
                 };
                 if let Some(g) = map.get_mut(&rec.key) {
                     g.count -= 1;
-                    if let Some(turns) = g.died_turns.as_mut() {
-                        turns.pop();
+                    if let Some(seq) = rec.death_seq {
+                        g.deaths.retain(|death| death.seq != seq);
                     }
                     if g.count <= 0 {
                         map.shift_remove(&rec.key);
@@ -101,13 +101,18 @@ impl Tracker {
     pub(in crate::tracker) fn begin_reconnect_board_replay(&mut self) {
         self.abandon_unsealed_plays();
         if self.bg.bg_mode {
+            self.bg.bg_shop.clear();
+            self.bg.bg_shop_slots.clear();
             return;
         }
         let cs = &mut self.cs;
+        cs.godfrey_queues.clear();
         cs.two_mana_payers.clear();
         cs.two_mana_payment_order.clear();
         cs.hero_vitals.clear();
         cs.hero_atk.clear();
+        cs.hero_power_entity.clear();
+        cs.hero_power_cards.clear();
         cs.board.clear();
         cs.weapon_atk.clear();
         let hand = std::mem::take(&mut cs.my_hand);
@@ -115,11 +120,13 @@ impl Tracker {
             minions: std::mem::take(&mut cs.minions_in_play),
             secrets: std::mem::take(&mut cs.active_secrets),
             secret_creators: std::mem::take(&mut cs.secret_creators),
+            secret_hand_origins: std::mem::take(&mut cs.secret_hand_origins),
             opp_known_secrets: std::mem::take(&mut cs.opp_known_secrets),
             secret_classes: std::mem::take(&mut cs.secret_classes),
             secret_locked: std::mem::take(&mut cs.secret_locked),
             my_secret_cards: std::mem::take(&mut cs.my_secret_cards),
             effects: std::mem::take(&mut cs.effects),
+            void_cards: std::mem::take(&mut cs.history.void_cards),
             hand_baseline: Some(hand),
         };
         cs.unknown_type_in_play.clear();
@@ -152,8 +159,23 @@ impl Tracker {
         let replay = &mut self.cs.reconnect_board_replay;
         let minion = replay.minions.shift_remove(&eid);
         let effect = replay.effects.shift_remove(&eid);
+        if let Some(mut card) = replay.void_cards.shift_remove(&eid).filter(|_| {
+            ev.to == "SETASIDE" && ev.controller > 0
+        }) {
+            card.controller = ev.controller;
+            if !ev.card_id.is_empty() {
+                card.card_id = ev.card_id.to_owned();
+            }
+            self.cs.history.void_cards.insert(eid, card);
+        }
         let in_hand_before = replay.hand_baseline.as_ref().map(|b| b.contains_key(&eid));
-        if ev.to == "SECRET" {
+        // A slot previously tracked on the opponent's side cannot carry its
+        // exclusions or source to our side after a disconnected transfer.
+        let returned_to_same_side = !replay.secrets.contains_key(&eid)
+            || (ev.controller > 0 && !mine);
+        if ev.to == "SECRET" && returned_to_same_side
+            && replay.secret_hand_origins.get(&eid).is_none_or(|origin| origin.controller == ev.controller)
+        {
             self.restore_replayed_secret(eid);
         } else {
             self.drop_replayed_secret(eid);
@@ -187,7 +209,8 @@ impl Tracker {
             self.clear_constructed_board_combat(eid);
             self.cs.weapon_atk.shift_remove(&eid);
         }
-        if let Some(rec) = minion.filter(|_| minion_stays) {
+        if let Some(mut rec) = minion.filter(|_| minion_stays) {
+            rec.hand_play_turn = None;
             self.cs.minions_in_play.insert(eid, rec);
         }
         if let Some(mut e) = effect.filter(|_| effect_stays) {
@@ -220,6 +243,9 @@ impl Tracker {
         if let Some(c) = creator {
             self.cs.secret_creators.insert(eid, c);
         }
+        if let Some(origin) = replay.secret_hand_origins.shift_remove(&eid) {
+            self.cs.secret_hand_origins.insert(eid, origin);
+        }
         if let Some(k) = known {
             self.cs.opp_known_secrets.insert(eid, k);
         }
@@ -239,6 +265,7 @@ impl Tracker {
         let replay = &mut self.cs.reconnect_board_replay;
         replay.secrets.shift_remove(&eid);
         replay.secret_creators.shift_remove(&eid);
+        replay.secret_hand_origins.shift_remove(&eid);
         replay.opp_known_secrets.shift_remove(&eid);
         replay.secret_classes.shift_remove(&eid);
         replay.secret_locked.shift_remove(&eid);
@@ -292,7 +319,7 @@ impl Tracker {
 
     /// 按已观察到的旧牌库来源结算一次离库；身份未知的原始牌继续挂账。
     /// 生成牌的空来源代表「?」桶，无需猜初始卡组的哪一行。
-    pub(super) fn settle_deck_exit(
+    pub(in crate::tracker) fn settle_deck_exit(
         &mut self,
         entity_id: i64,
         mine: bool,

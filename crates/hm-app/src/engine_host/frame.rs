@@ -45,8 +45,10 @@ pub struct EngineFrameInput {
     pub hs: EngineHsInput,
     /// 引擎手上的不可变卡库快照（对手传说组提示在锁外查卡面；未装配时 `None`）
     pub cards: Option<std::sync::Arc<hm_data::cards::CardsDb>>,
+    pub(crate) rules: Option<std::sync::Arc<hm_core::rules::RuleSet>>,
     /// 采集这一刻之后的引擎修订号（与 [`crate::engine_host::EngineFacts::revision`] 同一计数）
     pub revision: u64,
+    pub(crate) power_revision: u64,
     /// 本帧的随从池（与 `bg_pool_shard` 同一份，`Arc` 共享不复制）：帧装配算战棋面板的随从池派生用；
     /// 非战棋局 / 直接构造的输入为 `None`（后者退回 `snapshot.bg_pool`）
     pub bg_pool: Option<std::sync::Arc<hm_contract::bg::BgPoolVM>>,
@@ -84,6 +86,7 @@ impl EngineFrameInput {
             local_player_name: e.local_player_name(),
             hs: EngineHsInput::of(e, now),
             cards: Some(e.cards()),
+            rules: Some(e.rules()),
             snapshot,
             bg_pool_shard,
             bg_pool,
@@ -97,6 +100,7 @@ impl EngineFrameInput {
             unreachable_counters: e.tracker().unreachable_counters(),
             client_table: e.client_table(),
             revision,
+            power_revision: e.power_revision(),
         }
     }
 }

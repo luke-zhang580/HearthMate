@@ -107,6 +107,7 @@ impl Tracker {
 
     /// 反转 `controller` 牌库的全部位置情报（见模块文档）。
     fn reverse_deck_order(&mut self, controller: i64) {
+        self.deck_ends_mut(controller).reverse();
         let mine = controller == self.cs.my_player_id;
         let counts = self.cs.counts;
         let (deck_count, count_known) = if mine {

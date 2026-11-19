@@ -2,7 +2,7 @@
 //!
 //! 来源是 Firestone 19.3.2 `libs/game-state/src/lib/card-highlight/card-id-selectors.ts` 的逐卡 `selector` switch 与各卡模块
 //! `libs/game-state/src/lib/services/cards/*.ts` 的 `selector:` 钩子，谓词翻译成 [`GenPoolFilter`] 的键。表里只收**静态卡面
-//! 谓词**（类型 / 种族 / 机制 / 学派 / 稀有度 / 费用 / 攻血 / 精确 id / 职业集）：派生标签由独立高亮事实表提供；对局状态谓词（`notInInitialDeck` / `fromAnotherClass` …）不进表，逐卡原因见
+//! 谓词**（类型 / 种族 / 机制 / 学派 / 稀有度 / 费用 / 攻血 / 精确 id / 职业集）：派生标签由独立高亮事实表提供。少量对局条件由 tracker 的具名上下文处理，逐卡原因见
 //! `docs/card-support-questions.md` Q28。Firestone `highlightConditions(a, b, …)` 任一分支命中即亮，写成 `branches`，
 //! 宿主合并成一个集合、不分强弱。
 //!
@@ -15,7 +15,8 @@ use indexmap::IndexMap;
 use indexmap::IndexSet;
 use serde::{Deserialize, Serialize};
 
-use crate::card_id::card_id_lookup_keys;
+use crate::card_id::{card_id_lookup_keys, strip_set_prefix};
+use crate::cards_db::CardData;
 
 use super::data::RuleLoader;
 #[cfg(any(test, feature = "test-support"))]
@@ -35,8 +36,56 @@ pub enum HighlightZone {
     Hand,
     Deck,
     Play,
+    Graveyard,
     /// 上游的其他区域；当前只扫描已确认属于其中的我方场上随从。
     Other,
+}
+
+/// 需要可靠对局事实的高亮规则。通用卡面过滤器仍保持纯静态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HighlightContext {
+    OpposingDeck,
+    OpposingZones,
+    OpponentMinionsPlayedLastTurn,
+    StartingDeck,
+    SideboardCopies,
+    FriendlyZones,
+    /// Only cards already in hand can currently satisfy the interaction.
+    FriendlyHandPartners,
+    /// Spells cast on the supplier itself, subject to its current target restrictions.
+    SpellsOnSelf,
+    /// Healing producers in their current zone, including live Lifesteal gained or lost.
+    HealingPartners,
+    /// Spell doubling while equipped and the Medivh discount before equipping.
+    Atiesh,
+    /// Spells cast on minions can change from targeted to untargeted during a match.
+    MinionTargetSpells,
+    /// Held spells the player can aim at an enemy before playing Chatty Macaw.
+    EnemyTargetSpells,
+    /// Prospective partners for a card before it is played. A resolved entity no longer needs them.
+    BeforePlay,
+    FriendlyPartnersAndSpellTargets,
+    FriendlyReborn,
+    FriendlyRush,
+    ImpFormants,
+    EntireHand,
+    /// Board ability partners. Silence on either minion leaves only the printed relationship.
+    FriendlyBoardAbility,
+    CurrentDeckCost,
+    CopiedHand,
+    BottomThree,
+    OtherClass,
+    RemainingSpellSchools,
+    LastFriendlyMinionSpell,
+    ExcludeSourceEntity,
+    OpponentKnown,
+    OpponentNoninitial,
+    Noninitial,
+    NoninitialAboveOne,
+    CurrentHandCost,
+    TemporaryCards,
+    ActiveBoardAura,
 }
 
 /// Firestone `highlightConditions` 的一支：任一支命中即亮。`label` 只为给人读、保证分支可区分，不进界面。
@@ -47,7 +96,47 @@ pub struct HighlightBranch {
     /// 该支独立区域；缺省时沿用整条规则的区域。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zones: Option<Vec<HighlightZone>>,
+    /// 命中时用次级描边。目标同时命中主分支时仍按主分支显示。
+    #[serde(default)]
+    pub secondary: bool,
     pub filter: GenPoolFilter,
+}
+
+/// Whether selecting an enemy requires Quickdraw to be active (or inactive).
+pub(crate) fn enemy_target_quickdraw(card_id: &str) -> Option<bool> {
+    match strip_set_prefix(card_id) {
+        "WW_348" => Some(true),
+        "WW_377" => Some(false),
+        _ => None,
+    }
+}
+
+/// Positive evidence from printed targeting effects and successful player
+/// PLAY blocks with a confirmed enemy target in the 256589 log audit.
+pub(crate) fn enemy_target_spell(card: &CardData) -> bool {
+    card.card_type.as_deref() == Some("SPELL") && matches!(
+        strip_set_prefix(&card.id),
+        "AT_004" | "AT_005" | "AT_037" | "AT_064" | "BAR_541" | "BAR_801" | "BE_201" | "BE_284"
+            | "BE_302" | "BE_325" | "BE_559" | "BE_842" | "BE_854" | "BE_877" | "BE_EVENT_102"
+            | "BOT_222" | "BOT_453" | "BRM_013" | "BT_072" | "BT_801" | "CATA_009" | "CATA_203"
+            | "CATA_215" | "CATA_303" | "CATA_485" | "CATA_557" | "CATA_EVENT_402" | "CS1_130"
+            | "CS2_008" | "CS2_022" | "CS2_024" | "CS2_029" | "CS2_072" | "CS2_076" | "CS2_094"
+            | "CS2_108" | "DAL_010" | "DEEP_003" | "DEEP_009" | "DEEP_011" | "DEEP_021"
+            | "DEEP_025" | "DEEP_031" | "DEEP_032" | "DINO_406" | "DINO_429" | "DRG_219"
+            | "DS1_185" | "EDR_252" | "EDR_463" | "EDR_814" | "END_007" | "END_014" | "END_020"
+            | "END_023" | "END_025" | "EX1_154" | "EX1_173" | "EX1_238" | "EX1_246" | "EX1_278"
+            | "EX1_302" | "EX1_309" | "EX1_391" | "FIR_910" | "FIR_939" | "ICC_055" | "JAIL_225"
+            | "JAIL_433" | "JAIL_515" | "JAIL_801" | "JAIL_803" | "JAIL_891" | "JAM_022"
+            | "REV_939" | "RLK_024" | "RLK_025" | "RLK_063" | "SCH_512" | "SW_088" | "SW_108"
+            | "SW_442" | "TIME_216" | "TIME_218" | "TIME_600" | "TIME_611" | "TIME_702"
+            | "TIME_712" | "TIME_750" | "TIME_855" | "TLC_221" | "TLC_230" | "TLC_447" | "TOY_508"
+            | "TTN_454" | "TTN_477" | "TTN_726" | "TTN_753" | "TTN_853" | "VAC_324" | "VAC_404"
+            | "VAC_410" | "VAC_416" | "VAC_417" | "VAC_427" | "VAC_428" | "VAC_460" | "VAC_513"
+            | "VAC_526" | "VAC_915" | "VAC_931" | "VAC_951" | "VAC_952" | "WORK_007" | "WORK_014"
+            | "WORK_030" | "WW_009" | "WW_080" | "WW_325" | "WW_352" | "WW_354" | "WW_365"
+            | "WW_378" | "WW_380" | "WW_393" | "WW_403" | "WW_409" | "WW_410" | "YOG_082"
+            | "YOG_508" | "YOG_526"
+    )
 }
 
 /// 一张查询卡的高亮规则：扫哪些区域 + 一个过滤器或若干分支（恰好写其一）。
@@ -55,6 +144,14 @@ pub struct HighlightBranch {
 #[serde(deny_unknown_fields)]
 pub struct HighlightRule {
     pub zones: Vec<HighlightZone>,
+    /// A card in hand matching this filter can also point back to the source.
+    #[serde(default, rename = "reverseHand", skip_serializing_if = "std::ops::Not::not")]
+    pub reverse_hand: bool,
+    /// A held card can trigger this supplier's ongoing ability while it is on the board.
+    #[serde(default, rename = "reverseActiveMinion", skip_serializing_if = "std::ops::Not::not")]
+    pub reverse_active_minion: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<HighlightContext>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filter: Option<GenPoolFilter>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -79,6 +176,14 @@ enum HighlightRuleError {
 }
 
 impl HighlightRule {
+    /// Targets depend on the current zones and must never leak onto a historical play.
+    pub(crate) fn live_zones_only(&self) -> bool {
+        use HighlightContext::*;
+        matches!(self.context, Some(BottomThree | OpposingDeck | OpposingZones | StartingDeck
+            | SideboardCopies | OpponentMinionsPlayedLastTurn | FriendlyZones | FriendlyHandPartners | SpellsOnSelf | MinionTargetSpells | EnemyTargetSpells | BeforePlay | FriendlyBoardAbility
+            | HealingPartners | Atiesh | FriendlyPartnersAndSpellTargets | FriendlyReborn | FriendlyRush | ImpFormants | EntireHand | CurrentDeckCost | CopiedHand))
+    }
+
     /// 参与判定的过滤器：单过滤器就一个，分支则逐支（任一命中即亮）。
     pub fn filters(&self) -> impl Iterator<Item = &GenPoolFilter> {
         self.filter
@@ -87,13 +192,13 @@ impl HighlightRule {
     }
 
     /// 当前区域可用的分支；不同分支的区域不互相扩张。
-    pub fn filters_in(&self, zone: HighlightZone) -> impl Iterator<Item = &GenPoolFilter> {
-        self.filter.iter().chain(
+    pub fn filters_in(&self, zone: HighlightZone) -> impl Iterator<Item = (&GenPoolFilter, bool)> {
+        self.filter.iter().map(|filter| (filter, false)).chain(
             self.branches
                 .iter()
                 .flatten()
                 .filter(move |b| b.zones.as_ref().unwrap_or(&self.zones).contains(&zone))
-                .map(|b| &b.filter),
+                .map(|b| (&b.filter, b.secondary)),
         )
     }
 
@@ -106,11 +211,34 @@ impl HighlightRule {
     /// 装表前的形态检查：区域非空且不重复；`filter` / `branches` 恰好写其一；分支非空、label 非空且两两不同；
     /// 每个过滤器都是非空的静态卡面谓词。
     fn well_formed(&self) -> Result<(), HighlightRuleError> {
+        if self.reverse_active_minion && !self.reverse_hand {
+            return Err(HighlightRuleError::Shape("场上随从反查需要可求值的手牌条件"));
+        }
+        if self.reverse_hand && (!self.scans(HighlightZone::Hand) || !matches!(
+            self.context, None | Some(HighlightContext::FriendlyZones | HighlightContext::FriendlyHandPartners | HighlightContext::SpellsOnSelf | HighlightContext::MinionTargetSpells | HighlightContext::EnemyTargetSpells | HighlightContext::BeforePlay | HighlightContext::FriendlyPartnersAndSpellTargets | HighlightContext::FriendlyBoardAbility | HighlightContext::FriendlyReborn | HighlightContext::FriendlyRush | HighlightContext::ExcludeSourceEntity | HighlightContext::CurrentHandCost
+                | HighlightContext::HealingPartners | HighlightContext::Atiesh | HighlightContext::CopiedHand | HighlightContext::EntireHand)
+        )) {
+            return Err(HighlightRuleError::Shape("反向手牌协同缺少可求值的手牌分支"));
+        }
         if self.zones.is_empty() {
             return Err(HighlightRuleError::Shape("zones 为空"));
         }
         if (1..self.zones.len()).any(|i| self.zones[..i].contains(&self.zones[i])) {
             return Err(HighlightRuleError::Shape("zones 有重复"));
+        }
+        if self.context == Some(HighlightContext::OpposingDeck) {
+            return if self.zones == [HighlightZone::Deck] && self.filter.is_none() && self.branches.is_none() {
+                Ok(())
+            } else {
+                Err(HighlightRuleError::Shape("对方整副牌库只接受 deck 区域，无额外过滤"))
+            };
+        }
+        if self.context == Some(HighlightContext::EntireHand) {
+            return if self.zones == [HighlightZone::Hand] && self.filter.is_none() && self.branches.is_none() {
+                Ok(())
+            } else {
+                Err(HighlightRuleError::Shape("整手牌规则只接受 hand 区域，无额外过滤"))
+            };
         }
         match (&self.filter, self.branches.as_deref()) {
             (Some(filter), None) => check_static_filter(filter),
@@ -258,6 +386,21 @@ impl HighlightTables {
                 Err(err) => loader.note(FILE, format!("条目 {key} 结构非法（{err}），已丢弃")),
             }
         }
+        let explicit = rules.len();
+        for (source, partners) in loader.string_list_record_noted(FILE, "sharedWith", raw.and_then(|v| v.get("sharedWith"))) {
+            let Some((_, _, rule)) = rules.get_full(&source).filter(|(i, _, _)| *i < explicit) else {
+                loader.note(FILE, format!("sharedWith 的来源 {source} 没有独立规则"));
+                continue;
+            };
+            let shared = rule.clone();
+            for id in partners {
+                if id.trim().is_empty() || rules.contains_key(&id) {
+                    loader.note(FILE, format!("sharedWith 的卡号 {id:?} 为空或重复"));
+                } else {
+                    rules.insert(id, shared.clone());
+                }
+            }
+        }
         if let Some(doc) = raw {
             loader.verified_noted(FILE, None, Some(doc));
         }
@@ -387,6 +530,18 @@ fn highlight_mechanic(
     card: &crate::cards_db::CardData,
     mechanic: &str,
 ) -> Option<bool> {
+    if mechanic == "SUPPLIES_FRIENDLY_TREANT" {
+        return Some(supplies_friendly_treant(&card.id));
+    }
+    if mechanic == "GIVES_FRIENDLY_COIN" {
+        return Some(gives_friendly_coin(&card.id));
+    }
+    if mechanic == "DRAWS_OUTCAST_CARD" {
+        return Some(draws_outcast_card(&card.id));
+    }
+    if mechanic == "GENERATES_OUTCAST_CARD" {
+        return Some(generates_outcast_card(&card.id));
+    }
     if crate::cards_db::HIGHLIGHT_TAGS.contains(&mechanic) {
         return db
             .highlight_tags(&card.id)
@@ -398,6 +553,39 @@ fn highlight_mechanic(
         return None;
     }
     Some(card.mechanics.iter().flatten().any(|m| m == mechanic))
+}
+
+/// Includes conditional rewards and Hooktail's chest, summoned for the opponent.
+/// A card that only gives Coins to the opponent does not qualify.
+pub(super) fn gives_friendly_coin(id: &str) -> bool {
+    matches!(strip_set_prefix(id),
+        "AT_031" | "CATA_200" | "CATA_EVENT_402" | "CFM_669" | "DAL_366t3" | "DRG_027"
+        | "GIL_687" | "JAIL_504" | "JAIL_720" | "JAIL_851" | "JAM_000t3" | "LOE_012"
+        | "LOOT_534" | "MIS_706" | "SW_070" | "SW_434" | "TIME_054" | "TIME_713"
+        | "TOY_510" | "TTN_002t20" | "TTN_921" | "VAC_330" | "VAC_460" | "WON_340"
+        | "WORK_019" | "WW_001t18" | "WW_006" | "WW_363" | "WW_901" | "YOD_030")
+}
+
+/// Includes choice, deathrattle, hand generation and the blossom of Forest Seedlings.
+/// A Sapling, an Ancient and the infused Plot of Sin cannot supply a Treant.
+pub(super) fn supplies_friendly_treant(id: &str) -> bool {
+    matches!(strip_set_prefix(id),
+        "BOT_420" | "BOT_422" | "BOT_422b" | "CATA_134" | "CATA_134t" | "CATA_134t2"
+        | "DAL_256" | "DAL_256ts" | "DMF_061" | "DMF_061b" | "DMF_061t" | "DRG_311"
+        | "DRG_311a" | "DRG_312" | "EDR_271" | "END_009" | "ETC_373" | "ETC_373a"
+        | "EX1_158" | "EX1_571" | "EX1_573" | "EX1_573b" | "FP1_019" | "GIL_663"
+        | "MEND_046" | "MIS_301" | "REV_307" | "REV_336" | "SCH_612" | "SCH_612a"
+        | "SCH_612b" | "SW_422" | "SW_422a" | "TLC_230" | "TTN_926" | "TTN_926a"
+        | "TTN_950" | "TTN_950t3" | "ULD_137" | "UNG_111" | "YOG_403" | "YOP_026")
+}
+
+/// Generation independent of the deck and of previously playing an Outcast card.
+pub(super) fn generates_outcast_card(id: &str) -> bool {
+    matches!(strip_set_prefix(id), "BE_264" | "NX2_025" | "RLK_215" | "YOP_001")
+}
+
+pub(crate) fn draws_outcast_card(id: &str) -> bool {
+    matches!(strip_set_prefix(id), "SCH_422" | "WW_408")
 }
 
 fn known_all(values: impl IntoIterator<Item = Option<bool>>) -> Option<bool> {
@@ -543,10 +731,11 @@ mod tests {
         assert_eq!(names, ["HIGHLIGHT_RULES", "HIGHLIGHT_NAMED_IDS"]);
         assert_eq!(tables[1].ids, ["ETC_070", "ETC_069", "TIME_706", "A_1"]);
         assert_eq!(tables[0].game_build.as_deref(), Some("256589"));
-        assert!(tables[0].expect.as_ref().is_some_and(|e| e
-            .types
-            .as_deref()
-            .is_some_and(|types| types.iter().any(|t| t == "HERO_POWER"))));
+        assert!(tables[0].expect.as_ref().is_some_and(|e| {
+            e.types
+                .as_deref()
+                .is_some_and(|types| types.iter().any(|t| t == "HERO_POWER"))
+        }));
 
         let mut missing = RuleLoader::from_texts(IndexMap::new());
         let t = HighlightTables::load(&mut missing);

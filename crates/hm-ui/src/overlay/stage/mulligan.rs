@@ -112,6 +112,7 @@ pub(crate) fn MulliganStage() -> AnyView {
                 role="button"
                 data-i18n-aria="a11y.dragMulliganScores"
                 aria-label=tr.t("a11y.dragMulliganScores")
+                title=tr.t("a11y.dragMulliganScores")
                 node_ref=handle_ref
             >
                 <svg class="ic xs" aria-hidden="true">
@@ -143,6 +144,7 @@ struct CellData {
     class: &'static str,
     /// 协同高亮锚点（`#mulligan-options` 登记在 `OVERLAY_HOVER_CONTAINERS`）
     card_id: String,
+    hand_position: Option<i64>,
     /// `data-tip` / `title`
     tip: Option<String>,
     /// 留牌率与留牌胜率都没有：整格不显示，只留格位（没有数值就不出占位）
@@ -160,6 +162,10 @@ struct CellData {
     wr_label: String,
     /// 没有留牌胜率时不出这一行
     wr_text: Option<String>,
+    impact_label: String,
+    wr_impact: Option<String>,
+    personal_label: String,
+    personal_keep: Option<String>,
 }
 
 /// 徽章色类：宿主没给色阶时 `mull-adv-none`。
@@ -203,8 +209,9 @@ fn cell_data(tr: Tr, lang: &str, c: &MulliganStageCardVM, with_head: bool) -> Ce
     CellData {
         class: widget_class(tone),
         card_id: c.card_id.clone(),
+        hand_position: c.pos,
         tip: cell_tip(tr, lang, c),
-        empty: c.keep_pct.is_none() && c.keep_wr.is_none(),
+        empty: c.keep_pct.is_none() && c.keep_wr.is_none() && c.personal_keep.is_none(),
         badge_class: format!("mulligan-card-badge {}", adv_class(tone)),
         advice_shape: match tone {
             Some(MulliganAdvice::Keep) => Some("shape good"),
@@ -222,8 +229,21 @@ fn cell_data(tr: Tr, lang: &str, c: &MulliganStageCardVM, with_head: bool) -> Ce
         keep_label: tr.get("overlay.mullKeepLabel"),
         keep_class: keep_value_class(tone),
         keep_text: c.keep_pct.map(|_| ui_text::render(tr, &c.keep_text, lang)),
-        wr_label: tr.get("overlay.mullWrLabel"),
+        wr_label: c.wr_label.as_ref().map_or_else(
+            || tr.get("overlay.mullWrLabel"),
+            |label| ui_text::render(tr, label, lang),
+        ),
         wr_text: c.keep_wr.map(|_| ui_text::render(tr, &c.wr_text, lang)),
+        impact_label: c.wr_impact_label.as_ref().map_or_else(
+            || tr.get("overlay.mullArenaImpactLabel"),
+            |label| ui_text::render(tr, label, lang),
+        ),
+        wr_impact: c
+            .wr_impact
+            .as_ref()
+            .map(|text| ui_text::render(tr, text, lang)),
+        personal_label: tr.get("overlay.mullPersonalLabel"),
+        personal_keep: c.personal_keep.as_ref().map(|text| ui_text::render(tr, text, lang)),
     }
 }
 
@@ -275,8 +295,25 @@ fn cell_view(c: &CellData) -> AnyView {
             </div>
         }
     });
+    let impact = c.wr_impact.clone().map(|text| {
+        view! {
+            <div class="mulligan-stat">
+                <span class="label">{c.impact_label.clone()}</span>
+                <span class="value">{text}</span>
+            </div>
+        }
+    });
+    let personal = c.personal_keep.clone().map(|text| {
+        view! {
+            <div class="mulligan-stat mulligan-personal">
+                <span class="label">{c.personal_label.clone()}</span>
+                <span class="value">{text}</span>
+            </div>
+        }
+    });
     view! {
-        <section class=c.class data-card-side="me" data-card-zone="hand" data-card-id=c.card_id.clone() data-tip=tip.clone() title=tip>
+        <section class=c.class data-card-side="me" data-card-zone="hand"
+            data-hand-position=c.hand_position.map(|pos| pos.to_string()) data-card-id=c.card_id.clone() data-tip=tip.clone() title=tip>
             // 没有建议文案时徽章留同高占位（空文本会塌成只剩内边距，故垫一个不换行空格），避免各格统计框错位。
             <div
                 class=c.badge_class.clone()
@@ -285,7 +322,7 @@ fn cell_view(c: &CellData) -> AnyView {
             >
                 {if show_badge { c.badge_text.clone() } else { "\u{a0}".to_owned() }}{advice_shape}
             </div>
-            <div class="mulligan-card-stats">{head}{keep}{wr}</div>
+            <div class="mulligan-card-stats">{head}{keep}{wr}{impact}{personal}</div>
         </section>
     }
     .into_any()

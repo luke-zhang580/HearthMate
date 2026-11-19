@@ -47,10 +47,35 @@ use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 mod load;
+
+/// Verified BG tags omitted by the older trimmed snapshot, and Firestone's synergy annotations
+/// that are absent from HearthstoneJSON. Apply only to the corresponding card-data build.
+fn bg_mechanics_256589() -> &'static std::collections::HashMap<String, Vec<String>> {
+    static TAGS: OnceLock<std::collections::HashMap<String, Vec<String>>> = OnceLock::new();
+    TAGS.get_or_init(|| {
+        serde_json::from_str(include_str!("../../data/bg-mechanics-256589.json"))
+            .expect("bundled Battlegrounds mechanic tags are valid JSON")
+    })
+}
+/// Build-specific annotations for the tavern pool, including facts absent from trimmed snapshots.
+pub fn tavern_card(card: &CardData, build: Option<i64>) -> BgCard {
+    let mut result = card.to_bg_card();
+    if build == Some(256589) {
+        if let Some(tags) = bg_mechanics_256589().get(&card.id) {
+            for tag in tags {
+                if !result.mechanic_tags.contains(tag) {
+                    result.mechanic_tags.push(tag.clone());
+                }
+            }
+        }
+    }
+    result
+}
+
 pub use load::{
     apply_arena_discover_pool_phased, load_cards_cache_only_phased, load_cards_phased,
     refresh_standard_sets_phased, CARDS_DOWNLOAD_MIN_RATIO,
@@ -99,6 +124,9 @@ pub const ARENA_SETS_37_0: [&str; 7] = [
     "CORE",
     "EVENT",
 ];
+
+// 37.0's Arena rotation began on build 254477 and is unchanged in 37.0.2 (256589).
+const ARENA_ROTATION_37_0_BUILDS: std::ops::RangeInclusive<i64> = 254_477..=256_589;
 
 /// 发现池和磁盘缓存都可能仍是上一赛季；只有与官方轮换完全一致时才可替代内置名单。
 fn arena_season_mismatch(sets: &[String]) -> Option<String> {
@@ -1048,7 +1076,7 @@ impl CardsDb {
             buckets.insert(
                 tier,
                 idxs.iter()
-                    .map(|i| self.index.cards[*i].to_bg_card())
+                    .map(|i| tavern_card(&self.index.cards[*i], self.build))
                     .collect(),
             );
         }
@@ -1181,13 +1209,30 @@ impl hm_core::CardsDb for CardsDb {
         self.is_standard_set_opt(Some(set))
     }
 
-    /// 赛季名单健康时按 [`Self::arena_sets`] 下结论；哨兵报了名单外的新系列（名单可能过期）或最近一次派生
-    /// 出错时拿不准，计数器门控照旧显示。
+    /// 已核实的卡库版本使用官方轮换。拒收的观察数据不影响这份轮换；未知版本仍要看派生状态和哨兵。
     fn arena_set_legality(&self, set: &str) -> Option<bool> {
-        if self.index.arena_sentinel.degraded || self.arena_sets_state.last_error.is_some() {
+        let verified_rotation = self
+            .build
+            .is_some_and(|build| ARENA_ROTATION_37_0_BUILDS.contains(&build));
+        if self.index.cards.is_empty()
+            || self.index.arena_sentinel.degraded
+            || (self.arena_sets_state.last_error.is_some() && !verified_rotation)
+        {
             return None;
         }
         Some(self.is_arena_set_opt(Some(set)))
+    }
+
+    fn arena_set_legality_at_build(&self, set: &str, game_build: Option<i64>) -> Option<bool> {
+        let catalog_build = self.build?;
+        let game_build = game_build.unwrap_or(catalog_build);
+        if !ARENA_ROTATION_37_0_BUILDS.contains(&catalog_build)
+            || !ARENA_ROTATION_37_0_BUILDS.contains(&game_build)
+            || game_build > catalog_build
+        {
+            return None;
+        }
+        self.arena_set_legality(set)
     }
 
     /* `name_of` 用 trait 的默认实现（别名查表取名，查不到回落 cardId）。 */

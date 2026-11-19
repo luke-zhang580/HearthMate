@@ -6,7 +6,7 @@
 pub const FABLED_GROUPS: &[&[&str]] = &[
     &["TIME_619", "TIME_619t", "TIME_619t2"],  // Talanji
     &["TIME_020", "TIME_020t1", "TIME_020t2"], // Broxigar
-    &["TIME_211", "TIME_211a", "TIME_211b"],   // Azshara
+    &["TIME_211", "TIME_211t1", "TIME_211t2"], // Azshara: the two locations
     &["TIME_609", "TIME_609t1", "TIME_609t2"], // Windrunners
     &["TIME_852", "TIME_852t1", "TIME_852t3"], // Sindragosa
     &["TIME_009", "TIME_009t1", "TIME_009t2"], // Gelbin
@@ -27,3 +27,8 @@ pub const FABLED_GROUPS: &[&[&str]] = &[
     ], // Rafaam
     &["TIME_850", "TIME_850t", "TIME_850t1"],  // Blood Fighters
 ];
+
+pub(crate) fn murozond_bundles() -> impl Iterator<Item = &'static [&'static str]> {
+    // Firestone 19.3.2 excludes Garona and Broxigar from Murozond's battlecry.
+    FABLED_GROUPS.iter().copied().filter(|group| !matches!(group[0], "TIME_875" | "TIME_020"))
+}

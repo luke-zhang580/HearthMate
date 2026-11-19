@@ -4,7 +4,6 @@
 //!
 //! - [`OverlayFrame`]：整帧信号按子树拆成 `Memo`——本帧子树与上一份相等就原样留下（不克隆、不通知，
 //!   [`Memo::new_owning`]），只有真变了的子树才通知它的读者。面板一律读这里，不直接 `ctx.state.with(..)`
-//!   （例外：`meta_stats` 整表不进 Memo，`zoom::meta_line_for` 经 `ctx.state.try_with_untracked` 现查）。
 //!   段记忆不订阅整帧信号：[`FrameSplit`] 是整帧信号的立即订阅者，换帧时在帧应用路径上把每段
 //!   「上一帧 / 本帧」比一次，变了才涨该段的版本；段记忆只订阅自己的段版本，没变的段连同它下游的 Memo / Effect 都不被唤醒。
 //! - [`OverlayUi`] 保存渲染层自己的折叠表、热键收起、窥视与工具弹层状态。
@@ -76,7 +75,7 @@ impl PanelName {
     }
 }
 
-/// 当前打开的工具弹层种类（同一时刻至多一个，`tools` 写 [`OverlayUi::tool_pop`]；锁定不是弹层，图例走 `#card-pop`
+/// 当前打开的工具弹层种类（同一时刻至多一个，`tools` 写 [`OverlayUi::tool_pop`]；锁定不是弹层，图例走 `#legend-pop`
 /// 文字模式、开合记在 `legend.rs`）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ToolKind {
@@ -161,8 +160,8 @@ thread_local! {
     static CONTENT_EPOCH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-/// 帧内容纪元的当前值（不订阅）：跟帧 Effect（落位 / 协同重涂 / 教练提示 / 卡牌大图核对）的早退键。宿主数据只经段记忆
-/// 进 DOM（`meta_stats` 在显示时现查），纪元没涨 = 本帧没有面板因宿主数据重建 / 显隐。
+/// 帧内容纪元的当前值（不订阅）：跟帧 Effect（落位 / 协同重涂 / 教练提示）的早退键。宿主数据只经段记忆
+/// 进 DOM，纪元没涨 = 本帧没有面板因宿主数据重建 / 显隐。
 pub(crate) fn content_epoch() -> u32 {
     CONTENT_EPOCH.get()
 }
@@ -500,6 +499,7 @@ pub(crate) struct PanelFlags {
     deck: bool,
     opp: bool,
     bg: bool,
+    arena_deck: bool,
     solo_bg: bool,
     solo_arena: bool,
 }
@@ -510,6 +510,7 @@ impl PanelFlags {
             deck: vm.panels.deck,
             opp: vm.panels.opp,
             bg: vm.panels.bg,
+            arena_deck: vm.panels.arena_deck,
             solo_bg: vm.solo.bg,
             solo_arena: vm.solo.arena,
         }
@@ -517,8 +518,7 @@ impl PanelFlags {
 }
 
 /// 宿主结论 → 某块面板显不显示（不含热键收起）：
-/// - 全屏层：卡组 / 对手 / 战棋看 `panels.<p>`；竞技场列表面板只在独立竞技场窗出现（全屏层选秀走卡下舞台
-///   `#arena-draft-stage`），列表面板恒隐藏；
+/// - 全屏层：卡组 / 对手 / 战棋看 `panels.<p>`；竞技场待战看 `panels.arenaDeck`。
 /// - 独立窗只可能显示所属面板；卡组、对手独立窗的本面板恒显，
 ///   战棋 / 竞技场窗看 `solo.bg` / `solo.arena`；其余面板留在 DOM 里带 `hidden`。
 fn panel_visible_by(solo: Option<PanelName>, p: PanelName, f: PanelFlags) -> bool {
@@ -527,7 +527,7 @@ fn panel_visible_by(solo: Option<PanelName>, p: PanelName, f: PanelFlags) -> boo
             PanelName::Deck => f.deck,
             PanelName::Opp => f.opp,
             PanelName::Bg => f.bg,
-            PanelName::Arena => false,
+            PanelName::Arena => f.arena_deck,
         },
         Some(own) if own != p => false,
         Some(_) => match p {
@@ -600,14 +600,14 @@ pub(crate) fn premium_u8(premium: Option<i64>) -> u8 {
     premium.and_then(|p| u8::try_from(p).ok()).unwrap_or(0)
 }
 
-/// 悬浮层 `OverlayCardRow` 的附加属性：实体编号 `data-entity-id`（存在时写入，卡牌大图据此向宿主查询实体详情、
-/// 并核对锚点仍是同一张牌）、定位标记 `(属性名, 值)`（`data-deck-main` / `data-deck-known` / `data-deck-gained` /
+/// 悬浮层 `OverlayCardRow` 的附加属性：实体编号 `data-entity-id`（用于联动描边匹配行）、定位标记 `(属性名, 值)`（`data-deck-main` / `data-deck-known` / `data-deck-gained` /
 /// `data-opp-played` / `data-opp-deck` / `data-opp-package`；没有时值 `None` 即不出属性）、flex `order`（空串 = 不写）、
-/// 行级单句提示 `data-tip`、生成牌的候选池锚点 `data-possible-pool`（只有对手面板给；候选本身不进 DOM，卡牌大图按行
+/// 行级单句提示 `data-tip`、生成牌的候选池锚点 `data-possible-pool`（只有对手面板给；候选本身不进 DOM，联动描边按行
 /// 身份回查当前帧）。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct RowExtra {
     pub entity_id: Option<i64>,
+    pub hand_position: Option<i64>,
     pub flag: (&'static str, Option<&'static str>),
     pub order: &'static str,
     pub tip: Option<String>,
@@ -636,16 +636,23 @@ pub(crate) fn overlay_card_row_at(
     use leptos::tachys::html::style::style as inline_style;
     let RowExtra {
         entity_id,
+        hand_position,
         flag: (flag_key, flag_value),
         order,
         tip,
         possible_pool,
     } = extra;
+    let opens_played_pool = matches!(flag_key, "data-opp-played" | "data-opp-summoned")
+        && flag_value == Some("1");
     let attrs = (
         custom_attribute("data-entity-id", entity_id.map(|n| n.to_string())),
+        custom_attribute("data-hand-position", hand_position.map(|n| n.to_string())),
         custom_attribute(flag_key, flag_value),
         custom_attribute("data-possible-pool", possible_pool),
         custom_attribute("data-tip", tip),
+        custom_attribute("role", opens_played_pool.then_some("button")),
+        custom_attribute("aria-controls", opens_played_pool.then_some("hm-played-pool")),
+        custom_attribute("aria-expanded", opens_played_pool.then_some("false")),
         inline_style(("order", order)),
     );
     // `style={…}` / `pct_ref={…}` 必须带花括号：`style=style {..attrs}` 会被 rstml 读成结构体字面量 `style { ..attrs }`
@@ -1034,7 +1041,7 @@ mod tests {
     }
 
     /// 验证 `.track()` 订阅：生产侧只订阅 `frame.seq`，不读取其值（落位轮次 / 协同重涂 / 主播遮罩 / 工具栏 /
-    /// 卡牌大图宿主的 `frame_tick`）。经 `track_value` 订阅的 Effect 每来一帧都重跑；只 `track()` 的一帧也跟不上。
+    /// 如协同描边）。经 `track_value` 订阅的 Effect 每来一帧都重跑；只 `track()` 的一帧也跟不上。
     #[test]
     fn frame_seq_subscribers_follow_every_frame() {
         static FOLLOW: AtomicU32 = AtomicU32::new(0);

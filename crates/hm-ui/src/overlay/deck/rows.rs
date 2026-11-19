@@ -183,7 +183,7 @@ pub(super) fn main_row(tr: Tr, lang: &str, flags: &RowFlags, c: &CardVM) -> Main
             rarity: c.rarity.clone(),
             depleted: c.depleted == Some(true),
             premium: premium_u8(c.premium),
-            marks: condition_mark(tr, lang, c).into_iter().collect(),
+            marks: condition_mark(tr, lang, c.condition_met.as_ref()).into_iter().collect(),
             // 原生 title 提示含联动与条件原因；data-tip 经 RowExtra 透传。
             tip: row_tip(&linked_tip, &condition_tip),
             ..CardRowData::default()
@@ -204,8 +204,8 @@ fn row_tip(linked: &Option<String>, condition: &Option<String>) -> Option<String
 }
 
 /// 「条件已满足」标记：宿主给了原因就挂 `i-ok`，悬停写「条件已满足 · 原因」；原因渲染为空时只写前半句。
-fn condition_mark(tr: Tr, lang: &str, c: &CardVM) -> Option<RowMark> {
-    let reason = ui_text::render(tr, c.condition_met.as_ref()?, lang);
+pub(super) fn condition_mark(tr: Tr, lang: &str, reason: Option<&hm_contract::presentation::UiText>) -> Option<RowMark> {
+    let reason = ui_text::render(tr, reason?, lang);
     let met = tr.get("pop.conditionMet");
     let label = if reason.is_empty() {
         met

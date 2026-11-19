@@ -120,9 +120,9 @@ fn want(list: &[&str]) -> Option<Vec<String>> {
     Some(list.iter().map(|id| (*id).to_owned()).collect())
 }
 
-/// 开局后 `HAS_BEEN_REBORN=1` 按卡号去重列出；墓地仍算，进 SETASIDE 不算。
+/// 每个复生实体列一次；同名实体各算一张，墓地仍算，进 SETASIDE 不算。
 #[test]
-fn reborn_pool_lists_unique_minions_after_game_start() {
+fn reborn_pool_keeps_separate_entities_with_the_same_card_id() {
     let mut t = tracker();
     let mut p = begun(
         &mut t,
@@ -133,6 +133,7 @@ fn reborn_pool_lists_unique_minions_after_game_start() {
         &mut t,
         vec![
             tag(200, 1, "MINION_A", "HAS_BEEN_REBORN", 1, "MINION", "PLAY"),
+            tag(200, 1, "MINION_A", "HAS_BEEN_REBORN", 1, "MINION", "PLAY"),
             tag(201, 1, "MINION_A", "HAS_BEEN_REBORN", 1, "MINION", "PLAY"),
             tag(202, 1, "MINION_B", "HAS_BEEN_REBORN", 1, "MINION", "PLAY"),
             tag(300, 2, "MINION_B", "HAS_BEEN_REBORN", 1, "MINION", "PLAY"),
@@ -140,7 +141,7 @@ fn reborn_pool_lists_unique_minions_after_game_start() {
     );
     let mut mine = ids(&t, "CAP_806", MatchSide::Me, None).expect("我方应出复生池");
     mine.sort();
-    assert_eq!(mine, ["MINION_A", "MINION_B"]);
+    assert_eq!(mine, ["MINION_A", "MINION_A", "MINION_B"]);
     assert_eq!(
         ids(&t, "CAP_806", MatchSide::Opp, None),
         want(&["MINION_B"])
@@ -148,7 +149,7 @@ fn reborn_pool_lists_unique_minions_after_game_start() {
     log(&mut t, &mut p, "@202 z=GRAVEYARD");
     let mut still = ids(&t, "CAP_806", MatchSide::Me, None).expect("墓地仍算");
     still.sort();
-    assert_eq!(still, ["MINION_A", "MINION_B"]);
+    assert_eq!(still, ["MINION_A", "MINION_A", "MINION_B"]);
     log(&mut t, &mut p, "@200 z=SETASIDE\n@201 z=SETASIDE");
     assert_eq!(
         ids(&t, "CAP_806", MatchSide::Me, None),

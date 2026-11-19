@@ -1,6 +1,6 @@
 //! 规则表金标对拍（`fixtures/golden/rules/`）。
 //!
-//! * `secrets.json` —— 53 条 DSL 条件 × 32 个 ctx 的判定矩阵、82 项触发表、
+//! * `secrets.json` —— 56 条 DSL 条件 × 32 个 ctx 的判定矩阵、82 项触发表、
 //!   触发倒排（`secretsEliminatedBy` 逐 ctx）、`secretTriggerInfo` / `normalizeSecretId`；
 //! * `pools.json` —— `poolKindOf` / `hasDeclaredPoolRule` / `drawPoolOf` / `genPoolOf`
 //!   对 359 个探针的判定、`cardMatchesDrawPool` 的 221 × 8 判定矩阵、
@@ -38,7 +38,7 @@ fn secret_dsl_decision_matrix_matches() {
     assert_eq!(matrix.len(), 32, "ctx 矩阵应覆盖 32 组上下文");
 
     let conditions = doc["conditions"].as_array().expect("conditions 应是数组");
-    assert_eq!(conditions.len(), 53);
+    assert_eq!(conditions.len(), 56);
     for row in conditions {
         let card_id = as_str(row, "cardId");
         let rule: SecretConditionRule =
@@ -118,7 +118,7 @@ fn eliminations_per_trigger_and_ctx_match() {
     let rows = doc["eliminations"]
         .as_array()
         .expect("eliminations 应是数组");
-    assert_eq!(rows.len(), 15, "15 个触发各一行");
+    assert_eq!(rows.len(), 20, "20 个触发各一行");
     for row in rows {
         let trigger: SecretTrigger =
             serde_json::from_value(row["trigger"].clone()).expect("trigger 应可反序列化");
@@ -339,7 +339,7 @@ fn deck_model_ids_exist_in_card_snapshot() {
         }
     }
     assert_eq!(
-        checked, 125,
+        checked, 130,
         "All registered deck-model keys and display endpoints exist"
     );
     for (dbf, kind) in model.sideboards_by_dbf() {

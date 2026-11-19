@@ -20,18 +20,16 @@ use serde::{Deserialize, Serialize};
 /// hm-contract 的 CSS 层叠 / 对比度用例（`tests/css_locks.rs`）按它算级联——放在契约里两边共用一份。不含业务计算，同本模块的折叠键命名规则。
 pub const OVERLAY_STYLESHEETS: [&str; 3] = ["tokens.css", "components-overlay.css", "overlay.css"];
 
-/// 悬浮层的可交互命中白名单（`hm-ui` 的 `overlay/hit.rs`：webview 判穿透与命中矩形上报是同一张表）：面板内，或池浏览器
-/// 挂在 `#card-pop` 上的控件；固定态提示条可点击关闭。`.secret-cands-list` 是贴屏奥秘浮窗里那层可滚动的候选列表；
-/// `.ohm-chips .ohm-chip` / `.ohm-handle` 同理——对手手牌标记层的舞台是横跨客户区上缘的透明带，只有胶囊本身与拖柄要能
+/// 悬浮层的可交互命中白名单。奥秘候选列表可以滚动。
+/// `.ohm-chips .ohm-chip` 同理——对手手牌标记层的舞台是横跨客户区上缘的透明带，只有胶囊本身要能
 /// 被点到，舞台宿主刻意不挂 `.panel`。冒烟按同一张表量 DOM 矩形、对拍宿主收到的矩形，放在契约里两边共用一份。
-pub const OVERLAY_IGNORE_CLOSEST_SEL: &str = ".panel, .arena-draft-handle, .mulligan-handle, .ohm-handle, .secret-cands-list, .ohm-chips .ohm-chip, .mulligan-card-stats, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint, .pop-rel-card";
+pub const OVERLAY_IGNORE_CLOSEST_SEL: &str = ".panel, .arena-draft-handle, .mulligan-handle, .secret-cands-list, .ohm-chips .ohm-chip, .mulligan-card-stats, #hm-pool-tooltip[data-scroll='1'], #hm-played-pool";
 
 /// 锁定态的命中矩形选择器：[`OVERLAY_IGNORE_CLOSEST_SEL`] 去掉 [`OVERLAY_DRAG_HANDLE_SELS`]（用例锁住派生关系）。
-pub const OVERLAY_RECT_SEL_LOCKED: &str = ".panel, .secret-cands-list, .ohm-chips .ohm-chip, .mulligan-card-stats, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint, .pop-rel-card";
+pub const OVERLAY_RECT_SEL_LOCKED: &str = ".panel, .secret-cands-list, .ohm-chips .ohm-chip, .mulligan-card-stats, #hm-pool-tooltip[data-scroll='1'], #hm-played-pool";
 
-/// 三枚舞台拖柄：只服务「校准落位」，锁定态淡出且不上报命中矩形。
-pub const OVERLAY_DRAG_HANDLE_SELS: &[&str] =
-    &[".arena-draft-handle", ".mulligan-handle", ".ohm-handle"];
+/// 舞台拖柄在锁定态淡出，且不上报命中矩形。
+pub const OVERLAY_DRAG_HANDLE_SELS: &[&str] = &[".arena-draft-handle", ".mulligan-handle"];
 
 /// 命中矩形上报被宿主拒绝后，同一份内容的补排等待（毫秒，第 n 次补排前等第 n 项）：宿主短暂繁忙时撑过约 1 s；
 /// 项数即补排上限，用尽后一直拒绝时不再补排。
@@ -96,6 +94,14 @@ pub enum OverlayFoldKey {
     /// 对方持续物
     #[serde(rename = "fxOpp")]
     FxOpp,
+    #[serde(rename = "voidMine")]
+    VoidMine,
+    #[serde(rename = "voidOpp")]
+    VoidOpp,
+    #[serde(rename = "godfreyMine")]
+    GodfreyMine,
+    #[serde(rename = "godfreyOpp")]
+    GodfreyOpp,
     /// 我方入场序
     #[serde(rename = "poMine")]
     PoMine,
@@ -108,10 +114,14 @@ pub enum OverlayFoldKey {
 }
 
 /// 固定折叠键全集；专家 / 锁定档的「全部展开」按此顺序处理。
-pub const OVERLAY_FOLD_KEYS: [OverlayFoldKey; 6] = [
+pub const OVERLAY_FOLD_KEYS: [OverlayFoldKey; 10] = [
     OverlayFoldKey::Secrets,
     OverlayFoldKey::FxMine,
     OverlayFoldKey::FxOpp,
+    OverlayFoldKey::VoidMine,
+    OverlayFoldKey::VoidOpp,
+    OverlayFoldKey::GodfreyMine,
+    OverlayFoldKey::GodfreyOpp,
     OverlayFoldKey::PoMine,
     OverlayFoldKey::PoOpp,
     OverlayFoldKey::Spare,
@@ -129,6 +139,10 @@ impl OverlayFoldKey {
             OverlayFoldKey::Secrets => "secrets",
             OverlayFoldKey::FxMine => "fxMine",
             OverlayFoldKey::FxOpp => "fxOpp",
+            OverlayFoldKey::VoidMine => "voidMine",
+            OverlayFoldKey::VoidOpp => "voidOpp",
+            OverlayFoldKey::GodfreyMine => "godfreyMine",
+            OverlayFoldKey::GodfreyOpp => "godfreyOpp",
             OverlayFoldKey::PoMine => "poMine",
             OverlayFoldKey::PoOpp => "poOpp",
             OverlayFoldKey::Spare => "spare",
@@ -174,6 +188,8 @@ overlay_contract! {
         pub bg: bool,
         /// 竞技场三选一舞台（卡下评分 / 重抽 / 原因胶囊）：选秀进行中且不在对局
         pub arena_stage: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub arena_deck: bool,
         /// 贴屏奥秘候选浮窗的门：普通模式、悬浮层开着、对局中、showSecrets 开着（候选为空时照样不出）
         pub secret_cands: bool,
         /// 留牌贴牌舞台：调度期且候选（去掉幸运币）有 3–4 张
@@ -226,6 +242,9 @@ overlay_contract! {
         /// 对手手牌标记层的逐张胶囊：panels.oppHandMarkers 为真时给
         #[serde(skip_serializing_if = "Option::is_none")]
         pub hand_markers: Option<crate::overlay_stage::OppHandMarkersVM>,
+        /// Live log revision used to refresh an open card-detail grid.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub power_revision: Option<u64>,
     }
 }
 
@@ -259,6 +278,12 @@ impl OverlayRectVM {
 pub struct OverlayIgnoreRequest {
     pub ignore: bool,
     pub rects: Vec<OverlayRectVM>,
+    /// The visible opponent play list and its open card grid also receive clicks while locked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub direct_rects: Vec<OverlayRectVM>,
+    /// Request of the visible played-card pool, for dismissals received by the game window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub played_pool: Option<u64>,
 }
 
 /// 全局热键推给悬浮层的动作（`overlay-hotkey` 事件）。
@@ -367,6 +392,8 @@ mod tests {
         assert_eq!(next.action, OverlayHotkeyAction::NextDeck);
         assert!(serde_json::from_str::<OverlayHotkeyPayload>(r#"{"action":"nextDeck"}"#).is_err());
         let req = OverlayIgnoreRequest {
+            direct_rects: Vec::new(),
+            played_pool: None,
             ignore: false,
             rects: vec![OverlayRectVM {
                 x: 1.0,
@@ -385,7 +412,7 @@ mod tests {
     #[test]
     fn locked_rect_selector_is_the_whitelist_minus_drag_handles() {
         let all: Vec<&str> = OVERLAY_IGNORE_CLOSEST_SEL.split(", ").collect();
-        assert_eq!(OVERLAY_DRAG_HANDLE_SELS.len(), 3);
+        assert_eq!(OVERLAY_DRAG_HANDLE_SELS, &[".arena-draft-handle", ".mulligan-handle"]);
         for h in OVERLAY_DRAG_HANDLE_SELS {
             assert!(all.contains(h), "{h} 不在白名单里");
         }

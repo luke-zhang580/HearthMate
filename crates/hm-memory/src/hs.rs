@@ -96,10 +96,11 @@ pub fn looks_like_card_id(s: &str) -> bool {
     chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// 英雄技能牌（HERO_xxbp）不是可选卡，出现即判定为读错了对象（v1 同）。
+/// HERO_…bp is a hero power, including variants ending in a number.
 fn is_hero_power_id(id: &str) -> bool {
     let lower = id.to_ascii_lowercase();
-    lower.starts_with("hero_") && lower.contains("bp")
+    lower.starts_with("hero_")
+        && lower.rsplit_once("bp").is_some_and(|(_, suffix)| suffix.bytes().all(|b| b.is_ascii_digit()))
 }
 
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
@@ -122,9 +123,9 @@ impl ArenaChoices {
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub struct DraftDecks {
     pub underground_active: Option<bool>,
-    pub draft: Option<Vec<DeckSlot>>,
-    pub underground_draft: Option<Vec<DeckSlot>>,
-    pub underground_redraft: Option<Vec<DeckSlot>>,
+    pub draft: Option<DeckSlots>,
+    pub underground_draft: Option<DeckSlots>,
+    pub underground_redraft: Option<DeckSlots>,
     pub miss: Option<String>,
 }
 
@@ -165,6 +166,7 @@ struct NetAcc {
 #[derive(Debug, Clone, Default)]
 pub struct HoverRead {
     pub card: Option<String>,
+    pub entity: Option<crate::protocol::HoverEntity>,
     pub miss: Option<String>,
 }
 
@@ -714,7 +716,7 @@ impl<'a, M: Mem> Reader<'a, M> {
             let Some(list) = mono::read_instance_ptr_nz(self.mem, obj, ci, fname) else {
                 continue;
             };
-            let bundle = self.read_choice_bundle(list);
+            let bundle = self.read_choice_bundle(list, true);
             list_size = bundle.size;
             if let Some((choices, packages)) = bundle.ok {
                 return (Some(choices), Some(packages), list_size, None);
@@ -732,7 +734,7 @@ impl<'a, M: Mem> Reader<'a, M> {
             let Some(list) = self.mem.read_ptr_nz(obj.wrapping_add(f.offset as u64)) else {
                 continue;
             };
-            let bundle = self.read_choice_bundle(list);
+            let bundle = self.read_choice_bundle(list, false);
             if let Some((choices, packages)) = bundle.ok {
                 return (Some(choices), Some(packages), bundle.size, None);
             }
@@ -748,7 +750,7 @@ impl<'a, M: Mem> Reader<'a, M> {
         (None, None, list_size, err)
     }
 
-    fn read_choice_bundle(&self, list_obj: u64) -> ChoiceBundle {
+    fn read_choice_bundle(&self, list_obj: u64, allow_hero_powers: bool) -> ChoiceBundle {
         let Some(c) = mono::list_contents(self.mem, self.classes, list_obj, &self.off, 0, 16)
         else {
             return ChoiceBundle::fail(0, "badList");
@@ -767,13 +769,16 @@ impl<'a, M: Mem> Reader<'a, M> {
                     .unwrap_or_else(|| "?".to_string());
                 return ChoiceBundle::fail(c.size, &format!("noCardId{i}:{tname}"));
             };
-            if is_hero_power_id(&id) {
-                return ChoiceBundle::fail(c.size, "heroPower");
-            }
             ids.push(id);
             if let Some(nested) = self.read_package_ids_on_choice(item) {
                 pkgs[i as usize] = nested;
             }
+        }
+        let hero_powers = ids.iter().filter(|id| is_hero_power_id(id)).count();
+        if hero_powers > 0 && (!allow_hero_powers || hero_powers != ids.len()
+            || pkgs.iter().any(|group| !group.is_empty()))
+        {
+            return ChoiceBundle::fail(c.size, "heroPower");
         }
         ChoiceBundle {
             ok: Some((ids, pkgs)),
@@ -853,6 +858,20 @@ impl<'a, M: Mem> Reader<'a, M> {
     pub fn read_draft_decks(&self) -> DraftDecks {
         let mut out = DraftDecks::default();
         let mut bits = String::new();
+        // Current clients keep the DraftManager instance on DraftDisplay.
+        if let Some(display) = self.classes.get("DraftDisplay") {
+            mono::ensure_vtable(self.mem, &display, &self.off);
+            if let Some(inst) = mono::read_singleton(self.mem, &display, &self.off)
+                .and_then(|obj| mono::read_instance_ptr_nz(self.mem, obj, &display, "m_draftManager"))
+            {
+                if let Some(ci) = self.classes.class_of(self.mem, inst, &self.off) {
+                    self.read_draft_manager_decks(inst, &ci, &mut out);
+                    if out.is_hit() {
+                        return out;
+                    }
+                }
+            }
+        }
         for class_name in DRAFT_MANAGER_CLASS_NAMES {
             let Some(ci) = self.classes.get(class_name) else {
                 push_bit(&mut bits, &format!("{class_name}:absent"));
@@ -863,21 +882,7 @@ impl<'a, M: Mem> Reader<'a, M> {
                 push_bit(&mut bits, &format!("{class_name}:noInst"));
                 continue;
             };
-            if let Some(ug) = mono::read_instance_i32(self.mem, inst, &ci, "m_undergroundActive") {
-                out.underground_active = Some(ug != 0);
-            }
-            let draft = self.read_deck_slots(inst, &ci, "m_draftDeck");
-            let ug_draft = self.read_deck_slots(inst, &ci, "m_undergroundDraftDeck");
-            let ug_redraft = self.read_deck_slots(inst, &ci, "m_undergroundRedraftDeck");
-            if draft.is_some() {
-                out.draft = draft;
-            }
-            if ug_draft.is_some() {
-                out.underground_draft = ug_draft;
-            }
-            if ug_redraft.is_some() {
-                out.underground_redraft = ug_redraft;
-            }
+            self.read_draft_manager_decks(inst, &ci, &mut out);
             if out.is_hit() {
                 out.miss = None;
                 return out;
@@ -903,46 +908,78 @@ impl<'a, M: Mem> Reader<'a, M> {
         out
     }
 
+    fn read_draft_manager_decks(&self, inst: u64, ci: &mono::ClassInfo, out: &mut DraftDecks) {
+        if let Some(flag) = ci.field("m_undergroundActive").filter(|field| !field.is_static) {
+            let mut value = [0];
+            if self.mem.read_into(inst.wrapping_add_signed(flag.offset), &mut value) && value[0] <= 1 {
+                out.underground_active = Some(value[0] == 1);
+            }
+        }
+        for (field, slots) in [
+            ("m_draftDeck", &mut out.draft),
+            ("m_undergroundDraftDeck", &mut out.underground_draft),
+            ("m_undergroundRedraftDeck", &mut out.underground_redraft),
+        ] {
+            if let Some(deck) = self.read_deck_slots(inst, ci, field) {
+                *slots = Some(deck);
+            }
+        }
+    }
+
     /// 读 CollectionDeck/DraftDeck.m_slots；成功时返回 Some（可为空 vec），读失败返回 None。
     fn read_deck_slots(
         &self,
         manager: u64,
         manager_ci: &mono::ClassInfo,
         deck_field: &str,
-    ) -> Option<Vec<DeckSlot>> {
+    ) -> Option<DeckSlots> {
         let deck = mono::read_instance_ptr_nz(self.mem, manager, manager_ci, deck_field)?;
         let deck_ci = self.classes.class_of(self.mem, deck, &self.off)?;
+        let deck_id = deck_ci.field("ID").filter(|field| !field.is_static)
+            .and_then(|field| self.mem.read_ptr(deck.wrapping_add_signed(field.offset)))
+            .and_then(|id| i64::try_from(id).ok()).filter(|id| *id > 0);
+        let hero_power_card_id = mono::read_instance_ptr_nz(self.mem, deck, &deck_ci, "HeroPowerCardID")
+            .and_then(|ptr| mono::read_mono_string(self.mem, ptr))
+            .filter(|id| is_hero_power_id(id));
+        let mut result = DeckSlots { deck_id, hero_power_card_id, ..DeckSlots::default() };
         let Some(slots_list) = mono::read_instance_ptr_nz(self.mem, deck, &deck_ci, "m_slots")
         else {
-            return Some(Vec::new());
+            return Some(result);
         };
         // 完整构筑 30 张；槽位按牌种计通常 ≤30，放宽到 40 防地下/异常
         let c = mono::list_contents(self.mem, self.classes, slots_list, &self.off, 0, 40)?;
-        if c.size == 0 {
-            return Some(Vec::new());
-        }
-        let mut acc = Vec::with_capacity(c.size as usize);
+        result.slots.reserve(c.size as usize);
         for i in 0..c.size as u64 {
-            let Some(item) = self.mem.read_ptr_nz(c.items.wrapping_add(i * PTR_SIZE)) else {
-                continue;
-            };
-            let Some(id) = self.card_id_from_object(item, 0, &mut HashSet::new()) else {
-                continue;
-            };
+            let item = self.mem.read_ptr_nz(c.items.wrapping_add(i * PTR_SIZE))?;
+            let id = self.card_id_from_object(item, 0, &mut HashSet::new())?;
             if is_hero_power_id(&id) {
                 continue;
             }
-            let mut count = 1;
-            if let Some(slot_ci) = self.classes.class_of(self.mem, item, &self.off) {
-                if let Some(c) = mono::read_instance_i32(self.mem, item, &slot_ci, "m_count") {
-                    if c > 0 {
-                        count = c.min(30);
+            let slot_ci = self.classes.class_of(self.mem, item, &self.off)?;
+            let count = if slot_ci.name == "CollectionDeckSlot" {
+                // Each entry counts a premium (normal, golden, etc.) of this card.
+                let counts = mono::read_instance_ptr_nz(self.mem, item, &slot_ci, "m_count")?;
+                let list = mono::list_contents(self.mem, self.classes, counts, &self.off, 1, 16)?;
+                let mut total = 0;
+                for i in 0..list.size as u64 {
+                    let n = self.mem.read_i32(list.items.wrapping_add(i * 4))?;
+                    if !(0..=30).contains(&n) {
+                        return None;
                     }
+                    total += n;
                 }
+                total
+            } else {
+                mono::read_instance_i32(self.mem, item, &slot_ci, "m_count")?
+            };
+            if !(0..=30).contains(&count) {
+                return None;
             }
-            acc.push(DeckSlot { card_id: id, count });
+            if count > 0 {
+                result.slots.push(DeckSlot { card_id: id, count });
+            }
         }
-        Some(acc)
+        Some(result)
     }
 
     /* ---------------- 悬停卡 / 商店 / 部落 ---------------- */
@@ -952,6 +989,7 @@ impl<'a, M: Mem> Reader<'a, M> {
     pub fn read_hover_full(&self) -> HoverRead {
         let mut miss: Vec<String> = Vec::new();
         let mut any_input = false;
+        let mut fallback = None;
         for class_name in ["InputManager", "GameState", "InputMgr"] {
             let Some(ci) = self.classes.get(class_name) else {
                 continue;
@@ -968,14 +1006,24 @@ impl<'a, M: Mem> Reader<'a, M> {
                 miss.push(format!("{class_name}:noField"));
             }
             for field in HOVER_FIELDS {
+                if field == "m_heldCard" && fallback.is_some() {
+                    continue;
+                }
                 let Some(obj) = mono::read_instance_ptr_nz(self.mem, inst, &ci, field) else {
                     continue;
                 };
-                if let Some(id) = self.card_id_from_object(obj, 0, &mut HashSet::new()) {
+                if let Some((id, entity)) = self
+                    .hover_entity(obj)
+                    .filter(|_| mono::read_instance_ptr_nz(self.mem, inst, &ci, field) == Some(obj))
+                {
                     return HoverRead {
                         card: Some(id),
+                        entity: Some(entity),
                         miss: None,
                     };
+                }
+                if fallback.is_none() {
+                    fallback = self.card_id_from_object(obj, 0, &mut HashSet::new());
                 }
                 let tname = mono::type_name_of_object(self.mem, obj, &self.off).unwrap_or_default();
                 miss.push(format!("{class_name}.{field}:{tname}"));
@@ -985,8 +1033,9 @@ impl<'a, M: Mem> Reader<'a, M> {
             miss.push("InputManager:absent".into());
         }
         HoverRead {
-            card: None,
-            miss: (!miss.is_empty()).then(|| miss.join(";")),
+            miss: (fallback.is_none() && !miss.is_empty()).then(|| miss.join(";")),
+            card: fallback,
+            entity: None,
         }
     }
 
@@ -1189,15 +1238,9 @@ pub fn build_arena_draft(choices: &ArenaChoices, decks: &DraftDecks) -> Option<A
     out.underground_active = decks.underground_active;
     if got_decks {
         out.decks = Some(ArenaDecks {
-            draft: decks.draft.clone().map(|slots| DeckSlots { slots }),
-            underground_draft: decks
-                .underground_draft
-                .clone()
-                .map(|slots| DeckSlots { slots }),
-            underground_redraft: decks
-                .underground_redraft
-                .clone()
-                .map(|slots| DeckSlots { slots }),
+            draft: decks.draft.clone(),
+            underground_draft: decks.underground_draft.clone(),
+            underground_redraft: decks.underground_redraft.clone(),
         });
     }
     if out.is_empty() {

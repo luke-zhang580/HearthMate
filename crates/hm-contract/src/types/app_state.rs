@@ -162,6 +162,9 @@ contract! {
         pub arena_revision: i64,
         /// 战绩存储发生追加/补全时递增；包括启动 catchup，不依赖 game.result 边沿
         pub matches_revision: i64,
+        /// 卡组库变化时通知主窗重新读取列表。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub deck_lib_revision: Option<u64>,
         pub lang: String,
         pub i18n: IndexMap<String, String>,
         pub settings: AppSettings,

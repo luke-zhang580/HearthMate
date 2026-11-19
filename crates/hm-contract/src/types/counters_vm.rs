@@ -35,6 +35,10 @@ contract! {
         pub opp_corpses_spent: i64,
         pub my_excavate: i64,
         pub opp_excavate: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub my_excavate_max: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub opp_excavate_max: Option<i64>,
         pub my_dragons_played: i64,
         pub opp_dragons_played: i64,
         pub my_max_resources: i64,

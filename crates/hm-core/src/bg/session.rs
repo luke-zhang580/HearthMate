@@ -173,6 +173,7 @@ pub struct BgSession {
     pub bg_deity_health: IndexMap<i64, i64>,
     pub bg_hp_curve: Vec<BgHpCurvePointVM>,
     pub bg_shop: IndexMap<i64, BgPlayMinion>,
+    pub(crate) bg_shop_slots: IndexMap<i64, hm_contract::bg::BgShopSlotVM>,
     pub bg_hero_power_by_pid: IndexMap<i64, BgHeroPower>,
     pub bg_quest_reward_eids: IndexMap<i64, BgQuestReward>,
     pub bg_hero_picks: IndexMap<i64, String>,

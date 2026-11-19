@@ -109,7 +109,10 @@ pub fn overlay_vm(i: &OverlayInput<'_>) -> OverlayVM {
 
     // 全屏层（`renderOverlayFrame`）：选秀期由 `renderArenaDraftPanel` 收起三块列表面板，面板在独立窗时
     // `hideDetachedPanels` 收起；其余按各面板 render 函数开头的显隐分支
-    let skip_panels = i.arena_draft_ui || f.extra_windows;
+    let arena_deck = crate::log::arena::arena_ready_deck(
+        i.hs.scene.as_deref(), i.hs.arena_draft_mode.as_deref(), in_game,
+    );
+    let skip_panels = i.arena_draft_ui || arena_deck || f.extra_windows;
     let bg_wanted = i.has_bg && f.show_bg_panel;
     let mulligan_hand = i
         .deck
@@ -120,18 +123,20 @@ pub fn overlay_vm(i: &OverlayInput<'_>) -> OverlayVM {
         opp: !skip_panels && !i.has_bg && f.show_opponent_panel,
         bg: !skip_panels && bg_wanted,
         arena_stage: i.arena_draft_ui,
+        arena_deck: arena_deck && !f.extra_windows,
         secret_cands: !f.expert
             && !i.arena_draft_ui
             && f.overlay_enabled
             && in_game
             && f.show_secrets,
-        mulligan_stage: mulligan_section_visible(
-            in_game,
-            game.during_mulligan,
-            mulligan_offer_len(mulligan_hand),
-            game.turn,
-            i.client_table,
-        ),
+        mulligan_stage: game.mulligan_submitted != Some(true)
+            && mulligan_section_visible(
+                in_game,
+                game.during_mulligan,
+                mulligan_offer_len(mulligan_hand),
+                game.turn,
+                i.client_table,
+            ),
         opp_hand_markers: opp_hand_markers_should_show(&HandMarkersInput {
             overlay_enabled: f.overlay_enabled,
             show_opp_hand_markers: f.show_opp_hand_markers,
@@ -145,7 +150,7 @@ pub fn overlay_vm(i: &OverlayInput<'_>) -> OverlayVM {
     let solo = OverlaySoloVM {
         deck_phase: phase_of(true),
         bg: bg_wanted,
-        arena: i.arena_draft_ui,
+        arena: i.arena_draft_ui || arena_deck,
     };
 
     // 场景默认展开集：已展开集按跨局重置后的初值（备牌一族豁免），键集是固定折叠键全集——
@@ -180,6 +185,7 @@ pub fn overlay_vm(i: &OverlayInput<'_>) -> OverlayVM {
         auto_expand,
         mulligan: None,
         hand_markers,
+        power_revision: None,
     }
 }
 
@@ -280,6 +286,10 @@ fn auto_expand_keys<'a>(input: &AutoExpandInput<'a>) -> Vec<&'a str> {
             out.extend([
                 OverlayFoldKey::FxMine.as_str(),
                 OverlayFoldKey::FxOpp.as_str(),
+                OverlayFoldKey::VoidMine.as_str(),
+                OverlayFoldKey::VoidOpp.as_str(),
+                OverlayFoldKey::GodfreyMine.as_str(),
+                OverlayFoldKey::GodfreyOpp.as_str(),
             ]);
         }
         if input.show_play_order {
@@ -436,7 +446,7 @@ mod tests {
         // 进入调度：两个开关都开着，四个键一次性展开
         assert_eq!(
             auto_expand_keys(&common),
-            ["fxMine", "fxOpp", "poMine", "poOpp"]
+            ["fxMine", "fxOpp", "voidMine", "voidOpp", "godfreyMine", "godfreyOpp", "poMine", "poOpp"]
         );
         // 等待场景什么都不给
         assert!(auto_expand_keys(&AutoExpandInput {
@@ -452,7 +462,7 @@ mod tests {
         })
         .is_empty());
         // 渲染层登记过之后，局中回合切换不再重复展开
-        let registered = ["spare", "fxMine", "fxOpp", "poMine", "poOpp"];
+        let registered = ["spare", "fxMine", "fxOpp", "voidMine", "voidOpp", "godfreyMine", "godfreyOpp", "poMine", "poOpp"];
         let mid_game = AutoExpandInput {
             auto_expanded: &registered,
             ..common
@@ -471,7 +481,7 @@ mod tests {
             ["secrets"]
         );
         // 已经自动展开过就不再返回（手动折起的奥秘不会被下一个对方回合掰开）
-        let with_secrets = ["spare", "fxMine", "fxOpp", "poMine", "poOpp", "secrets"];
+        let with_secrets = ["spare", "fxMine", "fxOpp", "voidMine", "voidOpp", "godfreyMine", "godfreyOpp", "poMine", "poOpp", "secrets"];
         assert!(auto_expand_keys(&AutoExpandInput {
             scene: OverlayScene::Opp,
             auto_expanded: &with_secrets,
@@ -544,6 +554,9 @@ mod tests {
         assert!(!f.vm().panels.mulligan_stage, "加载画面还没淡入");
         f.client_table = f.client_table.on_fade_in_complete();
         assert!(f.vm().panels.mulligan_stage, "淡入后贴");
+        f.game.mulligan_submitted = Some(true);
+        assert!(!f.vm().panels.mulligan_stage, "本地确认后立即收起建议");
+        f.game.mulligan_submitted = None;
         f.game.during_mulligan = Some(false);
         f.game.turn = 2;
         assert!(!f.vm().panels.mulligan_stage, "离开调度收起");
@@ -923,7 +936,7 @@ mod tests {
     }
 
     /// 场景默认展开集（VM 口径）：普通模式等待场景什么都不展开；进局后按开关给持续物 / 入场序，对方回合加奥秘；
-    /// 专家 / 锁定档给五个固定键；备牌一族永不出现。
+    /// 专家 / 锁定档给所有普通固定键；备牌一族永不出现。
     #[test]
     fn vm_auto_expand_by_scene_and_mode() {
         use OverlayFoldKey as K;
@@ -934,18 +947,18 @@ mod tests {
         f.game = game(true, 1, false);
         assert_eq!(
             f.vm().auto_expand,
-            [K::FxMine, K::FxOpp, K::PoMine, K::PoOpp]
+            [K::FxMine, K::FxOpp, K::VoidMine, K::VoidOpp, K::GodfreyMine, K::GodfreyOpp, K::PoMine, K::PoOpp]
         );
         f.game = game(true, 5, false);
         assert_eq!(
             f.vm().auto_expand,
-            [K::FxMine, K::FxOpp, K::PoMine, K::PoOpp, K::Secrets]
+            [K::FxMine, K::FxOpp, K::VoidMine, K::VoidOpp, K::GodfreyMine, K::GodfreyOpp, K::PoMine, K::PoOpp, K::Secrets]
         );
         f.flags.show_effects = false;
         f.flags.show_play_order = false;
         assert_eq!(f.vm().auto_expand, [K::Secrets]);
 
-        let all = [K::Secrets, K::FxMine, K::FxOpp, K::PoMine, K::PoOpp];
+        let all = [K::Secrets, K::FxMine, K::FxOpp, K::VoidMine, K::VoidOpp, K::GodfreyMine, K::GodfreyOpp, K::PoMine, K::PoOpp];
         f.flags.click_through_locked = true;
         assert_eq!(f.vm().auto_expand, all, "锁定穿透档按 more 档");
         f.flags.click_through_locked = false;

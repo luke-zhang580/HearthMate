@@ -27,6 +27,7 @@ const TEST_ARENA_SETS: [&str; 2] = ["CORE", "REVENDRETH"];
 fn db_of(cards: impl IntoIterator<Item = CardData>) -> MapCardsDb {
     MapCardsDb {
         class_lookup: true,
+        arena_set_names: Some(TEST_ARENA_SETS.iter().map(|s| (*s).to_owned()).collect()),
         secrets_by_mechanic: SecretPoolRule::ByClassAndFormat {
             standard_sets: TEST_STANDARD_SETS.iter().map(|s| (*s).to_owned()).collect(),
             arena_sets: TEST_ARENA_SETS.iter().map(|s| (*s).to_owned()).collect(),
@@ -415,6 +416,274 @@ fn b2_03_opp_faceless_enigma_excludes_my_gift() {
 
 /* ─────────────────────── SECRET_LOCKED ─────────────────────── */
 
+#[test]
+fn firestone_secret_triggers_bargain_bin_requires_resolved_weapon_and_hand_space() {
+    let cases = [
+        ("@3 MAXHANDSIZE=10", 9, "", true),
+        ("@3 MAXHANDSIZE=10", 10, "", false),
+        ("@3 28=12", 10, "", true),
+        ("@3 28=12", 12, "", false),
+        ("", 9, "", false),
+        ("@3 MAXHANDSIZE=10", 9, "@10 COUNTER=1\n", false),
+    ];
+    for (cap, hand_size, response, eliminated) in cases {
+        let (mut t, mut p) = begun(
+            vec![
+                secret("MIS_105", 1, "HUNTER", "CORE"),
+                hero("HERO_05", 2, "HUNTER"),
+                card("TIME_875t1", 3, "WEAPON"),
+            ],
+            "HERO_05",
+        );
+        if !cap.is_empty() {
+            log(&mut t, &mut p, cap);
+        }
+        log(
+            &mut t,
+            &mut p,
+            "+50\n:p=2\n:t=S\n:CLASS=HUNTER\n:z=SECRET\n+10 TIME_875t1\n:p=1\n:t=WEAPON\n:z=HAND",
+        );
+        for id in 100..100 + hand_size {
+            log(&mut t, &mut p, &format!("+{id}\n:p=2\n:z=HAND"));
+        }
+        assert!(t.cs.active_secrets[&50].is_empty());
+        log(&mut t, &mut p, ">PLAY 10 0\n@10 z=PLAY");
+        assert!(t.cs.active_secrets[&50].is_empty(), "武器结算未结束");
+        log(&mut t, &mut p, &format!("{response}."));
+        assert_eq!(
+            t.cs.active_secrets[&50].contains("MIS_105"),
+            eliminated,
+            "上限 {cap:?}，手牌 {hand_size}，响应 {response:?}",
+        );
+    }
+}
+
+#[test]
+fn firestone_secret_triggers_require_damage_to_the_opposing_hero() {
+    for (id, class, hero_id) in [
+        ("EX1_132", "PALADIN", "HERO_04"),
+        ("LOOT_214", "ROGUE", "HERO_03"),
+    ] {
+        let (mut t, mut p) = begun(
+            vec![secret(id, 11, class, "CORE"), hero(hero_id, 12, class)],
+            hero_id,
+        );
+        log(&mut t, &mut p, "+50\n:p=2\n:t=S\n:z=SECRET");
+        t.on_power(&PowerEvent::Attack {
+            attacker_controller: 1,
+            attacker_is_hero: false,
+            target_controller: 2,
+            target_is_hero: true,
+            target_has_divine_shield: None,
+            has_redirect_target: None,
+            attack_resolution: None,
+            secret_action: None,
+        });
+        assert!(!t.cs.active_secrets[&50].contains(id));
+        let damage = |controller, is_hero, amount| PowerEvent::Damage {
+            entity_id: 60,
+            controller,
+            card_id: hero_id.into(),
+            is_hero,
+            amount,
+            armor_absorbed: Some(amount),
+            attacker_entity_id: None,
+            attacker_controller: None,
+            attacker_is_minion: None,
+            secret_action: None,
+        };
+        for event in [damage(1, true, 1), damage(2, false, 1), damage(2, true, 0)] {
+            t.on_power(&event);
+            assert!(!t.cs.active_secrets[&50].contains(id));
+        }
+        t.on_power(&damage(2, true, 1));
+        assert!(t.cs.active_secrets[&50].contains(id));
+    }
+}
+
+#[test]
+fn mana_secrets_distinguish_payment_from_end_turn() {
+    let three_mana = "@2 RESOURCES=3\n";
+    let spend_three = "@2 RESOURCES_USED=3\n@2 NUM_RESOURCES_SPENT_THIS_GAME=3";
+    let cases = [
+        ("normal payment", three_mana, spend_three, "", false, (true, true)),
+        (
+            "temporary mana spent",
+            "@2 RESOURCES=1\n@2 TEMP_RESOURCES=2\n",
+            "@2 TEMP_RESOURCES=0\n@2 RESOURCES_USED=1\n@2 NUM_RESOURCES_SPENT_THIS_GAME=3",
+            "",
+            false,
+            (true, true),
+        ),
+        (
+            "temporary mana expires",
+            "@2 RESOURCES=1\n@2 RESOURCES_USED=1\n@2 TEMP_RESOURCES=1\n",
+            "@2 TEMP_RESOURCES=0",
+            "",
+            false,
+            (false, true),
+        ),
+        (
+            "unspent mana",
+            three_mana,
+            "@2 RESOURCES_USED=2\n@2 NUM_RESOURCES_SPENT_THIS_GAME=2",
+            "",
+            false,
+            (false, false),
+        ),
+        ("unknown balance", "", spend_three, "", false, (false, false)),
+        (
+            "countered card",
+            three_mana,
+            spend_three,
+            "@10 COUNTER=1\n",
+            false,
+            (false, true),
+        ),
+        ("full opponent board", three_mana, spend_three, "", true, (true, false)),
+    ];
+    for (name, mana, payment, response, full_board, (double_cross, hidden_meaning)) in cases {
+        let (mut t, mut p) = begun(
+            vec![
+                hero("HERO_08", 1, "MAGE"),
+                card("CS2_029", 2, "SPELL"),
+                card("M1", 3, "MINION"),
+            ],
+            "HERO_08",
+        );
+        log(
+            &mut t,
+            &mut p,
+            &format!("{mana}+50\n:p=2\n:t=S\n:z=SECRET\n+10 CS2_029\n:p=1\n:t=S\n:z=HAND"),
+        );
+        if full_board {
+            let board = (100..107)
+                .map(|id| format!("+{id} M1\n:p=2\n:t=M\n:z=PLAY\n"))
+                .collect::<String>();
+            log(&mut t, &mut p, &board);
+        }
+        log(&mut t, &mut p, &format!(">PLAY 10 0\n{payment}\n@10 z=PLAY"));
+        assert!(!t.cs.active_secrets[&50].contains("REV_825"), "{name}, open PLAY");
+        log(&mut t, &mut p, &format!("{response}."));
+        assert_eq!(t.cs.active_secrets[&50].contains("REV_825"), double_cross, "{name}");
+        log(&mut t, &mut p, "@1 STEP=MAIN_END");
+        assert!(!t.cs.active_secrets[&50].contains("JAM_003"), "{name}, before handoff");
+        feed(&mut t, vec![turn(4, 2)]);
+        assert_eq!(t.cs.active_secrets[&50].contains("JAM_003"), hidden_meaning, "{name}");
+    }
+}
+
+#[test]
+fn third_successful_play_checks_secrets_for_every_card_type() {
+    for (third_type, fills_board) in [
+        ("WEAPON", false),
+        ("LOCATION", false),
+        ("HERO", false),
+        ("WEAPON", true),
+    ] {
+        let (mut t, mut p) = begun(
+            vec![
+                card("CS2_029", 1, "SPELL"),
+                card("M1", 2, "MINION"),
+                card("THIRD", 3, third_type),
+                hero("HERO_08", 4, "MAGE"),
+            ],
+            "HERO_08",
+        );
+        log(
+            &mut t,
+            &mut p,
+            &format!(
+                "@3 MAXHANDSIZE=10\n+50\n:p=2\n:t=S\n:z=SECRET\n\
+                 +10 CS2_029\n:p=1\n:t=S\n:z=HAND\n\
+                 +11 CS2_029\n:p=1\n:t=S\n:z=HAND\n\
+                 +12 M1\n:p=1\n:t=M\n:z=HAND\n\
+                 +13 THIRD\n:p=1\n:t={third_type}\n:z=HAND"
+            ),
+        );
+        log(
+            &mut t,
+            &mut p,
+            ">PLAY 10 0\n@2 NUM_CARDS_PLAYED_THIS_TURN=1\n@10 z=PLAY\n@10 COUNTER=1\n@10 COUNTER=0\n.\n\
+             >PLAY 11 0\n@2 269=2\n@11 z=PLAY\n.\n\
+             >PLAY 12 0\n@2 NUM_CARDS_PLAYED_THIS_TURN=3\n@12 z=PLAY\n.",
+        );
+        for id in ["BAR_550", "GIL_577", "GIL_903", "MAW_010", "MAW_010t"] {
+            assert!(!t.cs.active_secrets[&50].contains(id), "only two successful plays, {id}");
+        }
+        log(&mut t, &mut p, ">PLAY 13 0\n@2 NUM_CARDS_PLAYED_THIS_TURN=4\n@13 z=PLAY");
+        assert!(!t.cs.active_secrets[&50].contains("MAW_010"), "the PLAY is still open");
+        if fills_board {
+            let board = (100..107)
+                .map(|id| format!("+{id} M1\n:p=2\n:t=M\n:z=PLAY\n"))
+                .collect::<String>();
+            log(&mut t, &mut p, &board);
+        }
+        log(&mut t, &mut p, ".");
+        for id in ["BAR_550", "GIL_577", "GIL_903", "MAW_010", "MAW_010t"] {
+            let has_room = !fills_board || !matches!(id, "BAR_550" | "GIL_577");
+            assert_eq!(t.cs.active_secrets[&50].contains(id), has_room, "{third_type} is the third success, {id}");
+        }
+    }
+}
+
+#[test]
+fn secret_responses_are_scoped_to_their_root_action() {
+    let cards = || {
+        vec![
+            card("M1", 1, "MINION"),
+            card("CS2_029", 2, "SPELL"),
+            hero("HERO_05", 3, "HUNTER"),
+            secret("EX1_289", 4, "MAGE", "CORE"),
+        ]
+    };
+    let setup = "+50\n:p=2\n:t=S\n:z=SECRET\n\
+                 +60 HERO_05\n:p=2\n:t=HERO\n:z=PLAY\n@3 HERO_ENTITY=60\n\
+                 +70 M1\n:p=1\n:t=M\n:z=PLAY\n@2 RESOURCES=3\n\
+                 +10 CS2_029\n:p=1\n:t=S\n:z=HAND";
+    let other_secret = "+51 EX1_289\n:p=2\n:t=S\n:z=SECRET";
+    let response = ">TRIGGER 51 0 SECRET\n@51 z=GRAVEYARD\n.";
+    let hit = "META_DATA - Meta=DAMAGE Data=1 InfoCount=1\nInfo[0] = 60";
+
+    for split in [false, true] {
+        let (mut t, mut p) = begun(cards(), "HERO_05");
+        log(&mut t, &mut p, setup);
+        log(&mut t, &mut p, other_secret);
+        let chunks = [
+            ">PLAY 10 0\n@2 RESOURCES_USED=3\n@2 NUM_RESOURCES_SPENT_THIS_GAME=3",
+            &format!(">ATTACK 70 60\n{hit}\n."),
+            response,
+            "@10 z=PLAY\n.",
+        ];
+        if split {
+            for chunk in chunks {
+                log(&mut t, &mut p, chunk);
+                assert!(!t.cs.active_secrets[&50].contains("REV_825"));
+            }
+        } else {
+            log(&mut t, &mut p, &chunks.join("\n"));
+        }
+        assert!(!t.cs.active_secrets[&50].contains("REV_825"), "same root responded, split={split}");
+        assert!(!t.cs.active_secrets[&50].contains("EX1_610"), "nested attack did not settle independently");
+        assert!(!t.cs.active_secrets[&50].contains("EX1_132"), "nested damage waits for the same root");
+    }
+
+    let (mut t, mut p) = begun(cards(), "HERO_05");
+    log(&mut t, &mut p, setup);
+    log(&mut t, &mut p, other_secret);
+    log(&mut t, &mut p, &format!(">ATTACK 70 60\n.\n{response}"));
+    assert!(t.cs.active_secrets[&50].contains("EX1_610"), "a later root cannot cancel the completed attack");
+
+    let (mut t, mut p) = begun(cards(), "HERO_05");
+    log(&mut t, &mut p, setup);
+    log(&mut t, &mut p, &format!(">ATTACK 70 60\n{hit}"));
+    assert!(!t.cs.active_secrets[&50].contains("EX1_610"), "one slot still waits for closure");
+    assert!(!t.cs.active_secrets[&50].contains("EX1_132"), "damage also waits for closure");
+    log(&mut t, &mut p, ".");
+    assert!(t.cs.active_secrets[&50].contains("EX1_610"));
+    assert!(t.cs.active_secrets[&50].contains("EX1_132"));
+}
+
 /// Tight-Lipped Witness 在场：奥秘不会揭示，我方打出随从也不能按「没触发」排除。
 #[test]
 fn b2_04_locked_secret_is_not_excluded() {
@@ -447,20 +716,17 @@ fn b2_04_locked_secret_is_not_excluded() {
     );
 }
 
-/// 多奥秘时挂起的排除到落账时刻才查锁（HDT `Secret.Exclude` 在排除时查）。
+/// 多奥秘在同一动作封口前锁定时，落账仍要查锁。
 #[test]
 fn b2_04_pending_elimination_skips_secret_locked_before_landing() {
     let (mut t, mut p) = begun(vec![minion("M1", 11, &[], &[])], "HERO_01");
     log(
         &mut t,
         &mut p,
-        &format!(
-            "+50\n:p=2\n:t=S\n:z=SECRET\n+51\n:p=2\n:t=S\n:z=SECRET\n+10 M1\n:p=1\n:t=M\n:z=HAND\n{}",
-            play(10)
-        ),
+        "+50\n:p=2\n:t=S\n:z=SECRET\n+51\n:p=2\n:t=S\n:z=SECRET\n\
+         +10 M1\n:p=1\n:t=M\n:z=HAND\n>PLAY 10 0\n@10 z=PLAY",
     );
-    log(&mut t, &mut p, "@51 SECRET_LOCKED=1");
-    feed(&mut t, vec![turn(4, 2)]);
+    log(&mut t, &mut p, "@51 SECRET_LOCKED=1\n.");
     assert!(t.cs.active_secrets[&50].contains("EX1_609"));
     assert!(t.cs.active_secrets[&51].is_empty(), "落账前已锁：不排除");
 }
@@ -504,7 +770,7 @@ fn meta(game_type: &str, format_type: &str) -> Value {
     json!({ "type": "gameMeta", "gameType": game_type, "formatType": format_type })
 }
 
-/// 竞技场：卡组奥秘用本赛季竞技场池（旧口径狂野全池）；有来源的生成奥秘放宽到狂野。
+/// 竞技场：卡组奥秘和普通收藏池生成的奥秘使用当季系列。
 #[test]
 fn b2_05_arena_deck_secret_uses_arena_pool() {
     let (mut t, mut p) = begun(format_cards(), "HERO_08");
@@ -516,12 +782,12 @@ fn b2_05_arena_deck_secret_uses_arena_pool() {
     log(
         &mut t,
         &mut p,
-        "+40 REV_945\n:p=2\n:t=M\n:z=SETASIDE\n+50\n:p=2\n:t=S\n:CREATOR=40\n:z=SECRET",
+        "+40 GIL_116\n:p=2\n:t=M\n:z=SETASIDE\n+50\n:p=2\n:t=S\n:CREATOR=40\n:z=SECRET",
     );
     assert_eq!(
         possible_ids(&t),
-        vec!["CORE_S", "REV_S", "OLD_S"],
-        "生成奥秘按狂野，VANILLA 仍不出"
+        vec!["CORE_S", "REV_S"],
+        "奥术锁匠发现的奥秘只来自竞技场赛季系列"
     );
 }
 
@@ -801,7 +1067,7 @@ fn b2_20_prepared_marker_on_opp_hand_card() {
     );
     // 打出后标记随牌离手
     log(&mut t, &mut p, &play(80));
-    assert!(!t.cs.history.opp_prepared.contains(&80));
+    assert!(!t.cs.history.opp_prepared.contains_key(&80));
 }
 
 /* ─────────────────────── 计数器字段与协同 ─────────────────────── */

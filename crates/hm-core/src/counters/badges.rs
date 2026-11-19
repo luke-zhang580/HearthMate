@@ -419,8 +419,10 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
         // :942
         C::Excavate => {
             let n = s.n(c.my_excavate, c.opp_excavate);
+            let max = s.pick(c.my_excavate_max, c.opp_excavate_max);
+            let text = max.map_or_else(|| int(n), |total| UiText::raw(format!("{n}/{total}")));
             shown(
-                int(n),
+                text,
                 n > 0 || s.on(c.my_excavate_synergy, c.opp_excavate_synergy),
             )
         }

@@ -25,7 +25,7 @@
 //!                │                                │
 //!                │  Client chooses → picks        │  contains → staging
 //!                │                                ▼
-//!                └──►  SetDraftMode=IN_REWARDS / NO_ACTIVE_DRAFT  ──►  done
+//!                └──►  SetDraftMode=IN_REWARDS  ──►  done
 //! ```
 //!
 //! 几条不显然但要命的规则：
@@ -73,6 +73,42 @@ const MAX_PENDING_QUEUED_CODES: usize = 16;
 pub const DEFAULT_PERSIST_DEBOUNCE_MS: u64 = 250;
 /// 单轮选牌上限。
 const MAX_PICKS_PER_RUN: usize = 100;
+/// The memory reader can resend the previous offer after the next one arrives.
+const NEWER_OFFERS_BEFORE_REPEAT: u8 = 2;
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct ArenaOfferSignature(Vec<(String, Vec<String>)>);
+
+impl ArenaOfferSignature {
+    pub(super) fn new(choices: &[String], packages: &[Vec<String>]) -> Self {
+        let mut options = choices.iter().enumerate().map(|(index, id)| {
+            let mut package = packages.get(index).cloned().unwrap_or_default();
+            package.sort_unstable();
+            (id.clone(), package)
+        }).collect::<Vec<_>>();
+        options.sort_unstable();
+        Self(options)
+    }
+
+    fn includes_pick(&self, picked: &str) -> bool {
+        use hm_core::card_id::strip_set_prefix;
+        self.0.iter().any(|(id, _)| strip_set_prefix(id) == strip_set_prefix(picked))
+    }
+
+    fn extends(&self, earlier: &Self) -> bool {
+        self.0.len() == earlier.0.len()
+            && self.0.iter().zip(&earlier.0).all(|((id, package), (old_id, old_package))| {
+                id == old_id && (old_package.is_empty() || package == old_package)
+            })
+    }
+}
+
+#[derive(Debug)]
+struct RetiredArenaOffer {
+    signature: ArenaOfferSignature,
+    newer_offers: u8,
+    confirmed: bool,
+}
 
 /// 稀有度查询：卡库未就绪时可缺省。
 ///
@@ -329,6 +365,11 @@ fn sanitize_arena_run(raw: &Value) -> Option<ArenaRun> {
             .get("heroCardId")
             .and_then(Value::as_str)
             .map(|h| clip(h, 128)),
+        hero_power_card_id: v
+            .get("heroPowerCardId")
+            .and_then(Value::as_str)
+            .filter(|id| crate::arena_pick_score::is_arena_hero_power_id(id))
+            .map(|id| clip(id, 128)),
         picks,
         deck,
         redrafting: (v.get("redrafting") == Some(&Value::Bool(true))).then_some(true),
@@ -389,6 +430,11 @@ pub struct ArenaStore {
     staging_run_id: Option<String>,
     /// 当前快照批次的日志时间；`finish_contains` 兜底新建 run 时作 `startTs`。
     staging_ts: Option<i64>,
+    /// Run confirmed by the snapshot accompanying the ready-up screen.
+    ready_run_id: Option<String>,
+    /// Stable identity and already committed prefix while the same keyed snapshot is open.
+    /// Persistence can run between two Contains lines or before the ready signal.
+    pending_ready_snapshot: Option<(String, Vec<String>)>,
     /// Decks.log 开局码已解出、但对应 `draft:id` 轮次尚未出现。
     pending_queued_slots: IndexMap<String, Vec<ArenaDeckEntry>>,
     /// 与 `pending_queued_slots` 同一条开局码解出的备牌区，随主牌区一起落到轮次上。
@@ -432,6 +478,10 @@ pub struct ArenaStore {
     draft_mode: Option<String>,
     /// 本进程最近一次内存读到的三选一评分；选秀中途短暂读空时回放，不落盘。
     live_offer: Option<ArenaOfferVM>,
+    live_offer_signature: Option<ArenaOfferSignature>,
+    retired_offers: Vec<RetiredArenaOffer>,
+    live_offer_consumed: bool,
+    live_offer_epoch: u64,
     /// 本机「传说 → 组卡」表：`arena-packages.json`，与 `arena.json` 分开落盘。
     packages: ArenaPackageBook,
     id_seq: u64,
@@ -452,6 +502,8 @@ impl ArenaStore {
             pending_queued_codes: IndexMap::new(),
             undecoded_queued_codes: IndexMap::new(),
             mode_run_ids: Vec::new(),
+            ready_run_id: None,
+            pending_ready_snapshot: None,
             last_mode_signal: None,
             dirty: false,
             rev: 0,
@@ -470,6 +522,10 @@ impl ArenaStore {
             rarity_blind_run_ids: IndexSet::new(),
             draft_mode: None,
             live_offer: None,
+            live_offer_signature: None,
+            retired_offers: Vec::new(),
+            live_offer_consumed: false,
+            live_offer_epoch: 0,
             packages: ArenaPackageBook::open(
                 &arena_package_book_file(file),
                 opts.clock,
@@ -661,10 +717,15 @@ impl ArenaStore {
     /// 当前未完成的 run（最后一个 `done != true` 的）。
     #[must_use]
     pub fn current(&self) -> Option<&ArenaRun> {
-        self.runs.iter().rev().find(|r| r.done != Some(true))
+        self.current_index().map(|index| &self.runs[index])
     }
 
     fn current_index(&self) -> Option<usize> {
+        if self.draft_mode.as_deref() == Some("ACTIVE_DRAFT_DECK") {
+            if let Some(id) = self.ready_run_id.as_deref() {
+                return self.runs.iter().position(|run| run.id == id && run.done != Some(true));
+            }
+        }
         self.runs.iter().rposition(|r| r.done != Some(true))
     }
 
@@ -678,8 +739,30 @@ impl ArenaStore {
     /// 清掉直播三选一（地下竞技场重抽期不清）。
     pub fn set_draft_mode(&mut self, mode: Option<&str>) {
         self.draft_mode = mode.filter(|m| !m.is_empty()).map(str::to_string);
+        if mode != Some("ACTIVE_DRAFT_DECK") {
+            self.ready_run_id = None;
+            self.pending_ready_snapshot = None;
+        }
         if !super::events::arena_offer_ui_drafting(mode) {
-            self.live_offer = None;
+            self.reset_live_offer();
+        }
+    }
+
+    /// A ready signal following a keyed deck snapshot identifies the live run, even if
+    /// a prior version marked it done when the player switched modes.
+    pub(super) fn mark_ready(&mut self) {
+        self.finish_contains();
+        let Some((id, cards)) = self.pending_ready_snapshot.take() else { return };
+        if cards.is_empty() {
+            return;
+        }
+        let Some(run) = self.runs.iter_mut().find(|run| run.id == id && run.run_key.is_some()) else {
+            return;
+        };
+        self.ready_run_id = Some(id);
+        if run.done == Some(true) {
+            run.done = None;
+            self.persist();
         }
     }
 
@@ -689,9 +772,68 @@ impl ArenaStore {
         self.live_offer.as_ref()
     }
 
-    /// 写入直播三选一；不落盘。
-    pub fn set_live_offer(&mut self, offer: Option<ArenaOfferVM>) {
+    pub(super) fn live_offer_epoch(&self) -> u64 {
+        self.live_offer_epoch
+    }
+
+    pub(super) fn is_stale_offer(&self, signature: &ArenaOfferSignature) -> bool {
+        if signature.0.is_empty() {
+            return self.live_offer_consumed;
+        }
+        self.retired_offers.iter().any(|left| {
+            left.signature.extends(signature) || signature.extends(&left.signature)
+        }) || self.live_offer_signature.as_ref().is_some_and(|current| {
+            current != signature && current.extends(signature)
+        })
+    }
+
+    /// 更新内存候选。漏读时保留当前屏幕的标识。
+    pub(super) fn set_live_offer(&mut self, signature: ArenaOfferSignature, offer: Option<ArenaOfferVM>) {
+        if offer.is_some() && !signature.0.is_empty() {
+            if self.live_offer_signature.as_ref() != Some(&signature) {
+                if self.live_offer_signature.as_ref().is_none_or(|previous| !signature.extends(previous)) {
+                    if let Some(previous) = self.live_offer_signature.take() {
+                        self.retired_offers.push(RetiredArenaOffer {
+                            signature: previous, newer_offers: 0, confirmed: false,
+                        });
+                    }
+                    for left in &mut self.retired_offers {
+                        left.newer_offers += 1;
+                    }
+                    self.retired_offers.retain(|left| left.newer_offers < NEWER_OFFERS_BEFORE_REPEAT);
+                }
+                self.live_offer_signature = Some(signature);
+                self.live_offer_epoch = self.live_offer_epoch.wrapping_add(1);
+            }
+            self.live_offer_consumed = false;
+        }
         self.live_offer = offer;
+    }
+
+    fn reset_live_offer(&mut self) {
+        self.live_offer = None;
+        self.live_offer_signature = None;
+        self.retired_offers.clear();
+        self.live_offer_consumed = false;
+        self.live_offer_epoch = self.live_offer_epoch.wrapping_add(1);
+    }
+
+    fn consume_live_offer(&mut self, picked: &str) {
+        if let Some(previous) = self.retired_offers.iter_mut()
+            .find(|left| !left.confirmed && left.signature.includes_pick(picked))
+        {
+            previous.confirmed = true;
+            self.live_offer_epoch = self.live_offer_epoch.wrapping_add(1);
+        } else if self.live_offer_signature.as_ref().is_some_and(|current| current.includes_pick(picked)) {
+            if let Some(signature) = self.live_offer_signature.take() {
+                self.retired_offers.push(RetiredArenaOffer {
+                    signature, newer_offers: 0, confirmed: true,
+                });
+            }
+            self.live_offer = None;
+            self.live_offer_consumed = true;
+            self.live_offer_epoch = self.live_offer_epoch.wrapping_add(1);
+        }
     }
 
     /// 把一帧内存三选一 + 礼包子卡记进本机「传说 → 组卡」表。
@@ -727,6 +869,7 @@ impl ArenaStore {
 
     fn note_run_activity(&mut self) {
         self.last_mode_signal = None;
+        self.pending_ready_snapshot = None;
     }
 
     /// `startTs` 优先日志事件时间——W/L 窗口按对局日志时间过滤，
@@ -760,7 +903,7 @@ impl ArenaStore {
         id
     }
 
-    fn has_run_key(run: &ArenaRun, key: &str) -> bool {
+    pub(super) fn has_run_key(run: &ArenaRun, key: &str) -> bool {
         run.run_key.as_deref() == Some(key)
             || run
                 .run_key_aliases
@@ -838,6 +981,7 @@ impl ArenaStore {
         if let Some(cur) = self.current_index() {
             self.runs[cur].done = Some(true);
         }
+        self.reset_live_offer();
         let id = self.append_run(key, ts);
         self.persist();
         self.flush_pending_queued_decks();
@@ -846,6 +990,7 @@ impl ArenaStore {
 
     /// 当前 run 结束（`IN_REWARDS` / `NO_ACTIVE_DRAFT`）。
     pub fn mark_done(&mut self, mode: Option<&str>) {
+        self.pending_ready_snapshot = None;
         self.commit_legendary_browse();
         // 先提交当前快照，mode_run_ids 才能反映本信号到达时真正可消费的队列。
         self.finish_contains();
@@ -880,13 +1025,15 @@ impl ArenaStore {
 
     /// 写英雄。`within_contains` = 来自快照头行。
     pub fn set_hero(&mut self, hero_card_id: &str, within_contains: bool, ts: Option<i64>) {
-        self.note_run_activity();
         if !within_contains {
+            self.note_run_activity();
             self.finish_contains();
+        } else {
+            self.last_mode_signal = None;
         }
         let index = if within_contains {
-            match self.staging_run_id.clone() {
-                Some(id) => self.runs.iter().position(|item| item.id == id),
+            match self.staging_run_id.as_ref().or_else(|| self.pending_ready_snapshot.as_ref().map(|(id, _)| id)) {
+                Some(id) => self.runs.iter().position(|item| &item.id == id),
                 None => self.current_index(),
             }
         } else {
@@ -904,6 +1051,9 @@ impl ArenaStore {
         };
         if self.runs[index].hero_card_id.as_deref() == Some(hero_card_id) {
             return;
+        }
+        if !within_contains {
+            self.consume_live_offer(hero_card_id);
         }
         self.runs[index].hero_card_id = Some(hero_card_id.to_string());
         self.persist();
@@ -986,6 +1136,7 @@ impl ArenaStore {
         if safe_card_id.is_empty() || self.runs[index].picks.len() >= MAX_PICKS_PER_RUN {
             return;
         }
+        self.consume_live_offer(&safe_card_id);
         // 冷启动追赶可能赶在卡库就绪之前，读不到稀有度：记下该轮，set_rarity_of 后补做折叠
         if self.catching_up
             && self
@@ -1078,6 +1229,7 @@ impl ArenaStore {
             self.persist();
             return;
         }
+        self.reset_live_offer();
         self.runs[index].redrafting = Some(true);
         self.persist();
     }
@@ -1099,6 +1251,17 @@ impl ArenaStore {
             return false;
         }
         self.runs[index].mode = Some(mode);
+        self.persist();
+        true
+    }
+
+    pub(super) fn set_current_hero_power(&mut self, card_id: &str) -> bool {
+        let Some(index) = self.current_index() else { return false };
+        let power = &mut self.runs[index].hero_power_card_id;
+        if power.as_deref() == Some(card_id) {
+            return false;
+        }
+        *power = Some(card_id.to_owned());
         self.persist();
         true
     }
@@ -1223,12 +1386,19 @@ impl ArenaStore {
         if self.staging_run_id.is_none() {
             self.staging_run_id = self.current().map(|r| r.id.clone());
         }
+        self.pending_ready_snapshot = key.and_then(|_| self.staging_run_id.clone()).map(|id| (id, Vec::new()));
         self.staging = Some(Vec::new());
         self.flush_pending_queued_decks();
     }
 
     /// 追加快照中的一张牌。
     pub fn add_contains(&mut self, card_id: &str) {
+        if self.staging.is_none() {
+            if let Some((id, prefix)) = &mut self.pending_ready_snapshot {
+                self.staging_run_id = Some(id.clone());
+                self.staging = Some(std::mem::take(prefix));
+            }
+        }
         let staging = self.staging.get_or_insert_with(Vec::new);
         let safe = clip(card_id, 128);
         if !safe.is_empty() && staging.len() < 100 {
@@ -1273,6 +1443,18 @@ impl ArenaStore {
             },
         );
         self.flush_pending_queued_decks();
+        if let Some((_, prefix)) = &mut self.pending_ready_snapshot {
+            *prefix = ids;
+        }
+    }
+
+    pub(super) fn end_log_session(&mut self) {
+        self.finish_contains();
+        self.set_draft_mode(None);
+        // Unknown mode accepts offers on startup, but a previous session's offer is stale.
+        self.reset_live_offer();
+        self.mode_run_ids.clear();
+        self.last_mode_signal = None;
     }
 
     /// 用权威 cardId 列表写入 run 的 `deck`，并按数量对齐 `picks`。
@@ -1882,7 +2064,7 @@ mod tests {
     fn redrafting_mode_keeps_the_live_offer() {
         let dir = tempfile::tempdir().expect("临时目录");
         let mut store = ArenaStore::open(&dir.path().join("arena.json"), opts());
-        store.set_live_offer(Some(ArenaOfferVM::default()));
+        store.set_live_offer(ArenaOfferSignature::default(), Some(ArenaOfferVM::default()));
         store.set_draft_mode(Some("REDRAFTING"));
         assert!(store.live_offer().is_some(), "重抽期不得清掉三选一");
         store.set_draft_mode(Some("ACTIVE_DRAFT_DECK"));
@@ -2324,6 +2506,42 @@ mod tests {
             "{ not json",
             "原始坏档必须原样保留"
         );
+    }
+
+    #[test]
+    fn ready_snapshot_identity_survives_persistence_but_not_a_new_context() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ArenaStore::open(&dir.path().join("arena.json"), opts());
+        let older = store.begin_run(Some("draft:older"), Some(100), false);
+        let newer = store.begin_run(Some("draft:newer"), Some(200), false);
+        for (key, has_card, session_change, expected) in [
+            (None, true, false, &newer),
+            (Some("draft:older"), false, false, &newer),
+            (Some("draft:older"), true, true, &newer),
+            (Some("draft:older"), true, false, &older),
+        ] {
+            store.set_draft_mode(Some("NO_ACTIVE_DRAFT"));
+            store.begin_contains(key, None, Some(300));
+            if has_card {
+                store.add_contains("CS2_029");
+            }
+            let _ = store.begin_flush();
+            if has_card && !session_change && key.is_some() {
+                store.add_contains("CS2_029");
+                let _ = store.begin_flush();
+            }
+            if session_change {
+                store.live_offer = Some(ArenaOfferVM::default());
+                store.end_log_session();
+                assert!(store.live_offer().is_none());
+            }
+            store.set_draft_mode(Some("ACTIVE_DRAFT_DECK"));
+            store.mark_ready();
+            assert_eq!(store.current().map(|r| &r.id), Some(expected));
+        }
+        assert_eq!(store.current().unwrap().deck.as_ref().unwrap()[0].count, 2);
+        let other = store.list().iter().find(|run| run.id == newer).unwrap();
+        assert_eq!(other.deck.as_ref().unwrap()[0].count, 1);
     }
 
     #[test]

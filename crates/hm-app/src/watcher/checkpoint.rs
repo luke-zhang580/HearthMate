@@ -1,7 +1,7 @@
 //! Power.log 的可再生断点。游标证明已处理的字节前缀；未结束的最后一局需回读恢复解析器。
 //! 文件身份、头部、已消费尾部和对局锚点都须匹配，失败时由 watcher 回退有界历史追赶。
 //!
-//! 版本 2 另存两项：恢复起点那一局的身份（同一局重打的 `CREATE_GAME` 起回放时交回 Tracker），
+//! 版本 2 另存两项：未结束对局的身份（重连快照缺少原始开局时交回 Tracker），
 //! 以及战绩存储里本会话最近一局的来源键（加载时存储里必须还有它，恢复备份 / 清除
 //! 战绩之后断点随之作废）。版本 1 的断点按无效处理。
 
@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use hm_core::log::tail;
+use hm_core::log::time::split_log_line;
+use hm_core::tracker::match_::match_source_key_for_session;
 use hm_core::tracker::reconnect::GameIdentity;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -45,6 +47,8 @@ struct SavedGame {
     match_source_key: Option<String>,
     game_start_log_ts: Option<i64>,
     game_start_wall: i64,
+    #[serde(default)]
+    meta: hm_core::tracker::session::GameMeta,
 }
 
 fn invalid(message: &'static str) -> io::Error {
@@ -211,8 +215,50 @@ impl Checkpoint {
                 match_source_key: g.match_source_key,
                 game_start_log_ts: g.game_start_log_ts,
                 game_start_wall: g.game_start_wall,
+                meta: g.meta,
             });
         self
+    }
+
+    /// 重连会重打 CREATE_GAME，但快照里没有此前的抽牌、出牌和生成历史。
+    /// 从来源键验证过的原始开局回放，让解析器先恢复历史，再处理重连快照。
+    pub(super) fn align_game_start(
+        &mut self,
+        reader: &mut (impl Read + Seek),
+        previous: Option<&Self>,
+    ) -> io::Result<()> {
+        let Some(key) = self.game.as_ref().and_then(|g| g.match_source_key.as_deref()) else {
+            return Ok(());
+        };
+        if previous.is_some_and(|p| {
+            p.replay_start == self.replay_start
+                && p.game.as_ref().and_then(|g| g.match_source_key.as_deref()) == Some(key)
+        }) {
+            return Ok(());
+        }
+        let session = self.session.to_string_lossy();
+        if game_marker_matches(reader, self.replay_start, &session, key)? {
+            return Ok(());
+        }
+        let floor = self.consumed.saturating_sub(tail::MAX_REVERSE_SCAN_BYTES);
+        let mut end = self.replay_start;
+        for _ in 0..tail::MAX_CATCHUP_CREATE_GAMES {
+            let Some(marker) = tail::scan_last_marker(reader, end, tail::CREATE_GAME_MARK, floor)
+                .map_err(io::Error::other)? else {
+                break;
+            };
+            let Some(start) = tail::find_line_start(reader, marker, floor)
+                .map_err(io::Error::other)?.filter(|&start| start >= floor) else {
+                break;
+            };
+            if game_marker_matches(reader, start, &session, key)? {
+                self.replay_hash = hash_range(reader, start, self.consumed)?;
+                self.replay_start = start;
+                break;
+            }
+            end = start;
+        }
+        Ok(())
     }
 
     /// 回放前要交回 Tracker 的本局身份。
@@ -221,6 +267,7 @@ impl Checkpoint {
             match_source_key: g.match_source_key.clone(),
             game_start_log_ts: g.game_start_log_ts,
             game_start_wall: g.game_start_wall,
+            meta: g.meta.clone(),
         })
     }
 
@@ -233,6 +280,27 @@ impl Checkpoint {
     pub(super) fn store_key(&self) -> Option<&str> {
         self.store_key.as_deref()
     }
+}
+
+fn game_marker_matches(
+    reader: &mut (impl Read + Seek),
+    start: u64,
+    session: &str,
+    key: &str,
+) -> io::Result<bool> {
+    // 只需读取 CREATE_GAME 的时间戳和固定正文。
+    reader.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::with_capacity(128);
+    reader.take(128).read_to_end(&mut bytes)?;
+    let line = bytes.split(|&b| b == b'\n').next().unwrap_or_default();
+    let Some((time, payload)) = std::str::from_utf8(line)
+        .ok()
+        .and_then(|line| split_log_line(tail::strip_bom(line).trim_end()))
+    else {
+        return Ok(false);
+    };
+    Ok(payload == tail::CREATE_GAME_MARK
+        && match_source_key_for_session(session, time).as_deref() == Some(key))
 }
 
 #[cfg(test)]
@@ -931,8 +999,8 @@ mod tests {
 
     /// 断点与重连的集成链路：开局 → 客户端内重连（同一局重打
     /// CREATE_GAME，STEP=MAIN_ACTION）→ 终局。断点在重连与终局之间保存，终局之后那次保存没来得及写，
-    /// 全新引擎从断点回放：回放出的重连开局沿用原局来源键，战绩合并为 1 条。对照：断点里没有
-    /// 本局身份时按重打行的时刻算出新键，同一局记成两条。
+    /// 新断点从原始开局回放。旧断点可用保存的本局身份找回原始开局，战绩合并为 1 条。
+    /// 对照：旧断点缺本局身份时仍只能从重连快照恢复。
     #[test]
     fn replay_from_a_reconnect_checkpoint_keeps_the_original_source_key() {
         let root = tempfile::tempdir().unwrap();
@@ -943,6 +1011,8 @@ mod tests {
         std::fs::create_dir_all(&user).unwrap();
         let log = session.join("Power.log");
         let (text, reconnect_at, cut) = reconnected_game();
+        let game_start = text.find("D 21:37:31.5476207 GameState.DebugPrintPower() - CREATE_GAME")
+            .unwrap() as u64;
         std::fs::write(&log, &text[..cut]).unwrap();
         let key = hm_core::tracker::match_::match_source_key_for_session(
             &session.to_string_lossy(),
@@ -965,14 +1035,25 @@ mod tests {
         let mid_game = std::fs::read(&cache).expect("追赶收口保存断点");
         let saved = watcher.checkpoint.clone().unwrap();
         assert_eq!(
-            saved.replay_start, reconnect_at,
-            "恢复起点是重打的 CREATE_GAME"
+            saved.replay_start, game_start,
+            "恢复起点保留重连前的原始 CREATE_GAME"
         );
         assert_eq!(
             saved.game().and_then(|g| g.match_source_key),
             Some(key.clone()),
             "断点带着原局来源键"
         );
+        let persisted: Checkpoint = serde_json::from_slice(&mid_game).unwrap();
+        let legacy_snapshot = capture(&log, 0, None).with_game(persisted.game());
+        assert_eq!(legacy_snapshot.replay_start, reconnect_at);
+        let meta = persisted.game().unwrap().meta;
+        assert_eq!(meta.build_number, Some(250339));
+        assert_eq!(meta.game_type.as_deref(), Some("GT_UNDERGROUND_ARENA"));
+        assert_eq!(meta.format_type.as_deref(), Some("FT_WILD"));
+        let mut legacy: serde_json::Value = serde_json::from_slice(&mid_game).unwrap();
+        legacy["game"].as_object_mut().unwrap().remove("meta");
+        let legacy: Checkpoint = serde_json::from_value(legacy).unwrap();
+        assert_eq!(legacy.game().unwrap().meta, Default::default());
         append(&log, &text[cut..]);
         tauri::async_runtime::block_on(watcher.tick(app.handle()));
         assert_eq!(stored(&app), (1, true), "终局在实时路径上记 1 条");
@@ -981,16 +1062,16 @@ mod tests {
 
         let control = root.path().join("user-control");
         copy_dir(&user, &control);
-        std::fs::write(&cache, &mid_game).unwrap();
+        legacy_snapshot.save(&cache).unwrap();
         let app = app_at(&user, &install);
         let mut watcher = LogWatcher::new();
         catch_up(&mut watcher, app.handle());
-        assert_eq!(watcher.replay_floor, Some(reconnect_at), "追赶命中断点");
+        assert_eq!(watcher.replay_floor, Some(game_start), "旧断点恢复到原始开局");
         assert_eq!(stored(&app), (1, true), "同一局只记一条");
         drop(watcher);
         drop(app);
 
-        let mut stripped: serde_json::Value = serde_json::from_slice(&mid_game).unwrap();
+        let mut stripped = serde_json::to_value(&legacy_snapshot).unwrap();
         stripped["game"] = serde_json::Value::Null;
         std::fs::write(
             control.join(FILE_NAME),

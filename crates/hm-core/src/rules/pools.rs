@@ -764,6 +764,11 @@ impl DeckListRule {
 /// 只登我方视角能判的；判定与条件区块在 `tracker::condition_hints`。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HandCondition {
+    ExcavatedTwice,
+    FiveCorpses,
+    TenManaCrystals,
+    EquippedWeapon,
+    FriendlyMinion(BoardAlly),
     /// 本局打出过另一张同名牌（希尔瓦娜斯的胜利 `CATA_557`）。
     PlayedThisGame,
     /// 本回合施放过该学派（大写）的法术（怨毒焰魔 `CATA_EVENT_002`）。装表目前只收
@@ -771,10 +776,20 @@ pub enum HandCondition {
     SchoolThisTurn { school: String },
     /// 上回合没有打出随从（年迈的荒语者 `MEND_041` / 根心之石 `MEND_043`）。
     LastTurnNoMinion,
+    LastTurnSpell,
     /// 牌库有 `min` 张或以上（顽强的防御者 `JAIL_311` / P1CK-P0K3T `JAIL_456`）。
     DeckAtLeast { min: i64 },
     /// 起始卡组里随从的费用之和恰为 `total`（威拉诺兹 `CATA_213`）。
     StartMinionCost { total: i64 },
+    /// 起始卡组至少有 `min` 种费用（导航员伊莉斯 `TLC_100`）。
+    StartDistinctCosts { min: i64 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoardAlly {
+    Murloc,
+    Mech,
+    Treant,
 }
 
 impl HandCondition {
@@ -782,11 +797,20 @@ impl HandCondition {
     #[must_use]
     pub fn title_key(&self) -> &'static str {
         match self {
+            HandCondition::ExcavatedTwice => "pop.needsTwoExcavations",
+            HandCondition::FiveCorpses => "pop.needsFiveCorpses",
+            HandCondition::TenManaCrystals => "pop.needsTenManaCrystals",
+            HandCondition::EquippedWeapon => "pop.conditionWeaponRequired",
+            HandCondition::FriendlyMinion(BoardAlly::Murloc) => "pop.conditionNeedsMurloc",
+            HandCondition::FriendlyMinion(BoardAlly::Mech) => "pop.conditionNeedsMech",
+            HandCondition::FriendlyMinion(BoardAlly::Treant) => "pop.conditionNeedsTreant",
             HandCondition::PlayedThisGame => "pop.conditionPlayedThisGame",
             HandCondition::SchoolThisTurn { .. } => "pop.conditionSchoolThisTurn",
+            HandCondition::LastTurnSpell => "pop.conditionLastTurnSpell",
             HandCondition::LastTurnNoMinion => "pop.conditionLastTurnMinions",
             HandCondition::DeckAtLeast { .. } => "pop.conditionDeckSize",
             HandCondition::StartMinionCost { .. } => "pop.conditionStartMinionCost",
+            HandCondition::StartDistinctCosts { .. } => "pop.conditionStartDistinctCosts",
         }
     }
 }
@@ -800,11 +824,20 @@ pub const SCHOOL_THIS_TURN_SCHOOLS: [&str; 1] = ["FIRE"];
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum HandConditionKind {
+    ExcavatedTwice,
+    FiveCorpses,
+    TenManaCrystals,
+    EquippedWeapon,
+    FriendlyMurloc,
+    FriendlyMech,
+    FriendlyTreant,
     PlayedThisGame,
     SchoolThisTurn,
     LastTurnNoMinion,
+    LastTurnSpell,
     DeckAtLeast,
     StartMinionCost,
+    StartDistinctCosts,
 }
 
 /// 手牌条件条目的 JSON 形状：`conditionKind` + 跟着类型走的参数。拒未知键；
@@ -833,6 +866,13 @@ impl HandConditionRaw {
             total,
         } = self;
         match (condition_kind, school, min, total) {
+            (HandConditionKind::ExcavatedTwice, None, None, None) => Some(HandCondition::ExcavatedTwice),
+            (HandConditionKind::FiveCorpses, None, None, None) => Some(HandCondition::FiveCorpses),
+            (HandConditionKind::TenManaCrystals, None, None, None) => Some(HandCondition::TenManaCrystals),
+            (HandConditionKind::EquippedWeapon, None, None, None) => Some(HandCondition::EquippedWeapon),
+            (HandConditionKind::FriendlyMurloc, None, None, None) => Some(HandCondition::FriendlyMinion(BoardAlly::Murloc)),
+            (HandConditionKind::FriendlyMech, None, None, None) => Some(HandCondition::FriendlyMinion(BoardAlly::Mech)),
+            (HandConditionKind::FriendlyTreant, None, None, None) => Some(HandCondition::FriendlyMinion(BoardAlly::Treant)),
             (HandConditionKind::PlayedThisGame, None, None, None) => {
                 Some(HandCondition::PlayedThisGame)
             }
@@ -845,6 +885,7 @@ impl HandConditionRaw {
                     school: school.to_uppercase(),
                 })
             }
+            (HandConditionKind::LastTurnSpell, None, None, None) => Some(HandCondition::LastTurnSpell),
             (HandConditionKind::LastTurnNoMinion, None, None, None) => {
                 Some(HandCondition::LastTurnNoMinion)
             }
@@ -853,6 +894,9 @@ impl HandConditionRaw {
             }
             (HandConditionKind::StartMinionCost, None, None, Some(total)) if total >= 0 => {
                 Some(HandCondition::StartMinionCost { total })
+            }
+            (HandConditionKind::StartDistinctCosts, None, Some(min), None) if min > 0 => {
+                Some(HandCondition::StartDistinctCosts { min })
             }
             _ => None,
         }

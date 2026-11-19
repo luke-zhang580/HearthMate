@@ -59,7 +59,15 @@ fn opp_hand_turn_label(source: OppHandSource, turn: i64) -> OppHandTurnLabelVM {
 /// `OppVM.hand` 时调一次；只读本张牌已有的字段，不读时钟。
 pub fn decorate_opp_hand(hand: &mut [OppHandCardVM]) {
     for card in hand {
-        let source = opp_hand_source(card.origin, card.stolen == Some(true));
+        let stolen = card.stolen == Some(true);
+        let source = if !stolen && matches!(
+            card.drawer_card_id.as_deref(),
+            Some(crate::card_id::GODFREY_ATLAS | crate::card_id::IRIDA_VOID)
+        ) {
+            OppHandSource::Recovered
+        } else {
+            opp_hand_source(card.origin, stolen)
+        };
         card.source_kind = source;
         card.known = opp_hand_known(card.card_id.as_deref(), card.name.as_deref()).then_some(true);
         card.aged = opp_hand_aged(card.turns_in_hand).then_some(true);

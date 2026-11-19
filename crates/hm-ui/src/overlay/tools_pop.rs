@@ -65,7 +65,7 @@ const fn pos_key(panel: PanelName) -> &'static str {
         PanelName::Deck => "overlayPosDeck",
         PanelName::Opp => "overlayPosOpp",
         PanelName::Bg => "overlayPosBg",
-        PanelName::Arena => "overlayPosArena",
+        PanelName::Arena => "overlayPosArenaDeck",
     }
 }
 
@@ -627,7 +627,7 @@ mod tests {
         assert_eq!(size_key(PanelName::Opp), Some("overlaySizeOpp"));
         assert_eq!(size_key(PanelName::Bg), None);
         assert_eq!(pos_key(PanelName::Bg), "overlayPosBg");
-        assert_eq!(pos_key(PanelName::Arena), "overlayPosArena");
+        assert_eq!(pos_key(PanelName::Arena), "overlayPosArenaDeck");
     }
 
     /// 库里同牌表存了两份 + 另一套——标 `.on` 的是宿主 `deck.libDeckId` 指的那一套（宿主

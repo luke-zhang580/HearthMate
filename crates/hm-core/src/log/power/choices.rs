@@ -3,9 +3,34 @@
 use super::*;
 
 impl PowerLogParser {
+    pub(super) fn handle_local_mulligan_submit(&mut self, payload: &str) {
+        if !self.mulligan_phase || self.is_bg() || self.spectating || self.local_player_id <= 0 {
+            return;
+        }
+        let Some(choice_id) = payload.trim()
+            .strip_prefix("id=")
+            .and_then(|s| s.strip_suffix(" ChoiceType=MULLIGAN"))
+            .and_then(|s| s.parse::<i64>().ok())
+            .filter(|id| *id > 0)
+        else {
+            return;
+        };
+        if self.mulligan_choice_by_player.get(&self.local_player_id) == Some(&choice_id) {
+            self.emit(PowerEvent::PlayerTag {
+                player_id: self.local_player_id,
+                tag: "MULLIGAN_STATE".to_owned(),
+                value: 1,
+            });
+        }
+    }
+
     pub(super) fn handle_entity_choices(&mut self, rest: &str) {
         if let Some(head) = RE_CHOICES_HEAD.captures(rest) {
-            self.chosen_deck_top = false;
+            if let Some(frame) = self.play_stack.last_mut() {
+                frame.hand_choices.retain(|choice| choice.selected.is_some());
+            }
+            self.chosen_deck_effect = None;
+            self.chosen_aya = None;
             // 新 head 到达时不得 flush 重发旧快照（跨轮询批次会短暂显示上一轮选项）。
             // 有进行中的选择则先发清除，再开始积累新候选；单批次 head+候选路径不受影响。
             if let Some(prev) = self.pending_discover.take() {
@@ -14,13 +39,18 @@ impl PowerLogParser {
                 });
             }
             let pid = self.resolve_player_ref(head[2].trim());
+            let id = js_parse_int(&head[1]).unwrap_or(0);
+            if &head[3] == "MULLIGAN" && pid > 0 && id > 0 {
+                self.mulligan_choice_by_player.insert(pid, id);
+            }
             self.pending_discover = Some(PendingDiscover {
-                id: js_parse_int(&head[1]).unwrap_or(0),
+                id,
                 player_id: if pid != 0 { Some(pid) } else { None },
                 choice_type: head[3].to_owned(),
                 source_card_id: None,
                 source_entity_id: None,
                 cards: Vec::new(),
+                ..PendingDiscover::default()
             });
             return;
         }
@@ -37,7 +67,25 @@ impl PowerLogParser {
             let entity_card = entity
                 .map(|id| self.card_id_of(id))
                 .filter(|c| !c.is_empty());
+            let deck_effect_play = entity
+                .filter(|&id| self.pending_discover.as_ref().and_then(|d| d.player_id) == Some(self.controller_of(id)))
+                .filter(|&id| matches!(self.card_id_str(id), "TLC_514" | "EDR_102t" | "CAP_403" | "DEEP_999t3"))
+                .filter(|&id| card_m.as_deref().is_none_or(|shown| shown == self.card_id_str(id)))
+                .and_then(|id| {
+                    if self.card_id_str(id) == "EDR_102t" {
+                        self.jump_scare_choice(id).map(|(_, seq)| seq)
+                    } else {
+                        self.direct_deck_effect_play(id, self.card_id_str(id))
+                    }
+                });
+            let hand_choice_frame = self.play_stack.last()
+                .filter(|f| Some(f.entity_id) == entity && matches!(f.block_type.as_str(), "POWER" | "TRIGGER"))
+                .filter(|_| !self.is_bg() && !self.synthesized_snapshot_active
+                    && !self.play_stack.iter().any(|f| f.block_type == "GAME_RESET"))
+                .filter(|_| card_m.as_ref().zip(entity_card.as_ref()).is_none_or(|(a, b)| a == b))
+                .map(|f| f.seq);
             if let Some(d) = self.pending_discover.as_mut() {
+                d.hand_choice_frame = hand_choice_frame;
                 if let Some(id) = entity {
                     d.source_entity_id = Some(id);
                 }
@@ -46,6 +94,7 @@ impl PowerLogParser {
                 } else if let Some(c) = entity_card {
                     d.source_card_id = Some(c);
                 }
+                d.deck_effect_play = deck_effect_play;
             }
             return;
         }
@@ -55,7 +104,8 @@ impl PowerLogParser {
             let card_m = RE_REF_BRACKET_CARD
                 .captures(raw_ref)
                 .map(|c| c[1].to_owned())
-                .filter(|c| !c.is_empty());
+                .filter(|c| !c.is_empty()
+                    && !entity.is_some_and(|id| self.is_discarded_rewind_identity(id, c)));
             let card_id = card_m
                 .or_else(|| {
                     entity
@@ -64,9 +114,15 @@ impl PowerLogParser {
                 })
                 .unwrap_or_default();
             let entity_id = entity.unwrap_or(0);
+            if let Some(d) = self.pending_discover.as_mut().filter(|d| d.choice_type == "GENERAL") {
+                if ent[1].parse::<usize>().ok() != Some(d.option_entities.len()) || entity_id <= 0 {
+                    d.hand_choice_frame = None;
+                }
+                d.option_entities.push(entity_id);
+            }
             if entity_id != 0 && !card_id.is_empty() {
                 if let Some(d) = self.pending_discover.as_mut() {
-                    d.cards.push(DiscoverChoice { entity_id, card_id });
+                    d.cards.push(DiscoverChoice { entity_id, card_id, ..Default::default() });
                 }
             }
             self.emit_discover_snapshot();
@@ -76,9 +132,26 @@ impl PowerLogParser {
     pub(super) fn handle_entities_chosen(&mut self, rest: &str) {
         if let Some(head) = RE_CHOSEN_HEAD.captures(rest) {
             let choice_id = js_parse_int(&head[1]).unwrap_or(0);
-            self.chosen_deck_top = self.pending_discover.as_ref().is_some_and(|d| {
-                d.id == choice_id && d.source_card_id.as_deref() == Some("CAP_403")
-            });
+            let chosen_player = rest.split_once(" Player=").and_then(|(_, after)| after.split_once(" EntitiesCount="));
+            let owner = chosen_player.filter(|(_, count)| count.trim() == "1")
+                .map(|(name, _)| self.resolve_player_ref(name));
+            self.begin_hand_choice(choice_id, owner);
+            self.chosen_deck_effect = self.pending_discover.as_ref().filter(|d| {
+                d.id == choice_id && d.choice_type == "GENERAL" && matches!(d.source_card_id.as_deref(), Some("CAP_403" | "TLC_514" | "EDR_102t" | "DEEP_999t3"))
+                    && chosen_player.is_some_and(|(name, count)| count.trim() == "1"
+                        && d.player_id == Some(self.resolve_player_ref(name)))
+            }).cloned();
+            self.chosen_aya = self
+                .pending_discover
+                .as_ref()
+                .filter(|d| {
+                    d.id == choice_id
+                        && d.choice_type.eq_ignore_ascii_case("GENERAL")
+                        && d.player_id.is_some_and(|pid| pid > 0 && pid == self.local_player_id)
+                        && d.source_card_id.as_deref().map(crate::card_id::strip_set_prefix)
+                            == Some(crate::card_id::AYA)
+                })
+                .cloned();
             if self
                 .pending_discover
                 .as_ref()
@@ -89,22 +162,301 @@ impl PowerLogParser {
             self.emit(PowerEvent::DiscoverEnd {
                 choice_id: Some(choice_id),
             });
-        } else if self.chosen_deck_top {
-            if let Some(ent) = RE_CHOSEN_ENTITY.captures(rest) {
-                self.chosen_deck_top = false;
-                if let Some(copy) = self.resolve_ref(&ent[1]) {
-                    let original = self.tag_int(copy, "LINKED_ENTITY");
-                    if original > 0 && self.tag_of(original, "ZONE") == Some("DECK") {
-                        let card_id = self.card_id_of(copy);
-                        self.emit(PowerEvent::DeckEdge {
-                            entity_id: original,
-                            controller: self.controller_of(original),
-                            card_id,
-                            edge: hm_contract::types::DeckPositionNamed::Top,
-                        });
-                    }
+            return;
+        }
+        let Some(ent) = RE_CHOSEN_ENTITY.captures(rest) else { return };
+        let selected = self.resolve_ref(&ent[1]);
+        if let Some(frame) = self.play_stack.last_mut() {
+            if let Some(choice) = frame.hand_choices.last_mut().filter(|c| c.selected.is_none()) {
+                choice.selected = selected.filter(|id| rest.contains("Entities[0]=") && choice.options.contains(id));
+                if choice.selected.is_none() { frame.hand_choices.pop(); }
+            }
+        }
+        if let Some(choice) = self.chosen_aya.take() {
+            let chosen = selected.and_then(|entity| {
+                choice.cards.iter().find(|card| card.entity_id == entity)
+            });
+            if let (Some(card), Some(source), Some(controller)) =
+                (chosen, choice.source_entity_id, choice.player_id)
+            {
+                if let Some(id) = crate::card_id::aya_coin_variant(&card.card_id) {
+                    self.emit(PowerEvent::AyaCoinChoice {
+                        source_entity_id: source,
+                        controller,
+                        card_id: id.to_owned(),
+                    });
                 }
             }
+        } else if let Some(choice) = self.chosen_deck_effect.take() {
+            if let Some(copy) = selected.filter(|id| choice.option_entities.contains(id)) {
+                if choice.source_card_id.as_deref() != Some("CAP_403") {
+                    self.note_discover_products(choice, copy);
+                    return;
+                }
+                let original = self.tag_int(copy, "LINKED_ENTITY");
+                let owner = self.controller_of(original);
+                if original > 0 && owner > 0 && choice.player_id.is_some_and(|pid| pid > 0 && pid != owner)
+                    && self.tag_of(original, "ZONE") == Some("DECK")
+                {
+                    let face = self.card_id_str(copy);
+                    let original_face = self.card_id_str(original);
+                    if !face.is_empty() && !original_face.is_empty() && face != original_face { return; }
+                    let card_id = if face.is_empty() { original_face } else { face }.to_owned();
+                    if let (Some(play_seq), Some(source_entity_id), Some(controller)) =
+                        (choice.deck_effect_play, choice.source_entity_id, choice.player_id)
+                    {
+                        if !card_id.is_empty() {
+                            self.emit(PowerEvent::EnemyDeckEffectResult {
+                                source_card_id: "CAP_403".into(), controller, source_entity_id, play_seq, entity_id: original,
+                                card_id: card_id.clone(), moved_to_top: true,
+                            });
+                        }
+                    }
+                    self.emit(PowerEvent::DeckEdge {
+                        entity_id: original,
+                        controller: owner,
+                        card_id,
+                        edge: hm_contract::types::DeckPositionNamed::Top,
+                    });
+                }
+            }
+        }
+    }
+
+    fn jump_scare_choice(&self, proxy: i64) -> Option<(i64, NonZeroI64)> {
+        let source = self.tag_int(proxy, "DISPLAYED_CREATOR");
+        let [.., play, power, inner] = self.play_stack.as_slice() else { return None };
+        if self.is_bg() || self.play_stack.iter().any(|b| b.block_type == "GAME_RESET")
+            || self.card_id_str(source) != "EDR_882" || self.card_id_str(proxy) != "EDR_102t"
+            || self.tag_int(proxy, "CREATOR") != source || inner.entity_id != proxy || inner.block_type != "POWER"
+            || play.entity_id != source || power.entity_id != source || play.block_type != "PLAY" || power.block_type != "POWER"
+            || play.actor_controller <= 0 || play.actor_controller != power.actor_controller || play.actor_controller != inner.actor_controller {
+            return None;
+        }
+        Some((source, NonZeroI64::new(play.seq)?))
+    }
+
+    fn begin_hand_choice(&mut self, choice_id: i64, owner: Option<i64>) {
+        let assembly_target = self.play_stack.last().and_then(|frame| {
+            self.tag_by_alias(frame.entity_id, &["ASSEMBLE_TARGET", "4694"])?.parse::<i64>().ok()
+        }).filter(|id| *id > 0);
+        let Some(frame) = self.play_stack.last_mut() else { return };
+        frame.hand_choices.retain(|choice| choice.selected.is_some());
+        let Some(discover) = self.pending_discover.as_ref() else { return };
+        if frame.actor_controller <= 0 || discover.hand_choice_frame != Some(frame.seq)
+            || owner != Some(frame.actor_controller) || owner != discover.player_id || discover.id != choice_id
+            || discover.choice_type != "GENERAL" || discover.source_entity_id != Some(frame.entity_id)
+            || !matches!(frame.block_type.as_str(), "TRIGGER" | "POWER")
+        { return; }
+        let options = &discover.option_entities;
+        if options.len() != 3 && !(assembly_target.is_some() && options.len() == 4) {
+            return;
+        }
+        let Some(source_card) = &discover.source_card_id else { return };
+        if options.iter().enumerate().all(|(index, id)| !options[..index].contains(id)) {
+            frame.hand_choices.push(HandChoice {
+                source_card: source_card.clone(), options: options.clone(), assembly_target,
+                selected: None, entered_hand: false,
+            });
+        }
+    }
+
+    pub(super) fn note_titan_spawn_birth(&mut self, entity: i64) {
+        let Some(spell) = self.sub_spells.last() else { return };
+        let Some(frame) = self.play_stack.last() else { return };
+        if spell.source_entity_id != frame.entity_id || spell.depth != self.play_stack.len()
+            || self.controller_of(entity) != frame.actor_controller { return; }
+        let hand = match (spell.prefab.as_str(), self.tag_of(entity, "ZONE")) {
+            ("BEFX_GiftofYShaarj_OverrideSpawn_Super", Some("PLAY")) if self.tag_of(entity, "CARDTYPE") == Some("MINION") => false,
+            ("BEFX_GiftofYShaarj_SpawntoHand", Some("HAND")) => true,
+            _ => return,
+        };
+        if let Some(spawn) = self.play_stack.last_mut().and_then(|f| f.titan_spawn.as_mut()) {
+            let slot = if hand { &mut spawn.hand } else { &mut spawn.minion };
+            spawn.ambiguous |= slot.replace(entity).is_some();
+        }
+    }
+
+    pub(super) fn emit_titan_spawn_copy(&mut self, frame: &PlayFrame) {
+        let Some(spawn) = frame.titan_spawn.as_deref().filter(|s| !s.ambiguous) else { return };
+        let (Some(minion), Some(hand)) = (spawn.minion, spawn.hand) else { return };
+        let source = frame.entity_id;
+        let controller = frame.actor_controller;
+        let face = self.card_id_str(minion);
+        let creator = self.tag_int(hand, "CREATOR");
+        let displayed = self.tag_int(hand, "DISPLAYED_CREATOR");
+        if face.is_empty() || (!self.card_id_str(hand).is_empty() && self.card_id_str(hand) != face)
+            || self.card_id_str(source) != crate::card_id::YSHAARJ_TITAN_BANE
+            || self.controller_of(source) != controller || self.controller_of(minion) != controller
+            || self.controller_of(hand) != controller || self.tag_of(hand, "ZONE") != Some("HAND")
+            || self.tag_int(minion, "CREATOR") != source || (creator != source && displayed != source)
+            || (creator != 0 && creator != source) || (displayed != 0 && displayed != source)
+            || [minion, hand].iter().any(|id| self.entities.get(id).is_none_or(|e| e.origin.identity_changed))
+        { return; }
+        self.emit(PowerEvent::TitanSpawnCopy { hand, source, controller, card_id: face.to_owned() });
+    }
+
+    pub(super) fn note_ivory_rook_armor(&mut self, hero: i64, old: Option<&str>, new: &str) {
+        let Some(frame) = self.play_stack.last() else { return };
+        let source = frame.entity_id;
+        let controller = frame.actor_controller;
+        if self.card_id_str(source) != "WON_116"
+            || !self.sub_spells.last().is_some_and(|spell|
+                spell.depth == self.play_stack.len() && spell.source_entity_id == source)
+            || self.controller_of(hero) != controller || self.tag_of(hero, "CARDTYPE") != Some("HERO")
+            || self.players.get(&controller).is_none_or(|p| self.tag_int(p.entity_id, "HERO_ENTITY") != hero)
+        { return; }
+        let transition = old.and_then(strict_int).zip(strict_int(new));
+        if transition.is_some_and(|(before, after)| before == after) { return; }
+        if let Some(pick) = self.play_stack.last_mut().and_then(|f| f.ivory_discovery.as_mut()) {
+            pick.ambiguous |= pick.armor.is_some();
+            pick.armor = transition.filter(|&(before, after)| before >= 0 && after > before)
+                .map(|(before, after)| (hero, before, after));
+            pick.ambiguous |= pick.armor.is_none();
+        }
+    }
+
+    pub(super) fn emit_ivory_discovery_cost(&mut self, frame: &PlayFrame) {
+        let Some(pick) = frame.ivory_discovery.as_deref().filter(|v| !v.ambiguous && v.pending_amount.is_none()) else { return };
+        let Some(hand) = pick.hand else { return };
+        let source = frame.entity_id;
+        let source_card = self.card_id_str(source);
+        let (hero, amount, at_least) = if crate::card_id::is_ivory_knight(source_card) {
+            let Some((hero, amount, before)) = pick.heal else { return };
+            let Some(after) = self.tag_of(hero, "DAMAGE").and_then(strict_int) else { return };
+            if after < 0 || before.checked_sub(after) != Some(amount) { return; }
+            (hero, amount, after == 0)
+        } else if source_card == "WON_116" {
+            let Some((hero, before, after)) = pick.armor else { return };
+            if self.tag_of(hero, "ARMOR").and_then(strict_int) != Some(after) { return; }
+            (hero, after - before, false)
+        } else { return };
+        let controller = frame.actor_controller;
+        let creator = self.tag_int(hand, "CREATOR");
+        let displayed = self.tag_int(hand, "DISPLAYED_CREATOR");
+        if self.players.get(&controller).is_none_or(|p| self.tag_int(p.entity_id, "HERO_ENTITY") != hero)
+            || self.controller_of(hand) != controller || self.controller_of(source) != controller
+            || self.tag_of(hand, "ZONE") != Some("HAND")
+            || self.entities.get(&hand).is_none_or(|e| e.origin.identity_changed)
+            || (creator != source && displayed != source) || (creator != 0 && creator != source)
+            || (displayed != 0 && displayed != source) { return; }
+        self.emit(PowerEvent::IvoryDiscoveryCost {
+            hand, source, source_card: source_card.to_owned(), controller, amount, at_least,
+        });
+    }
+
+    pub(super) fn emit_unchosen_hand_options(&mut self, frame: &PlayFrame) {
+        if frame.hand_choices.is_empty() || self.is_bg() || self.synthesized_snapshot_active { return; }
+        for choice in &frame.hand_choices {
+            if !choice.entered_hand || choice.options.len() != 3 { continue; }
+            let Some(target) = choice.selected else { continue };
+            let from_source = |id| {
+                let creator = self.tag_int(id, "CREATOR");
+                let displayed = self.tag_int(id, "DISPLAYED_CREATOR");
+                self.controller_of(id) == frame.actor_controller
+                    && (creator == frame.entity_id || displayed == frame.entity_id)
+                    && (creator == 0 || creator == frame.entity_id) && (displayed == 0 || displayed == frame.entity_id)
+                    && self.entities.get(&id).is_some_and(|e| !e.origin.identity_changed)
+            };
+            if self.tag_of(target, "ZONE") != Some("HAND") || !from_source(target) { continue; }
+            let cards: Vec<_> = choice.options.iter().copied()
+                .filter(|&id| id != target && from_source(id)
+                    && matches!(self.tag_of(id, "ZONE"), Some("SETASIDE" | "GRAVEYARD" | "REMOVEDFROMGAME")))
+                .map(|id| self.card_id_str(id)).filter(|face| !face.is_empty()).map(str::to_owned).collect();
+            let cost_delta = (crate::card_id::strip_set_prefix(&choice.source_card) == "RLK_834"
+                && frame.block_type == "POWER" && self.play_stack.last().is_some_and(|p| {
+                    p.vizier_discount_active && p.entity_id == frame.entity_id && p.actor_controller == frame.actor_controller
+                })).then_some(-2);
+            if !cards.is_empty() || cost_delta.is_some() {
+                self.emit(PowerEvent::UnchosenHandOptions {
+                    target, source: frame.entity_id, source_card: choice.source_card.clone(), cards, cost_delta,
+                });
+            }
+        }
+    }
+
+    fn note_discover_products(&mut self, choice: PendingDiscover, selected: i64) {
+        let (Some(effect), Some(controller), Some(play_seq)) = (choice.source_entity_id, choice.player_id, choice.deck_effect_play) else { return };
+        let source = if self.card_id_str(effect) == "EDR_102t" {
+            let Some((source, seq)) = self.jump_scare_choice(effect) else { return };
+            if seq != play_seq { return; }
+            source
+        } else { effect };
+        let Ok(options) = <[i64; 3]>::try_from(choice.option_entities) else { return };
+        if options[0] == options[1] || options[1] == options[2] || options[0] == options[2] { return; }
+        let Some(frame) = self.play_stack.last_mut().filter(|frame| frame.block_type == "POWER"
+            && frame.entity_id == effect && frame.actor_controller == controller) else { return };
+        frame.discover_products = Some(Box::new(DiscoverProducts {
+            source, play_seq, options, selected, hand: Vec::new(), deck: Vec::new(), board: Vec::new(),
+        }));
+    }
+
+    pub(super) fn emit_discover_products(&mut self, frame: &PlayFrame) {
+        let Some(choice) = &frame.discover_products else { return };
+        let actor = frame.actor_controller;
+        let source = choice.source;
+        let proxy = frame.entity_id;
+        let id = self.card_id_str(source);
+        let to_board = id == "DEEP_999t3";
+        let (selected_entity, other_entities, selected_zone, other_zone) = if to_board {
+            let ([summon], [left, right], []) = (choice.board.as_slice(), choice.hand.as_slice(), choice.deck.as_slice()) else { return };
+            (*summon, [*left, *right], "PLAY", "HAND")
+        } else {
+            let [left, right] = choice.deck.as_slice() else { return };
+            let hand = match choice.hand.as_slice() {
+                [new] => *new,
+                [] if proxy != source => choice.selected,
+                _ => return,
+            };
+            (hand, [*left, *right], "HAND", "DECK")
+        };
+        if !matches!(id, "TLC_514" | "EDR_882" | "DEEP_999t3")
+            || self.direct_deck_effect_play(source, id) != Some(choice.play_seq) { return; }
+        let linked = |entity, zone| {
+            let creator = self.tag_int(entity, "CREATOR");
+            let displayed = self.tag_int(entity, "DISPLAYED_CREATOR");
+            self.controller_of(entity) == actor && self.tag_of(entity, "ZONE") == Some(zone)
+                && (creator == source || creator == proxy || displayed == source)
+                && (creator == 0 || creator == source || creator == proxy) && (displayed == 0 || displayed == source)
+        };
+        if !linked(selected_entity, selected_zone) || !other_entities.iter().all(|&e| linked(e, other_zone)) { return; }
+        if to_board && (self.synthesized_snapshot_active || self.tag_of(selected_entity, "CARDTYPE") != Some("MINION")
+            || choice.options.iter().chain([&selected_entity]).chain(other_entities.iter())
+                .any(|e| self.entities.get(e).is_none_or(|entity| entity.origin.identity_changed))) { return; }
+        let mut selected = None;
+        let mut others = Vec::new();
+        for entity in choice.options {
+            let face = self.card_id_str(entity);
+            let valid_option = linked(entity, "GRAVEYARD") || (proxy != source
+                && ((entity == selected_entity && linked(entity, "HAND")) || (entity != selected_entity && linked(entity, "SETASIDE"))));
+            if face.is_empty() || self.tag_of(entity, "CARDTYPE") != Some("MINION") || !valid_option { return; }
+            if entity == choice.selected {
+                selected = Some(face);
+            } else {
+                others.push(face.to_owned());
+            }
+        }
+        let Some(selected) = selected else { return };
+        let face = self.card_id_str(selected_entity);
+        if (to_board || !face.is_empty()) && face != selected { return; }
+        let mut unassigned: Vec<_> = others.iter().map(String::as_str).collect();
+        for entity in other_entities {
+            let face = self.card_id_str(entity);
+            if !face.is_empty() {
+                let Some(index) = unassigned.iter().position(|&id| id == face) else { return };
+                unassigned.swap_remove(index);
+            }
+        }
+        if to_board {
+            let Ok(cards) = others.try_into() else { return };
+            self.emit(PowerEvent::WorldPillarHand {
+                controller: actor, source, play_seq: choice.play_seq, hand: other_entities, cards,
+            });
+        } else {
+            self.emit(PowerEvent::DiscoverShuffleResult {
+                controller: actor, source_entity_id: source, source_card_id: id.to_owned(),
+                play_seq: choice.play_seq, hand_entity_id: selected_entity, selected: selected.to_owned(), shuffled: others,
+            });
         }
     }
 
@@ -128,6 +480,25 @@ impl PowerLogParser {
         }
     }
 
+    pub(super) fn note_constable_attachment(&mut self, enchantment: i64, target: i64) {
+        if self.card_id_str(enchantment) != "CAP_401e" || self.tag_of(enchantment, "CARDTYPE") != Some("ENCHANTMENT")
+            || self.tag_of(target, "ZONE") != Some("DECK") || self.card_id_str(target) != "CAP_400t2t" {
+            return;
+        }
+        let Some(effect) = self.play_stack.last().filter(|f| matches!(f.block_type.as_str(), "POWER" | "TRIGGER")) else { return };
+        let source = effect.entity_id;
+        let controller = effect.actor_controller;
+        let owner = self.controller_of(target);
+        let Some(play_seq) = self.direct_deck_effect_play(source, "CAP_401") else { return };
+        if owner <= 0 || owner == controller { return; }
+        self.emit(PowerEvent::EnemyDeckEffectResult {
+            source_card_id: "CAP_401".into(), controller, source_entity_id: source, play_seq,
+            entity_id: target, card_id: "CAP_400t2t".into(), moved_to_top: true,
+        });
+        self.emit(PowerEvent::DeckEdge { entity_id: target, controller: owner, card_id: "CAP_400t2t".into(),
+            edge: hm_contract::types::DeckPositionNamed::Top });
+    }
+
     pub(super) fn handle_deck_shuffle(&mut self, t: &str) -> bool {
         let Some(raw) = t.strip_prefix("SHUFFLE_DECK PlayerID=") else {
             return false;
@@ -139,19 +510,151 @@ impl PowerLogParser {
         true
     }
 
+    pub(super) fn player_attachment_creator(&self, effect: i64, player: i64) -> Option<i64> {
+        let parent = self.tag_int(effect, "CREATOR");
+        let shown = self.tag_int(effect, "DISPLAYED_CREATOR");
+        (parent > 0 && player > 0 && (shown == 0 || shown == parent)
+            && self.controller_of(effect) == player
+            && self.tag_of(effect, "CARDTYPE") == Some("ENCHANTMENT")
+            && self.player_id_of_entity(self.tag_int(effect, "ATTACHED")) == player).then_some(parent)
+    }
+
+    fn discover_player(&self, choice: &PendingDiscover) -> Option<i64> {
+        if let Some(player) = choice.player_id.filter(|player| *player > 0) {
+            return Some(player);
+        }
+        // Some ranked logs name neither player at startup. These battlecries and
+        // their player enchantments offer cards to their own controller.
+        let source = choice.source_entity_id?;
+        let face = self.card_id_str(source);
+        if !matches!(face, "SCH_507" | "SCH_507e" | "GDB_874" | "GDB_874e")
+            || choice.source_card_id.as_deref() != Some(face) { return None; }
+        let actor = self.play_stack.last()?;
+        let owner = self.controller_of(source);
+        (owner > 0 && actor.entity_id == source && actor.actor_controller == owner
+            && matches!(actor.block_type.as_str(), "POWER" | "TRIGGER")
+            && !choice.cards.is_empty() && choice.cards.iter().all(|c| self.controller_of(c.entity_id) == owner))
+            .then_some(owner)
+    }
+
+    fn discover_parent(&self, choice: &PendingDiscover, player: i64) -> Option<i64> {
+        let effect = choice.source_entity_id?;
+        if choice.source_card_id.as_deref()? != self.card_id_str(effect) {
+            return None;
+        }
+        match self.card_id_str(effect) {
+            crate::card_id::DARK_GIFT_PROXY => self.dark_gift_proxy_parent(effect, player),
+            "SCH_507e" => {
+                let trigger = self.play_stack.last()?;
+                if trigger.block_type != "TRIGGER" || trigger.entity_id != effect || trigger.actor_controller != player {
+                    return None;
+                }
+                let mut source = effect;
+                let mut seen = Vec::new();
+                while self.card_id_str(source) == "SCH_507e" {
+                    if seen.contains(&source) || self.tag_int(source, "TAG_ONE_TURN_EFFECT") != 1 {
+                        return None;
+                    }
+                    seen.push(source);
+                    source = self.player_attachment_creator(source, player)?;
+                }
+                (self.card_id_str(source) == "SCH_507" && self.controller_of(source) == player).then_some(source)
+            }
+            crate::card_id::ASTROBIOLOGIST_EFFECT => {
+                let parent = self.player_attachment_creator(effect, player)?;
+                (self.card_id_str(parent) == crate::card_id::ASTROBIOLOGIST
+                    && self.controller_of(parent) == player
+                    && self.play_stack.last().is_some_and(|f| f.block_type == "TRIGGER"
+                        && f.entity_id == effect && f.actor_controller == player))
+                    .then_some(parent)
+            }
+            _ => None,
+        }
+    }
+
+    fn pair_dark_gift_option(&self, proxy: i64, option: &mut DiscoverChoice, owner: i64) {
+        let listed = option.entity_id;
+        // Some clients put the entity in HAS_DARK_GIFT while choosing, then set it to 1.
+        // A boolean alone never identifies a particular gift.
+        let minion = match self.tag_of(listed, "CARDTYPE") {
+            Some("SPELL") => self.tag_of(listed, "TAG_SCRIPT_DATA_ENT_1").and_then(strict_int).unwrap_or(0),
+            Some("MINION") => listed,
+            _ => return,
+        };
+        let explicit = self.tag_of(minion, "DARK_GIFT_ENTITY").and_then(strict_int).filter(|&id| id > 1);
+        let legacy = self.tag_of(minion, "HAS_DARK_GIFT").and_then(strict_int).filter(|&id| id > 1);
+        let gift = if listed == minion { explicit.or(legacy).unwrap_or(0) } else { listed };
+        if minion <= 0 || gift <= 0 || minion == gift
+            || explicit.is_some_and(|id| id != gift) || legacy.is_some_and(|id| id != gift)
+            || self.tag_of(gift, "TAG_SCRIPT_DATA_ENT_1").is_some_and(|value| {
+                !strict_int(value).is_some_and(|id| id == 0 || id == minion)
+            })
+            || self.card_id_str(listed) != option.card_id
+            || self.tag_of(gift, "IS_NIGHTMARE_BONUS") != Some("1")
+            || self.tag_of(gift, "CARDTYPE") != Some("SPELL")
+            || self.tag_of(minion, "CARDTYPE") != Some("MINION")
+            || [gift, minion].iter().any(|&id| {
+                self.card_id_str(id).is_empty()
+                    || self.tag_of(id, "CREATOR").and_then(strict_int) != Some(proxy)
+                    || self.controller_of(id) != owner
+                    || self.tag_of(id, "ZONE") != Some("SETASIDE")
+                    || self.entities.get(&id).is_none_or(|entity| entity.concealed_face)
+            })
+        {
+            return;
+        }
+        let linked = |id| crate::events::DiscoverLinkedCard { entity_id: id, card_id: self.card_id_of(id) };
+        if listed == gift {
+            option.dark_gift_minion = Some(linked(minion));
+        } else {
+            option.dark_gift = Some(linked(gift));
+        }
+    }
+
     pub(super) fn emit_discover_snapshot(&mut self) {
         let Some(d) = self.pending_discover.as_ref() else {
             return;
         };
-        if !d.choice_type.eq_ignore_ascii_case("GENERAL") || d.cards.is_empty() {
+        if !d.choice_type.eq_ignore_ascii_case("GENERAL")
+            || d.cards.is_empty()
+            || d.cards.iter().any(|choice| {
+                matches!(choice.card_id.as_str(), "TIME_000ta" | "TIME_000tb")
+            })
+        {
+            // Keep / Rewind uses the same choice type as Discover. Either token
+            // identifies the prompt before the remaining option reaches the log.
             return;
+        }
+        if d.source_card_id.as_deref() == Some("CATA_614") {
+            if let Some(effect) = self.play_stack.iter_mut().rfind(|frame| {
+                matches!(frame.block_type.as_str(), "POWER" | "TRIGGER")
+            }).filter(|frame| {
+                Some(frame.entity_id) == d.source_entity_id
+                    && Some(frame.actor_controller) == d.player_id
+            }) {
+                effect.informant_offers.clone_from(&d.cards);
+            }
+        }
+        let player = self.discover_player(d);
+        let parent = player.and_then(|player| self.discover_parent(d, player));
+        let mut cards = d.cards.clone();
+        if let Some((proxy, owner)) = d.source_entity_id.zip(player).filter(|&(id, owner)| {
+            !self.is_bg() && owner > 0 && self.controller_of(id) == owner
+                && d.source_card_id.as_deref() == Some(crate::card_id::DARK_GIFT_PROXY)
+                && self.card_id_str(id) == crate::card_id::DARK_GIFT_PROXY
+        }) {
+            for card in &mut cards {
+                self.pair_dark_gift_option(proxy, card, owner);
+            }
         }
         let ev = PowerEvent::Discover {
             choice_id: d.id,
-            player_id: d.player_id.filter(|v| *v != 0),
+            player_id: player,
             source_card_id: d.source_card_id.clone().filter(|s| !s.is_empty()),
             source_entity_id: d.source_entity_id.filter(|v| *v != 0),
-            cards: d.cards.clone(),
+            originating_card_id: parent.map(|id| self.card_id_of(id)),
+            originating_entity_id: parent,
+            cards,
         };
         self.emit(ev);
     }

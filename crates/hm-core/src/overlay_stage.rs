@@ -22,6 +22,7 @@
 
 pub use hm_contract::overlay_stage::*;
 
+use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -53,8 +54,38 @@ pub struct MulliganStageInput<'a> {
     pub sample: bool,
     /// `AppState.cloud` 分片原值（无数据时 `null` / `None`）：「留牌一句」的云统计来源句读其中的 `constructed`
     pub cloud: Option<&'a Value>,
-    /// 战绩页留牌统计卡在出厂视图（不筛选、活动集）里有当前这套卡组的一组：整排原因末尾提示去那里看
+    /// 同赛制、同队列、同牌表有历史起手记录。
     pub has_local: bool,
+    pub personal: Option<&'a IndexMap<String, PersonalMulliganStageStat>>,
+    /// 竞技场使用本局的竞技场统计，空表也不得回落至构筑数据。
+    pub arena: Option<&'a IndexMap<String, ArenaMulliganStageStat>>,
+    pub constructed_observations: Option<&'a IndexMap<String, ConstructedMulliganStageStat>>,
+    /// 宿主已确认的取数状态，在所有卡都缺数据时显示。
+    pub miss_key: Option<&'static str>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ArenaMulliganStageStat {
+    pub entry: MetaStatEntry,
+    pub source: UiText,
+    /// Win rate and game count for the card sample's player class and opponent scope.
+    pub baseline: Option<(f64, i64)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConstructedMulliganStageStat {
+    pub entry: MetaStatEntry,
+    /// Win rate and game count from the same archetype scope as the card rows.
+    pub baseline: Option<(f64, i64)>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PersonalMulliganStageStat {
+    pub offered: i64,
+    pub kept: i64,
+    pub kept_wins: i64,
+    pub kept_decided: i64,
+    pub source: UiText,
 }
 
 /// 留牌贴牌舞台的逐格内容。候选不足 3 张时 `None`
@@ -73,7 +104,7 @@ pub fn mulligan_stage_vm(i: &MulliganStageInput<'_>) -> Option<MulliganStageVM> 
         .collect();
     // 样本量写进格子：有一格有就都出头行
     let with_head = cards.iter().any(|c| c.sample.is_some());
-    let miss = miss_reason(&cards, constructed.is_some(), i.has_local);
+    let miss = miss_reason(&cards, constructed.is_some(), i.has_local, i.miss_key);
     Some(MulliganStageVM {
         cards,
         with_head,
@@ -83,21 +114,25 @@ pub fn mulligan_stage_vm(i: &MulliganStageInput<'_>) -> Option<MulliganStageVM> 
 
 /// 整排都没有留牌率时的原因（真机缺陷 #9：狂野自定义卡组对阵画面四格全是「无统计 + —」，读不出为什么）：
 /// 云统计分片里没有构筑摘要 = 本局环境的云端构筑数据没取到（换环境 / 换卡组后作废重拉中、拉取失败或云统计关闭）；
-/// 有摘要但这几张都不在表里 = 云端数据未收录。有一格有留牌率就不给（逐格徽章已能说明）。战绩页有这套卡组的本机
-/// 留牌统计时末尾接一句去那里看（`has_local`）。
+/// 有摘要但这几张都不在表里 = 云端数据未收录。有一格有个人或云端留牌率就不显示整排提示。
+/// 同牌表有历史、当前起手无样本时补充说明（`has_local`）。
 fn miss_reason(
     cards: &[MulliganStageCardVM],
     has_constructed: bool,
     has_local: bool,
+    miss_key: Option<&str>,
 ) -> Option<UiText> {
-    if cards.iter().any(|c| c.keep_pct.is_some()) {
+    if cards
+        .iter()
+        .any(|c| c.keep_pct.is_some() || c.keep_wr.is_some() || c.personal_keep.is_some())
+    {
         return None;
     }
-    let reason = UiText::key(if has_constructed {
+    let reason = UiText::key(miss_key.unwrap_or(if has_constructed {
         "overlay.mullMissCards"
     } else {
         "overlay.mullMissCloud"
-    });
+    }));
     Some(if has_local {
         UiText::join(vec![reason, UiText::key("overlay.mullMissLocal")], " · ")
     } else {
@@ -146,28 +181,169 @@ fn stage_card(
         pos: c.pos,
         ..MulliganStageCardVM::default()
     };
-    let meta = meta_entry(i.meta, &c.card_id).unwrap_or_default();
-    let Some(keep) = meta.mull_keep else {
-        return card;
+    let personal = i.personal.and_then(|stats| stats.get(&c.card_id)).filter(|row| row.offered > 0);
+    let personal_tip = personal.map(|row| {
+        let keep = pct_text(100.0 * row.kept as f64 / row.offered as f64);
+        card.personal_keep = Some(UiText::with_vars("overlay.mullPersonalValue", [
+            ("rate", keep),
+            ("n", UiText::raw(compact_count(row.offered as f64))),
+        ]));
+        let mut lines = vec![row.source.clone(), UiText::with_vars("overlay.mullPersonalCounts", [
+            ("kept", UiText::raw(row.kept.to_string())),
+            ("offered", UiText::raw(row.offered.to_string())),
+        ])];
+        if row.kept_decided > 0 {
+            lines.push(UiText::with_vars("overlay.mullPersonalWins", [
+                ("wins", UiText::raw(row.kept_wins.to_string())),
+                ("games", UiText::raw(row.kept_decided.to_string())),
+            ]));
+        }
+        UiText::join(lines, "\n")
+    });
+    let constructed_row = constructed.filter(|src| !src.aggregate).and_then(|_| {
+        let rows = i.constructed_observations?;
+        card_id_lookup_keys(&c.card_id)
+            .into_iter()
+            .find_map(|id| rows.get(id.as_str()))
+    });
+    let (meta, arena_row) = match i.arena {
+        Some(stats) => {
+            let Some(row) = stats.get(&c.card_id) else {
+                return card;
+            };
+            (row.entry.clone(), Some(row))
+        }
+        None => (
+            constructed_row
+                .map(|row| row.entry.clone())
+                .or_else(|| meta_entry(i.meta, &c.card_id))
+                .unwrap_or_default(),
+            None,
+        ),
     };
-    card.keep_pct = Some(keep);
-    card.keep_text = pct_text(keep);
-    // 仅当留牌率存在时展示留牌胜率，两者使用同一分支。
+    let constructed_row = constructed_row.filter(|_| i.arena.is_none());
+    let arena_source = arena_row.map(|row| &row.source);
+    if meta.mull_keep.is_none() && (constructed_row.is_none() || meta.mull_wr.is_none()) {
+        card.tip = personal_tip.map(|tip| cell_tip(c, tip));
+        return card;
+    }
+    card.keep_pct = meta.mull_keep;
+    if let Some(keep) = meta.mull_keep {
+        card.keep_text = pct_text(keep);
+    }
+    let scoped = arena_row.is_some() || constructed_row.is_some();
+    let wr_label = if scoped {
+        "overlay.mullArenaOpeningWr"
+    } else {
+        "overlay.mullWrLabel"
+    };
+    let weak_observation = constructed_row.is_some() && meta.mull_keep_reliable == Some(false);
+    // 构筑原型的换入牌也计入在手胜率，即使这张牌没有起手出现过。
     if let Some(wr) = meta.mull_wr {
         card.keep_wr = Some(wr);
         card.wr_text = pct_text(wr);
+        card.wr_label = scoped.then(|| UiText::key(wr_label));
     }
-    card.sample = meta.mull_keep_n.filter(|&n| n != 0).map(|n| {
-        UiText::with_vars(
-            "meta.sampleN",
-            [("n", UiText::raw(compact_count(n as f64)))],
-        )
-    });
-    let keep_source = keep_source_of(i.sources, &c.card_id);
-    card.tip = Some(cell_tip(
-        c,
-        keep_title(keep, &meta, keep_source, i.sample, constructed),
-    ));
+    card.sample = meta
+        .mull_keep_n
+        .filter(|&n| n != 0)
+        .map(|n| {
+            UiText::with_vars(
+                if weak_observation {
+                    "overlay.mullLowSample"
+                } else {
+                    "meta.sampleN"
+                },
+                [("n", UiText::raw(compact_count(n as f64)))],
+            )
+        })
+        .or_else(|| {
+            let n = meta.mull_wr.and(meta.mull_wr_n).filter(|&n| n > 0)?;
+            (constructed_row.is_some() && meta.mull_keep.is_none()).then(|| {
+                UiText::with_vars(
+                    if meta.mull_wr_reliable == Some(false) {
+                        "overlay.mullLowOpeningSample"
+                    } else {
+                        "overlay.mullOpeningSample"
+                    },
+                    [("n", UiText::raw(compact_count(n as f64)))],
+                )
+            })
+        });
+    let note = arena_source
+        .cloned()
+        .or_else(|| {
+            constructed_row.and_then(|row| {
+                constructed.map(|src| {
+                    cloud_source_text(
+                        src,
+                        row.entry.mull_keep_sliced.or(row.entry.mull_wr_sliced) == Some(true),
+                    )
+                })
+            })
+        })
+        .or_else(|| {
+            let unsliced = meta.mull_keep_sliced == Some(false)
+                || (meta.mull_wr.is_some() && meta.mull_wr_sliced == Some(false));
+            note_kind(
+                keep_source_of(i.sources, &c.card_id),
+                unsliced.then_some(false),
+                i.sample,
+                constructed.is_some(),
+            )
+            .and_then(|kind| match kind {
+                MetaNoteKind::Sample => Some(UiText::key("meta.sampleTag")),
+                MetaNoteKind::Cloud => constructed.map(|src| cloud_source_text(src, true)),
+                MetaNoteKind::CloudUnsliced => constructed.map(|src| cloud_source_text(src, false)),
+            })
+        });
+    let mut tip = keep_title(&meta, note, wr_label);
+    let baseline = arena_row
+        .and_then(|row| row.baseline)
+        .or_else(|| constructed_row.and_then(|row| row.baseline));
+    if let Some((wr, (baseline_wr, baseline_n))) = meta.mull_wr.zip(baseline) {
+        let precision = if arena_row.is_some() { 1 } else { 2 };
+        let scale = 10f64.powi(precision as i32);
+        let impact = ((wr - baseline_wr) * scale).round() / scale;
+        let value = if impact == 0.0 {
+            format!("{:.precision$}", 0.0)
+        } else {
+            format!("{impact:+.precision$}")
+        };
+        card.wr_impact_label =
+            constructed_row.map(|_| UiText::key("overlay.mullConstructedImpactLabel"));
+        card.wr_impact = Some(UiText::with_vars(
+            "overlay.mullArenaImpactValue",
+            [("value", UiText::raw(value))],
+        ));
+        tip = UiText::join(
+            vec![
+                tip,
+                UiText::with_vars(
+                    if arena_row.is_some() {
+                        "overlay.mullArenaBaseline"
+                    } else {
+                        "overlay.mullConstructedBaseline"
+                    },
+                    [
+                        ("wr", pct_text(baseline_wr)),
+                        ("n", UiText::raw(baseline_n.to_string())),
+                    ],
+                ),
+            ],
+            "\n",
+        );
+    }
+    if let Some(personal_tip) = personal_tip {
+        tip = UiText::join(vec![tip, personal_tip], "\n\n");
+    }
+    card.tip = Some(cell_tip(c, tip));
+    if scoped && meta.mull_keep_reliable != Some(true) {
+        return card;
+    }
+    let Some(keep) = meta.mull_keep else {
+        return card;
+    };
     let tone = mulligan_advice_of_keep(keep);
     card.tone = Some(tone);
     card.advice = UiText::key(match tone {
@@ -220,13 +396,7 @@ fn cell_tip(c: &CardLiteVM, keep_line: UiText) -> UiText {
 ///   （[`crate::deck_panel::note_kind`] / [`crate::deck_panel::cloud_source_text`]）；
 /// - 有样本数（非 0）时再接 ` · ` + `meta.sampleN`（原值，不压缩——格子头行那一份才压缩）；
 /// - 留牌胜率有样本数（非 0）时换行接「留牌胜率 · 样本 N」。不写样本少一类的后缀。
-fn keep_title(
-    keep: f64,
-    meta: &MetaStatEntry,
-    source: Option<MetaStatSource>,
-    sample: bool,
-    constructed: Option<&CloudConstructedVM>,
-) -> UiText {
+fn keep_title(meta: &MetaStatEntry, note: Option<UiText>, wr_label: &str) -> UiText {
     let stat = |label: &str, v: f64| {
         UiText::join(
             vec![
@@ -236,22 +406,13 @@ fn keep_title(
             "",
         )
     };
-    let mut stats = vec![stat("overlay.mullKeepLabel", keep)];
-    stats.extend(meta.mull_wr.map(|wr| stat("overlay.mullWrLabel", wr)));
+    let mut stats: Vec<_> = meta
+        .mull_keep
+        .map(|keep| stat("overlay.mullKeepLabel", keep))
+        .into_iter()
+        .collect();
+    stats.extend(meta.mull_wr.map(|wr| stat(wr_label, wr)));
     let line = UiText::join(stats, " · ");
-    let unsliced = meta.mull_keep_sliced == Some(false)
-        || (meta.mull_wr.is_some() && meta.mull_wr_sliced == Some(false));
-    let note = note_kind(
-        source,
-        unsliced.then_some(false),
-        sample,
-        constructed.is_some(),
-    )
-    .and_then(|kind| match kind {
-        MetaNoteKind::Sample => Some(UiText::key("meta.sampleTag")),
-        MetaNoteKind::Cloud => constructed.map(|src| cloud_source_text(src, true)),
-        MetaNoteKind::CloudUnsliced => constructed.map(|src| cloud_source_text(src, false)),
-    });
     let sample_n = meta.mull_keep_n.filter(|&n| n != 0);
     let wr_sample_n = meta.mull_wr.and(meta.mull_wr_n).filter(|&n| n != 0);
     if note.is_none() && sample_n.is_none() && wr_sample_n.is_none() {
@@ -270,7 +431,7 @@ fn keep_title(
     }
     if let Some(n) = wr_sample_n {
         parts.push(UiText::raw("\n"));
-        parts.push(UiText::key("overlay.mullWrLabel"));
+        parts.push(UiText::key(wr_label));
         parts.push(UiText::raw(" · "));
         parts.push(sample_text(n));
     }
@@ -305,7 +466,7 @@ pub(crate) fn opp_hand_markers_vm(hand: &[OppHandCardVM], streamer_mode: bool) -
     let compact = streamer_mode || hand.len() >= MARKER_COMPACT_AT;
     OppHandMarkersVM {
         compact,
-        chips: hand.iter().map(|c| marker_chip(c, compact)).collect(),
+        chips: hand.iter().map(|c| marker_chip(c, compact, streamer_mode)).collect(),
     }
 }
 
@@ -314,18 +475,20 @@ pub(crate) fn opp_hand_markers_vm(hand: &[OppHandCardVM], streamer_mode: bool) -
 ///
 /// 身份已知（`known`：cardId 与卡名都有）与久持（`aged`）读 tracker 组装手牌时已算好的两个字段
 /// （[`crate::game_view::decorate_opp_hand`]），不按原始字段再算一遍。
-fn marker_chip(c: &OppHandCardVM, compact: bool) -> OppHandMarkerChipVM {
+fn marker_chip(c: &OppHandCardVM, compact: bool, streamer_mode: bool) -> OppHandMarkerChipVM {
     let known = c.known == Some(true);
     OppHandMarkerChipVM {
         turn: marker_turn(c),
         badge: marker_badge(c).filter(|_| !(compact && known)),
         prepared: (c.prepared == Some(true) && !compact).then_some(true),
-        cost: known.then_some(c.cost.unwrap_or(0)),
-        name: c
-            .name
-            .as_deref()
-            .filter(|_| known && !compact)
-            .map(marker_name),
+        health_payment: c.health_payment,
+        temporary: c.temporary,
+        cost: c.visible_cost(),
+        name: if known && !streamer_mode && (c.coin == Some(true) || c.opening_coin == Some(true)) {
+            c.name.clone()
+        } else {
+            c.name.as_deref().filter(|_| known && !compact).map(marker_name)
+        },
         buffs: c
             .buffs
             .as_ref()
@@ -350,6 +513,8 @@ fn marker_badge(c: &OppHandCardVM) -> Option<OppHandMarkerBadge> {
         Some(OppHandMarkerBadge::Forged)
     } else if c.gift == Some(true) {
         Some(OppHandMarkerBadge::Gift)
+    } else if c.source_kind == hm_contract::opp_panel::OppHandSource::Recovered {
+        Some(OppHandMarkerBadge::Recovered)
     } else if c.origin == OppHandOrigin::Created && c.opening_coin != Some(true) {
         Some(OppHandMarkerBadge::Created)
     } else {
@@ -534,6 +699,10 @@ mod tests {
             sample,
             cloud: None,
             has_local: false,
+            personal: None,
+            arena: None,
+            constructed_observations: None,
+            miss_key: None,
         })
         .expect("三张候选应出舞台")
     }
@@ -703,6 +872,10 @@ mod tests {
                 sample: false,
                 cloud: Some(&cloud),
                 has_local,
+                personal: None,
+                arena: None,
+                constructed_observations: None,
+                miss_key: None,
             })
             .expect("三张候选应出舞台")
         };
@@ -724,7 +897,7 @@ mod tests {
         let one = stage(&json!({ "B2": { "mullKeep": 52.0 } }), &Value::Null, false);
         assert_eq!(one.miss, None, "有一格有留牌率就不给整排原因");
         assert_eq!(
-            miss_reason(&one.cards, false, true),
+            miss_reason(&one.cards, false, true, None),
             None,
             "有一格有留牌率时本机提示也不出"
         );
@@ -899,6 +1072,10 @@ mod tests {
                 sample,
                 cloud,
                 has_local: false,
+                personal: None,
+                arena: None,
+                constructed_observations: None,
+                miss_key: None,
             })
             .expect("三张候选应出舞台")
             .cards[0]
@@ -1185,28 +1362,30 @@ mod tests {
     fn chips_read_known_and_aged_instead_of_recomputing() {
         let mut aged = opp_card(3, OppHandOrigin::Drawn);
         aged.turns_in_hand = Some(9);
-        assert_eq!(marker_chip(&aged, false).aged, None, "没标 aged 就不算久持");
+        assert_eq!(marker_chip(&aged, false, false).aged, None, "没标 aged 就不算久持");
         aged.aged = Some(true);
-        assert_eq!(marker_chip(&aged, false).aged, Some(true));
+        assert_eq!(marker_chip(&aged, false, false).aged, Some(true));
         aged.aged = Some(false);
-        assert_eq!(marker_chip(&aged, false).aged, None);
+        assert_eq!(marker_chip(&aged, false, false).aged, None);
 
         let mut card = known(opp_card(3, OppHandOrigin::Drawn), "EX1_277", "奥术飞弹", 1);
-        let chip = marker_chip(&card, false);
+        let chip = marker_chip(&card, false, false);
         assert_eq!(
             (chip.cost, chip.name),
             (None, None),
             "没标 known 就按未知牌画"
         );
         card.known = Some(true);
-        let chip = marker_chip(&card, false);
+        let chip = marker_chip(&card, false, false);
         assert_eq!(
             (chip.cost, chip.name.as_deref()),
             (Some(1), Some("奥术飞弹"))
         );
-        // 已知身份但缺费用时，费用宝石显示 0。
+        // 公开卡名与公开费用是两条独立的信息。
         card.cost = None;
-        assert_eq!(marker_chip(&card, false).cost, Some(0));
+        assert_eq!(marker_chip(&card, false, false).cost, None);
+        card.cost = Some(0);
+        assert_eq!(marker_chip(&card, false, false).cost, Some(0));
 
         // 经 decorate 的整条链：只有 cardId 没卡名、空串 cardId 都算未知，满 4 回合才久持
         let mut id_only = opp_card(3, OppHandOrigin::Drawn);

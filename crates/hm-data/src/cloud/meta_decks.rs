@@ -26,7 +26,7 @@ use indexmap::IndexSet;
 use serde_json::Value;
 
 use super::endpoints::fill_endpoint_template;
-use super::parse::{constructed_cache_slice_key, winrate_scale_of};
+use super::parse::{constructed_cache_slice_key, winrate_scale_of, ConstructedArchetypePick};
 use super::service::{CloudEndpointKind, CloudStatsService};
 use super::slices::constructed_time_url_slug;
 use crate::net::http_client::HttpClient;
@@ -70,6 +70,79 @@ fn usable_deck_code(code: &str) -> bool {
     }
     hm_core::deckstring::decode_deckstring(code)
         .is_ok_and(|d| !d.heroes.is_empty() && !d.cards.is_empty())
+}
+
+/// Use the complete cached public deck list, including rows below the UI limit.
+/// A conflicting ID for the same list is insufficient to choose an archetype.
+pub(super) fn public_deck_archetype(
+    payload: &Value,
+    fingerprint: &str,
+    format: &str,
+    hero_class: Option<&str>,
+) -> Option<ConstructedArchetypePick> {
+    let class = hero_class
+        .map(normalize_class)
+        .filter(|class| !class.is_empty());
+    let mut selected: Option<ConstructedArchetypePick> = None;
+    for row in payload.get("deckStats")?.as_array()? {
+        if row
+            .get("format")
+            .and_then(Value::as_str)
+            .is_some_and(|value| value != format)
+        {
+            continue;
+        }
+        let Some(code) = row
+            .get("decklist")
+            .and_then(Value::as_str)
+            .filter(|code| code.len() <= DECK_CODE_MAX_CHARS)
+        else {
+            continue;
+        };
+        let player_class = row
+            .get("playerClass")
+            .and_then(Value::as_str)
+            .map(normalize_class);
+        if class
+            .as_ref()
+            .is_some_and(|class| Some(class) != player_class.as_ref())
+        {
+            continue;
+        }
+        let Some(id) = row
+            .get("archetypeId")
+            .and_then(Value::as_i64)
+            .filter(|id| *id > 0)
+        else {
+            continue;
+        };
+        if hm_core::deckstring::deck_list_fingerprint(Some(code)).as_deref() != Some(fingerprint) {
+            continue;
+        }
+        if selected.as_ref().is_some_and(|pick| pick.id != id) {
+            return None;
+        }
+        let games = row
+            .get("totalGames")
+            .and_then(Value::as_f64)
+            .filter(|n| n.is_finite() && *n > 0.0);
+        if selected
+            .as_ref()
+            .is_none_or(|pick| games > pick.total_games)
+        {
+            selected = Some(ConstructedArchetypePick {
+                id,
+                name: row
+                    .get("archetypeName")
+                    .and_then(Value::as_str)
+                    .filter(|name| !name.is_empty() && name.len() <= ARCHETYPE_NAME_MAX_CHARS)
+                    .map(str::to_owned),
+                total_games: games,
+                hero_card_class: player_class,
+            });
+        }
+    }
+    selected
 }
 
 /// 端点校验器：至少有一条带卡组码与正场次的卡组（结构漂移 / 空数据不写缓存）。

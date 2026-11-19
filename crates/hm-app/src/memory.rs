@@ -133,6 +133,7 @@ fn window_tracker_tick(handle: &AppHandle, tracker: &mut hm_memory::WindowTracke
         // 炉石那一侧没变，但前台在「自家悬浮层 ↔ 主窗 / 别的程序」之间切了：照样要刷显隐
         if own_fg_changed {
             crate::overlay::update_overlay_visibility(handle);
+            crate::bus::broadcast(handle);
         }
         return;
     };
@@ -284,6 +285,7 @@ fn memory_reader_loop(app: &AppHandle) {
     let mut st = TickState {
         was_enabled: true,
         log: MemLog::default(),
+        hover_anchor: None,
     };
     loop {
         let Some(ctx) = app.try_state::<AppContext>() else {
@@ -409,6 +411,44 @@ impl ReaderCadence {
 struct TickState {
     was_enabled: bool,
     log: MemLog,
+    hover_anchor: Option<HoverAnchorSample>,
+}
+
+struct HoverAnchorSample {
+    card_id: String,
+    context: hm_contract::types::CardQueryContext,
+    geometry: policy::OverlayGeom,
+    point: [f64; 2],
+}
+
+fn sample_hover_anchor(
+    vm: &mut hm_contract::types::MemReaderVM,
+    previous: &mut Option<HoverAnchorSample>,
+    geometry: Option<policy::OverlayGeom>,
+) {
+    let (Some(card_id), Some(context), Some(geometry)) = (
+        vm.hover_card_id.as_ref(), vm.hover_context.as_ref(),
+        geometry.filter(|g| g.visible && g.width > 0 && g.height > 0),
+    ) else {
+        *previous = None;
+        return;
+    };
+    if let Some(sample) = previous.as_ref().filter(|s| {
+        s.card_id == *card_id && s.context == *context && s.geometry == geometry
+    }) {
+        vm.hover_anchor = Some(sample.point);
+        return;
+    }
+    *previous = crate::overlay::cursor_position().and_then(|(x, y)| {
+        let point = [
+            (x - f64::from(geometry.x)) / f64::from(geometry.width),
+            (y - f64::from(geometry.y)) / f64::from(geometry.height),
+        ];
+        point.iter().all(|n| (0.0..=1.0).contains(n)).then(|| HoverAnchorSample {
+            card_id: card_id.clone(), context: context.clone(), geometry, point,
+        })
+    });
+    vm.hover_anchor = previous.as_ref().map(|sample| sample.point);
 }
 
 /// 悬停卡有无翻转每次附着最多记几行（对局里悬停翻转很频繁，只留开头几次够判断「读没读到」）。
@@ -566,6 +606,7 @@ fn memory_reader_tick(
         if st.was_enabled {
             st.was_enabled = false;
             st.log = MemLog::default();
+            st.hover_anchor = None;
             // 同时放掉附着（关闭对炉石进程的 VM_READ 句柄）——关掉就是真的不碰游戏进程了；
             // 重新打开时从头附着，并立刻采样
             *reader = hm_memory::runner::App::new(hm_memory::offsets::embedded_table());
@@ -596,7 +637,28 @@ fn memory_reader_tick(
     // 疑点取锁存值——提示与 5 s 退避都要撑到关键数据恢复或脱离进程（侧车同口径）
     let suspect = reader.offsets_suspect();
     // 疑点期的侧车牌集不交给引擎（不写 ArenaStore）
-    let (vm, arena_deck) = mem_reader_inputs(&frame, suspect);
+    let (mut vm, arena_deck) = mem_reader_inputs(&frame, suspect);
+    // Use the match identity from before the sample. The detail resolver checks
+    // the entity and its side against the log tracker before using live rules.
+    if vm.hover_card_id.is_some() && frame.scene == Some(hm_memory::hs::SCENE_GAMEPLAY) {
+        if let (Some(entity), Some(local), Some(started)) = (
+            frame.hover_entity,
+            assembly_identity.local_player_id,
+            assembly_identity.assembly_match_started_at,
+        ) {
+            use hm_contract::types::{CardQueryContext, MatchSide};
+            vm.hover_context = Some(CardQueryContext {
+                side: if i64::from(entity.controller) == local {
+                    MatchSide::Me
+                } else {
+                    MatchSide::Opp
+                },
+                entity_id: Some(i64::from(entity.id)),
+                match_started_at: started,
+            });
+        }
+    }
+    sample_hover_anchor(&mut vm, &mut st.hover_anchor, ctx.overlay_geom());
     let facts = reader.sample_facts(&frame);
     for line in st.log.note(&frame, &vm, reader.attach_info(), suspect) {
         tracing::info!("{line}");
@@ -1014,10 +1076,13 @@ mod tests {
             .map(|c| DiscoverChoice {
                 entity_id: i64::from(c.entity_id),
                 card_id: c.card_id,
+                ..Default::default()
             })
             .collect();
         t.feed_power_events(
             &[E::Discover {
+                originating_card_id: None,
+                originating_entity_id: None,
                 choice_id: 7,
                 player_id: Some(1),
                 source_card_id: Some("TIME_037".into()),
@@ -1137,6 +1202,7 @@ mod tests {
                 card_id: tag.to_string(),
                 count: 2,
             }],
+            ..DeckSlots::default()
         }
     }
 

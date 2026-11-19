@@ -50,6 +50,9 @@ contract! {
         /// 酒馆商店随从：商店阶段座位新进 PLAY 的随从；内存侧车读到商店时以内存为准
         #[serde(skip_serializing_if = "Option::is_none")]
         pub shop: Option<Vec<CardLiteVM>>,
+        /// Observed tavern positions in board order, available only during recruit.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub shop_slots: Option<Vec<crate::bg::BgShopSlotVM>>,
         /// 官方榜命中的对手 MMR；未命中或缺网缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub opp_mmr: Option<Vec<BgOppMmrVM>>,
@@ -114,6 +117,9 @@ contract! {
         /// STEP=BEGIN_MULLIGAN 期间为 true；进入 MAIN_* 回合后清除
         #[serde(skip_serializing_if = "Option::is_none")]
         pub during_mulligan: Option<bool>,
+        /// The local player has submitted their opening-hand choice.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub mulligan_submitted: Option<bool>,
         /// 本局 pending 事件缓冲曾溢出丢最旧
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pending_overflow: Option<bool>,
@@ -188,10 +194,22 @@ contract! {
 }
 
 contract! {
+    /// The gift paired with one specific minion in a Dark Gift choice.
+    pub struct DiscoverGiftVM {
+        pub entity_id: i64,
+        pub card_id: String,
+        pub name: String,
+        pub cost: i64,
+    }
+}
+
+contract! {
     /// 发现/选择助手的一个候选。
     pub struct DiscoverCardVM {
-        /// 候选牌的实体编号
+        /// Entity shown in this row. The gift option keeps its own entity ID.
         pub entity_id: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub dark_gift: Option<DiscoverGiftVM>,
         /// 1 = trigger half, 2 = effect half; absent for ordinary choices.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub assemble_half: Option<u8>,
@@ -205,14 +223,23 @@ contract! {
         pub card_id: String,
         pub name: String,
         pub cost: i64,
-        /// 竞技场发现：出现在 Firestone discover/latest 池里
+        /// This card appeared in Firestone's observed Arena Discover samples.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub in_arena_pool: Option<bool>,
-        /// 构筑云统计抽到胜率 0–100；样本不足缺省
+        /// Build number attached to the Discover sample, independent of drawn win rate.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub arena_discover_sample_patch: Option<i64>,
+        /// Drawn win rate, 0–100, for the current game mode.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub wr: Option<f64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub wr_n: Option<i64>,
+        /// Arena drawn win rate minus the matching class baseline, in percentage points.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub arena_drawn_delta: Option<f64>,
+        /// The Arena rate uses the same mode's all-class table.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub arena_drawn_global: Option<bool>,
     }
 }
 

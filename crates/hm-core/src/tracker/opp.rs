@@ -11,13 +11,58 @@ use crate::markers::{
 };
 use crate::rules::gen_pool::GenPoolFilter;
 use hm_contract::types::{
-    CardVM, OppArchetypeVM, OppCardVM, OppGuessCardVM, OppHandCardVM, OppSummonedVM, OppVM,
-    PossibleCardVM,
+    CardBuffVM, CardVM, MatchSide, OppArchetypeVM, OppCardVM, OppGuessCardVM, OppHandCardVM, OppSummonedVM,
+    OppVM, PossibleCardVM,
 };
 
 use super::model::{deck_known_vms, replay_deck_history, DeckIndex};
 use super::{hand_age_rounds, Tracker};
+fn possible_cards(pool: hm_contract::types::DynamicRelatedVM) -> Option<Vec<PossibleCardVM>> {
+    let cards: Vec<_> = pool
+        .cards
+        .into_iter()
+        .map(|c| PossibleCardVM {
+            card_id: c.card_id,
+            name: c.name,
+            cost: c.cost,
+        })
+        .collect();
+    (!cards.is_empty()).then_some(cards)
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum HandShift {
+    Known(&'static str),
+    Conflicting,
+}
+
+impl HandShift {
+    pub(super) fn enchantment_source(buff: &str) -> Option<&'static str> {
+        crate::card_id::hand_shift_enchantment(buff)
+    }
+    pub(super) fn source(self) -> Option<&'static str> {
+        match self { Self::Known(id) => Some(id), Self::Conflicting => None }
+    }
+}
+
 impl Tracker {
+    pub(super) fn hand_shifting_effect(&self, entity: i64) -> Option<HandShift> {
+        if let Some(change) = self.cs.opp_hand.get(&entity).and_then(|slot| slot.cost_transform) {
+            return Some(HandShift::Known(change.effect.card_id()));
+        }
+        if self.cs.opp_hand.get(&entity).is_some_and(|slot| slot.alarashi_transform.is_some()) {
+            return Some(HandShift::Known(crate::card_id::ALARASHI));
+        }
+        let mirror = self.cs.opp_hand.get(&entity).and_then(|slot| slot.mirror_form.as_deref())
+            .map(|form| form.roll.effect.card_id());
+        // Only the shifting enchantment is evidence. The Imposters' keyword
+        // enchantments (e2) do not identify an active transformation effect.
+        let mut sources = self.cs.history.opp_hand_buffs.get(&entity).into_iter().flat_map(|buffs| buffs.values())
+            .filter_map(|buff| HandShift::enchantment_source(buff)).chain(mirror);
+        let first = sources.next()?;
+        Some(if sources.all(|id| id == first) { HandShift::Known(first) } else { HandShift::Conflicting })
+    }
+
     /// 导入对手卡组码；失败返回 `Err("invalid")`。
     pub fn import_opponent_deck(&mut self, text: &str) -> Result<(), &'static str> {
         let Some(code) = extract_deckstring(text) else {
@@ -26,6 +71,11 @@ impl Tracker {
         let Ok(def) = decode_deckstring(&code) else {
             return Err("invalid");
         };
+        let mut selections = def.sideboards.iter().filter(|item| item.count > 0
+            && def.cards.iter().any(|&(dbf, count)| dbf == item.owner && count > 0)
+            && self.cards.get_by_dbf(item.owner).is_some_and(|c| crate::card_id::strip_set_prefix(&c.id) == crate::card_id::COMMANDER_BEATRIX));
+        self.cs.history.opp_beatrix_selection = selections.next()
+            .filter(|_| selections.next().is_none()).map(|item| item.card);
         self.cs.history.opp_deck.clear();
         for (dbf, count) in &def.cards {
             self.cs.history.opp_deck.add(*dbf, *count);
@@ -54,6 +104,7 @@ impl Tracker {
     pub fn clear_opponent_deck(&mut self) {
         self.cs.history.opp_deck.clear();
         self.cs.history.opp_deck_imported = false;
+        self.cs.history.opp_beatrix_selection = None;
         self.opp_deck_revision = self.opp_deck_revision.wrapping_add(1);
         self.fire_change();
     }
@@ -122,6 +173,7 @@ impl Tracker {
                     name: card.map_or_else(|| card_id.clone(), |c| c.name.clone()),
                     cost: card.map_or(0, |c| c.cost),
                     count: *count,
+                    rarity: card.and_then(|c| c.rarity.clone()),
                     premium: self.cs.history.opp_premium.get(card_id).copied(),
                 }
             })
@@ -173,6 +225,8 @@ impl Tracker {
                     name: card.map_or_else(|| card_id.clone(), |c| c.name.clone()),
                     cost: card.map_or(0, |c| c.cost),
                     count: s.count,
+                    transformed_count: (s.transformed_count > 0).then_some(s.transformed_count),
+                    rarity: card.and_then(|c| c.rarity.clone()),
                     creator_name: creator.map(|c| c.name.clone()),
                     creator_card_id: creator_id,
                     possible_cards: pool,
@@ -191,31 +245,247 @@ impl Tracker {
             .cs
             .opp_hand
             .values()
+            .filter(|rec| !self.cs.pending_hand_exits.contains(&rec.entity_id))
             .map(|rec| {
-                let known_card = rec
-                    .card_id
-                    .as_deref()
-                    .and_then(|id| self.cards.get_by_alias(id));
+                let card_id = self.projected_opp_hand_card_id(rec);
+                let shifting = if card_id.is_none() { self.hand_shifting_effect(rec.entity_id) } else { None };
+                let ectoplasm = (card_id == Some(crate::card_id::ECTOPLASM))
+                    .then(|| self.cs.history.ectoplasm_births.get(&rec.entity_id))
+                    .flatten();
+                let known_card = card_id.and_then(|id| self.cards.get_by_alias(id));
+                let public_choice = rec.unchosen_options.as_deref().filter(|choice| {
+                    self.cs.displayed_hand_creators.get(&rec.entity_id).is_none_or(|id| *id == choice.source)
+                });
+                let hand_choice = public_choice.filter(|choice| choice.paired_entity.is_none());
+                // The resolution itself identifies the generator even with no current rotation or format.
+                let observed_generator = public_choice.filter(|choice| {
+                    rec.origin == hm_contract::types::OppHandOrigin::Created
+                        && self.shared_creator_rule(&choice.source_card, rec.entity_id).is_some()
+                }).map(|choice| choice.source_card.as_str());
+                let trust_fall = self.confirmed_trust_fall(rec);
+                let trust_source = trust_fall.map(|_| "WORK_001");
+                let ivory = self.confirmed_ivory_discovery(rec);
+                let ivory_source = ivory.map(|pick| pick.source_card.as_str());
+                let drawer_card_id = self.cs.history.entity_drawers.get(&rec.entity_id);
+                let recovered = matches!(
+                    drawer_card_id.map(String::as_str),
+                    Some(crate::card_id::GODFREY_ATLAS | crate::card_id::IRIDA_VOID)
+                );
+                let coin_source = rec.coin_birth.as_ref().filter(|birth| birth.confirmed)
+                    .map(|birth| birth.source_card_id.as_str());
+                let chest = crate::card_id::TIMELESS_CHEST;
+                let displayed = self.public_hand_creator(rec.entity_id);
+                let private_draw = rec.private_discover_draw(displayed);
+                let raw_creator = rec.creator_card_id.as_deref()
+                    .or(ectoplasm.map(|_| crate::card_id::SLIME_EM))
+                    .filter(|_| !private_draw);
+                let displayed = displayed.filter(|_| !private_draw);
+                let hand_copy = self
+                    .confirmed_hand_copy_pool(rec)
+                    .map(|_| crate::card_id::DEJA_VU);
+                let runic = self.confirmed_runic_discovery(rec);
+                let runic_source = runic.map(|pick| pick.location_id);
+                let moon = self.confirmed_moon_blessing(rec).map(|(_, birth)| birth);
+                let moon_source = moon.map(|_| crate::card_id::MOON_BLESSING);
+                let public_birth = self.confirmed_public_hand_birth(rec);
+                let breakout_spell = public_birth.is_some_and(|(_, _, birth)| {
+                    birth.effect == crate::card_id::PublicHandEffect::BreakoutSpell
+                });
+                let health_payment = rec.health_payment_override.unwrap_or_else(|| {
+                    public_birth.is_some_and(|(_, _, birth)| {
+                        birth.health_payment_turn == Some(self.cs.game.turn)
+                    })
+                });
+                let public_source = public_birth.map(|(_, id, _)| id);
+                let arcanomicon = self.confirmed_arcanomicon_leyline(rec)
+                    .map(|_| crate::card_id::ARCANOMICON);
+                let choice_source = rec.confirmed_choice.as_ref().map(|choice| choice.source_card);
+                let attack_pick = self.confirmed_attack_pool_pick(rec);
+                let creator = raw_creator.or(coin_source).or(runic_source).or(hand_copy)
+                    .or(moon_source).or(public_source).or(arcanomicon).or(choice_source).or(ivory_source).or(trust_source).or(displayed);
+                let temporary = self.cs.hand_temporary.get(&rec.entity_id).copied()
+                    .unwrap_or_else(|| moon.is_some() || creator.is_some_and(|id| {
+                        use super::session::CreatorPoolAction;
+                        if !crate::card_id::creates_temporary_hand_card(id) {
+                            return false;
+                        }
+                        self.confirmed_creator_pool_actor(rec, id).is_some_and(|actor| {
+                            actor.side == MatchSide::Opp
+                                && actor.displayed_source.is_some_and(|source| {
+                                    self.cs.displayed_hand_creators.get(&rec.entity_id)
+                                        .is_none_or(|observed| *observed == source)
+                                })
+                                && match actor.action.as_ref() {
+                                    Some(CreatorPoolAction::Location(activation)) => activation.is_confirmed(),
+                                    Some(CreatorPoolAction::Play(_) | CreatorPoolAction::Trigger(_)) => true,
+                                    _ => false,
+                                }
+                        })
+                    }));
+                let discover_mana = creator
+                    .filter(|id| crate::card_id::discovers_at_remaining_mana(id))
+                    .and_then(|id| self.confirmed_creator_pool_actor(rec, id)?.discover_mana);
+                let free_discover = creator.filter(|id| self.confirmed_free_discover(rec, id));
+                let transformed_spell =
+                    card_id.is_none() && raw_creator == Some(crate::card_id::YOGG_ASCENT);
+                let ascent = rec.ascent.filter(|_| transformed_spell);
+                let shatter = self.is_shatter_hand_card(rec, card_id);
+                let pillar_pool = self.world_pillar_hand_pool(rec);
+                let live_creator_pool = pillar_pool.is_none() && card_id.is_none()
+                    && !recovered
+                    && !shatter
+                    && (hand_copy.is_some()
+                        || public_birth.is_some_and(|(_, _, birth)| matches!(birth.effect,
+                            crate::card_id::PublicHandEffect::Assembly { selected_half: Some(_) }))
+                        || (self.supports_opponent_creator_pool()
+                            && (ascent.is_some_and(|cost| cost.preview_cost.is_some())
+                                || runic.is_some_and(|pick| pick.hero.class.is_some())
+                                || moon.is_some_and(|birth| {
+                                    birth.remaining_mana.is_some() && birth.imbue.is_some()
+                                })
+                                || public_birth.is_some_and(|(actor, _, birth)| {
+                                    use crate::card_id::PublicHandEffect::*;
+                                    match birth.effect {
+                                        OnyxiaMinion => matches!(birth.script_value, Some(2 | 4 | 8)),
+                                        SinestraSpell | Assembly { .. } | BreakoutSpell => actor.hero.class.is_some(),
+                                        MerithraDiscount | FabledBundle(_) => true,
+                                        AmalgamTribe => actor.hero.class.is_some()
+                                            && birth.target_dbf.and_then(|dbf| self.cards.get_by_dbf(dbf))
+                                                .and_then(|card| card.races.as_ref()).is_some_and(|races| !races.is_empty()),
+                                        Fixed | FixedDiscount(_) | JadeGuardians { .. } | RepeatableSpell | Overdrive | Gallywix { .. } => false,
+                                    }
+                                })))
+                        || creator.is_some_and(|id| {
+                            self.shared_creator_filter(id, rec.entity_id).is_some()
+                                && (crate::card_id::strip_set_prefix(id) != crate::card_id::BLOODSCALP_STRATEGIST
+                                    || self.confirmed_creator_pool_actor(rec, id).is_some_and(|actor| {
+                                        matches!(actor.action, Some(super::session::CreatorPoolAction::Play(_)))
+                                            && actor.hero.class.is_some()
+                                    }))
+                                && (!crate::card_id::is_deck_generation_source(id)
+                                    || self.confirmed_creator_pool_actor(rec, id).is_some())
+                                && (crate::card_id::strip_set_prefix(id) != crate::card_id::MERCH_SELLER
+                                    || self.confirmed_creator_pool_actor(rec, id).is_some_and(|actor|
+                                        matches!(actor.action, Some(super::session::CreatorPoolAction::Trigger(_)))))
+                                && (!crate::card_id::discovers_at_remaining_mana(id) || discover_mana.is_some())
+                                && (id != crate::card_id::SANDS_OF_TIME
+                                    || self.confirmed_creator_pool_actor(rec, id)
+                                        .is_some_and(|actor| actor.sands_of_time_rewound.is_some()))
+                                && (id != crate::card_id::NIGHTMARE_FUEL
+                                    || self.confirmed_creator_pool_actor(rec, id)
+                                        .is_some_and(|actor| actor.deck_candidates.is_some()))
+                        }));
+                let coin = !rec.opening_coin
+                    && ((card_id.is_none() && rec.confirmed_aya_coin().is_some()) || self
+                        .cs
+                        .coin_entities
+                        .get(&rec.entity_id)
+                        .is_some_and(|id| id == card_id.unwrap_or_default())
+                        || card_id.map_or(
+                            coin_source == Some(chest) || raw_creator == Some(chest),
+                            |id| {
+                                crate::card_id::is_the_coin(id)
+                                    || crate::card_id::aya_coin_variant(id).is_some()
+                                    || crate::card_id::strip_set_prefix(id) == crate::card_id::GALLYWIX_COIN
+                            },
+                        ));
                 // 界面看到的创建者：附魔 / 衍生换成显示父卡（卡名、卡图锚点按它取）；
                 // 候选与时间之沙的门槛仍按日志里的原始创建者查
-                let creator_id = self.display_creator(rec.creator_card_id.as_deref());
+                let creator_id = self.display_creator(
+                    attack_pick
+                        .map(|pick| pick.creator)
+                        .or(raw_creator)
+                        .or(coin_source)
+                        .or(runic_source)
+                        .or(hand_copy)
+                        .or(moon_source)
+                        .or(public_source)
+                        .or(arcanomicon)
+                        .or(choice_source)
+                        .or(observed_generator)
+                        .or(ivory_source)
+                        .or(trust_source)
+                        .or(displayed.filter(|id| {
+                            live_creator_pool || *id == crate::card_id::TRANSMOGRIFIER
+                                || rec.generation_action.is_some_and(|(source, _)| {
+                                    self.cs.displayed_hand_creators.get(&rec.entity_id) == Some(&source)
+                                })
+                                || discover_mana.is_some()
+                                || free_discover.is_some()
+                                || *id == crate::card_id::SCION_OF_INSIGHT
+                        })),
+                );
                 // 身份已确定的手牌没有其它候选；关联卡的其它衍生物不是这张牌的可能身份。
                 // 时间之沙创建的牌没带 `SHATTERED` 也不给（`created_candidates_allowed`）。
-                let pool = if rec.opening_coin
-                    || rec.card_id.as_deref().is_some_and(|id| !id.is_empty())
-                    || !self
-                        .created_candidates_allowed(rec.entity_id, rec.creator_card_id.as_deref())
+                let treasure = rec.excavated_treasure.as_ref().filter(|(actor, _)|
+                    card_id.is_none() && !transformed_spell && !recovered
+                    && self.cs.displayed_hand_creators.get(&rec.entity_id).is_none_or(|id| id == actor));
+                let mut pool = if shifting.is_some() {
+                    None
+                } else if let Some((_, ids)) = treasure {
+                    let cards: Vec<_> = ids.iter().filter_map(|id| self.cards.get_by_alias(id))
+                        .map(|c| PossibleCardVM { card_id: c.id.clone(), name: c.name.clone(), cost: c.cost })
+                        .collect();
+                    (!cards.is_empty()).then_some(cards)
+                } else if let Some(pair) = pillar_pool {
+                    possible_cards(pair)
+                } else if transformed_spell
+                    || recovered
+                    || rec.opening_coin
+                    || coin
+                    || card_id.is_some()
+                    || live_creator_pool
+                    || public_birth.is_some_and(|(_, _, birth)| {
+                        birth.effect == crate::card_id::PublicHandEffect::RepeatableSpell
+                    })
                 {
                     None
+                } else if shatter {
+                    self.shatter_candidates(rec, creator)
+                } else if !self.created_candidates_allowed(rec.entity_id, creator) {
+                    None
+                } else if let Some(pick) = attack_pick {
+                    pick.attack
+                        .and_then(|attack| {
+                            self.attack_generated_pool(pick.creator, attack, MatchSide::Opp, &rec.generation_hero)
+                        })
+                        .and_then(possible_cards)
+                } else if creator == Some(crate::card_id::SCION_OF_INSIGHT)
+                    && self.supports_opponent_creator_pool()
+                {
+                    self.scion_rune_pool(MatchSide::Opp, &rec.generation_hero, rec.scion_runes)
+                        .and_then(possible_cards)
                 } else {
                     // 未来的时光流汇的复制先于创建者关联池：身份就是同一地标刚召唤的那只
                     self.conflux_future_candidate(rec.entity_id).or_else(|| {
                         self.possible_from_creator(
-                            rec.creator_card_id.as_deref(),
+                            raw_creator,
                             rec.card_id.as_deref(),
                         )
                     })
                 };
+                if rec.forged_in_hand {
+                    pool = pool.and_then(|mut cards| {
+                        cards.retain_mut(|card| {
+                            let Some(forged) = self.forged_card(&card.card_id) else {
+                                return false;
+                            };
+                            card.card_id.clone_from(&forged.id);
+                            card.name.clone_from(&forged.name);
+                            card.cost = forged.cost;
+                            true
+                        });
+                        (!cards.is_empty()).then_some(cards)
+                    });
+                }
+                let icebelt_hint = rec.icebelt_draw.and_then(|draw| draw.hint()).filter(|_| card_id.is_none());
+                if icebelt_hint == Some(hm_contract::types::IcebeltDrawHint::NonMinion) {
+                    pool = pool.and_then(|mut candidates| {
+                        candidates.retain(|card| self.cards.get_by_alias(&card.card_id)
+                            .is_none_or(|data| data.card_type.as_deref() != Some("MINION")));
+                        (!candidates.is_empty()).then_some(candidates)
+                    });
+                }
                 let pool_ids: Vec<&str> = pool
                     .as_deref()
                     .unwrap_or(&[])
@@ -242,6 +512,9 @@ impl Tracker {
                             .collect::<Vec<_>>(),
                     ),
                 };
+                if shatter && !marks.contains(&hm_contract::types::TrackedMechanic::Shatter) {
+                    marks.push(hm_contract::types::TrackedMechanic::Shatter);
+                }
                 if self.assembled_halves(rec.entity_id).is_some() {
                     marks.clear();
                 }
@@ -254,13 +527,19 @@ impl Tracker {
                         self.cs.entity_keywords.get(&rec.entity_id),
                     );
                 }
-                let buffs = hand_buff_vms(
+                let mut buffs = hand_buff_vms(
                     self.cs.history.opp_hand_buffs.get(&rec.entity_id),
                     &|id| self.cards.name_of(id),
                     compare_card_name,
                 );
+                let double_cast = crate::card_id::BREAKOUT_DOUBLE_CAST;
+                if breakout_spell && !buffs.iter().any(|buff| buff.card_id == double_cast) {
+                    if let Some(card) = self.cards.get(double_cast) {
+                        buffs.push(CardBuffVM { card_id: card.id.clone(), name: card.name.clone() });
+                    }
+                }
                 let mut ids: Vec<&str> = Vec::new();
-                if let Some(id) = rec.card_id.as_deref() {
+                if let Some(id) = card_id {
                     ids.push(id);
                 }
                 ids.extend(pool_ids.iter().copied());
@@ -271,10 +550,133 @@ impl Tracker {
                     Some(rec.turn),
                     self.cs.turns_in_hand.get(&rec.entity_id).copied(),
                 );
-                // 圣母给这张对手手牌的累计费用修正（负数减费；0 / 没有 → `None`）。
+                // 已确认的生成减费及入手后费用修正，负数表示减费。
+                let jade_birth = public_birth.map(|(_, _, birth)| birth).filter(|birth| {
+                    matches!(birth.effect, crate::card_id::PublicHandEffect::JadeGuardians { .. })
+                });
                 let cost_delta = self.opp_hand_cost_delta(rec.entity_id);
+                let caster_discount = creator.and_then(|source| {
+                    let source_id = crate::card_id::strip_set_prefix(source);
+                    let in_effect = crate::card_id::discounts_only_casters_gift(source_id)
+                        || source_id == crate::card_id::ALTER_TIME
+                        || (source_id == "REV_313" && rec.turn > 0 && rec.turn == self.cs.game.turn);
+                    (in_effect && self.confirmed_creator_pool_actor(rec, source)
+                        .is_some_and(|actor| actor.side == MatchSide::Opp)).then_some(-2)
+                });
+                let generated_discount = self.cs.generated_hand_cost_enchants.values()
+                    .filter(|(target, _)| *target == rec.entity_id)
+                    .map(|(_, delta)| *delta)
+                    .sum::<i64>();
+                let cost_delta = if self.cs.opp_hand_cost_unknown.contains(&rec.entity_id) {
+                    None
+                } else {
+                    let creation_delta = if rec.pending_discount_source.is_none() {
+                        rec.creation_cost_delta
+                            .or_else(|| public_choice.and_then(|choice| choice.cost_delta))
+                            .or(runic.map(|pick| pick.discount))
+                            .or_else(|| moon.and_then(|birth| birth.imbue).map(|imbue| -imbue))
+                            .or_else(|| {
+                                let (_, _, birth) = public_birth?;
+                                match birth.effect {
+                                    crate::card_id::PublicHandEffect::SinestraSpell => Some(-birth.script_value?),
+                                    crate::card_id::PublicHandEffect::FixedDiscount(amount) => Some(-amount),
+                                    crate::card_id::PublicHandEffect::JadeGuardians { .. } => Some(birth.generation_cost? - 8),
+                                    _ => None,
+                                }
+                            })
+                            .or(caster_discount)
+                            .unwrap_or_default()
+                    } else {
+                        0
+                    };
+                    let total = cost_delta
+                        .unwrap_or_default()
+                        .saturating_add(creation_delta)
+                        .saturating_add(generated_discount);
+                    (total != 0).then_some(total)
+                };
+                let stat_source = creator.and_then(|id| self.generated_stats_source(rec, id));
+                let karov_copy = stat_source == Some("JAIL_448");
+                let madness_pick = attack_pick.filter(|pick| pick.creator == crate::card_id::ELEMENTAL_OF_MADNESS);
+                let free_this_turn = madness_pick.is_some() && rec.turn > 0 && rec.turn == self.cs.game.turn;
+                let priced_at_one = karov_copy
+                    || attack_pick.is_some_and(|pick| pick.creator == crate::card_id::ALAKIR_LORD_OF_STORMS)
+                    || creator.is_some_and(|id| self.confirmed_one_mana_product(rec, id));
+                let generation_cost = discover_mana
+                    .or((free_discover.is_some() || free_this_turn).then_some(0))
+                    .or(priced_at_one.then_some(1))
+                    .or_else(|| public_birth.and_then(|(_, _, birth)| birth.generation_cost))
+                    .or_else(|| {
+                        let id = creator.filter(|id| crate::card_id::strip_set_prefix(id) == "TIME_102")?;
+                        let confirmed = self.confirmed_creator_pool_actor(rec, id)
+                            .is_some_and(|actor| actor.side == MatchSide::Opp);
+                        (confirmed || rec.generation_action.is_some()).then_some(8)
+                    });
+                let icebelt_type = rec.icebelt_draw.and_then(|draw| match draw {
+                    super::session::IcebeltDraw::PublicType(kind) if card_id.is_none() => Some(kind.to_owned()),
+                    _ => None,
+                });
+                let creation = creator.filter(|_| card_id.is_none() && !coin && !rec.opening_coin)
+                    .and_then(|id| self.confirmed_hand_creation_filter(rec, id, live_creator_pool));
+                let known_card_type = if let Some(effect) = shifting {
+                    effect.source().and_then(|source| self.rules.gen_pool_of(source)).and_then(Self::single_creation_type).map(str::to_owned)
+                } else if icebelt_type.is_some() {
+                    icebelt_type
+                } else if transformed_spell || (card_id.is_none() && breakout_spell) {
+                    Some("SPELL".into())
+                } else if matches!(stat_source, Some("YOG_511" | "TLC_516")) {
+                    Some("WEAPON".into())
+                } else if card_id.is_none() && (stat_source.is_some() || jade_birth.is_some()) {
+                    Some("MINION".into())
+                } else {
+                    creation.and_then(Self::single_creation_type).map(str::to_owned)
+                };
+                let transform_hero = shifting.and_then(HandShift::source).and(rec.transform_hero.as_deref());
+                let preview_pool = if let Some(effect) = shifting {
+                    Some(if let Some(mirror) = effect.source().and_then(crate::events::HandMirror::from_card) {
+                        rec.mirror_form.as_ref().is_some_and(|form| form.roll.effect == mirror && form.candidates.is_some())
+                    } else {
+                        effect.source().is_some() && rec.transform_hero.is_some() && self.supports_opponent_creator_pool()
+                            && rec.cost_transform.is_none_or(|change| self.known_hand_transform_cost(change))
+                    })
+                } else {
+                    let face_has_pool = card_id.is_some_and(|id| self.supports_opponent_creator_pool()
+                        && if id == crate::card_id::DELICIOUS_CHEESE {
+                            self.cheese_held_cost(rec.entity_id).is_some()
+                        } else {
+                            self.hand_followups(rec.entity_id, id, MatchSide::Opp).next().is_some()
+                                || self.rules.gen_pool_of(id).is_some()
+                                || self.rules.assemble().is_some_and(|table| table.rule(id).is_some())
+                        });
+                    (card_id.is_some_and(|id| crate::events::HandMirror::from_card(id).is_some()
+                        || self.attached_hand_shift(rec.entity_id, MatchSide::Opp).is_some_and(|source|
+                            crate::events::HandMirror::from_card(source).is_some() || self.supports_opponent_creator_pool()))
+                        || (live_creator_pool && !coin && !rec.opening_coin)
+                        || face_has_pool || ectoplasm.is_some_and(|birth| !birth.cards.is_empty()))
+                        .then_some(true)
+                };
                 OppHandCardVM {
                     cost_delta,
+                    generation_cost: rec.cost_transform.and_then(|change| change.previous_cost)
+                        .or_else(|| ascent.and_then(|cost| cost.observed)).or(generation_cost),
+                    discovered_printed_cost: free_discover.and_then(|id| self.rules.gen_pool_of(id)?.cost)
+                        .or_else(|| madness_pick.and_then(|pick| pick.attack))
+                        .or_else(|| ivory.filter(|pick| !pick.at_least).map(|pick| pick.amount)),
+                    minimum_discovered_cost: ivory.filter(|pick| pick.at_least).map(|pick| pick.amount),
+                    previous_printed_cost: ascent.and_then(|cost| cost.printed),
+                    generation_stats: match stat_source {
+                        Some("TOY_046") => Some([7, 7]),
+                        Some("JAIL_448") => Some([1, 1]),
+                        _ => None,
+                    },
+                    generation_stat_bonus: trust_fall.map(|p| p.bonus).or(match stat_source {
+                        Some("CFM_940" | "WON_350" | "ETC_083") => Some([1, 2]),
+                        Some("OG_311") => self.original_darkness_buff().map(|bonus| [bonus, bonus]),
+                        Some("WON_333") => Some([2, 2]),
+                        Some("YOG_511") => Some([1, 1]),
+                        Some("TLC_516") => Some([2, 0]),
+                        _ => None,
+                    }),
                     assemble: rec
                         .card_id
                         .as_deref()
@@ -283,8 +685,15 @@ impl Tracker {
                     turn: rec.turn,
                     origin: rec.origin,
                     opening_coin: rec.opening_coin.then_some(true),
+                    coin: coin.then_some(true),
+                    known_card_type,
+                    known_rarity: creation.filter(|_| shifting.is_none() && !transformed_spell && !rec.forged_in_hand)
+                        .and_then(|filter| filter.rarity.clone()),
+                    icebelt_draw: icebelt_hint,
+                    health_payment: health_payment.then_some(true),
+                    temporary: temporary.then_some(true),
                     pos: self.cs.entity_pos.get(&rec.entity_id).copied(),
-                    card_id: rec.card_id.clone(),
+                    card_id: card_id.map(str::to_owned),
                     // 拼装随从组出「基础名 · 拼入名」
                     name: known_card.map(|c| {
                         rec.card_id
@@ -297,25 +706,41 @@ impl Tracker {
                         .entity_cost
                         .get(&rec.entity_id)
                         .copied()
-                        .or_else(|| known_card.map(|c| c.cost)),
+                        .or_else(|| {
+                            if self.cs.opp_hand_cost_unknown.contains(&rec.entity_id) {
+                                return None;
+                            }
+                            let base = if jade_birth.and_then(|birth| birth.generation_cost).is_some() {
+                                8
+                            } else if priced_at_one && (known_card.is_some() || cost_delta.is_some()) {
+                                1
+                            } else if creator == Some("TIME_102") || free_discover.is_some() || free_this_turn {
+                                generation_cost?
+                            } else if (caster_discount.is_some() || rec.creation_cost_delta.is_some())
+                                && rec.pending_discount_source.is_none() && rec.cost_transform.is_none()
+                                && shifting.is_none() && !transformed_spell && !rec.forged_in_hand && !recovered {
+                                known_card?.cost
+                            } else {
+                                return None;
+                            };
+                            Some(base.saturating_add(cost_delta.unwrap_or_default()).max(0))
+                        })
+                        .or_else(|| {
+                            // The hammer's cost comes from its stored spell.
+                            known_card.filter(|card| !priced_at_one && card.id != crate::card_id::ARCHAEDAS_HAMMER)
+                                .map(|card| card.cost)
+                        }),
                     creator_name: creator_id
                         .as_deref()
                         .and_then(|id| self.cards.get_by_alias(id))
                         .map(|c| c.name.clone()),
                     creator_card_id: creator_id,
-                    drawer_card_id: self.cs.history.entity_drawers.get(&rec.entity_id).cloned(),
-                    drawer_name: self
-                        .cs
-                        .history
-                        .entity_drawers
-                        .get(&rec.entity_id)
+                    drawer_card_id: drawer_card_id.cloned(),
+                    drawer_name: drawer_card_id
                         .and_then(|id| self.cards.get_by_alias(id))
                         .map(|c| c.name.clone()),
                     turns_in_hand: (turns > 0).then_some(turns),
-                    forged: self
-                        .cs
-                        .forged_entities
-                        .contains(&rec.entity_id)
+                    forged: (rec.forged_in_hand || self.cs.forged_entities.contains(&rec.entity_id))
                         .then_some(true),
                     stolen: self
                         .cs
@@ -324,16 +749,28 @@ impl Tracker {
                         .contains(&rec.entity_id)
                         .then_some(true),
                     possible_cards: pool,
+                    shifting_source_card_id: shifting.and_then(HandShift::source).map(str::to_owned),
+                    mirror_roll: shifting.and_then(HandShift::source).and_then(|id| rec.mirror_form.as_ref()
+                        .filter(|form| form.roll.effect.card_id() == id).map(|form| form.roll.seq)),
+                    transform_class: transform_hero.and_then(|hero| hero.class.clone()),
+                    transform_faction_hero: transform_hero.and_then(|hero| hero.faction_hero).map(str::to_owned),
+                    live_creator_pool: preview_pool,
                     gift: gift.then_some(true),
                     markers: (!marks.is_empty()).then_some(marks),
                     buffs: (!buffs.is_empty()).then_some(buffs),
+                    selected_dark_gifts: self.cs.opp_dark_gifts.get(&rec.entity_id).map(|gifts| {
+                        gifts.values()
+                            .filter_map(|id| self.cards.get_by_alias(id).map(|gift| gift.to_lite()))
+                            .collect()
+                    }),
+                    choice_source_name: hand_choice.and_then(|choice| self.cards.get_by_alias(&choice.source_card))
+                        .map(|source| source.name.clone()),
+                    unchosen_options: hand_choice
+                        .map(|choice| choice.others.iter().filter_map(|id| self.cards.get_by_alias(id).map(|c| c.to_lite())).collect())
+                        .filter(|cards: &Vec<_>| !cards.is_empty()),
                     pool_key,
-                    prepared: self
-                        .cs
-                        .history
-                        .opp_prepared
-                        .contains(&rec.entity_id)
-                        .then_some(true),
+                    prepared: self.cs.history.opp_prepared.contains_key(&rec.entity_id).then_some(true),
+                    prepare_discount: self.cs.history.opp_prepared.get(&rec.entity_id).copied(),
                     // 来源 / 已知 / 久持 / 入手回合由下面排好序后的 `decorate_opp_hand` 补
                     ..OppHandCardVM::default()
                 }
@@ -447,7 +884,7 @@ impl Tracker {
             deck_model_reliable: self.opp_deck_model_reliable(),
             // 对手牌库里身份已知的牌
             deck_known: deck_known_vms(
-                &self.cs.history.deck_known.opp,
+                &self.deck_known_with_beatrix(MatchSide::Opp),
                 &*self.cards,
                 self.cs.counts.deck.opp,
             ),
@@ -584,6 +1021,430 @@ impl Tracker {
         })
     }
 
+    pub(super) fn public_hand_creator(&self, entity: i64) -> Option<&str> {
+        let source = self.cs.displayed_hand_creators.get(&entity)?;
+        let hand = self.cs.opp_hand.get(&entity);
+        if let Some(actor) = hand.and_then(|card| card.creator_pool_actor.as_ref()) {
+            if actor.displayed_source == Some(*source) {
+                if let Some(card_id) = actor.displayed_source_card_id.as_deref() {
+                    if card_id == crate::card_id::TRANSMOGRIFIER
+                        && hand.and_then(|card| card.visible_card_id()).and_then(|id| self.cards.get_by_alias(id))
+                            .is_some_and(|card| card.card_type.as_deref().is_some_and(|kind| kind != "MINION")
+                                || card.rarity.as_deref().is_some_and(|rarity| rarity != "LEGENDARY"))
+                    {
+                        return None;
+                    }
+                    return Some(card_id);
+                }
+            } else if actor.action.is_some() {
+                // An exact birth action and the later displayed creator disagree.
+                // The explicit CREATOR path can still establish an independent source.
+                return None;
+            }
+        }
+        self.cs
+            .minions_in_play
+            .get(source)
+            .map(|c| c.card_id.as_str())
+            .or_else(|| self.cs.effects.get(source).map(|c| c.card_id.as_str()))
+            .or_else(|| self.cs.grave_entity_cards.get(source).map(String::as_str))
+            .filter(|id| !id.is_empty())
+            // A displayed generator alone cannot bind an in-place change to the drawn card.
+            .filter(|&id| id != crate::card_id::TRANSMOGRIFIER)
+    }
+
+    pub(super) fn confirmed_hand_copy_pool<'a>(
+        &self,
+        card: &'a super::session::OppHandRec,
+    ) -> Option<&'a super::session::HandCopyPool> {
+        if card.visible_card_id().is_some() {
+            return None;
+        }
+        self.confirmed_hand_copy_origin(card)
+    }
+
+    pub(super) fn confirmed_hand_copy_origin<'a>(
+        &self,
+        card: &'a super::session::OppHandRec,
+    ) -> Option<&'a super::session::HandCopyPool> {
+        let pool = card.hand_copy_pool.as_ref()?;
+        (self.cs.displayed_hand_creators.get(&card.entity_id) == Some(&pool.source_entity)
+            && card.creator_card_id.as_deref().is_none_or(|id| {
+                crate::card_id::strip_set_prefix(id) == crate::card_id::DEJA_VU
+            })).then_some(pool)
+    }
+
+    pub(super) fn confirmed_moon_blessing<'a>(
+        &self,
+        card: &'a super::session::OppHandRec,
+    ) -> Option<(&'a super::session::CreatorPoolActor, super::session::MoonBlessingBirth)> {
+        let actor = card.creator_pool_actor.as_ref()?;
+        let birth = actor.moon_blessing?;
+        (card.visible_card_id().is_none()
+            && self.cs.displayed_hand_creators.get(&card.entity_id) == Some(&birth.source_entity)
+            && card.creator_card_id.as_deref().is_none_or(|id| id == crate::card_id::MOON_BLESSING))
+            .then_some((actor, birth))
+    }
+
+    pub(super) fn confirmed_public_hand_birth<'a>(
+        &self,
+        card: &'a super::session::OppHandRec,
+    ) -> Option<(&'a super::session::CreatorPoolActor, &'a str, super::session::PublicHandBirth)> {
+        let actor = card.creator_pool_actor.as_ref()?;
+        let birth = actor.public_hand_birth?;
+        let source = actor.displayed_source?;
+        let id = actor.displayed_source_card_id.as_deref()?;
+        if (crate::card_id::fixed_play_hand_card(id).is_some()
+            || matches!(crate::card_id::strip_set_prefix(id), crate::card_id::MUROZOND | crate::card_id::SUNDANCER)
+            || matches!(birth.effect, crate::card_id::PublicHandEffect::Gallywix { .. }
+            | crate::card_id::PublicHandEffect::FixedDiscount(_)
+            | crate::card_id::PublicHandEffect::JadeGuardians { .. }
+            | crate::card_id::PublicHandEffect::RepeatableSpell | crate::card_id::PublicHandEffect::Assembly { .. }))
+            && self.cs.displayed_hand_creators.get(&card.entity_id).is_some_and(|observed| *observed != source)
+        {
+            return None;
+        }
+        ((actor.confirmed_by_creator
+            || self.cs.displayed_hand_creators.get(&card.entity_id) == Some(&source))
+            && card.creator_card_id.as_deref().is_none_or(|raw| raw == id))
+            .then_some((actor, id, birth))
+    }
+
+    pub(super) fn projected_opp_hand_card_id<'a>(
+        &'a self,
+        card: &'a super::session::OppHandRec,
+    ) -> Option<&'a str> {
+        // A previously recovered or chosen face only identifies the card before
+        // it shifted. A face explicitly revealed for this entity still wins.
+        if card.card_id.as_deref().is_none_or(str::is_empty)
+            && self.hand_shifting_effect(card.entity_id).is_some()
+        {
+            return None;
+        }
+        card.visible_card_id().or_else(|| {
+            if card.identified_by_bwonsamdi_boon {
+                return Some(crate::card_id::BWONSAMDI);
+            }
+            // A public COIN_CARD tag can carry the skin before the delayed PLAY reveal.
+            if let Some(id) = self.cs.coin_entities.get(&card.entity_id)
+                .filter(|id| crate::card_id::is_the_coin(id))
+            {
+                return Some(id.as_str());
+            }
+            if let Some(id) = self.beatrix_hand_face(card.entity_id) {
+                return Some(id);
+            }
+            if self.cs.history.ectoplasm_births.contains_key(&card.entity_id) {
+                return Some(crate::card_id::ECTOPLASM);
+            }
+            if let Some(id) = self.confirmed_arcanomicon_leyline(card) {
+                return Some(id);
+            }
+            if let Some(id) = card.recovered_card_id.as_deref() {
+                return Some(id);
+            }
+            if let Some(choice) = &card.confirmed_choice {
+                return Some(&choice.card);
+            }
+            let (actor, id, birth) = self.confirmed_public_hand_birth(card)?;
+            if matches!(birth.effect, crate::card_id::PublicHandEffect::Assembly { .. }) {
+                return None;
+            }
+            if let crate::card_id::PublicHandEffect::FabledBundle(Some(power)) = birth.effect {
+                let remaining = self.remaining_fabled_members(actor.displayed_source?, power)?;
+                return (remaining.len() == 1).then(|| remaining[0]);
+            }
+            if birth.effect == crate::card_id::PublicHandEffect::Overdrive {
+                return Some(crate::card_id::OVERDRIVE);
+            }
+            if matches!(birth.effect, crate::card_id::PublicHandEffect::Gallywix { .. }) {
+                return self.cards.get_by_dbf(birth.target_dbf?).map(|card| card.id.as_str());
+            }
+            if birth.effect != crate::card_id::PublicHandEffect::Fixed {
+                return None;
+            }
+            if let Some(fixed) = crate::card_id::fixed_public_hand_card(id) {
+                use super::session::CreatorPoolAction;
+                return match actor.action.as_ref() {
+                    Some(CreatorPoolAction::Trigger(_)) if id == crate::card_id::SUNDANCER => Some(fixed),
+                    Some(CreatorPoolAction::Location(activation)) if activation.is_confirmed()
+                        && crate::card_id::strip_set_prefix(id) == crate::card_id::SPAWNING_POOL => Some(fixed),
+                    Some(CreatorPoolAction::Play(_))
+                        if crate::card_id::strip_set_prefix(id) == crate::card_id::GORGONZORMU
+                            || crate::card_id::fixed_play_hand_card(id).is_some() => Some(fixed),
+                    _ => None,
+                };
+            }
+            let [result] = self.rules.gen_pool_of(id)?.ids.as_deref()? else { return None };
+            Some(result.as_str())
+        })
+    }
+
+    fn confirmed_arcanomicon_leyline(&self, card: &super::session::OppHandRec) -> Option<&'static str> {
+        let (source, id) = card.arcanomicon_leyline?;
+        (self.cs.displayed_hand_creators.get(&card.entity_id) == Some(&source)
+            && card.creator_card_id.as_deref().is_none_or(|raw| raw == crate::card_id::ARCANOMICON))
+            .then_some(id)
+    }
+
+    fn conflicting_displayed_source(&self, entity: i64, actor: &super::session::CreatorPoolActor) -> bool {
+        actor.displayed_source.zip(self.cs.displayed_hand_creators.get(&entity))
+            .is_some_and(|(expected, &shown)| expected != shown)
+    }
+
+    fn confirmed_one_mana_product(&self, card: &super::session::OppHandRec, creator: &str) -> bool {
+        if !crate::card_id::generates_one_mana_cards(creator) {
+            return false;
+        }
+        if let Some(actor) = self.confirmed_creator_pool_actor(card, creator) {
+            return actor.side == MatchSide::Opp;
+        }
+        // A public card can enter the hand already named. The result of its source
+        // action then holds its identity even without a hidden-card prediction.
+        card.generation_action.and_then(|key| self.cs.history.opp_play_pools.get(&key))
+            .is_some_and(|evidence| matches!(evidence, super::session::PlayedPoolEvidence::Creator { actor, revealed }
+                if actor.side == MatchSide::Opp && actor.displayed_source_card_id.as_deref() == Some(creator)
+                    && !self.conflicting_displayed_source(card.entity_id, actor)
+                    && revealed.get(&card.entity_id).is_some_and(|id| Some(id.as_str()) == card.visible_card_id())))
+    }
+
+    pub(super) fn confirmed_creator_pool_actor<'a>(
+        &self,
+        card: &'a super::session::OppHandRec,
+        creator: &str,
+    ) -> Option<&'a super::session::CreatorPoolActor> {
+        card.creator_pool_actor.as_ref().filter(|actor| {
+            if self.conflicting_displayed_source(card.entity_id, actor) {
+                return false;
+            }
+            if actor.confirmed_by_creator {
+                return card.creator_card_id.as_deref() == Some(creator);
+            }
+            if let Some(source) = actor.displayed_source {
+                self.cs.displayed_hand_creators.get(&card.entity_id) == Some(&source)
+                    && self.public_hand_creator(card.entity_id) == Some(creator)
+            } else {
+                card.creator_card_id.as_deref() == Some(creator)
+            }
+        })
+    }
+
+    fn confirmed_free_discover(&self, card: &super::session::OppHandRec, creator: &str) -> bool {
+        crate::card_id::sets_discovered_card_free(creator)
+            && self.confirmed_creator_pool_actor(card, creator).is_some_and(|actor| {
+                actor.side == MatchSide::Opp
+                    && matches!(actor.action, Some(super::session::CreatorPoolAction::Play(_)))
+                    && actor.displayed_source.is_some_and(|source| {
+                        self.cs.displayed_hand_creators.get(&card.entity_id).is_none_or(|shown| *shown == source)
+                    })
+            })
+    }
+
+    fn generated_stats_source<'a>(&self, card: &super::session::OppHandRec, creator: &'a str) -> Option<&'a str> {
+        use super::session::CreatorPoolAction;
+        let id = crate::card_id::strip_set_prefix(creator);
+        let required_enchantment = match id {
+            "JAIL_448" | "TOY_046" | "CFM_940" | "WON_350" | "OG_311" | "WON_333" => None,
+            "ETC_083" => Some("ETC_083e"),
+            "YOG_511" => Some("YOG_511e"),
+            "TLC_516" => Some("TLC_516e"),
+            _ => return None,
+        };
+        let actor = self.confirmed_creator_pool_actor(card, creator)?;
+        let source = actor.displayed_source?;
+        if actor.side != MatchSide::Opp || self.cs.displayed_hand_creators
+            .get(&card.entity_id).is_some_and(|observed| *observed != source) {
+            return None;
+        }
+        let action_matches = match actor.action.as_ref()? {
+            CreatorPoolAction::Trigger(_) => id == "JAIL_448",
+            CreatorPoolAction::Play(_) => id != "JAIL_448",
+            CreatorPoolAction::Location(_) | CreatorPoolAction::SecretTrigger { .. } => false,
+        };
+        let buff_confirmed = required_enchantment.is_none_or(|enchantment| {
+            self.cs.history.opp_hand_buffs.get(&card.entity_id)
+                .is_some_and(|buffs| buffs.values().any(|id| id == enchantment))
+        });
+        (action_matches && buff_confirmed).then_some(id)
+    }
+
+    fn confirmed_hand_creation_filter(&self, card: &super::session::OppHandRec, creator: &str, live_pool: bool) -> Option<&GenPoolFilter> {
+        let actor = self.confirmed_creator_pool_actor(card, creator)?;
+        actor.action.as_ref()?;
+        if creator == crate::card_id::TRANSMOGRIFIER
+            && card.origin == hm_contract::types::OppHandOrigin::Drawn
+            && matches!(actor.action, Some(super::session::CreatorPoolAction::Trigger(_)))
+        {
+            // The printed replacement is always a legendary minion, even before a rotation is known.
+            return self.rules.gen_pool_of(creator);
+        }
+        let filter = if live_pool {
+            self.stable_play_creator_filter(creator, card.entity_id)?
+        } else if hm_contract::game_type::is_arena_type(self.cs.meta.game_type.as_deref())
+            && !self.has_arena_generation_sets()
+        {
+            // A recorded hand product keeps its printed properties even without a season list.
+            // A fixed token (e.g. Nagaling) is distinct from the source's discover pool.
+            let rule = self.shared_creator_rule(creator, card.entity_id)?;
+            if rule.rarity.is_none() && (card.generation_action.is_none()
+                || card.origin != hm_contract::types::OppHandOrigin::Created
+                || crate::card_id::fixed_public_hand_card(creator).is_some()) {
+                return None;
+            }
+            rule
+        } else {
+            return None;
+        };
+        if filter.any.is_some() || filter.all.is_some() || filter.branches.is_some() || filter.ids.is_some() {
+            return None;
+        }
+        Some(filter)
+    }
+
+    fn single_creation_type(filter: &GenPoolFilter) -> Option<&str> {
+        let types = filter.types.as_deref().unwrap_or_default();
+        let kind = match (filter.card_type.as_deref(), types) {
+            (Some(kind), []) => kind,
+            (Some(kind), types) if types.iter().any(|allowed| allowed == kind) => kind,
+            (None, [kind]) => kind.as_str(),
+            _ => return None,
+        };
+        matches!(kind, "MINION" | "SPELL" | "WEAPON" | "LOCATION" | "HERO").then_some(kind)
+    }
+
+    pub(super) fn forged_card(&self, original: &str) -> Option<&CardData> {
+        self.cards.get(crate::card_id::forged_variant(original)?)
+    }
+
+    pub(super) fn informant_class(&self, source: i64) -> Option<&'static str> {
+        // TAG_SCRIPT_DATA_NUM_1 holds a CardClass, not a hero card number.
+        match self.cs.script_data_num1.get(&source)? {
+            1 => Some("DEATHKNIGHT"),
+            2 => Some("DRUID"),
+            3 => Some("HUNTER"),
+            4 => Some("MAGE"),
+            5 => Some("PALADIN"),
+            6 => Some("PRIEST"),
+            7 => Some("ROGUE"),
+            8 => Some("SHAMAN"),
+            9 => Some("WARLOCK"),
+            10 => Some("WARRIOR"),
+            14 => Some("DEMONHUNTER"),
+            _ => None,
+        }
+    }
+
+    pub(super) fn displayed_informant_class(&self, result: i64, source: i64) -> Option<&'static str> {
+        (self.public_hand_creator(result) == Some("CATA_614"))
+            .then(|| self.informant_class(source))
+            .flatten()
+    }
+
+    /// Collection filters shared by Firestone's dynamicPool and guessInfo.
+    pub(super) fn shared_creator_filter(
+        &self,
+        creator: &str,
+        entity: i64,
+    ) -> Option<&GenPoolFilter> {
+        let filter = self.shared_creator_rule(creator, entity)?;
+        // Past pools use ranked-wild rules even in Arena. Zephrys supplies explicit lists.
+        (crate::card_id::zephrys_tour_id(creator).is_some() || self.supports_opponent_creator_pool()
+            || ((filter.source == Some(crate::rules::gen_pool::GenPoolSource::Past)
+                    || creator == crate::card_id::NIGHTMARE_FUEL)
+                && hm_contract::game_type::is_arena_type(self.cs.meta.game_type.as_deref())))
+            .then_some(filter)
+    }
+
+    pub(super) fn shared_creator_rule(&self, creator: &str, entity: i64) -> Option<&GenPoolFilter> {
+        static SOURCES: std::sync::OnceLock<std::collections::HashSet<&'static str>> =
+            std::sync::OnceLock::new();
+        let sources = SOURCES.get_or_init(|| {
+            include_str!("../../../../data/rules/opponent-creator-pools.txt")
+                .lines()
+                .filter(|line| !line.is_empty() && !line.starts_with('#'))
+                .collect()
+        });
+        if self.creator_pool_suppressed(creator)
+            || !self.created_candidates_allowed(entity, Some(creator))
+            || self.cs.opp_hand.get(&entity).and_then(|card| card.creator_pool_actor.as_ref())
+                .is_some_and(|actor| actor.displayed_source_card_id.as_deref() == Some(creator)
+                    && self.conflicting_displayed_source(entity, actor))
+            || (crate::card_id::sets_discovered_card_free(creator)
+                && self.cs.opp_hand.get(&entity).is_some_and(|card| !self.confirmed_free_discover(card, creator)))
+            || (crate::card_id::strip_set_prefix(creator) == "GDB_123"
+                && self.cs.opp_hand.get(&entity).and_then(|card| self.confirmed_public_hand_birth(card))
+                    .is_some_and(|(_, _, birth)| birth.effect == crate::card_id::PublicHandEffect::RepeatableSpell))
+        {
+            return None;
+        }
+        if creator == crate::card_id::ASTROBIOLOGIST_EFFECT {
+            let held = self.cs.opp_hand.get(&entity)?;
+            let actor = self.confirmed_creator_pool_actor(held, creator)?;
+            let source = actor.displayed_source?;
+            if !matches!(actor.action, Some(super::session::CreatorPoolAction::Trigger(_)))
+                || self.cs.displayed_hand_creators.get(&entity).is_some_and(|id| *id != source) {
+                return None;
+            }
+            return self.rules.gen_pool_of(crate::card_id::ASTROBIOLOGIST);
+        }
+        if crate::card_id::zephrys_tour_id(creator).is_some() {
+            // The publicly chosen tour has an explicit list independent of the format.
+            return self.rules.gen_pool_of(creator);
+        }
+        (sources.contains(creator) || sources.contains(crate::card_id::strip_set_prefix(creator))
+            || creator == super::elise::ELISE)
+            .then(|| self.rules.gen_pool_of(creator))
+            .flatten()
+    }
+
+    pub(super) fn supports_opponent_creator_pool(&self) -> bool {
+        use hm_contract::game_type::{is_arena_type, FormatType, GameType};
+        let game_type = self.cs.meta.game_type.as_deref();
+        if is_arena_type(game_type) {
+            return self.has_arena_generation_sets();
+        }
+        !GameType::TavernBrawl.is(game_type)
+            && matches!(
+                FormatType::of(self.cs.meta.format_type.as_deref()),
+                Some(FormatType::Standard | FormatType::Wild)
+            )
+    }
+
+    pub(super) fn attack_pool_pick(
+        &self,
+        source_entity: i64,
+        controller: i64,
+    ) -> Option<crate::events::AttackPoolPick> {
+        let source = self.cs.minions_in_play.get(&source_entity)?;
+        if source.controller <= 0 || source.controller != controller {
+            return None;
+        }
+        let creator = crate::card_id::attack_pool_creator(&source.card_id)?;
+        Some(crate::events::AttackPoolPick {
+            creator,
+            source_entity,
+            needs_displayed_creator: false,
+            attack: self
+                .cs
+                .board
+                .get(&source_entity)
+                .and_then(|board| board.atk)
+                .filter(|atk| *atk >= 0),
+        })
+    }
+
+    pub(super) fn confirmed_attack_pool_pick(
+        &self,
+        card: &super::session::OppHandRec,
+    ) -> Option<crate::events::AttackPoolPick> {
+        let pick = card.attack_pool_pick?;
+        match self.cs.displayed_hand_creators.get(&card.entity_id) {
+            Some(source) if *source == pick.source_entity => Some(pick),
+            None if !pick.needs_displayed_creator => Some(pick),
+            _ => None,
+        }
+    }
+
     /// 创建者在 `genPool.json` 里登记的是「卡面点名的确定牌」（只有 `ids`，不看职业、不看对局状态；时空艇长 →
     /// 幸运币、满月辉光 → 新月辉光、永燃火凤 → 另一张永燃火凤……）时，这几张就是它造出来的牌的全部候选。
     /// 其它规则形态（收藏池、牌库 / 手牌来源、分支、按状态定费）在这里展不开，仍由卡图弹层按创建者查。
@@ -695,6 +1556,7 @@ impl Tracker {
 /// `oppVM.guess` 的逐张推测。
 #[cfg(test)]
 mod guess_tests {
+    use super::HandShift;
     use crate::cards_db::CardData;
     use crate::test_support::MapCardsDb;
     use crate::tracker::{
@@ -742,6 +1604,30 @@ mod guess_tests {
             core,
             seen,
         }
+    }
+
+    #[test]
+    fn only_unambiguous_active_shifting_enchantments_identify_the_pool() {
+        let mut tracker = tracker(ArchetypeHit::default());
+        let parent = 70;
+        let buffs = tracker.cs.history.opp_hand_buffs.entry(parent).or_default();
+        buffs.insert(1, "WON_026e2".into());
+        assert!(tracker.hand_shifting_effect(parent).is_none());
+        for (enchantment, source) in [
+            ("OG_123e", "OG_123"), ("LOOT_104e", "LOOT_104"), ("UNG_929e", "UNG_929"),
+            ("WON_026e", "WON_026"), ("WON_039e", "WON_039"), ("WON_077e", "WON_077"),
+        ] {
+            tracker.cs.history.opp_hand_buffs[&parent].insert(2, enchantment.into());
+            assert_eq!(tracker.hand_shifting_effect(parent).and_then(HandShift::source), Some(source));
+        }
+        tracker.cs.history.opp_hand_buffs[&parent].insert(3, "OG_123e".into());
+        assert!(matches!(tracker.hand_shifting_effect(parent), Some(HandShift::Conflicting)));
+        let mut slot = crate::tracker::session::OppHandRec {
+            entity_id: parent, recovered_card_id: Some("OG_123".into()), ..Default::default()
+        };
+        assert_eq!(tracker.projected_opp_hand_card_id(&slot), None);
+        slot.card_id = Some("KAR_035".into());
+        assert_eq!(tracker.projected_opp_hand_card_id(&slot), Some("KAR_035"));
     }
 
     #[test]
@@ -967,6 +1853,10 @@ mod possible_pool_tests {
                 turn: 5,
                 origin: OppHandOrigin::Created,
                 creator_card_id: Some("CRE".into()),
+                attack_pool_pick: None,
+                scion_runes: 0,
+                creation_cost_delta: None,
+                pending_discount_source: None,
                 ..crate::tracker::session::OppHandRec::default()
             },
         );
@@ -991,6 +1881,37 @@ mod possible_pool_tests {
             3,
             "最贵的一档没有被截掉"
         );
+    }
+}
+
+#[cfg(test)]
+mod discover_cost_tests {
+    use crate::log::power::PowerLogParser;
+    use crate::rules::RuleSet;
+    use crate::test_support::{scenario::{header, power}, MapCardsDb};
+    use crate::tracker::Tracker;
+    use std::path::Path;
+
+    #[test]
+    fn treasure_prices_require_the_same_creator_and_follow_the_hand_entity() {
+        let rules = RuleSet::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/rules"));
+        let mut tracker = Tracker::new(Box::new(MapCardsDb::default())).with_rules(Box::new(rules));
+        let mut parser = PowerLogParser::new();
+        tracker.feed_power_events(&header(&mut parser), false, true);
+        power(&mut parser, &mut tracker, "@1 STEP=MAIN_READY\n@1 TURN=4\n@3 CURRENT_PLAYER=1
++90 WW_001t14\n:t=S\n:p=2\n:z=HAND
++91 WW_001t14\n:t=S\n:p=2\n:z=GRAVEYARD
+>PLAY 90 0\n@90 z=PLAY\n>POWER 90 0
++101\n:p=2\n:z=HAND\n+102\n:p=2\n:z=HAND
+.\n.\n@102 DISPLAYED_CREATOR=91\n@101 DISPLAYED_CREATOR=90", 1);
+        let prices = |tracker: &Tracker, entity| {
+            let card = tracker.opp_vm().hand.into_iter().find(|c| c.entity_id == entity).unwrap();
+            (card.discovered_printed_cost, card.generation_cost, card.visible_cost())
+        };
+        assert_eq!(prices(&tracker, 101), (Some(5), Some(0), Some(0)));
+        assert_eq!(prices(&tracker, 102), (None, None, None));
+        power(&mut parser, &mut tracker, "@101 COST=4", 1);
+        assert_eq!(prices(&tracker, 101), (Some(5), Some(0), Some(4)));
     }
 }
 

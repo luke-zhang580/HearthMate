@@ -68,6 +68,7 @@ pub struct MatchSnapshot {
     pub issues_revision: u64,
     pub issues: Arc<Vec<StoreIssue>>,
     pub matches: Arc<Vec<MatchLite>>,
+    pub personal_mulligan: Arc<super::insights::PersonalMulliganIndex>,
     pub arena: Arc<Vec<ArenaMatchRow>>,
     pub session: Arc<Vec<SessionRow>>,
     pub history: Arc<IndexMap<String, ArchetypeHistory>>,
@@ -152,7 +153,7 @@ impl MatchService {
         }
         let changed = force || previous.revision != store.revision();
         let mut computed = previous.fingerprints_computed;
-        let (matches, arena, session, history, bg_offer_mine) = if changed {
+        let (matches, arena, session, history, bg_offer_mine, personal_mulligan) = if changed {
             let mut known: HashMap<&str, Option<String>> = previous
                 .matches
                 .iter()
@@ -162,6 +163,7 @@ impl MatchService {
                         .map(|c| (c, m.deck_fingerprint.clone()))
                 })
                 .collect();
+            let mut personal_mulligan = super::insights::PersonalMulliganIndex::default();
             let matches = store
                 .records()
                 .iter()
@@ -179,16 +181,13 @@ impl MatchService {
                                 })
                                 .clone()
                         });
+                    personal_mulligan.record(r, fp.as_deref());
                     MatchLite {
                         deck_code: r.deck_code.clone(),
                         deck_fingerprint: fp,
                         opp_name: r.opp_name.clone(),
                         result: r.result.clone(),
                         game_type: r.game_type.clone(),
-                        mulligan_stats: r
-                            .mulligan
-                            .as_ref()
-                            .is_some_and(super::insights::counts_for_mulligan_stats),
                     }
                 })
                 .collect();
@@ -201,6 +200,7 @@ impl MatchService {
                 Arc::new(hm_core::bg::offers::bg_offer_personal_stats(
                     store.records(),
                 )),
+                Arc::new(personal_mulligan),
             )
         } else {
             (
@@ -209,6 +209,7 @@ impl MatchService {
                 Arc::clone(&previous.session),
                 Arc::clone(&previous.history),
                 Arc::clone(&previous.bg_offer_mine),
+                Arc::clone(&previous.personal_mulligan),
             )
         };
         let arena_revision = previous
@@ -225,6 +226,7 @@ impl MatchService {
             session,
             history,
             bg_offer_mine,
+            personal_mulligan,
             fingerprints_computed: computed,
         });
     }

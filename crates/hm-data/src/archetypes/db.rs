@@ -631,6 +631,33 @@ impl ArchetypeDb {
 
     /* ─────────────── 来源、显示信息、本机历史与逐张推测 ─────────────── */
 
+    /// A complete starting deck can corroborate all core cards at once. The
+    /// cloud caller still checks the returned identity in its current format.
+    #[must_use]
+    pub fn match_complete_deck(
+        &self,
+        class: &str,
+        cards: &[String],
+    ) -> Option<(&Archetype, usize)> {
+        let cards: IndexSet<&str> = cards
+            .iter()
+            .map(|id| super::normalize_card_id(id))
+            .collect();
+        let mut matches = self
+            .compiled
+            .iter()
+            .filter(|c| c.arch.klass.eq_ignore_ascii_case(class))
+            .filter_map(|c| {
+                let core: IndexSet<&str> = c.core_norm.iter().map(String::as_str).collect();
+                (core.len() >= 2
+                    && core.is_subset(&cards)
+                    && c.exclude_norm.iter().all(|id| !cards.contains(id.as_str())))
+                .then_some((&c.arch, core.len()))
+            });
+        let matched = matches.next()?;
+        matches.next().is_none().then_some(matched)
+    }
+
     /// 当前生效文件的来源。
     #[must_use]
     pub fn origin(&self) -> ArchetypeOrigin {

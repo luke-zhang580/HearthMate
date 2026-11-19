@@ -81,7 +81,7 @@ fn ir2_g_20_badged_labels_do_not_repeat_badge() {
         .iter()
         .filter_map(|r| Some((r.label_key.as_deref()?, r.badge_key.as_deref()?)))
         .collect();
-    assert!(!badged.is_empty(), "前提：至少一行带角标");
+    assert!(rows.iter().any(|row| row.id == "set-memory-reader" && row.badge_key.is_none()));
     for (label_key, badge_key) in badged {
         for dict in [&zh, &en] {
             let label = text(dict, label_key);

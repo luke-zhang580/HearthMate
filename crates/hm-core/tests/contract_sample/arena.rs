@@ -1,7 +1,7 @@
 //! 竞技场选秀悬浮层。
 
 use hm_contract::arena_draft::{
-    ArenaDraftListKind, ArenaDraftListVM, ArenaDraftRedraftRowVM, ArenaDraftRedraftVM,
+    ArenaDraftCondition, ArenaDraftConditionalOption, ArenaDraftedCardVM, ArenaDraftListKind, ArenaDraftListVM, ArenaDraftRedraftRowVM, ArenaDraftRedraftVM,
     ArenaDraftRowVM, ArenaDraftStageKind, ArenaDraftStageVM, ArenaDraftStatVM, ArenaDraftVM,
     ArenaDraftWidgetVM, ArenaStatTone,
 };
@@ -51,5 +51,21 @@ pub(super) fn arena_draft() -> ArenaDraftVM {
                 }],
             }),
         },
+        drafted: vec![ArenaDraftedCardVM {
+            card_id: "CS2_106".into(),
+            name: "炽炎战斧".into(),
+            cost: 3,
+            count: 1,
+            rarity: Some("FREE".into()),
+            pick_rate: Some(42.5),
+            deck_impact: Some(1.2),
+            deck_impact_tip: Some(ui_text("status.health.errors")),
+            linked_options: vec!["EX1_409".into()],
+            discard_options: vec!["EX1_310".into()],
+            conditional_options: vec![ArenaDraftConditionalOption {
+                card_id: "EX1_391".into(),
+                condition: ArenaDraftCondition::WeaponSlot,
+            }],
+        }],
     }
 }

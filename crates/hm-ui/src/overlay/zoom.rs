@@ -748,8 +748,13 @@ mod tests {
         let det = CardDetailVM {
             query_side: Some(hm_contract::types::MatchSide::Me),
             highlight: Some(HighlightVM {
+                excludes_source: false,
                 cards: vec![lite("EX1_259")],
                 targets: vec![HighlightTargetVM {
+                    spell_school: None,
+                    known_deck_only: false,
+                    side: hm_contract::types::MatchSide::Me,
+                    hand_position: None,
                     card_id: "EX1_259".into(),
                     zone: HighlightTargetZone::Hand,
                 }],
@@ -813,10 +818,15 @@ mod tests {
                 ..CardDynamicPartVM::default()
             }]),
             highlight: Some(HighlightVM {
+                excludes_source: false,
                 cards: vec![lite("EX1_259")],
                 targets: [HighlightTargetZone::Hand, HighlightTargetZone::Deck]
                     .into_iter()
                     .map(|zone| HighlightTargetVM {
+                        spell_school: None,
+                        known_deck_only: false,
+                        side: hm_contract::types::MatchSide::Me,
+                        hand_position: None,
                         card_id: "EX1_259".into(),
                         zone,
                     })

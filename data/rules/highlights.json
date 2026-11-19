@@ -2,17 +2,648 @@
   "schema": "hearthmate.rules.highlights/1",
   "gameBuild": "256589",
   "generatedAt": "2026-11-08",
-  "src": "Firestone 19.3.2 libs/game-state/src/lib/card-highlight/card-id-selectors.ts and selector hooks in libs/game-state/src/lib/services/cards/*.ts; static card predicates with the independently versioned firestone-card-tags.json reference facts; conjunctions use all; game-state-only selectors are excluded.",
-  "verified": "2026-11-08",
+  "src": "Firestone 19.3.2 libs/game-state/src/lib/card-highlight/card-id-selectors.ts and selector hooks in libs/game-state/src/lib/services/cards/*.ts; static card predicates with the independently versioned firestone-card-tags.json reference facts; conjunctions use all; tracker resolves reviewed match context; D63 2026-11-10 adds HearthMate card-text rules for self-damage, SI:7 and explicit Corpse gain.",
+  "verified": "2026-11-10",
+  "sharedWith": {
+    "BOT_419": ["DRG_314", "DRG_319", "MIS_301", "TRL_341", "TTN_926", "TTN_926b", "TTN_927"],
+    "BOT_523": ["END_009", "TTN_954"],
+    "RLK_210": ["DMF_217", "DMF_222"],
+    "WW_432": ["WW_349", "WW_356", "WW_413", "WW_437", "DEEP_007"],
+    "ETC_540": ["DAL_774"],
+    "DAL_355": ["CATA_300", "GIL_817", "WC_803"]
+  },
   "rules": {
+    "BOT_419": {
+      "context": "beforePlay", "reverseHand": true, "zones": ["hand", "deck", "play"],
+      "branches": [
+        {"label": "场上的树人", "zones": ["play"], "filter": {"mechanic": "IS_TREANT"}},
+        {"label": "手牌或牌库中的树人", "zones": ["hand", "deck"], "filter": {"mechanic": "IS_TREANT"}, "secondary": true},
+        {"label": "可以提供树人", "zones": ["hand", "deck"], "filter": {"mechanic": "SUPPLIES_FRIENDLY_TREANT"}, "secondary": true}
+      ]
+    },
+    "BOT_523": {
+      "context": "beforePlay", "reverseHand": true, "zones": ["hand", "deck"],
+      "branches": [
+        {"label": "树人", "filter": {"mechanic": "IS_TREANT"}},
+        {"label": "可以提供树人", "filter": {"mechanic": "SUPPLIES_FRIENDLY_TREANT"}, "secondary": true}
+      ]
+    },
+    "THD_007p": {
+      "context": "friendlyZones", "zones": ["hand", "deck"],
+      "branches": [
+        {"label": "树人", "filter": {"mechanic": "IS_TREANT"}},
+        {"label": "可以提供树人", "filter": {"mechanic": "SUPPLIES_FRIENDLY_TREANT"}, "secondary": true}
+      ]
+    },
+    "WW_415": {
+      "zones": ["hand", "deck"],
+      "context": "friendlyHandPartners",
+      "reverseHand": true,
+      "reverseActiveMinion": true,
+      "branches": [
+        {"label": "Coin", "filter": {"any": [
+          {"mechanic": "IS_COIN"},
+          {"ids": ["CFM_630", "GVG_028t"]}
+        ]}},
+        {"label": "Can give its player a Coin", "secondary": true, "filter": {"mechanic": "GIVES_FRIENDLY_COIN"}}
+      ]
+    },
+    "VAC_407": {
+      "zones": ["hand"],
+      "context": "enemyTargetSpells",
+      "reverseHand": true,
+      "filter": {"type": "SPELL"}
+    },
+    "EDR_493": {
+      "zones": ["hand", "deck"],
+      "context": "beforePlay",
+      "reverseHand": true,
+      "filter": {"type": "MINION"}
+    },
+    "TTN_485": {
+      "zones": ["hand", "deck"],
+      "context": "beforePlay",
+      "reverseHand": true,
+      "filter": {"type": "MINION"}
+    },
+    "RLK_545": {
+      "zones": ["hand", "deck"],
+      "context": "beforePlay",
+      "reverseHand": true,
+      "filter": {"type": "SPELL"}
+    },
+    "LOE_039": {
+      "zones": ["hand", "deck"],
+      "context": "beforePlay",
+      "reverseHand": true,
+      "branches": [
+        {"label": "可先打出的机械", "filter": {"race": "MECHANICAL"}, "secondary": true}
+      ]
+    },
+    "GVG_123": {
+      "zones": ["hand", "deck"],
+      "context": "beforePlay",
+      "reverseHand": true,
+      "branches": [
+        {"label": "可先打出的机械", "filter": {"race": "MECHANICAL"}, "secondary": true}
+      ]
+    },
+    "WON_033": {
+      "zones": ["hand", "deck"],
+      "context": "beforePlay",
+      "reverseHand": true,
+      "branches": [
+        {"label": "可先打出的机械", "filter": {"race": "MECHANICAL"}, "secondary": true}
+      ]
+    },
+    "UNG_937": {
+      "zones": ["hand", "deck"],
+      "context": "beforePlay",
+      "reverseHand": true,
+      "branches": [
+        {"label": "可先打出的鱼人", "filter": {"race": "MURLOC"}, "secondary": true}
+      ]
+    },
+    "RLK_834": {
+      "zones": ["hand", "deck"],
+      "context": "beforePlay",
+      "reverseHand": true,
+      "branches": [
+        {"label": "可能在后续阵亡的亡灵", "filter": {"race": "UNDEAD"}, "secondary": true}
+      ]
+    },
+    "RLK_116": {
+      "zones": ["hand", "deck"],
+      "context": "beforePlay",
+      "reverseHand": true,
+      "branches": [
+        {"label": "可能在后续阵亡的亡灵", "filter": {"race": "UNDEAD"}, "secondary": true}
+      ]
+    },
+    "DRG_024": {
+      "zones": ["hand", "deck"],
+      "context": "beforePlay",
+      "reverseHand": true,
+      "branches": [
+        {"label": "同为海盗的伙伴", "filter": {"race": "PIRATE"}, "secondary": true}
+      ]
+    },
+    "WW_404": {
+      "zones": ["hand", "deck"],
+      "context": "beforePlay",
+      "reverseHand": true,
+      "filter": {"race": "NAGA"}
+    },
+    "DAL_049": {
+      "zones": ["hand", "deck"],
+      "context": "friendlyHandPartners",
+      "reverseHand": true,
+      "reverseActiveMinion": true,
+      "filter": {"race": "MURLOC"}
+    },
+    "TIME_890t": {
+      "context": "atiesh",
+      "zones": ["hand", "deck", "play"],
+      "reverseHand": true,
+      "branches": [
+        {"label": "使圣杖变为零费的麦迪文", "filter": {"ids": ["TIME_890"]}},
+        {"label": "可由圣杖加倍的法术", "zones": ["hand", "deck"], "filter": {"type": "SPELL",
+          "excludeIds": ["LOOT_091", "ULD_724", "AT_013"], "excludeMechanic": "DUNGEON_PASSIVE_BUFF",
+          "any": [{"mechanic": "RESTORE_HEALTH"}, {"mechanic": "DEAL_DAMAGE"}, {"mechanic": "LIFESTEAL"}]
+        }},
+        {"label": "可能提供伤害或治疗法术的牌", "zones": ["hand", "deck"], "secondary": true, "filter": {
+          "mechanic": "GENERATES_SPELL", "excludeType": "SPELL", "excludeMechanic": "DUNGEON_PASSIVE_BUFF",
+          "any": [{"mechanic": "RESTORE_HEALTH"}, {"mechanic": "DEAL_DAMAGE"}, {"mechanic": "LIFESTEAL"}]
+        }}
+      ]
+    },
+    "DAL_355": {
+      "context": "healingPartners",
+      "zones": ["hand", "deck", "play", "other"],
+      "reverseHand": true,
+      "reverseActiveMinion": true,
+      "branches": [
+        {"label": "可恢复生命的牌和英雄技能", "zones": ["hand", "deck", "other"], "filter": {"any": [
+          {"type": "SPELL", "mechanic": "RESTORE_HEALTH", "excludeIds": ["AT_013", "LOOT_091", "SCH_136", "ULD_724"]},
+          {"type": "MINION", "all": [{"mechanic": "RESTORE_HEALTH"}, {"mechanic": "BATTLECRY"}], "excludeIds": ["GDB_454", "TTN_039"]},
+          {"ids": ["BE_325", "CATA_302", "CFM_067", "CS2_041", "DAL_581", "END_037", "GVG_033", "LOE_011", "NEW1_008", "NX2_020", "OG_198", "ONY_018", "TOY_382t", "TTN_039t", "ULD_196",
+            "CS1h_001_H1", "CS1h_001_H1_AT_132", "CS1h_001_H2", "CS1h_001_H2_AT_132", "CS1h_001_H3", "HERO_09abbp",
+            "HERO_09abbp2", "HERO_09agbp", "HERO_09agbp2", "HERO_09ajhp", "HERO_09ajhp2", "HERO_09aqhp",
+            "HERO_09aqhp2", "HERO_09arhp", "HERO_09arhp2", "HERO_09athp", "HERO_09athp2", "HERO_09bahp",
+            "HERO_09bahp2", "HERO_09bdhp", "HERO_09bdhp2", "HERO_09behp", "HERO_09behp2", "HERO_09bihp",
+            "HERO_09bihp2", "HERO_09blhp", "HERO_09blhp2", "HERO_09bnhp", "HERO_09bnhp2", "HERO_09bp",
+            "HERO_09bp2", "HERO_09bqhp", "HERO_09bqhp2", "HERO_09bvhp", "HERO_09bvhp2", "HERO_09bwhp",
+            "HERO_09bwhp2", "HERO_09cbhp", "HERO_09cbhp2", "HERO_09ce_metahp", "HERO_09ce_metahp2", "HERO_09cehp",
+            "HERO_09cehp2", "HERO_09dbp", "HERO_09dbp2", "HERO_09dbp2_Copy", "HERO_09dbp_Copy", "AV_207p",
+            "AV_258p2", "ULD_724p", "ULDA_Elise_HP2"]}
+        ]}},
+        {"label": "需要后续行动的治疗", "secondary": true, "filter": {"any": [
+          {"all": [{"mechanic": "DEATHRATTLE"}, {"mechanic": "RESTORE_HEALTH"}], "excludeIds": ["DAL_357", "TOY_382"]},
+          {"ids": ["AT_091", "AV_340", "CFM_654", "CS2_097", "DEEP_023", "EDR_971", "ETC_084", "EX1_341", "FP1_027", "GVG_039", "GVG_089", "KAR_035", "LOOT_398", "OG_229", "TRL_508", "TTN_733", "ULD_270"]}
+        ]}},
+        {"label": "可准备的治疗效果", "zones": ["hand", "deck"], "secondary": true, "filter": {
+          "ids": ["AT_013", "DAL_733", "ETC_449", "SCH_136", "TOY_382", "TTN_039"]
+        }},
+        {"label": "场上可以治疗的地标", "zones": ["play"], "filter": {"ids": ["ETC_449"]}},
+        {"label": "抽到时治疗", "zones": ["deck"], "secondary": true, "filter": {"ids": ["DAL_185"]}}
+      ]
+    },
+    "DMF_707": {
+      "zones": ["hand", "deck", "play"],
+      "context": "friendlyHandPartners",
+      "reverseHand": true,
+      "reverseActiveMinion": true,
+      "branches": [
+        {"label": "场上的友方鱼人", "filter": {"type": "MINION", "race": "MURLOC"}, "zones": ["play"]},
+        {"label": "可先打出的鱼人", "filter": {"type": "MINION", "race": "MURLOC"}, "secondary": true, "zones": ["hand", "deck"]}
+      ]
+    },
+    "GIL_819": {
+      "zones": ["hand", "deck", "play"],
+      "context": "friendlyHandPartners",
+      "reverseHand": true,
+      "reverseActiveMinion": true,
+      "branches": [
+        {"label": "场上的友方随从", "filter": {"type": "MINION"}, "zones": ["play"]},
+        {"label": "可先打出的随从", "filter": {"type": "MINION"}, "secondary": true, "zones": ["hand", "deck"]}
+      ]
+    },
+    "YOG_520": {
+      "zones": ["hand", "deck", "play"],
+      "context": "friendlyHandPartners",
+      "reverseHand": true,
+      "reverseActiveMinion": true,
+      "branches": [
+        {"label": "场上可触发阵亡效果的友方亡灵", "filter": {"type": "MINION", "race": "UNDEAD"}, "zones": ["play"]},
+        {"label": "可先打出的亡灵", "filter": {"type": "MINION", "race": "UNDEAD"}, "secondary": true, "zones": ["hand", "deck"]}
+      ]
+    },
+    "AT_061": {
+      "zones": ["hand", "deck"],
+      "context": "beforePlay",
+      "reverseHand": true,
+      "branches": [
+        {"label": "可施放的法术", "filter": {"type": "SPELL", "excludeMechanic": "DUNGEON_PASSIVE_BUFF"}},
+        {"label": "可能提供法术的牌", "filter": {"mechanic": "GENERATES_SPELL", "excludeMechanic": "DUNGEON_PASSIVE_BUFF"}, "secondary": true}
+      ]
+    },
+    "WON_023": {
+      "zones": ["hand", "deck"],
+      "context": "beforePlay",
+      "reverseHand": true,
+      "branches": [
+        {"label": "可施放的法术", "filter": {"type": "SPELL", "excludeMechanic": "DUNGEON_PASSIVE_BUFF"}},
+        {"label": "可能提供法术的牌", "filter": {"mechanic": "GENERATES_SPELL", "excludeMechanic": "DUNGEON_PASSIVE_BUFF"}, "secondary": true}
+      ]
+    },
+    "BT_115": {
+      "zones": ["hand", "deck"],
+      "context": "beforePlay",
+      "reverseHand": true,
+      "branches": [
+        {"label": "可施放的法术", "filter": {"type": "SPELL", "excludeMechanic": "DUNGEON_PASSIVE_BUFF"}, "secondary": true},
+        {"label": "可能提供法术的牌", "filter": {"mechanic": "GENERATES_SPELL", "excludeMechanic": "DUNGEON_PASSIVE_BUFF"}, "secondary": true}
+      ]
+    },
+    "NX2_003": {
+      "zones": ["hand", "deck"],
+      "context": "beforePlay",
+      "reverseHand": true,
+      "branches": [
+        {"label": "可施放的法术", "filter": {"type": "SPELL", "excludeMechanic": "DUNGEON_PASSIVE_BUFF"}, "secondary": true},
+        {"label": "可能提供法术的牌", "filter": {"mechanic": "GENERATES_SPELL", "excludeMechanic": "DUNGEON_PASSIVE_BUFF"}, "secondary": true}
+      ]
+    },
+    "ETC_540": {
+      "zones": ["hand", "deck"],
+      "context": "friendlyHandPartners",
+      "reverseHand": true,
+      "reverseActiveMinion": true,
+      "branches": [
+        {"label": "可施放的法术", "filter": {"type": "SPELL", "excludeMechanic": "DUNGEON_PASSIVE_BUFF"}},
+        {"label": "可能提供法术的牌", "filter": {"mechanic": "GENERATES_SPELL", "excludeMechanic": "DUNGEON_PASSIVE_BUFF"}, "secondary": true}
+      ]
+    },
+    "EDR_461": {
+      "zones": ["hand", "deck"],
+      "context": "beforePlay",
+      "reverseHand": true,
+      "branches": [
+        {"label": "可施放的法术", "filter": {"type": "SPELL", "excludeMechanic": "DUNGEON_PASSIVE_BUFF"}},
+        {"label": "可能提供法术的牌", "filter": {"mechanic": "GENERATES_SPELL", "excludeMechanic": "DUNGEON_PASSIVE_BUFF"}, "secondary": true}
+      ]
+    },
+    "TSC_643": {
+      "zones": ["hand", "deck"],
+      "context": "beforePlay",
+      "reverseHand": true,
+      "branches": [
+        {"label": "可施放的法术", "filter": {"type": "SPELL", "excludeMechanic": "DUNGEON_PASSIVE_BUFF"}},
+        {"label": "可能提供法术的牌", "filter": {"mechanic": "GENERATES_SPELL", "excludeMechanic": "DUNGEON_PASSIVE_BUFF"}, "secondary": true}
+      ]
+    },
+    "VAC_522": {
+      "zones": ["hand", "deck"],
+      "context": "friendlyHandPartners",
+      "reverseHand": true,
+      "branches": [
+        {"label": "可施放的法术", "filter": {"type": "SPELL", "excludeMechanic": "DUNGEON_PASSIVE_BUFF"}},
+        {"label": "可能提供法术的牌", "filter": {"mechanic": "GENERATES_SPELL", "excludeMechanic": "DUNGEON_PASSIVE_BUFF"}, "secondary": true}
+      ]
+    },
+    "BT_254": {
+      "zones": ["hand", "deck"],
+      "context": "minionTargetSpells",
+      "reverseHand": true,
+      "reverseActiveMinion": true,
+      "branches": [
+        {"label": "可指定随从的法术", "filter": {"type": "SPELL", "excludeMechanic": "DUNGEON_PASSIVE_BUFF", "mechanic": "SYNERGY_TARGETS_MINION"}},
+        {"label": "对局中实际指定过随从的法术", "filter": {"type": "SPELL", "ids": [
+          "BE_302", "BE_553t", "BE_877", "CATA_485", "CATA_557", "CORE_BAR_541", "CORE_BRM_013", "CORE_CS2_024",
+          "CORE_CS2_029", "CORE_EX1_238", "CORE_SW_442", "CS2_008", "DINO_406", "EDR_814", "END_007", "EX1_173",
+          "FIR_910", "FIR_939", "JAIL_801", "JAIL_941t", "TIME_447", "TLC_221", "WW_001t"
+        ]}},
+        {"label": "可能提供随从目标法术的牌", "filter": {"mechanic": "GENERATES_SPELL", "excludeMechanic": "DUNGEON_PASSIVE_BUFF"}, "secondary": true}
+      ]
+    },
+    "CATA_527t2": {
+      "zones": ["hand", "deck"],
+      "context": "friendlyHandPartners",
+      "reverseHand": true,
+      "reverseActiveMinion": true,
+      "branches": [
+        {"label": "可施放的邪能法术", "filter": {"type": "SPELL", "excludeMechanic": "DUNGEON_PASSIVE_BUFF", "spellSchool": "FEL"}},
+        {"label": "可能提供邪能法术的牌", "filter": {"mechanic": "GENERATES_FEL_SPELL", "excludeMechanic": "DUNGEON_PASSIVE_BUFF"}, "secondary": true}
+      ]
+    },
+    "DRG_231": {
+      "zones": ["deck"],
+      "context": "beforePlay",
+      "filter": {"poolClasses": ["NEUTRAL"]}
+    },
+    "DRG_062": {
+      "zones": ["deck"],
+      "context": "beforePlay",
+      "filter": {"poolClasses": ["NEUTRAL"]}
+    },
+    "TIME_448": {
+      "zones": ["deck"],
+      "context": "beforePlay",
+      "filter": {"type": "MINION"}
+    },
+    "TOY_374": {
+      "zones": ["deck"],
+      "context": "beforePlay",
+      "filter": {"type": "MINION"}
+    },
+    "TIME_446": {
+      "zones": ["deck"],
+      "context": "beforePlay",
+      "filter": {"type": "MINION"}
+    },
+    "END_036": {
+      "zones": ["hand", "deck"],
+      "context": "friendlyHandPartners",
+      "reverseHand": true,
+      "reverseActiveMinion": true,
+      "filter": {"mechanic": "REWIND"}
+    },
+    "RLK_210": {
+      "zones": ["hand", "deck"],
+      "context": "friendlyHandPartners",
+      "reverseHand": true,
+      "reverseActiveMinion": true,
+      "branches": [
+        {"label": "可打出的流放牌", "filter": {"mechanic": "OUTCAST"}},
+        {"label": "可生成流放牌", "filter": {"mechanic": "GENERATES_OUTCAST_CARD"}, "secondary": true},
+        {"label": "可抽到牌库中的流放牌", "filter": {"mechanic": "DRAWS_OUTCAST_CARD"}, "secondary": true}
+      ]
+    },
+    "TLC_434": {
+      "zones": ["hand", "deck"],
+      "context": "beforePlay",
+      "reverseHand": true,
+      "branches": [
+        {"label": "明确能额外获得残骸的牌", "filter": {"ids": ["CORE_RLK_012", "CORE_RLK_741", "LEG_RLK_034", "LEG_RLK_039", "RLK_012", "RLK_034", "RLK_039", "RLK_120", "RLK_503", "RLK_741", "TTN_457t", "WW_357", "CORE_EDR_003"]}, "secondary": true}
+      ]
+    },
+    "WW_432": {
+      "zones": ["hand", "deck", "play", "graveyard", "other"],
+      "context": "beforePlay",
+      "reverseHand": true,
+      "branches": [
+        {"label": "可以发掘宝藏的牌与技能", "secondary": true, "filter": {"ids": [
+          "DEEP_009", "DEEP_018", "DEEP_033", "WW_001", "WW_002", "WW_009", "WW_322", "WW_334",
+          "WW_352", "WW_378", "WW_380", "WW_412", "WW_417", "WW_426", "WW_442",
+          "THD_003p", "THD_100p", "THD_100p2", "THD_100p3"
+        ]}}
+      ]
+    },
+    "BRM_029": {
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
+    },
+    "BRM_033": {
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
+    },
+    "CATA_470": {
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
+    },
+    "CFM_605": {
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
+    },
+    "DRG_072": {
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
+    },
+    "DRG_106": {
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
+    },
+    "DRG_270": {
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
+    },
+    "EDR_456": {
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
+    },
+    "EDR_457": {
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
+    },
+    "GIL_526": {
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
+    },
+    "GIL_635": {
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
+    },
+    "KAR_010": {
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
+    },
+    "KAR_033": {
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
+    },
+    "KAR_062": {
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
+    },
+    "LOOT_528": {
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
+    },
+    "ONY_001": {
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
+    },
+    "TIME_006": {
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
+    },
+    "TRL_523": {
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
+    },
+    "YOD_013": {
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
+    },
+    "YOD_036": {
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
+    },
+    "TTN_955": {
+      "context": "friendlyHandPartners", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"type": "SPELL"}
+    },
+    "DMF_187": {
+      "context": "friendlyHandPartners", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"type": "SPELL"}
+    },
+    "GDB_873": {
+      "context": "friendlyHandPartners", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"type": "MINION", "mechanic": "COMBO"}
+    },
+    "SCH_158": {
+      "context": "friendlyHandPartners", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DEMON"}
+    },
+    "SCH_233": {
+      "context": "friendlyHandPartners", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
+    },
+    "SCH_237": {
+      "context": "friendlyHandPartners", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"type": "MINION", "mechanic": "RUSH"}
+    },
+    "SCH_270": {
+      "context": "friendlyHandPartners", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"type": "MINION", "mechanic": "SPELLPOWER"}
+    },
+    "SCH_300": {
+      "context": "friendlyHandPartners", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"type": "MINION", "mechanic": "DEATHRATTLE"}
+    },
+    "SCH_333": {
+      "context": "friendlyHandPartners", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"type": "SPELL"}
+    },
+    "YOP_001": {
+      "context": "friendlyHandPartners", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"mechanic": "OUTCAST"}
+    },
+    "VAC_449": {
+      "reverseHand": true,
+      "context": "friendlyZones", "zones": ["hand", "deck"],
+      "filter": { "type": "SPELL", "any": [
+        {"spellSchool": "ARCANE"}, {"spellSchool": "FIRE"}, {"spellSchool": "FROST"},
+        {"spellSchool": "NATURE"}, {"spellSchool": "HOLY"}, {"spellSchool": "SHADOW"},
+        {"spellSchool": "FEL"}
+      ] }
+    },
+    "CAP_406": {
+      "context": "impFormants", "zones": ["hand", "deck", "play"],
+      "filter": { "ids": ["CAP_400t2t"] }
+    },
+    "CAP_406e": {
+      "context": "impFormants", "zones": ["hand", "deck", "play"],
+      "filter": { "ids": ["CAP_400t2t"] }
+    },
+    "VAC_941": {
+      "context": "friendlyZones", "zones": ["hand", "deck"],
+      "filter": { "excludeClasses": ["WARLOCK"] }
+    },
+    "BE_780": {
+      "zones": ["hand", "deck"], "context": "friendlyZones", "reverseHand": true,
+      "branches": [
+        {"label": "鲜血符文", "filter": {"rune": "BLOOD"}},
+        {"label": "冰霜符文", "filter": {"rune": "FROST"}},
+        {"label": "邪恶符文", "filter": {"rune": "UNHOLY"}}
+      ]
+    },
+    "BE_565": {
+      "zones": ["hand", "deck", "play"], "context": "friendlyRush", "reverseHand": true,
+      "filter": {"type": "MINION", "mechanic": "RUSH"}
+    },
+    "CAP_806": {
+      "zones": ["hand", "deck", "play"], "context": "friendlyReborn", "reverseHand": true,
+      "branches": [
+        {"label": "具有复生的随从", "filter": {"type": "MINION", "mechanic": "REBORN"}},
+        {"label": "能赋予复生的牌", "secondary": true, "filter": {"mechanic": "GIVES_REBORN"}}
+      ]
+    },
+    "JAIL_397": {"zones": ["deck"], "context": "sideboardCopies", "filter": {"type": "MINION", "cost": 2}},
+    "JAIL_384": {"zones": ["deck"], "context": "startingDeck", "filter": {"rarity": "LEGENDARY", "excludeIds": ["JAIL_384"]}},
+    "JAIL_514": {"zones": ["hand"], "context": "entireHand", "reverseHand": true},
+    "TRL_349": {
+      "zones": ["hand", "deck", "play"], "context": "friendlyZones", "reverseHand": true,
+      "branches": [
+        {"label": "当前装备的武器", "zones": ["play"], "filter": {"type": "WEAPON"}},
+        {"label": "可供装备的武器或装备手段", "zones": ["hand", "deck"], "secondary": true, "filter": {"any": [{"type": "WEAPON"}, {"mechanic": "EQUIPS_WEAPON"}]}}
+      ]
+    },
+    "CAP_103": {
+      "zones": ["hand", "deck", "play"], "context": "friendlyBoardAbility", "reverseHand": true,
+      "branches": [
+        {"label": "英雄攻击后能开火的炮手", "zones": ["play"], "filter": {"ids": ["CAP_107t"]}},
+        {"label": "可部署的炮手和能提供炮手的牌", "zones": ["hand", "deck"], "secondary": true, "filter": {"ids": ["CAP_107t", "CAP_102", "CAP_105", "CAP_106", "CAP_107"]}}
+      ]
+    },
+    "CAP_106": {
+      "zones": ["hand", "deck", "play"], "context": "friendlyBoardAbility", "reverseHand": true,
+      "branches": [
+        {"label": "可受额外射击加成的场上炮手", "zones": ["play"], "filter": {"ids": ["CAP_107t"]}},
+        {"label": "可部署的炮手和能提供炮手的牌", "zones": ["hand", "deck"], "secondary": true, "filter": {"ids": ["CAP_107t", "CAP_102", "CAP_105", "CAP_106", "CAP_107"]}}
+      ]
+    },
+    "CAP_107": {
+      "zones": ["hand", "deck", "play"], "context": "friendlyZones", "reverseHand": true,
+      "branches": [
+        {"label": "与战吼给入手牌的炮手同名", "secondary": true, "filter": {"ids": ["CAP_107t"]}}
+      ]
+    },
+    "BE_251": {
+      "zones": ["deck"],
+      "context": "friendlyZones",
+      "branches": [
+        {"label": "抽到后刷新法力", "filter": {"excludeType": "MINION"}},
+        {"label": "只抽牌", "secondary": true, "filter": {"type": "MINION"}}
+      ]
+    },
+    "JAIL_377": {
+      "zones": ["deck"],
+      "context": "currentDeckCost",
+      "branches": [
+        {"label": "抽到后再抽一张", "filter": {"maxCost": 2}},
+        {"label": "其他可抽到的牌", "secondary": true, "filter": {"excludeType": "INVALID"}}
+      ]
+    },
+    "JAIL_379": {
+      "zones": ["deck"],
+      "context": "currentDeckCost",
+      "branches": [
+        {"label": "揭示后造成伤害", "filter": {"type": "SPELL", "minCost": 5, "excludeMechanic": "DUNGEON_PASSIVE_BUFF"}},
+        {"label": "其他能被揭示的法术", "secondary": true, "filter": {"type": "SPELL", "excludeMechanic": "DUNGEON_PASSIVE_BUFF"}}
+      ]
+    },
+    "JAIL_327": {
+      "zones": ["deck"], "context": "currentDeckCost",
+      "filter": {"type": "MINION", "maxCost": 2}
+    },
+    "JAIL_516": {
+      "zones": ["deck"], "context": "currentDeckCost",
+      "filter": {"type": "MINION", "maxCost": 2}
+    },
+    "MEND_505": {
+      "zones": ["hand", "deck"],
+      "context": "friendlyZones",
+      "reverseHand": true,
+      "branches": [
+        {"label": "能获得升级的魔网", "filter": {"ids": ["MEND_500", "MEND_502", "MEND_504"]}},
+        {"label": "生成或强化魔网的牌", "secondary": true, "filter": {"ids": ["MEND_501", "MEND_503", "MEND_505", "MEND_506"]}}
+      ]
+    },
+    "CAP_401": {
+      "zones": ["deck", "hand"],
+      "context": "opposingZones",
+      "branches": [
+        {"label": "线人可被移至库顶", "zones": ["deck"], "filter": {"ids": ["CAP_400t2t"]}},
+        {"label": "已经进入手牌的线人", "zones": ["hand"], "secondary": true, "filter": {"ids": ["CAP_400t2t"]}}
+      ]
+    },
+    "CAP_403": {
+      "zones": ["play", "deck"],
+      "context": "opposingZones",
+      "branches": [
+        {"label": "可能被随机消灭的随从", "zones": ["play"], "filter": {"type": "MINION"}},
+        {"label": "牌库中的发现候选", "zones": ["deck"], "secondary": true, "filter": {"type": "MINION"}}
+      ]
+    },
+    "JAIL_434": {
+      "reverseHand": true,
+      "zones": ["hand", "deck"],
+      "context": "copiedHand",
+      "filter": {"mechanic": "COPIES_FROM_OPPONENT"}
+    },
+    "UNG_032": {
+      "zones": ["deck"],
+      "context": "opposingDeck"
+    },
+    "JAIL_510": {
+      "zones": ["deck"],
+      "context": "bottomThree",
+      "filter": {"type": "MINION", "race": "DEMON"}
+    },
     "AT_017": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
     },
     "AT_024": {
       "zones": [
@@ -102,13 +733,8 @@
       }
     },
     "AT_071": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
     },
     "AT_096": {
       "zones": [
@@ -120,22 +746,12 @@
       }
     },
     "AT_116": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
     },
     "AT_123": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "friendlyHandPartners", "zones": ["hand", "deck"], "reverseHand": true, "reverseActiveMinion": true,
+      "filter": {"race": "DRAGON"}
     },
     "AV_114": {
       "zones": [
@@ -190,6 +806,16 @@
       "filter": {
         "type": "MINION",
         "mechanic": "DEATHRATTLE"
+      }
+    },
+    "AV_711": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "context": "otherClass",
+      "filter": {
+        "mechanic": "SYNERGY_CREATES_FOREIGN"
       }
     },
     "BAR_040": {
@@ -328,6 +954,30 @@
           "BAR_321",
           "BAR_318"
         ]
+      }
+    },
+    "BAR_325": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "context": "currentHandCost",
+      "filter": {
+        "type": "MINION",
+        "mechanic": "DEATHRATTLE",
+        "maxCost": 3
+      }
+    },
+    "BAR_326": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "context": "currentHandCost",
+      "filter": {
+        "type": "MINION",
+        "mechanic": "DEATHRATTLE",
+        "maxCost": 4
       }
     },
     "BAR_537": {
@@ -496,42 +1146,44 @@
         "hand",
         "deck"
       ],
-      "filter": {
-        "any": [
-          {
+      "context": "currentHandCost",
+      "branches": [
+        {
+          "label": "shadow-spell",
+          "filter": {
             "type": "SPELL",
             "spellSchool": "SHADOW",
             "minCost": 1
-          },
-          {
-            "mechanic": "GENERATES_SHADOW_SPELL",
-            "minCost": 1
-          },
-          {
-            "ids": [
-              "WORK_017"
+          }
+        },
+        {
+          "label": "provides-shadow-spell",
+          "secondary": true,
+          "filter": {
+            "any": [
+              {
+                "mechanic": "GENERATES_SHADOW_SPELL"
+              },
+              {
+                "ids": [
+                  "WORK_017"
+                ]
+              }
             ]
           }
-        ]
-      }
+        }
+      ]
     },
     "BE_169": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "any": [
-          {
-            "type": "WEAPON"
-          },
-          {
-            "mechanic": "EQUIPS_WEAPON"
-          }
-        ]
-      }
+      "zones": ["hand", "deck", "play"], "context": "friendlyZones", "reverseHand": true,
+      "branches": [
+        {"label": "当前装备的武器", "zones": ["play"], "filter": {"type": "WEAPON"}},
+        {"label": "可供装备的武器或装备手段", "zones": ["hand", "deck"], "secondary": true, "filter": {"any": [{"type": "WEAPON"}, {"mechanic": "EQUIPS_WEAPON"}]}}
+      ]
     },
     "BE_171": {
+      "reverseHand": true,
+      "context": "friendlyZones",
       "zones": [
         "hand",
         "deck"
@@ -648,6 +1300,8 @@
       }
     },
     "BE_303": {
+      "reverseHand": true,
+      "context": "friendlyZones",
       "zones": [
         "hand",
         "deck"
@@ -732,6 +1386,16 @@
         }
       ]
     },
+    "BE_337": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "context": "remainingSpellSchools",
+      "filter": {
+        "type": "SPELL"
+      }
+    },
     "BE_553t": {
       "zones": [
         "hand",
@@ -753,6 +1417,8 @@
       }
     },
     "BE_723": {
+      "reverseHand": true,
+      "reverseActiveMinion": true,
       "zones": [
         "hand",
         "deck"
@@ -762,6 +1428,7 @@
       }
     },
     "BE_725": {
+      "reverseHand": true,
       "zones": [
         "hand",
         "deck"
@@ -808,13 +1475,8 @@
       }
     },
     "BRM_004": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
     },
     "BRM_018": {
       "zones": [
@@ -826,13 +1488,8 @@
       }
     },
     "BRM_034": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
     },
     "BT_131": {
       "zones": [
@@ -851,13 +1508,8 @@
       }
     },
     "BT_262": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
     },
     "BT_305": {
       "zones": [
@@ -1012,13 +1664,8 @@
       ]
     },
     "CATA_111": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
     },
     "CATA_133": {
       "zones": [
@@ -1043,6 +1690,7 @@
         "hand",
         "deck"
       ],
+      "context": "currentHandCost",
       "filter": {
         "race": "MURLOC",
         "maxCost": 3
@@ -1263,19 +1911,20 @@
       }
     },
     "CATA_554": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
+    },
+    "CATA_560": {
+      "zones": ["hand", "deck"],
+      "context": "currentHandCost",
+      "filter": {"type": "MINION", "cost": 1}
     },
     "CATA_563": {
       "zones": [
         "hand",
         "deck"
       ],
+      "context": "currentHandCost",
       "filter": {
         "type": "SPELL",
         "maxCost": 4
@@ -1331,6 +1980,51 @@
       "filter": {
         "race": "BEAST"
       }
+    },
+    "CFM_621t37": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "future-candidate",
+          "secondary": true,
+          "filter": {
+            "type": "MINION"
+          }
+        }
+      ]
+    },
+    "CFM_621t38": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "future-candidate",
+          "secondary": true,
+          "filter": {
+            "type": "MINION"
+          }
+        }
+      ]
+    },
+    "CFM_621t39": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "future-candidate",
+          "secondary": true,
+          "filter": {
+            "type": "MINION"
+          }
+        }
+      ]
     },
     "CFM_626": {
       "zones": [
@@ -1422,13 +2116,8 @@
       }
     },
     "CORE_AT_123": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "friendlyHandPartners", "zones": ["hand", "deck"], "reverseHand": true, "reverseActiveMinion": true,
+      "filter": {"race": "DRAGON"}
     },
     "CORE_BOT_104": {
       "zones": [
@@ -1780,6 +2469,7 @@
       }
     },
     "CORE_MAW_023": {
+      "reverseHand": true,
       "zones": [
         "hand",
         "deck"
@@ -1842,6 +2532,7 @@
       }
     },
     "CORE_REV_011": {
+      "reverseHand": true,
       "zones": [
         "hand",
         "deck"
@@ -2099,20 +2790,11 @@
       }
     },
     "CS3_022": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "any": [
-          {
-            "type": "WEAPON"
-          },
-          {
-            "mechanic": "EQUIPS_WEAPON"
-          }
-        ]
-      }
+      "zones": ["hand", "deck", "play"], "context": "friendlyZones", "reverseHand": true,
+      "branches": [
+        {"label": "当前装备的武器", "zones": ["play"], "filter": {"type": "WEAPON"}},
+        {"label": "可供装备的武器或装备手段", "zones": ["hand", "deck"], "secondary": true, "filter": {"any": [{"type": "WEAPON"}, {"mechanic": "EQUIPS_WEAPON"}]}}
+      ]
     },
     "DAL_010": {
       "zones": [
@@ -2159,6 +2841,16 @@
       "filter": {
         "type": "SPELL",
         "mechanic": "SECRET"
+      }
+    },
+    "DAL_716": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "context": "otherClass",
+      "filter": {
+        "mechanic": "SYNERGY_CREATES_FOREIGN"
       }
     },
     "DAL_726": {
@@ -2224,6 +2916,40 @@
       "filter": {
         "race": "PIRATE"
       }
+    },
+    "DED_501": {
+      "zones": [
+        "deck"
+      ],
+      "context": "lastFriendlyMinionSpell",
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL",
+            "excludeMechanic": "DUNGEON_PASSIVE_BUFF"
+          }
+        ]
+      }
+    },
+    "DED_515": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "context": "currentHandCost",
+      "branches": [
+        {
+          "label": "future-candidate",
+          "secondary": true,
+          "filter": {
+            "type": "SPELL",
+            "minCost": 6
+          }
+        }
+      ]
     },
     "DEEP_012": {
       "zones": [
@@ -2315,6 +3041,29 @@
         "race": "ELEMENTAL"
       }
     },
+    "DINO_416": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "CORE_RLK_012",
+          "CORE_RLK_741",
+          "LEG_RLK_034",
+          "LEG_RLK_039",
+          "RLK_012",
+          "RLK_034",
+          "RLK_039",
+          "RLK_120",
+          "RLK_503",
+          "RLK_741",
+          "TTN_457t",
+          "WW_357",
+          "CORE_EDR_003"
+        ]
+      }
+    },
     "DINO_417": {
       "zones": [
         "hand",
@@ -2379,15 +3128,6 @@
         }
       ]
     },
-    "DMF_217": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "mechanic": "OUTCAST"
-      }
-    },
     "DMF_511": {
       "zones": [
         "hand",
@@ -2432,13 +3172,8 @@
       ]
     },
     "DRG_006": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
     },
     "DRG_007": {
       "zones": [
@@ -2459,13 +3194,8 @@
       }
     },
     "DRG_033": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
     },
     "DRG_049": {
       "zones": [
@@ -2504,40 +3234,20 @@
       }
     },
     "DRG_081": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
     },
     "DRG_201": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
     },
     "DRG_205": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
     },
     "DRG_219": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
     },
     "DRG_223": {
       "zones": [
@@ -2549,13 +3259,8 @@
       }
     },
     "DRG_233": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
     },
     "DRG_235": {
       "zones": [
@@ -2567,67 +3272,24 @@
       }
     },
     "DRG_304": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "friendlyHandPartners", "zones": ["hand", "deck"], "reverseHand": true, "reverseActiveMinion": true,
+      "filter": {"race": "DRAGON"}
     },
     "DRG_307": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
-    },
-    "DRG_314": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "mechanic": "IS_TREANT"
-      }
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
     },
     "DRG_318": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
-    },
-    "DRG_319": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "mechanic": "IS_TREANT"
-      }
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
     },
     "DRG_322": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
     },
     "DRG_500": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
     },
     "DS1_175": {
       "zones": [
@@ -2778,6 +3440,27 @@
         "race": "DRAGON"
       }
     },
+    "EDR_892": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "context": "currentHandCost",
+      "branches": [
+        {
+          "label": "future-candidate",
+          "secondary": true,
+          "filter": {
+            "type": "MINION",
+            "mechanic": "DEATHRATTLE",
+            "minCost": 5,
+            "excludeIds": [
+              "EDR_892"
+            ]
+          }
+        }
+      ]
+    },
     "END_003p": {
       "zones": [
         "hand",
@@ -2806,14 +3489,19 @@
         ]
       }
     },
-    "END_033": {
+    "END_026": {
       "zones": [
         "hand",
         "deck"
       ],
       "filter": {
-        "race": "DRAGON"
+        "type": "SPELL",
+        "mechanic": "SYNERGY_TARGETS_MINION"
       }
+    },
+    "END_033": {
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
     },
     "ETC_068": {
       "zones": [
@@ -2889,6 +3577,24 @@
         "type": "MINION",
         "hasRace": true
       }
+    },
+    "ETC_208": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "context": "currentHandCost",
+      "branches": [
+        {
+          "label": "future-candidate",
+          "secondary": true,
+          "filter": {
+            "type": "MINION",
+            "race": "BEAST",
+            "minCost": 5
+          }
+        }
+      ]
     },
     "ETC_317": {
       "zones": [
@@ -3012,6 +3718,16 @@
         "hasRace": true
       }
     },
+    "ETC_388": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "context": "currentHandCost",
+      "filter": {
+        "minCost": 5
+      }
+    },
     "ETC_405": {
       "zones": [
         "hand",
@@ -3090,6 +3806,7 @@
       }
     },
     "ETC_742": {
+      "context": "currentHandCost",
       "zones": [
         "hand",
         "deck"
@@ -3411,6 +4128,7 @@
         "hand",
         "deck"
       ],
+      "context": "currentHandCost",
       "filter": {
         "minCost": 8
       }
@@ -3422,6 +4140,74 @@
       ],
       "filter": {
         "type": "MINION"
+      }
+    },
+    "FIR_955": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "AT_026",
+          "BAR_027",
+          "BAR_745",
+          "BE_227",
+          "BOT_447",
+          "BT_727",
+          "CFM_094",
+          "CFM_667",
+          "CFM_900",
+          "CORE_CS2_062",
+          "CORE_EX1_319",
+          "CORE_FIX_SW_084",
+          "CORE_LOOT_013",
+          "CORE_ULD_165",
+          "CS2_062",
+          "DED_505",
+          "DEEP_030",
+          "DEEP_032",
+          "EDR_482",
+          "EX1_313",
+          "EX1_319",
+          "GIL_543",
+          "GIL_693",
+          "GVG_007",
+          "LEG_RLK_125",
+          "LOOT_013",
+          "LOOT_014",
+          "MIS_707",
+          "NX2_021",
+          "NX2_024",
+          "RLK_125",
+          "RLK_921",
+          "RLK_922",
+          "RLK_926",
+          "SCH_514",
+          "SW_084",
+          "TIME_025",
+          "TIME_025t",
+          "TRL_543",
+          "TRL_546",
+          "TTN_832",
+          "ULD_161",
+          "ULD_165",
+          "UNG_087",
+          "UNG_835",
+          "VAC_404",
+          "VAC_404t1",
+          "VAC_404t2",
+          "VAC_419",
+          "VAC_512",
+          "VAC_940",
+          "VAC_944",
+          "VAN_CS2_062",
+          "VAN_EX1_313",
+          "VAN_EX1_319",
+          "WON_038",
+          "WORK_016",
+          "YOP_033"
+        ]
       }
     },
     "FIR_956": {
@@ -3454,6 +4240,7 @@
         "hand",
         "deck"
       ],
+      "context": "currentHandCost",
       "filter": {
         "type": "SPELL",
         "minCost": 5
@@ -3467,6 +4254,11 @@
       "filter": {
         "mechanic": "DEATHRATTLE"
       }
+    },
+    "GDB_121": {
+      "zones": ["hand", "deck"],
+      "context": "noninitial",
+      "filter": {"race": "DEMON"}
     },
     "GDB_122": {
       "zones": [
@@ -3507,6 +4299,23 @@
           }
         ]
       }
+    },
+    "GDB_128": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "context": "noninitial",
+      "branches": [
+        {
+          "label": "future-candidate",
+          "secondary": true,
+          "filter": {
+            "type": "MINION",
+            "race": "DEMON"
+          }
+        }
+      ]
     },
     "GDB_135": {
       "zones": [
@@ -3851,13 +4660,8 @@
       }
     },
     "GIL_601": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
     },
     "GVG_004": {
       "zones": [
@@ -3941,6 +4745,14 @@
         "race": "PIRATE"
       }
     },
+    "GVG_117": {
+      "zones": ["hand", "deck"],
+      "context": "currentHandCost",
+      "branches": [
+        {"label": "spell", "filter": {"cost": 1, "type": "SPELL"}},
+        {"label": "spellSource", "secondary": true, "filter": {"cost": 1, "mechanic": "GENERATES_SPELL"}}
+      ]
+    },
     "ICC_052": {
       "zones": [
         "hand",
@@ -3987,6 +4799,22 @@
         "type": "SPELL",
         "cost": 1
       }
+    },
+    "ICC_835": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "future-candidate",
+          "secondary": true,
+          "filter": {
+            "type": "MINION",
+            "mechanic": "TAUNT"
+          }
+        }
+      ]
     },
     "ICC_858": {
       "zones": [
@@ -4112,6 +4940,7 @@
       }
     },
     "JAIL_387": {
+      "reverseHand": true,
       "zones": [
         "hand",
         "deck"
@@ -4152,6 +4981,7 @@
       }
     },
     "JAIL_432": {
+      "reverseHand": true,
       "zones": [
         "hand",
         "deck"
@@ -4161,6 +4991,7 @@
       }
     },
     "JAIL_433": {
+      "reverseHand": true,
       "zones": [
         "hand",
         "deck"
@@ -4215,14 +5046,17 @@
       }
     },
     "JAIL_503": {
-      "zones": [
-        "hand"
-      ],
-      "filter": {
-        "mechanic": "IS_COIN"
-      }
+      "reverseHand": true,
+      "zones": ["hand"],
+      "context": "beforePlay",
+      "branches": [
+        {"label": "Held Coin", "filter": {"mechanic": "IS_COIN"}},
+        {"label": "Can give its player a Coin", "secondary": true, "filter": {"mechanic": "GIVES_FRIENDLY_COIN"}}
+      ]
     },
     "JAIL_718": {
+      "reverseHand": true,
+      "reverseActiveMinion": true,
       "zones": [
         "hand",
         "deck"
@@ -4247,7 +5081,29 @@
         ]
       }
     },
+    "BE_784": {
+      "zones": ["hand", "deck"], "context": "friendlyZones", "reverseHand": true,
+      "filter": { "type": "MINION" }
+    },
+    "BE_152": {
+      "zones": ["hand", "deck"], "context": "friendlyZones", "reverseHand": true,
+      "filter": { "type": "MINION" }
+    },
+    "BE_152t": {
+      "zones": ["hand", "deck"], "context": "friendlyPartnersAndSpellTargets", "reverseHand": true,
+      "filter": { "type": "MINION" }
+    },
+    "JAIL_800": {
+      "zones": ["hand", "deck"],
+      "context": "friendlyZones",
+      "reverseHand": true,
+      "filter": {
+        "type": "SPELL",
+        "excludeMechanic": "DUNGEON_PASSIVE_BUFF"
+      }
+    },
     "JAIL_800hp1": {
+      "context": "friendlyZones",
       "zones": [
         "hand",
         "deck"
@@ -4257,6 +5113,7 @@
       }
     },
     "JAIL_800hp2": {
+      "context": "friendlyZones",
       "zones": [
         "hand",
         "deck"
@@ -4267,6 +5124,8 @@
       }
     },
     "JAIL_802": {
+      "reverseHand": true,
+      "reverseActiveMinion": true,
       "zones": [
         "hand",
         "deck"
@@ -4286,6 +5145,8 @@
       }
     },
     "JAIL_880": {
+      "reverseHand": true,
+      "reverseActiveMinion": true,
       "zones": [
         "hand",
         "deck"
@@ -4343,6 +5204,11 @@
         "type": "MINION",
         "mechanic": "DEATHRATTLE"
       }
+    },
+    "JAM_006": {
+      "zones": ["hand", "deck"],
+      "context": "opponentKnown",
+      "filter": {"type": "MINION"}
     },
     "JAM_008": {
       "zones": [
@@ -4508,13 +5374,53 @@
       }
     },
     "LOOT_410": {
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
+    },
+    "LOOT_507": {
       "zones": [
         "hand",
         "deck"
       ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "branches": [
+        {
+          "label": "future-candidate",
+          "secondary": true,
+          "filter": {
+            "type": "MINION"
+          }
+        }
+      ]
+    },
+    "LOOT_507t": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "future-candidate",
+          "secondary": true,
+          "filter": {
+            "type": "MINION"
+          }
+        }
+      ]
+    },
+    "LOOT_507t2": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "future-candidate",
+          "secondary": true,
+          "filter": {
+            "type": "MINION"
+          }
+        }
+      ]
     },
     "LOOT_517": {
       "zones": [
@@ -4536,6 +5442,7 @@
       }
     },
     "MAW_023": {
+      "reverseHand": true,
       "zones": [
         "hand",
         "deck"
@@ -4656,6 +5563,40 @@
         ]
       }
     },
+    "MEND_503": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "MEND_500",
+          "MEND_501",
+          "MEND_502",
+          "MEND_503",
+          "MEND_504",
+          "MEND_505",
+          "MEND_506"
+        ]
+      }
+    },
+    "MEND_506": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "MEND_500",
+          "MEND_501",
+          "MEND_502",
+          "MEND_503",
+          "MEND_504",
+          "MEND_505",
+          "MEND_506"
+        ]
+      }
+    },
     "MEND_804": {
       "zones": [
         "hand",
@@ -4690,6 +5631,21 @@
       "filter": {
         "mechanic": "SPEND_CORPSE"
       }
+    },
+    "MIS_102": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "future-candidate",
+          "secondary": true,
+          "filter": {
+            "mechanic": "DEATHRATTLE"
+          }
+        }
+      ]
     },
     "MIS_709": {
       "zones": [
@@ -4812,6 +5768,22 @@
         ]
       }
     },
+    "OG_133": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "future-candidate",
+          "secondary": true,
+          "filter": {
+            "type": "MINION",
+            "mechanic": "DEATHRATTLE"
+          }
+        }
+      ]
+    },
     "OG_291": {
       "zones": [
         "hand",
@@ -4848,6 +5820,51 @@
       ],
       "filter": {
         "race": "BEAST"
+      }
+    },
+    "ONY_004": {
+      "zones": [
+        "hand",
+        "deck",
+        "play",
+        "graveyard"
+      ],
+      "context": "activeBoardAura",
+      "filter": {
+        "type": "MINION",
+        "ids": [
+          "BOT_066",
+          "BRMA09_2Ht",
+          "BRMA09_2t",
+          "BRM_004",
+          "BRM_004t",
+          "BRM_022t",
+          "CATA_132t",
+          "CATA_210t",
+          "CATA_464",
+          "CATA_484",
+          "CATA_556",
+          "DRG_054",
+          "EX1_116t",
+          "FIR_927",
+          "GIL_190t",
+          "KAR_010a",
+          "ONY_001t",
+          "REV_314t",
+          "RLK_915",
+          "SCH_162t",
+          "TIME_045",
+          "TIME_056",
+          "TOT_303t",
+          "TOY_380t2",
+          "TOY_386",
+          "TTN_718",
+          "TTN_727t",
+          "VAC_511t",
+          "WW_816t",
+          "WW_819",
+          "ds1_whelptoken"
+        ]
       }
     },
     "ONY_026": {
@@ -4901,6 +5918,7 @@
       ]
     },
     "REV_011": {
+      "reverseHand": true,
       "zones": [
         "hand",
         "deck"
@@ -5361,22 +6379,12 @@
       }
     },
     "RLK_915": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
     },
     "RLK_916": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
     },
     "RLK_927": {
       "zones": [
@@ -5449,6 +6457,21 @@
         ]
       }
     },
+    "SCH_514": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "future-candidate",
+          "secondary": true,
+          "filter": {
+            "type": "MINION"
+          }
+        }
+      ]
+    },
     "SCH_519": {
       "zones": [
         "hand",
@@ -5489,6 +6512,7 @@
         "hand",
         "deck"
       ],
+      "context": "currentHandCost",
       "filter": {
         "type": "SPELL",
         "minCost": 5
@@ -5503,6 +6527,87 @@
         "race": "DEMON"
       }
     },
+    "SC_002": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "SYNERGY_ZERG"
+      }
+    },
+    "SC_004hp": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "SYNERGY_ZERG"
+      }
+    },
+    "SC_008": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "SYNERGY_ZERG"
+      }
+    },
+    "SC_009": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "zergMinions",
+          "filter": {
+            "type": "MINION",
+            "mechanic": "SYNERGY_ZERG"
+          }
+        },
+        {
+          "label": "otherMinions",
+          "secondary": true,
+          "filter": {
+            "type": "MINION"
+          }
+        }
+      ]
+    },
+    "SC_011": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "SYNERGY_ZERG"
+      }
+    },
+    "SC_012": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "SYNERGY_ZERG"
+      }
+    },
+    "SC_018": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "SYNERGY_ZERG"
+      }
+    },
     "SC_020": {
       "zones": [
         "hand",
@@ -5511,6 +6616,28 @@
       "filter": {
         "type": "LOCATION"
       }
+    },
+    "SC_021": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "zergMinions",
+          "filter": {
+            "type": "MINION",
+            "mechanic": "SYNERGY_ZERG"
+          }
+        },
+        {
+          "label": "otherMinions",
+          "secondary": true,
+          "filter": {
+            "type": "MINION"
+          }
+        }
+      ]
     },
     "SC_023": {
       "zones": [
@@ -5528,6 +6655,16 @@
       ],
       "filter": {
         "type": "MINION"
+      }
+    },
+    "SC_764": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "SYNERGY_PROTOSS"
       }
     },
     "SW_012": {
@@ -5594,6 +6731,52 @@
           {
             "mechanic": "GIVES_DIVINE_SHIELD"
           }
+        ]
+      }
+    },
+    "SW_411": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "CAP_000",
+          "CAP_003",
+          "CORE_EX1_134",
+          "CORE_EX1_186",
+          "EX1_134",
+          "EX1_186",
+          "ONY_030",
+          "SW_411",
+          "SW_412",
+          "SW_413",
+          "SW_417",
+          "SW_418",
+          "VAN_EX1_134"
+        ]
+      }
+    },
+    "SW_417": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "CAP_000",
+          "CAP_003",
+          "CORE_EX1_134",
+          "CORE_EX1_186",
+          "EX1_134",
+          "EX1_186",
+          "ONY_030",
+          "SW_411",
+          "SW_412",
+          "SW_413",
+          "SW_417",
+          "SW_418",
+          "VAN_EX1_134"
         ]
       }
     },
@@ -5702,6 +6885,22 @@
         ]
       }
     },
+    "TID_098": {
+      "context": "spellsOnSelf",
+      "reverseHand": true,
+      "reverseActiveMinion": true,
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "any": [
+          {"mechanic": "SYNERGY_TARGETS_MYRMIDON"},
+          {"ids": ["TSC_952"]}
+        ]
+      }
+    },
     "TID_706": {
       "zones": [
         "hand",
@@ -5757,12 +6956,16 @@
       }
     },
     "TIME_062": {
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
+    },
+    "TIME_063": {
       "zones": [
         "hand",
         "deck"
       ],
       "filter": {
-        "race": "DRAGON"
+        "mechanic": "SYNERGY_LATEST_EXPANSION"
       }
     },
     "TIME_064": {
@@ -5894,6 +7097,35 @@
         "type": "MINION"
       }
     },
+    "TIME_750": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "context": "currentHandCost",
+      "branches": [
+        {
+          "label": "held-minion",
+          "zones": [
+            "hand"
+          ],
+          "filter": {
+            "type": "MINION",
+            "minCost": 5
+          }
+        },
+        {
+          "label": "conditional-draw",
+          "zones": [
+            "deck"
+          ],
+          "secondary": true,
+          "filter": {
+            "type": "MINION"
+          }
+        }
+      ]
+    },
     "TIME_871": {
       "zones": [
         "hand",
@@ -5947,6 +7179,16 @@
       "filter": {
         "type": "MINION",
         "maxAttack": 2
+      }
+    },
+    "TLC_236": {
+      "zones": [
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "minCost": 1,
+        "maxCost": 4
       }
     },
     "TLC_254": {
@@ -6007,11 +7249,87 @@
         ]
       }
     },
+    "TLC_432": {
+      "zones": [
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "DEATHRATTLE",
+        "maxCost": 3
+      }
+    },
+    "TLC_436": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "CORE_RLK_012",
+          "CORE_RLK_741",
+          "LEG_RLK_034",
+          "LEG_RLK_039",
+          "RLK_012",
+          "RLK_034",
+          "RLK_039",
+          "RLK_120",
+          "RLK_503",
+          "RLK_741",
+          "TTN_457t",
+          "WW_357",
+          "CORE_EDR_003"
+        ]
+      }
+    },
+    "TLC_446": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "context": "temporaryCards",
+      "filter": {
+        "mechanic": "REF_TEMPORARY",
+        "excludeIds": [
+          "TLC_446",
+          "TLC_450"
+        ]
+      }
+    },
+    "TLC_446t": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "context": "temporaryCards",
+      "filter": {
+        "mechanic": "REF_TEMPORARY",
+        "excludeIds": [
+          "TLC_446",
+          "TLC_450"
+        ]
+      }
+    },
+    "TLC_446t1": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "context": "temporaryCards",
+      "filter": {
+        "mechanic": "REF_TEMPORARY",
+        "excludeIds": [
+          "TLC_446",
+          "TLC_450"
+        ]
+      }
+    },
     "TLC_450": {
       "zones": [
         "hand",
         "deck"
       ],
+      "context": "temporaryCards",
       "filter": {
         "mechanic": "REF_TEMPORARY",
         "excludeIds": [
@@ -6114,6 +7432,24 @@
         ]
       }
     },
+    "TLC_818": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "context": "currentHandCost",
+      "branches": [
+        {
+          "label": "future-candidate",
+          "secondary": true,
+          "filter": {
+            "type": "MINION",
+            "minCost": 1,
+            "maxCost": 3
+          }
+        }
+      ]
+    },
     "TLC_819": {
       "zones": [
         "hand",
@@ -6192,6 +7528,7 @@
       }
     },
     "TLC_836": {
+      "context": "currentHandCost",
       "zones": [
         "hand",
         "deck"
@@ -6216,15 +7553,13 @@
           ],
           "filter": {
             "cost": 1,
-            "any": [
-              {
-                "type": "SPELL"
-              },
-              {
-                "mechanic": "GENERATES_SPELL"
-              }
-            ]
+            "type": "SPELL"
           }
+        },
+        {
+          "label": "spellSource",
+          "secondary": true,
+          "filter": {"cost": 1, "mechanic": "GENERATES_SPELL"}
         }
       ]
     },
@@ -6243,6 +7578,10 @@
           }
         ]
       }
+    },
+    "TOY_386": {
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
     },
     "TOY_340t1": {
       "zones": [
@@ -6315,6 +7654,7 @@
       }
     },
     "TOY_515": {
+      "context": "currentHandCost",
       "zones": [
         "hand",
         "deck"
@@ -6351,6 +7691,24 @@
         "race": "MECHANICAL",
         "mechanic": "DEATHRATTLE"
       }
+    },
+    "TOY_607": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "context": "currentHandCost",
+      "branches": [
+        {
+          "label": "future-candidate",
+          "secondary": true,
+          "filter": {
+            "type": "MINION",
+            "race": "MECHANICAL",
+            "minCost": 5
+          }
+        }
+      ]
     },
     "TOY_651": {
       "zones": [
@@ -6495,22 +7853,12 @@
       }
     },
     "TRL_323": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
     },
     "TRL_326": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
     },
     "TRL_327": {
       "zones": [
@@ -6566,13 +7914,8 @@
       ]
     },
     "TRL_569": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
     },
     "TSC_002": {
       "zones": [
@@ -7237,15 +8580,6 @@
         "race": "MECHANICAL"
       }
     },
-    "TTN_926b": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "mechanic": "IS_TREANT"
-      }
-    },
     "ULD_131p": {
       "zones": [
         "hand",
@@ -7394,6 +8728,16 @@
         "race": "BEAST"
       }
     },
+    "VAC_332": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "context": "otherClass",
+      "filter": {
+        "mechanic": "SYNERGY_CREATES_FOREIGN"
+      }
+    },
     "VAC_338t2": {
       "zones": [
         "hand",
@@ -7439,6 +8783,11 @@
         "mechanic": "DEATHRATTLE"
       }
     },
+    "VAC_440": {
+      "zones": ["hand", "deck"],
+      "context": "opponentNoninitial",
+      "filter": {"types": ["MINION", "SPELL", "WEAPON", "HERO", "LOCATION"]}
+    },
     "VAC_503": {
       "zones": [
         "hand",
@@ -7453,6 +8802,7 @@
         "hand",
         "deck"
       ],
+      "context": "currentHandCost",
       "filter": {
         "type": "SPELL",
         "maxCost": 2
@@ -7593,6 +8943,8 @@
       }
     },
     "VAC_954": {
+      "reverseHand": true,
+      "context": "friendlyZones",
       "zones": [
         "hand",
         "deck"
@@ -7983,20 +9335,11 @@
       }
     },
     "WC_024": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "any": [
-          {
-            "type": "WEAPON"
-          },
-          {
-            "mechanic": "EQUIPS_WEAPON"
-          }
-        ]
-      }
+      "zones": ["hand", "deck", "play"], "context": "friendlyZones", "reverseHand": true,
+      "branches": [
+        {"label": "当前装备的武器", "zones": ["play"], "filter": {"type": "WEAPON"}},
+        {"label": "可供装备的武器或装备手段", "zones": ["hand", "deck"], "secondary": true, "filter": {"any": [{"type": "WEAPON"}, {"mechanic": "EQUIPS_WEAPON"}]}}
+      ]
     },
     "WC_042": {
       "zones": [
@@ -8159,13 +9502,8 @@
       }
     },
     "WON_329": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
     },
     "WON_336": {
       "zones": [
@@ -8250,6 +9588,97 @@
       ],
       "filter": {
         "type": "MINION"
+      }
+    },
+    "WORK_028": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "CORE_RLK_012",
+          "CORE_RLK_741",
+          "LEG_RLK_034",
+          "LEG_RLK_039",
+          "RLK_012",
+          "RLK_034",
+          "RLK_039",
+          "RLK_120",
+          "RLK_503",
+          "RLK_741",
+          "TTN_457t",
+          "WW_357",
+          "CORE_EDR_003"
+        ]
+      }
+    },
+    "WORK_032": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "AT_026",
+          "BAR_027",
+          "BAR_745",
+          "BE_227",
+          "BOT_447",
+          "BT_727",
+          "CFM_094",
+          "CFM_667",
+          "CFM_900",
+          "CORE_CS2_062",
+          "CORE_EX1_319",
+          "CORE_FIX_SW_084",
+          "CORE_LOOT_013",
+          "CORE_ULD_165",
+          "CS2_062",
+          "DED_505",
+          "DEEP_030",
+          "DEEP_032",
+          "EDR_482",
+          "EX1_313",
+          "EX1_319",
+          "GIL_543",
+          "GIL_693",
+          "GVG_007",
+          "LEG_RLK_125",
+          "LOOT_013",
+          "LOOT_014",
+          "MIS_707",
+          "NX2_021",
+          "NX2_024",
+          "RLK_125",
+          "RLK_921",
+          "RLK_922",
+          "RLK_926",
+          "SCH_514",
+          "SW_084",
+          "TIME_025",
+          "TIME_025t",
+          "TRL_543",
+          "TRL_546",
+          "TTN_832",
+          "ULD_161",
+          "ULD_165",
+          "UNG_087",
+          "UNG_835",
+          "VAC_404",
+          "VAC_404t1",
+          "VAC_404t2",
+          "VAC_419",
+          "VAC_512",
+          "VAC_940",
+          "VAC_944",
+          "VAN_CS2_062",
+          "VAN_EX1_313",
+          "VAN_EX1_319",
+          "WON_038",
+          "WORK_016",
+          "YOP_033"
+        ]
       }
     },
     "WORK_041": {
@@ -8358,7 +9787,13 @@
         "mechanic": "TAUNT"
       }
     },
+    "WW_387": {
+      "zones": ["hand", "deck"],
+      "context": "currentHandCost",
+      "filter": {"cost": 1}
+    },
     "WW_394": {
+      "context": "currentHandCost",
       "zones": [
         "hand",
         "deck"
@@ -8454,6 +9889,16 @@
         "type": "MINION"
       }
     },
+    "WW_430": {
+      "zones": ["hand", "deck"],
+      "context": "noninitialAboveOne",
+      "filter": {"types": ["MINION", "SPELL", "WEAPON", "HERO", "LOCATION"]}
+    },
+    "WW_433": {
+      "zones": ["hand", "deck"],
+      "context": "currentHandCost",
+      "filter": {"cost": 3}
+    },
     "WW_435": {
       "zones": [
         "hand",
@@ -8465,33 +9910,24 @@
       }
     },
     "WW_819": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
     },
     "WW_820": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
     },
     "WW_826": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "race": "DRAGON"
-      }
+      "context": "beforePlay", "zones": ["hand", "deck"], "reverseHand": true,
+      "filter": {"race": "DRAGON"}
+    },
+    "WW_901": {
+      "zones": ["hand", "deck"],
+      "context": "currentHandCost",
+      "filter": {"cost": 2}
     },
     "WW_906": {
+      "context": "currentHandCost",
       "zones": [
         "hand",
         "deck"
@@ -8655,6 +10091,509 @@
         "type": "SPELL",
         "mechanic": "SECRET"
       }
+    },
+    "BE_009t3": {
+      "reverseHand": true,
+      "zones": [
+        "hand"
+      ],
+      "filter": {
+        "type": "SPELL"
+      },
+      "context": "excludeSourceEntity"
+    },
+    "BE_012": {
+      "reverseHand": true,
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "spellSchool": "SHADOW"
+      }
+    },
+    "BE_143": {
+      "zones": [
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "spellSchool": "HOLY"
+      }
+    },
+    "BE_146": {
+      "reverseHand": true,
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "spellSchool": "HOLY"
+      }
+    },
+    "BE_221": {
+      "reverseHand": true,
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "spellSchool": "SHADOW"
+      },
+      "context": "excludeSourceEntity"
+    },
+    "BE_222": {
+      "reverseHand": true,
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "spellSchool": "SHADOW"
+      },
+      "context": "excludeSourceEntity"
+    },
+    "BE_250": {
+      "zones": [
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL"
+      }
+    },
+    "BE_252": {
+      "zones": [
+        "play"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "BE_571": {
+      "zones": [
+        "hand"
+      ],
+      "filter": {
+        "type": "MINION"
+      },
+      "context": "excludeSourceEntity"
+    },
+    "BE_588": {
+      "zones": [
+        "play"
+      ],
+      "filter": {
+        "type": "MINION",
+        "race": "MECHANICAL"
+      }
+    },
+    "BE_852": {
+      "reverseHand": true,
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "DEATHRATTLE"
+      }
+    },
+    "BE_993": {
+      "reverseHand": true,
+      "zones": [
+        "hand"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "spellSchool": "SHADOW"
+      }
+    },
+    "JAIL_122": {
+      "reverseHand": true,
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL"
+      }
+    },
+    "JAIL_321": {
+      "reverseHand": true,
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL"
+      }
+    },
+    "JAIL_462": {
+      "zones": [
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "JAIL_470": {
+      "reverseHand": true,
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "cost": 2
+      },
+      "context": "currentHandCost"
+    },
+    "JAIL_474": {
+      "reverseHand": true,
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "cost": 2
+      },
+      "context": "currentHandCost"
+    },
+    "JAIL_504": {
+      "reverseHand": true,
+      "zones": ["hand", "deck"],
+      "branches": [
+        {"label": "Coin", "filter": {"any": [{"mechanic": "IS_COIN"}, {"ids": ["CFM_630"]}]}},
+        {"label": "Can give its player a Coin", "secondary": true, "filter": {"mechanic": "GIVES_FRIENDLY_COIN", "excludeIds": ["JAIL_504"]}}
+      ]
+    },
+    "JAIL_801": {
+      "reverseHand": true,
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL"
+      },
+      "context": "excludeSourceEntity"
+    },
+    "JAIL_803": {
+      "reverseHand": true,
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL"
+      },
+      "context": "excludeSourceEntity"
+    },
+    "JAIL_805": {
+      "reverseHand": true,
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL"
+      },
+      "context": "excludeSourceEntity"
+    },
+    "JAIL_866": {
+      "zones": [
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "JAIL_876": {
+      "zones": [
+        "play"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "JAIL_882": {
+      "zones": [
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL"
+      }
+    },
+    "JAIL_906": {
+      "zones": [
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "race": "DEMON"
+      }
+    },
+    "JAIL_940": {
+      "zones": [
+        "graveyard"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "DEATHRATTLE"
+      }
+    },
+    "LOOT_033": {
+      "zones": [
+        "deck"
+      ],
+      "filter": {
+        "type": "WEAPON"
+      }
+    },
+    "REV_310": {
+      "zones": [
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "DEATHRATTLE"
+      }
+    },
+    "UNG_916e": {
+      "zones": ["hand", "deck"], "context": "friendlyZones",
+      "filter": {"type": "MINION", "race": "BEAST"}
+    },
+    "UNG_916": {
+      "context": "friendlyZones",
+      "reverseHand": true,
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "race": "BEAST"
+      }
+    },
+    "BE_090": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "BE_726",
+          "BE_085",
+          "BE_005"
+        ]
+      }
+    },
+    "BE_209": {
+      "reverseHand": true,
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "race": "ELEMENTAL"
+      },
+      "context": "excludeSourceEntity"
+    },
+    "BE_287": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "rune": "BLOOD"
+      },
+      "context": "excludeSourceEntity"
+    },
+    "BE_349": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          },
+          {
+            "mechanic": "GIVES_HERO_ATTACK"
+          }
+        ]
+      }
+    },
+    "BE_541": {
+      "reverseHand": true,
+      "zones": [
+        "hand"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "DEATHRATTLE",
+        "excludeIds": [
+          "BE_541"
+        ]
+      }
+    },
+    "BE_552": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          },
+          {
+            "mechanic": "GIVES_HERO_ATTACK"
+          }
+        ]
+      }
+    },
+    "BE_703": {
+      "zones": [
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "BE_009",
+          "BE_013",
+          "BE_017",
+          "BE_784"
+        ]
+      }
+    },
+    "BE_728": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "types": [
+          "MINION",
+          "SPELL"
+        ]
+      },
+      "context": "excludeSourceEntity"
+    },
+    "BE_771": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          },
+          {
+            "mechanic": "GIVES_HERO_ATTACK"
+          },
+          {
+            "ids": [
+              "BE_013"
+            ]
+          }
+        ]
+      }
+    },
+    "BE_781": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "rune": "BLOOD"
+          },
+          {
+            "rune": "FROST"
+          },
+          {
+            "rune": "UNHOLY"
+          }
+        ]
+      },
+      "context": "excludeSourceEntity"
+    },
+    "TIME_714": {
+      "zones": ["play"],
+      "context": "opponentMinionsPlayedLastTurn",
+      "filter": { "type": "MINION" }
+    },
+    "BE_017": {
+      "zones": ["hand", "deck", "play"],
+      "context": "friendlyZones",
+      "reverseHand": true,
+      "branches": [
+        {
+          "label": "场上的亡语随从",
+          "zones": ["play"],
+          "filter": { "type": "MINION", "mechanic": "DEATHRATTLE" }
+        },
+        {
+          "label": "召唤后可为恩佐斯减费",
+          "zones": ["hand", "deck"],
+          "secondary": true,
+          "filter": { "type": "MINION", "mechanic": "DEATHRATTLE" }
+        }
+      ]
+    },
+    "CORE_REV_515": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "mechanic": "SECRET"
+      }
+    },
+    "JAIL_200": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          },
+          {
+            "mechanic": "GIVES_HERO_ATTACK"
+          }
+        ]
+      }
+    },
+    "JAIL_380": {
+      "zones": [
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL"
+      },
+      "context": "noninitial"
     }
   }
 }

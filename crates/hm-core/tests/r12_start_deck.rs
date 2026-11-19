@@ -10,7 +10,7 @@
 //! 记账（场上随从的 POWER 块里建一张已知牌进我方牌库 → `record_deck_entry` 记进 `created`），「模型不可靠」由打出
 //! `deckModel.json` `taintOnPlay` 名单里的普瑞斯托女士 `SW_078` 触发（`note_my_play`），不直接写会话状态。
 
-use hm_contract::types::{CardQueryContext, DynamicRelatedKind, MatchSide};
+use hm_contract::types::{CardQueryContext, DynamicRelatedKind, HighlightTargetZone, MatchSide};
 use hm_core::cards_db::CardData;
 use hm_core::deckstring::{encode_deckstring, DeckDefinition, SideboardCard};
 use hm_core::log::power::PowerLogParser;
@@ -212,6 +212,52 @@ fn reno_lists_duplicates_in_the_starting_deck_not_the_current_one() {
         t.dynamic_related("WW_0700").is_none(),
         "条件区块不占原有区块的位置"
     );
+}
+
+#[test]
+fn current_deck_condition_highlights_only_the_remaining_blockers() {
+    let mut t = tracker();
+    import_deck(&mut t, &[(101, 1), (201, 2)]);
+    let mut p = begin(&mut t, "11:M_1:1:DECK 39:SRC:1:PLAY");
+    let query = CardQueryContext {
+        side: MatchSide::Me,
+        entity_id: None,
+        match_started_at: t.match_started_at().expect("对局已开始"),
+    };
+    let deck_blockers = ["TIME_448", "TOY_374", "TIME_446"];
+    for card_id in deck_blockers {
+        let detail = t.card_related_context(card_id, Some(&query));
+        let condition = detail.condition.expect("当前牌库条件");
+        assert_eq!(condition.title_key.as_deref(), Some("pop.conditionBlockers"));
+        let highlight = detail.highlight.expect("剩余随从描边");
+        assert_eq!(highlight.targets.len(), 1, "{card_id}");
+        let target = &highlight.targets[0];
+        assert_eq!(target.card_id, "M_1");
+        assert_eq!(target.zone, HighlightTargetZone::Deck);
+        assert_eq!(target.side, MatchSide::Me);
+    }
+    let duplicate = t.card_related_context("LOE_011", Some(&query));
+    assert_eq!(duplicate.highlight.unwrap().targets[0].card_id, "S_1");
+    let starting = t.card_related_context("WW_0700", Some(&query));
+    assert_eq!(starting.condition.unwrap().cards[0].card_id, "S_1");
+    assert!(starting.highlight.is_none());
+
+    log(&mut p, &mut t, "@11 z=HAND");
+    for card_id in deck_blockers {
+        let detail = t.card_related_context(card_id, Some(&query));
+        let condition = detail.condition.expect("条件已满足");
+        assert_eq!(condition.title_key.as_deref(), Some("pop.conditionMet"));
+        let highlights = detail.highlight.expect("区域限定阻止通用同名高亮");
+        assert!(highlights.scoped_only && highlights.cards.is_empty() && highlights.targets.is_empty(), "{card_id}");
+    }
+
+    log(&mut p, &mut t, &shuffled_in(40, "M_2"));
+    let shuffled = t.card_related_context("TIME_448", Some(&query));
+    assert_eq!(shuffled.highlight.unwrap().targets[0].card_id, "M_2");
+    let opposing = CardQueryContext { side: MatchSide::Opp, ..query };
+    let unrelated = t.card_related_context("TIME_448", Some(&opposing));
+    assert!(unrelated.condition.is_none());
+    assert!(unrelated.highlight.is_none_or(|h| h.scoped_only && h.targets.is_empty() && h.cards.is_empty()));
 }
 
 /// 起始卡组没有重复时 9 张都给空列表 + “条件已满足”；复刻前缀的查询同样命中。

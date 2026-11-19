@@ -159,6 +159,16 @@ fn plain_patch_only_broadcasts() {
 }
 
 #[test]
+fn overlay_preview_flushes_on_open_and_close() {
+    for preview in [true, false] {
+        assert_eq!(
+            steps(json!({"overlayPreview": preview}), ""),
+            vec![SideEffect::SyncTrayMenu, SideEffect::OverlayPreviewFlush]
+        );
+    }
+}
+
+#[test]
 fn language_patch_runs_apply_language_then_tray_then_broadcast() {
     let s = steps(json!({"lang": "en-US"}), "");
     assert_eq!(
@@ -451,6 +461,9 @@ fn get_state_trims_only_for_a_declared_main_projection() {
 
     let dir = tempfile::tempdir().expect("临时目录");
     let ctx = crate::context::test_context(dir.path());
+    ctx.stores()
+        .with_deck_lib_mut(|lib| lib.sync_collection_deck(1, "测试卡组", "AAECAQcGkAI=", None))
+        .expect("保存收藏卡组");
     let locales = dir.path().join("locales");
     std::fs::create_dir_all(&locales).expect("建字典目录");
     std::fs::write(locales.join("zh-CN.json"), r#"{"status.title":"状态"}"#).expect("写字典");
@@ -486,7 +499,8 @@ fn get_state_trims_only_for_a_declared_main_projection() {
     let keys: BTreeSet<&str> = lean.keys().map(String::as_str).collect();
     let mut want: BTreeSet<&str> = MAIN_PROJECTION_KEYS.into_iter().collect();
     want.insert("i18n");
-    assert_eq!(keys, want, "主窗投影：14 键加字典");
+    assert_eq!(keys, want, "主窗投影键与字典");
+    assert_eq!(lean["deckLibRevision"], 1);
     assert_eq!(lean.keys().next().map(String::as_str), Some("seq"));
     assert_eq!(lean.keys().next_back().map(String::as_str), Some("i18n"));
     let full: serde_json::Value = serde_json::from_str(&old).expect("合法 JSON");

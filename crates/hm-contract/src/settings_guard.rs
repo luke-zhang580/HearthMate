@@ -10,14 +10,19 @@ pub const SECRET_PLACEHOLDER: &str = "••••••";
 /// 悬浮层 / 独立面板窗可写的设置键前缀（几何位置与尺寸）。
 pub const OVERLAY_SETTING_KEY_PREFIXES: [&str; 2] = ["overlayPos", "overlaySize"];
 
-/// 悬浮层就地工具条可写的显式键；战棋置顶三键在悬浮层的随从池里点，「记住」时要落设置。
-pub const OVERLAY_INPANEL_KEYS: [&str; 6] = [
+/// 悬浮层就地工具条和战棋随从池可写的设置键。
+pub const OVERLAY_INPANEL_KEYS: [&str; 11] = [
     "overlayOpacity",
     "overlayFontScale",
     "clickThroughLocked",
     "bgPinnedMinions",
     "bgPinnedRaces",
+    "bgPinnedTiers",
+    "bgPinnedMechanics",
     "bgPinsRemember",
+    "bgShopHighlightGolden",
+    "bgShopSuggestCards",
+    "bgShopSuggestTribes",
 ];
 
 /// 悬浮层 / 独立面板窗能不能写这个设置键：界面发命令前先滤、宿主收到后再滤，构成纵深。
@@ -138,7 +143,12 @@ mod tests {
             "clickThroughLocked",
             "bgPinnedMinions",
             "bgPinnedRaces",
+            "bgPinnedTiers",
+            "bgPinnedMechanics",
             "bgPinsRemember",
+            "bgShopHighlightGolden",
+            "bgShopSuggestCards",
+            "bgShopSuggestTribes",
         ] {
             assert!(overlay_setting_allowed(key), "{key}");
         }

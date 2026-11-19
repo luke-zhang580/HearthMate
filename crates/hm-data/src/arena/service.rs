@@ -282,7 +282,8 @@ impl ArenaService {
                     broadcast = false;
                 }
                 ArenaEvent::Mode { mode, .. }
-                    if hm_core::log::arena::arena_draft_mode_ends_run(mode) =>
+                    if hm_core::log::arena::arena_draft_mode_ends_run(mode)
+                        || mode == "ACTIVE_DRAFT_DECK" =>
                 {
                     state.contains_due = 0
                 }
@@ -308,6 +309,13 @@ impl ArenaService {
     }
     pub fn cancel_contains(&self) {
         lock(&self.state).contains_due = 0;
+    }
+
+    pub fn end_log_session(&self) {
+        let mut state = lock(&self.state);
+        state.contains_due = 0;
+        state.store.end_log_session();
+        self.invalidate();
     }
 
     pub fn deck_model(&self) -> &hm_core::rules::deck_model::DeckModelTables {

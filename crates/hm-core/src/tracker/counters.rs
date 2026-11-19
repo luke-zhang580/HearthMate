@@ -50,10 +50,12 @@ pub fn roll_turn_counters(cs: &mut ConstructedSession, side: Side) {
     }
     cs.cards_played_this_turn.mine = 0;
     cs.cards_played_this_turn.opp = 0;
+    cs.my_counted_plays = Default::default();
     cs.cards_drawn_this_turn.mine = 0;
     cs.cards_drawn_this_turn.opp = 0;
     cs.minions_died_this_turn.mine = 0;
     cs.minions_died_this_turn.opp = 0;
+    cs.reported_turn_deaths.clear();
     // 亚基巨怪 / 狡诈的郊狼的窗口量也从交接重新计
     cs.combo_this_turn.clear();
     cs.combo_unknown_this_turn.clear();
@@ -718,8 +720,8 @@ impl Tracker {
             opp_fatigue: opp_of(&cs.fatigue),
             my_minions_died: cs.history.minions_died.mine,
             opp_minions_died: cs.history.minions_died.opp,
-            my_minions_died_this_turn: cs.minions_died_this_turn.mine,
-            opp_minions_died_this_turn: cs.minions_died_this_turn.opp,
+            my_minions_died_this_turn: cs.reported_turn_deaths.get(&me).copied().unwrap_or(cs.minions_died_this_turn.mine),
+            opp_minions_died_this_turn: cs.reported_turn_deaths.get(&opp_pid).copied().unwrap_or(cs.minions_died_this_turn.opp),
             my_spell_schools: schools_to_list(&cs.history.spell_schools.mine),
             opp_spell_schools: schools_to_list(&cs.history.spell_schools.opp),
             my_cards_drawn: cs.history.cards_drawn.mine,
@@ -734,8 +736,10 @@ impl Tracker {
             opp_corpses: opp_of(&cs.corpses),
             my_corpses_spent: my_of(&cs.corpses_spent),
             opp_corpses_spent: opp_of(&cs.corpses_spent),
-            my_excavate: my_of(&cs.excavate_tier),
-            opp_excavate: opp_of(&cs.excavate_tier),
+            my_excavate: self.excavate_progress(me).unwrap_or(0),
+            opp_excavate: self.excavate_progress(opp_pid).unwrap_or(0),
+            my_excavate_max: self.excavate_max(me),
+            opp_excavate_max: self.excavate_max(opp_pid),
             my_dragons_played: cs.history.dragons_played.mine,
             opp_dragons_played: cs.history.dragons_played.opp,
             my_class_played: cs.history.class_played.mine,
@@ -1150,6 +1154,10 @@ impl Tracker {
         use hm_contract::ipc::CounterSide;
         let mut out = Vec::new();
         for (side, mine) in [(CounterSide::Mine, true), (CounterSide::Opp, false)] {
+            let owner = if mine { self.cs.my_player_id } else { self.resolve_opp_pid(None) };
+            if self.cs.game.in_game && !self.bg.bg_mode && self.excavate_progress(owner).is_none() {
+                out.push((C::Excavate, side));
+            }
             if self.abyssal_curse_given(mine).is_none() {
                 out.push((C::AbyssalCurse, side));
             }
@@ -1280,7 +1288,9 @@ impl Tracker {
         match pool {
             CounterCardPool::Standard => Some(self.cards.is_standard_set(set)),
             CounterCardPool::Classic => Some(set == "VANILLA"),
-            CounterCardPool::Arena => self.cards.arena_set_legality(set),
+            CounterCardPool::Arena => self
+                .cards
+                .arena_set_legality_at_build(set, self.cs.meta.build_number),
         }
     }
 
@@ -1802,6 +1812,7 @@ fn counters_all_zero(vm: &CountersVM) -> bool {
             opp_cards_drawn_this_turn;
         lists: my_spell_schools opp_spell_schools my_tribes opp_tribes;
         optional_counts:
+            my_excavate_max opp_excavate_max
             my_abyssal_curse opp_abyssal_curse my_secrets_triggered opp_secrets_triggered
             my_combo opp_combo my_herald opp_herald my_rafaam opp_rafaam my_cthun_abilities
             opp_cthun_abilities my_deathrattle_summons opp_deathrattle_summons my_minion_mana

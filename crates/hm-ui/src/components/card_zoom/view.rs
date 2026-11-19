@@ -57,7 +57,7 @@ pub(super) fn related_hidden_count(
 
 /// 侧栏是否有区块（决定 `.has-related`）。
 pub(super) fn has_side_blocks(det: &CardDetailVM) -> bool {
-    if det.assemble.is_some() {
+    if det.assemble.is_some() || det.observed_choices.is_some() || det.played_choice.is_some() || det.next_hand_form.is_some() || !det.followup_discovers.is_empty() {
         return true;
     }
     !det.parents.is_empty() || !det.related.is_empty() || has_dynamic_blocks(det)
@@ -65,6 +65,7 @@ pub(super) fn has_side_blocks(det: &CardDetailVM) -> bool {
 
 pub(super) fn has_dynamic_blocks(det: &CardDetailVM) -> bool {
     det.highlight.as_ref().is_some_and(|h| !h.cards.is_empty())
+        || det.condition_note.is_some()
         || det.condition.as_ref().is_some_and(dynamic_visible)
         || det.dynamic_parts.as_ref().map_or_else(
             || det.dynamic.as_ref().is_some_and(dynamic_visible),
@@ -275,15 +276,31 @@ pub(super) fn detail_note(text: String) -> AnyView {
 #[inline(never)]
 pub(super) fn related_section(det: &CardDetailVM, tr: Tr, locale: &'static str) -> Option<AnyView> {
     let total = det.parents.len() + det.related.len();
-    if total == 0 && det.assemble.is_none() {
+    if total == 0 && det.assemble.is_none() && det.observed_choices.is_none() && det.played_choice.is_none() && det.next_hand_form.is_none() && det.followup_discovers.is_empty() {
         return None;
     }
+    let observed = det.observed_choices.as_ref().and_then(|choice| {
+        if let Some(branches) = choice.branches.as_ref().filter(|b| !b.is_empty()) {
+            return Some(branches.iter().filter_map(|branch| pop_rel_group(
+                "pop-title", branch_label(tr, &branch.label), branch.cards.iter().collect(),
+                branch.unknown_count, locale,
+            )).collect_view().into_any());
+        }
+        pop_rel_group("pop-title", tr.get("pop.arenaObservedChoices"), choice.cards.iter().collect(),
+            choice.unknown_count, locale)
+    });
+    let played_choice = det.played_choice.as_ref().and_then(|choice| pop_rel_group(
+        "pop-title", tr.get("pop.playedChoice"), vec![choice], None, locale,
+    ));
+    let hand_pools = det.next_hand_form.iter().chain(&det.followup_discovers).filter_map(|pool| pop_rel_group(
+        "pop-title", tr.get(pool.title_key.as_deref()?), pool.cards.iter().collect(), pool.unknown_count, locale,
+    )).collect_view();
     let assembled = det
         .assemble
         .as_ref()
         .map(|text| detail_note(tr.assemble_text(text)));
     let (shown_parents, shown_tokens) = related_split(det.parents.len(), det.related.len());
-    let related_label = tr.t("pop.related")();
+    let related_label = tr.get(if det.played_choice.is_some() { "pop.otherRelated" } else { "pop.related" });
     let token_title = if det.related.len() > 1 {
         format!("{related_label} ×{}", det.related.len())
     } else {
@@ -309,7 +326,7 @@ pub(super) fn related_section(det: &CardDetailVM, tr: Tr, locale: &'static str) 
         locale,
     );
     Some(
-        view! { <div class="pop-related-wrap pop-related">{assembled}{parents}{tokens}{more}</div> }
+        view! { <div class="pop-related-wrap pop-related">{played_choice}{observed}{assembled}{hand_pools}{parents}{tokens}{more}</div> }
             .into_any(),
     )
 }
@@ -417,6 +434,9 @@ pub(super) fn condition_section(
     tr: Tr,
     locale: &'static str,
 ) -> Option<AnyView> {
+    if let Some(note) = &det.condition_note {
+        return Some(detail_note(crate::ui_text::render(tr, note, "")));
+    }
     let dy = det.condition.as_ref().filter(|dy| dynamic_visible(dy))?;
     let body = listed_body(dy, tr, locale, true);
     Some(view! { <div class="pop-related-wrap pop-dynamic">{body}</div> }.into_any())

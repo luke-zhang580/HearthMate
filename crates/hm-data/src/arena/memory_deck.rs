@@ -3,7 +3,7 @@
 //! 输入只含数据层需要的牌表与模式旗标；服务持同一状态锁调用 `apply`，
 //! 将轮次写入和去重记账作为一次操作完成。
 
-use super::ArenaStore;
+use super::{deckstring_covers_deck, ArenaStore};
 use hm_contract::types::ArenaDeckEntry;
 use indexmap::IndexMap;
 
@@ -17,9 +17,16 @@ pub struct ArenaMemoryDraft {
 /// 普通选秀、地下选秀与地下重抽各自读到的牌表。
 #[derive(Debug, Clone, Default)]
 pub struct ArenaMemoryDecks {
-    pub draft: Option<Vec<ArenaDeckEntry>>,
-    pub underground_draft: Option<Vec<ArenaDeckEntry>>,
-    pub underground_redraft: Option<Vec<ArenaDeckEntry>>,
+    pub draft: Option<ArenaMemoryDeck>,
+    pub underground_draft: Option<ArenaMemoryDeck>,
+    pub underground_redraft: Option<ArenaMemoryDeck>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ArenaMemoryDeck {
+    pub cards: Vec<ArenaDeckEntry>,
+    pub deck_id: Option<i64>,
+    pub hero_power_card_id: Option<String>,
 }
 
 /// 轮次变化使评分缓存失效，统计发布只需要推送状态帧。
@@ -36,53 +43,35 @@ impl ArenaMemoryApplyOutcome {
     }
 }
 
-/// 按 Firestone `ReadArenaDeck` 规则挑当前权威 slots。
+/// 从当前模式和重抽阶段对应的 DraftManager 槽读取牌表。
 ///
-/// 模式已知时**禁止跨普通 / 地下回退**（宁可不写，也不能用错模式的牌集覆盖 `ArenaStore`）；
-/// 只有模式未知时才保留启发式回退。`redraft` 只在地下模式有意义。
+/// 模式未知时只在两个初选槽之间回退。重抽槽可能保留上一轮的牌，必须有本轮重抽记录。
 #[must_use]
 pub fn pick_arena_memory_deck(
     decks: &ArenaMemoryDecks,
     underground_active: Option<bool>,
-    redrafting: bool,
+    redraft_slot: bool,
     mode: Option<hm_contract::types::ArenaMode>,
-) -> Option<&[ArenaDeckEntry]> {
+) -> Option<&ArenaMemoryDeck> {
     use hm_contract::types::ArenaMode;
-    let known_normal = mode == Some(ArenaMode::Normal);
-    let known_underground = mode == Some(ArenaMode::Underground)
-        || (mode.is_none() && underground_active == Some(true));
-
-    if known_normal {
-        return decks.draft.as_deref();
-    }
-    if known_underground {
-        if redrafting {
-            if let Some(d) = decks.underground_redraft.as_deref() {
-                return Some(d);
+    let mode = mode.or_else(|| {
+        underground_active.map(|active| {
+            if active {
+                ArenaMode::Underground
+            } else {
+                ArenaMode::Normal
             }
-        }
-        return decks
-            .underground_draft
-            .as_deref()
-            .or(decks.underground_redraft.as_deref());
+        })
+    });
+    match mode {
+        Some(ArenaMode::Normal) => decks.draft.as_ref(),
+        _ if redraft_slot => decks.underground_redraft.as_ref(),
+        Some(ArenaMode::Underground) => decks.underground_draft.as_ref(),
+        None => decks
+            .draft
+            .as_ref()
+            .or(decks.underground_draft.as_ref()),
     }
-    if redrafting {
-        if let Some(d) = decks.underground_redraft.as_deref() {
-            return Some(d);
-        }
-    }
-    // 模式未知且只有地下牌集：按地下走
-    if mode.is_none() && decks.underground_draft.is_some() && decks.draft.is_none() {
-        return decks
-            .underground_draft
-            .as_deref()
-            .or(decks.underground_redraft.as_deref());
-    }
-    decks
-        .draft
-        .as_deref()
-        .or(decks.underground_draft.as_deref())
-        .or(decks.underground_redraft.as_deref())
 }
 
 /// 牌集指纹：`cardIdxcount|…`。
@@ -155,47 +144,78 @@ impl ArenaMemoryDeckApply {
         now: i64,
     ) -> ArenaMemoryApplyOutcome {
         use hm_contract::types::ArenaMode;
-        let (run_id, run_mode, redrafting, run_deck_fp, run_sideboards) =
-            arena
-                .current()
-                .map_or((None, None, false, String::new(), Vec::new()), |r| {
-                    (
-                        Some(r.id.clone()),
-                        r.mode,
-                        r.redrafting == Some(true),
-                        arena_deck_fingerprint(r.deck.as_deref().unwrap_or_default()),
-                        r.sideboards.clone().unwrap_or_default(),
-                    )
-                });
-        let mut outcome = ArenaMemoryApplyOutcome::default();
-        // 内存旗标只补未知模式，不覆盖手选或对局 gameType。
-        if run_id.is_some() && run_mode.is_none() {
-            if let Some(ug) = draft.underground_active {
-                let next = if ug {
-                    ArenaMode::Underground
-                } else {
-                    ArenaMode::Normal
-                };
-                outcome.store_changed = arena.set_current_mode(next, None);
-            }
+        if arena.draft_mode() == Some("NO_ACTIVE_DRAFT") {
+            return ArenaMemoryApplyOutcome::default();
         }
-        let Some(decks) = draft.decks.as_ref() else {
+        let (run_id, run_mode, redrafting, redrafted, run_deck_fp, run_sideboards) = arena
+            .current()
+            .map_or((None, None, false, false, String::new(), Vec::new()), |r| {
+                (
+                    Some(r.id.clone()),
+                    r.mode,
+                    r.redrafting == Some(true),
+                    r.redrafted == Some(true),
+                    arena_deck_fingerprint(r.deck.as_deref().unwrap_or_default()),
+                    r.sideboards.clone().unwrap_or_default(),
+                )
+            });
+        let mut outcome = ArenaMemoryApplyOutcome::default();
+        let selected_mode = draft.underground_active.map(|underground| {
+            if underground { ArenaMode::Underground } else { ArenaMode::Normal }
+        });
+        if run_mode.zip(selected_mode).is_some_and(|(run, selected)| run != selected) {
             return outcome;
-        };
-        let picked = pick_arena_memory_deck(decks, draft.underground_active, redrafting, run_mode);
+        }
+        let redraft_slot = (redrafting || redrafted) && run_mode.or(selected_mode) != Some(ArenaMode::Normal);
+        let picked = draft.decks.as_ref().and_then(|decks| {
+            pick_arena_memory_deck(decks, draft.underground_active, redraft_slot, run_mode)
+        });
+        let slots = picked.map(|deck| deck.cards.as_slice());
         // 门禁之前计数，挡下的帧也要记；统计发布不代表轮次内容改变。
-        outcome.published_changed =
-            self.note_frame(&arena_deck_frame_key(run_id.is_some(), picked, scene), now);
-        let Some(slots) = picked.filter(|d| !d.is_empty()) else {
-            return outcome;
-        };
+        if draft.decks.is_some() {
+            outcome.published_changed =
+                self.note_frame(&arena_deck_frame_key(run_id.is_some(), slots, scene), now);
+        }
         // 无进行中轮次只计数，不建幽灵轮。
         let Some(run_id) = run_id else { return outcome };
+        let mut identified = false;
+        if let (Some(run), Some(deck_id)) = (arena.current(), picked.and_then(|deck| deck.deck_id)) {
+            let matches = |id| ArenaStore::has_run_key(run, &format!("draft:{id}"));
+            identified = matches(deck_id)
+                || (redraft_slot && draft.decks.as_ref()
+                    .and_then(|decks| decks.underground_draft.as_ref())
+                    .and_then(|deck| deck.deck_id)
+                    .is_some_and(matches));
+            if run.run_key.is_some() && !identified {
+                return outcome;
+            }
+        }
+        // 内存旗标只补未知模式，不覆盖手选或对局 gameType。
+        if let Some(next) = selected_mode.filter(|_| run_mode.is_none()) {
+            outcome.store_changed = arena.set_current_mode(next, None);
+        }
+        if identified {
+            if let Some(power) = picked.and_then(|deck| deck.hero_power_card_id.as_deref()) {
+                outcome.store_changed |= arena.set_current_hero_power(power);
+            }
+        }
+        let Some(slots) = slots.filter(|d| !d.is_empty()) else { return outcome };
         if self.last_run_id != run_id {
             self.last_run_id.clone_from(&run_id);
             self.last_fp.clear();
         }
         let main_slots = arena_memory_main_slots(slots, &run_sideboards);
+        // 重抽结算后的快照有权确认换入牌。迟到的内存帧只能补齐缺张，
+        // 与开局码的重抽保护采用相同的逐卡数量口径。
+        if redrafted
+            && !redrafting
+            && !deckstring_covers_deck(
+                &main_slots,
+                arena.current().and_then(|run| run.deck.as_deref()),
+            )
+        {
+            return outcome;
+        }
         let fp = arena_deck_fingerprint(&main_slots);
         // 日志或开局码改过当前牌组后，相同侧车帧仍要纠正回来。
         if fp == self.last_fp && run_deck_fp == fp {
@@ -311,15 +331,15 @@ mod tests {
     use super::*;
     use hm_contract::types::ArenaMode;
 
-    fn slots(tag: &str) -> Vec<ArenaDeckEntry> {
-        vec![ArenaDeckEntry {
-            card_id: tag.to_string(),
-            count: 2,
-        }]
+    fn slots(tag: &str) -> ArenaMemoryDeck {
+        ArenaMemoryDeck {
+            cards: vec![ArenaDeckEntry { card_id: tag.to_string(), count: 2 }],
+            ..ArenaMemoryDeck::default()
+        }
     }
 
-    fn first(d: Option<&[ArenaDeckEntry]>) -> Option<&str> {
-        d.map(|d| d[0].card_id.as_str())
+    fn first(d: Option<&ArenaMemoryDeck>) -> Option<&str> {
+        d.map(|d| d.cards[0].card_id.as_str())
     }
 
     #[test]
@@ -339,6 +359,7 @@ mod tests {
             None,
             "普通 run 不得吃 undergroundDraft"
         );
+        assert!(pick_arena_memory_deck(&only_ug, Some(false), false, None).is_none());
         let only_normal = ArenaMemoryDecks {
             draft: Some(slots("n")),
             ..ArenaMemoryDecks::default()
@@ -390,6 +411,16 @@ mod tests {
             )),
             Some("n")
         );
+        let only_redraft = ArenaMemoryDecks {
+            underground_redraft: Some(slots("re")),
+            ..ArenaMemoryDecks::default()
+        };
+        assert!(pick_arena_memory_deck(&only_redraft, Some(true), false, None).is_none());
+        let only_initial = ArenaMemoryDecks {
+            underground_draft: Some(slots("ug")),
+            ..ArenaMemoryDecks::default()
+        };
+        assert!(pick_arena_memory_deck(&only_initial, Some(true), true, None).is_none());
     }
 
     #[test]

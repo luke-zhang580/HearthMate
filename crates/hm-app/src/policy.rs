@@ -312,6 +312,8 @@ mod tests {
             },
         ];
         let req = OverlayIgnoreRequest {
+            direct_rects: Vec::new(),
+            played_pool: None,
             ignore: true,
             rects: rects.clone(),
         };

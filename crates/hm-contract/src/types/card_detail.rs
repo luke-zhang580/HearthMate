@@ -173,20 +173,48 @@ pub enum HighlightTargetZone {
     #[default]
     Hand,
     Deck,
+    StartingDeck,
     Board,
+    Graveyard,
+}
+
+fn is_local_highlight(side: &MatchSide) -> bool {
+    *side == MatchSide::Me
 }
 
 contract! {
     /// 精确卡号在该实际区域通过了至少一个过滤分支，不代表其他区域也命中。
     pub struct HighlightTargetVM {
         pub card_id: String,
+        /// School of the spell in a school-specific synergy.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub spell_school: Option<String>,
         pub zone: HighlightTargetZone,
+        /// Actual target side. Older responses default to the local player's side.
+        #[serde(default, skip_serializing_if = "is_local_highlight")]
+        pub side: MatchSide,
+        /// Exact hand slot for rules that distinguish copies of the same card.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub hand_position: Option<i64>,
+        /// Exact entity for a board effect that can differ between identical copies.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub entity_id: Option<i64>,
+        /// Apply only to explicit deck rows, never aggregated or inferred rows.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub known_deck_only: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub secondary: bool,
     }
 }
 
 contract! {
     /// 展示清单与涂色资格在同一次匹配中生成；不改变动态池的联动规则。
     pub struct HighlightVM {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub excludes_source: bool,
+        /// Only use qualified targets for row highlighting, even when empty.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub scoped_only: bool,
         pub cards: Vec<CardLiteVM>,
         #[serde(default)]
         pub targets: Vec<HighlightTargetVM>,
@@ -203,6 +231,70 @@ contract! {
         pub assemble: Option<AssembleComponentVM>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub dynamic_parts: Option<Vec<CardDynamicPartVM>>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub discover_selected: Vec<CardLiteVM>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub discover_shuffled: Vec<CardLiteVM>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub earlier_discover_selected: Vec<CardLiteVM>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub earlier_discover_shuffled: Vec<CardLiteVM>,
+        /// Public minions summoned by the exact last opponent play being inspected.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub played_summons: Vec<CardLiteVM>,
+        /// Public minions summoned by earlier plays represented by this card row.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub earlier_play_summons: Vec<CardLiteVM>,
+        /// Public weapons equipped by the exact last opponent play being inspected.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub played_equips: Vec<CardLiteVM>,
+        /// Public weapons equipped by earlier plays represented by this card row.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub earlier_play_equips: Vec<CardLiteVM>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub equipped_for_us: Vec<CardLiteVM>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub earlier_equipped_for_us: Vec<CardLiteVM>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub given_to_us: Vec<CardLiteVM>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub earlier_given_to_us: Vec<CardLiteVM>,
+        /// Public minions summoned by separate effects attributed to the inspected source.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub later_summons: Vec<CardLiteVM>,
+        /// Public spells cast from the deck by the latest play represented by this row.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub deck_casts: Vec<CardLiteVM>,
+        /// Public spells cast from the deck by earlier plays represented by this row.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub earlier_deck_casts: Vec<CardLiteVM>,
+        /// Public spells cast from the deck by independent triggers of this card.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub triggered_deck_casts: Vec<CardLiteVM>,
+        /// Generated cards tied to the queried play and later publicly played unchanged.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub played_reveals: Vec<CardLiteVM>,
+        /// Revealed products of earlier plays represented by the same opponent card row.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub earlier_play_reveals: Vec<CardLiteVM>,
+        /// Publicly played products of confirmed uses of this location.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub location_reveals: Vec<CardLiteVM>,
+        /// Publicly played products of the opponent card's independent trigger blocks.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub trigger_reveals: Vec<CardLiteVM>,
+        /// Current public choice for this exact friendly entity, alongside its full constructed pool.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub observed_choices: Option<DynamicRelatedVM>,
+        /// Selected option of the last recorded play in the opponent's history.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub played_choice: Option<CardLiteVM>,
+        /// Additional Discover pools granted to the exact hand entity for this turn.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub followup_discovers: Vec<DynamicRelatedVM>,
+        /// Candidates for the next hand transformation, independent of the current face.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub next_hand_form: Option<DynamicRelatedVM>,
         /// 卡牌详情或显式 `null`；序列化时不跳过字段
         pub card: Option<CardLiteVM>,
         /// 会产生这张牌的母卡（本卡为衍生物时）
@@ -223,6 +315,9 @@ contract! {
         /// `card-support-questions.md` Q16：“如果你的牌库里没有 X”的条件区块，与 `dynamic` 并存、不替换它。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub condition: Option<DynamicRelatedVM>,
+        /// Status read from this specific card entity in the current match.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub condition_note: Option<UiText>,
         /// 与动态池、拼装半段及条件区块独立的我方协同高亮。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub highlight: Option<HighlightVM>,

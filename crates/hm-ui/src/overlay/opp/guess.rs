@@ -257,6 +257,7 @@ fn deck_row_view(tr: Tr, input: &DeckRowIn) -> impl IntoView {
         ..RowExtra::default()
     };
     overlay_card_row(deck_row(tr, input), row_style(""), extra)
+        .attr("data-card-zone", (input.reliable && input.card.remaining > 0).then_some("deck"))
 }
 
 #[cfg(test)]

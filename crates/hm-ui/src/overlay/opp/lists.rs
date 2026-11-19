@@ -58,6 +58,7 @@ pub(super) fn KnownSection() -> impl IntoView {
 fn known_row_view(tr: Tr, c: &DeckKnownCardVM) -> impl IntoView {
     let extra = RowExtra {
         flag: ("data-deck-known", Some("opp")),
+        entity_id: c.entity_id,
         order: order::DECK_KNOWN,
         ..RowExtra::default()
     };
@@ -184,7 +185,9 @@ pub(super) fn PlayedSection() -> impl IntoView {
                 <div class="sep primary" style:order={order::PLAYED}>
                     {tr.t("overlay.played")}
                 </div>
-                {keyed_rows(tr, keys, pick, played_row_view)}
+                <div id="opp-played-rows" style:order={order::PLAYED}>
+                    {keyed_rows(tr, keys, pick, played_row_view)}
+                </div>
             }
         })
     }
@@ -197,23 +200,28 @@ pub(super) fn played_row(c: &OppCardVM) -> CardRowData {
         name: c.name.clone(),
         right: times(c.count),
         card_id: card_id_opt(&c.card_id),
+        rarity: c.rarity.clone(),
         premium: premium_u8(c.premium),
         ..CardRowData::default()
     }
 }
 
-fn played_row_view(_tr: Tr, c: &OppCardVM) -> impl IntoView {
+fn played_row_view(tr: Tr, c: &OppCardVM) -> impl IntoView {
+    let clickable = !c.card_id.is_empty();
     let extra = RowExtra {
-        flag: ("data-opp-played", Some("1")),
+        flag: ("data-opp-played", clickable.then_some("1")),
         order: order::PLAYED,
+        tip: clickable.then(|| tr.get("pop.playedPoolOpen")),
         ..RowExtra::default()
     };
-    overlay_card_row(played_row(c), row_style(""), extra)
+    let mut style = row_style("");
+    style.keyboard_focus = clickable;
+    overlay_card_row(played_row(c), style, extra)
 }
 
 /* ───────────────────────── 衍生 / 召唤 ───────────────────────── */
 
-/// 衍生 / 召唤进场的牌（非从手牌打出：token、复活、从牌库拉出）；空表整段不出。
+/// 衍生 / 召唤进场的牌及公开变形结果；空表整段不出。
 #[component]
 pub(super) fn SummonedSection() -> impl IntoView {
     let ctx = use_overlay();
@@ -232,7 +240,9 @@ pub(super) fn SummonedSection() -> impl IntoView {
                 <div class="sep" style:order={order::SUMMONED}>
                     {tr.t("overlay.oppSummoned")}
                 </div>
-                {keyed_rows(tr, keys, pick, summoned_row_view)}
+                <div id="opp-summoned-rows" style:order={order::SUMMONED}>
+                    {keyed_rows(tr, keys, pick, summoned_row_view)}
+                </div>
             }
         })
     }
@@ -260,7 +270,11 @@ pub(super) fn summoned_row(tr: Tr, c: &OppSummonedVM) -> SummonedRow {
     } else {
         String::new()
     };
-    let right = [gift_text, summary, times(c.count)]
+    let summon_count = (c.count > 0).then(|| times(c.count)).unwrap_or_default();
+    let transform_count = c.transformed_count
+        .map(|count| tr.fmt("overlay.transformedCount", &[("count", &count.to_string())]))
+        .unwrap_or_default();
+    let right = [gift_text, summary, summon_count, transform_count]
         .into_iter()
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
@@ -283,6 +297,7 @@ pub(super) fn summoned_row(tr: Tr, c: &OppSummonedVM) -> SummonedRow {
             name: c.name.clone(),
             right,
             card_id: card_id_opt(&c.card_id),
+            rarity: c.rarity.clone(),
             marks: if gift {
                 vec![RowMark {
                     id: "i-gift".to_owned(),
@@ -303,8 +318,11 @@ pub(super) fn summoned_row(tr: Tr, c: &OppSummonedVM) -> SummonedRow {
 
 fn summoned_row_view(tr: Tr, c: &OppSummonedVM) -> impl IntoView {
     let SummonedRow { data, gift, tip } = summoned_row(tr, c);
-    let style = row_style(if gift { "gift" } else { "" });
+    let clickable = !c.card_id.is_empty();
+    let mut style = row_style(if gift { "gift" } else { "" });
+    style.keyboard_focus = clickable;
     let extra = RowExtra {
+        flag: ("data-opp-summoned", clickable.then_some("1")),
         order: order::SUMMONED,
         tip,
         possible_pool: pool_flag(c.possible_cards.as_ref()),
@@ -436,6 +454,7 @@ mod tests {
             cost: 1,
             count: 2,
             premium: Some(1),
+            rarity: None,
         });
         assert_eq!(row.right, "×2");
         assert_eq!(row.premium, 1);

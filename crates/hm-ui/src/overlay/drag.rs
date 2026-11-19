@@ -5,11 +5,11 @@
 //!
 //! - **面板**（[`super::layout::bind_panel`] 登记）：标题栏（`.panel-header`，没有就整块）拖动位置、直属
 //!   `.resize-grip` 拉伸尺寸。拖动 / 拉伸中位置与尺寸归指针管，落位引擎整帧不碰这块节点。
-//! - **舞台与遮罩**（[`bind_stage_drag`]）：留牌 / 三选一 / 手牌标记三枚专属拖柄（相对居中缺省记 `center` 锚点；
-//!   三选一的拖柄另认双击复位，[`on_arena_dblclick`]），
+//! - **舞台与遮罩**（[`bind_stage_drag`]）：留牌与三选一的专属拖柄（相对居中缺省记 `center` 锚点；
+//!   两者的拖柄均可双击复位），
 //!   主播遮罩两片使用整块拖柄，位置存为 0–1 屏幕比例；舞台与遮罩落位由调用方按几何写，
 //!   调用方在自己的落位里先问 [`pointer_held`]（拖动中不写）、再过 [`resolve_pending_ratio`]（比例键；松手到回显之间
-//!   用提交值，不闪回）。像素键的舞台（留牌 / 手牌标记 / 三选一等）与落位引擎一样走
+//!   用提交值，不闪回）。像素键的舞台（留牌和三选一）与落位引擎一样走
 //!   [`pending_pixel_untracked`]（不订阅，rAF 内用）。
 //! - 待回显按节点身份记录：set-setting 异步执行，松手后的设置帧可能仍为
 //!   旧值；写入请求在途时一直保留提交值，回包后才启动 [`PENDING_ECHO_TIMEOUT_MS`] 等待回显；拒写立即让位。
@@ -57,21 +57,19 @@ const RESET_AFTER_DRAG_MS: f64 = 500.0;
 /// 贴屏舞台 / 遮罩的拖拽键：决定提交写哪一个设置键、按像素 + 锚点还是按 0–1 屏幕比例写。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StageKey {
-    /// 留牌贴牌舞台 `#mulligan-stage`（拖柄 `#mulligan-handle`）→ `overlayPosMulligan`
+    /// 留牌贴牌舞台 `#mulligan-stage`（拖柄 `#mulligan-handle`，双击复位）→ `overlayPosMulligan`
     Mulligan,
     /// 竞技场三选一舞台 `#arena-draft-stage`（拖柄 `#arena-draft-handle`，双击复位）→ `overlayPosArena`
     Arena,
-    /// 对手手牌标记层 `#opp-hand-markers`（拖柄 `#opp-hand-markers-handle`）→ `overlayPosOppHandMarkers`
-    OppHandMarkers,
     /// 主播遮罩主贴片 `#streamer-mask`（整块即拖柄）→ `overlayPosStreamerMask`（0–1 比例）
     StreamerMask,
     /// 主播遮罩战棋贴片 `#streamer-mask-bg`（整块即拖柄）→ `overlayPosStreamerMaskBg`（0–1 比例）
     StreamerMaskBg,
 }
 
-const STAGE_COUNT: usize = 5;
+const STAGE_COUNT: usize = 4;
 
-/// 贴屏舞台（留牌 / 竞技场三选一 / 手牌标记层）与主播遮罩的拖柄：拖动改位置并写回 `key` 对应的设置。
+/// 贴屏舞台（留牌 / 竞技场三选一）与主播遮罩的拖柄：拖动改位置并写回 `key` 对应的设置。
 /// 舞台落位本身由调用方按几何算好写 style（拖动中先问 [`pointer_held`]、松手后过 `resolve_pending_*`）。
 /// 遮罩用同一个 NodeRef 作为 stage 与 handle；独立面板窗不绑定。
 pub(crate) fn bind_stage_drag(
@@ -144,9 +142,9 @@ impl Target {
             Self::Panel(PanelName::Deck) => "overlayPosDeck",
             Self::Panel(PanelName::Opp) => "overlayPosOpp",
             Self::Panel(PanelName::Bg) => "overlayPosBg",
-            Self::Panel(PanelName::Arena) | Self::Stage(StageKey::Arena) => "overlayPosArena",
+            Self::Panel(PanelName::Arena) => "overlayPosArenaDeck",
+            Self::Stage(StageKey::Arena) => "overlayPosArena",
             Self::Stage(StageKey::Mulligan) => "overlayPosMulligan",
-            Self::Stage(StageKey::OppHandMarkers) => "overlayPosOppHandMarkers",
             Self::Stage(StageKey::StreamerMask) => "overlayPosStreamerMask",
             Self::Stage(StageKey::StreamerMaskBg) => "overlayPosStreamerMaskBg",
         }
@@ -160,12 +158,10 @@ impl Target {
         )
     }
 
-    /// 提交时记哪种锚点：有专属手柄的三类舞台记 `center`，其余（标题栏拖的面板、遮罩）记 `edge`。
+    /// 留牌和竞技场舞台记中心锚点，面板和遮罩记边缘锚点。
     const fn anchor(self) -> AnchorMode {
         match self {
-            Self::Stage(StageKey::Mulligan | StageKey::Arena | StageKey::OppHandMarkers) => {
-                AnchorMode::Center
-            }
+            Self::Stage(StageKey::Mulligan | StageKey::Arena) => AnchorMode::Center,
             Self::Panel(_) | Self::Stage(StageKey::StreamerMask | StageKey::StreamerMaskBg) => {
                 AnchorMode::Edge
             }
@@ -186,9 +182,8 @@ const fn stage_index(key: StageKey) -> usize {
     match key {
         StageKey::Mulligan => 0,
         StageKey::Arena => 1,
-        StageKey::OppHandMarkers => 2,
-        StageKey::StreamerMask => 3,
-        StageKey::StreamerMaskBg => 4,
+        StageKey::StreamerMask => 2,
+        StageKey::StreamerMaskBg => 3,
     }
 }
 
@@ -545,8 +540,8 @@ fn attach_stage(key: StageKey, el: HtmlElement, handle: HtmlElement) {
     });
     add_listener(&handle, "pointerdown", &cb);
     cb.forget();
-    if key == StageKey::Arena {
-        listen(&handle, "dblclick", on_arena_dblclick);
+    if matches!(key, StageKey::Arena | StageKey::Mulligan) {
+        listen(&handle, "dblclick", move |_| reset_stage_position(key));
     }
 }
 
@@ -623,14 +618,12 @@ fn on_stage_pointerdown(key: StageKey, stage: &HtmlElement, handle: &HtmlElement
     start_drag(Target::Stage(key), stage, capture.clone(), pe);
 }
 
-/// 竞技场舞台拖柄双击恢复默认位置；未达到拖动门槛的点击不提交位置，
-/// 整个双击只发这一个补丁；拖动刚松手的双击不算（[`reset_due`]）。舞台与独立选秀面板共用 `overlayPosArena`，
-/// 面板也一起回默认位置。写回失败不提示，舞台留在设置值的位置（同拖动拒写）。
-fn on_arena_dblclick(_ev: &Event) {
+/// 双击只恢复当前舞台的默认位置；忽略拖动刚松手时触发的双击。
+fn reset_stage_position(key: StageKey) {
     if layout::locked_now() {
         return;
     }
-    let setting = Target::Stage(StageKey::Arena).setting_key();
+    let setting = Target::Stage(key).setting_key();
     let now = js_sys::Date::now();
     let due = DRAG.with_borrow_mut(|d| {
         if !reset_due(d.dragged_at, now) {
@@ -649,8 +642,6 @@ fn on_arena_dblclick(_ev: &Event) {
 fn start_drag(target: Target, el: &HtmlElement, capture: Element, pe: &PointerEvent) {
     // 捕获失败（指针已失效等）退化为无捕获拖拽，仍有 buttons 自愈兜底
     let _captured = capture.set_pointer_capture(pe.pointer_id());
-    // 拖动中画出避让区（CSS html[data-dragging]）：校准就发生在这一刻
-    set_dragging(true);
     let (x, y) = (f64::from(pe.client_x()), f64::from(pe.client_y()));
     let op = DragOp {
         target,
@@ -672,7 +663,6 @@ fn start_drag(target: Target, el: &HtmlElement, capture: Element, pe: &PointerEv
 /// 拉伸开始时捕获指针并记录起始尺寸。
 fn start_resize(p: PanelName, el: &HtmlElement, grip: Element, pe: &PointerEvent) {
     let _captured = grip.set_pointer_capture(pe.pointer_id());
-    set_dragging(true);
     let fixed_h = el
         .style()
         .get_property_value("height")
@@ -691,23 +681,6 @@ fn start_resize(p: PanelName, el: &HtmlElement, grip: Element, pe: &PointerEvent
     };
     DRAG.with_borrow_mut(|d| d.resize = Some(op));
     layout::set_pointer_op(Some(p));
-}
-
-fn set_dragging(on: bool) {
-    let Some(root) = web_sys::window()
-        .and_then(|w| w.document())
-        .and_then(|d| d.document_element())
-    else {
-        return;
-    };
-    let res = if on {
-        root.set_attribute("data-dragging", "true")
-    } else {
-        root.remove_attribute("data-dragging")
-    };
-    if let Err(err) = res {
-        leptos::logging::warn!("[hm-ui] data-dragging 写入失败：{err:?}");
-    }
 }
 
 /* ───────────────────────── document 级指针收尾 ───────────────────────── */
@@ -735,7 +708,7 @@ pub(super) fn install_pointer_chrome() {
     listen(&doc, "mouseleave", on_mouseleave);
 }
 
-fn listen(target: &EventTarget, name: &str, handler: fn(&Event)) {
+fn listen(target: &EventTarget, name: &str, handler: impl Fn(&Event) + 'static) {
     let cb = Closure::<dyn FnMut(Event)>::new(move |ev: Event| handler(&ev));
     add_listener(target, name, &cb);
     cb.forget();
@@ -860,8 +833,6 @@ fn resize_move(x: f64, y: f64) {
 fn commit_pointer_ops() {
     commit_drag();
     commit_resize();
-    // 避让区跟着收起（幂等，没在拖也照删）
-    set_dragging(false);
 }
 
 fn commit_drag() {
@@ -1108,7 +1079,7 @@ mod tests {
             ),
             (
                 Target::Panel(PanelName::Arena),
-                "overlayPosArena",
+                "overlayPosArenaDeck",
                 false,
                 AnchorMode::Edge,
             ),
@@ -1121,12 +1092,6 @@ mod tests {
             (
                 Target::Stage(StageKey::Mulligan),
                 "overlayPosMulligan",
-                false,
-                AnchorMode::Center,
-            ),
-            (
-                Target::Stage(StageKey::OppHandMarkers),
-                "overlayPosOppHandMarkers",
                 false,
                 AnchorMode::Center,
             ),
@@ -1165,7 +1130,6 @@ mod tests {
         let keys = [
             StageKey::Mulligan,
             StageKey::Arena,
-            StageKey::OppHandMarkers,
             StageKey::StreamerMask,
             StageKey::StreamerMaskBg,
         ];

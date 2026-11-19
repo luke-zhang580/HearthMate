@@ -1,5 +1,5 @@
 //! 主窗壳视图：`#app`（侧栏 + 内容区：横幅栈 + 当前页）+ `#app` 之后的全局宿主节点
-//! （卡牌大图 / toast / tooltip / 说明框 / 确认框）。页面组件按当前路由挂载，页内状态在各模块保留。
+//! （toast / tooltip / 说明框 / 确认框）。页面组件按当前路由挂载，页内状态在各模块保留。
 //!
 //! 壳层职责：
 //! - 导航：切页收起悬停大图，恢复该页滚动位置，同步 `.active` / `aria-current`，导航点击后
@@ -35,7 +35,6 @@ use super::{
 };
 use crate::bridge;
 use crate::bridge::document;
-use crate::components::card_zoom::{hide_card_zoom, CardZoomHost};
 use crate::feedback::{self, InfoHost, ModalHost, ToastHost, ToastKind, ToastOpts};
 use crate::i18n::{I18n, Tr};
 use crate::pages::arena::ArenaPage;
@@ -98,7 +97,6 @@ thread_local! {
 /// 切页（导航点击 / 深链共用的入口）：先收起悬停大图和提示——原页卸载未必触发 mouseout，
 /// 不能让浮层与提示观察器继续持有旧页面。
 pub(crate) fn activate(ctx: AppCtx, tab: Tab) {
-    hide_card_zoom();
     delegates::hide_tip();
     if let Some(content) = document().and_then(|d| d.get_element_by_id("content")) {
         SCROLL_POSITIONS.with_borrow_mut(|positions| {
@@ -751,7 +749,6 @@ pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
                 {route}
             </main>
         </div>
-        <CardZoomHost/>
         <ToastHost tr=tr/>
         <div id="hm-tip" class="tip" role="tooltip" hidden></div>
         <InfoHost tr=tr/>

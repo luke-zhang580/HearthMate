@@ -385,6 +385,10 @@ pub trait RulesProvider: Send + Sync {
     /// 剥系列前缀并归一化奥秘别名。
     fn normalize_secret_id(&self, card_id: &str) -> String;
 
+    fn fixed_creator_secrets(&self, _card_id: &str) -> Option<&[String]> {
+        None
+    }
+
     /// 创建者衍生组能够生成的奥秘白名单。
     ///
     /// 三态：`None` = 衍生组混杂/为空、不下结论；`Some(vec)` = 明确白名单。

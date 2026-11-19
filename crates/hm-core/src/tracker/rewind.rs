@@ -20,7 +20,7 @@ impl Tracker {
         if self.bg.bg_mode {
             return;
         }
-        self.action_checkpoint = Some(ActionCheckpoint {
+        self.action_checkpoint = Some(Box::new(ActionCheckpoint {
             block_seq,
             cs: self.cs.clone(),
             deck: self.deck.clone(),
@@ -29,7 +29,7 @@ impl Tracker {
             played_card_types: self.played_card_types.clone(),
             cards_generation: self.cards_generation,
             opp_deck_revision: self.opp_deck_revision,
-        });
+        }));
     }
 
     pub(super) fn restore_action(&mut self, block_seq: i64) {
@@ -46,11 +46,14 @@ impl Tracker {
             (
                 std::mem::take(&mut self.cs.history.opp_deck),
                 self.cs.history.opp_deck_imported,
+                self.cs.history.opp_beatrix_selection,
             )
         });
         let observed_mine = std::mem::take(&mut self.cs.counter_seen.mine);
         let observed_opp = std::mem::take(&mut self.cs.counter_seen.opp);
         self.cs = saved.cs;
+        self.cs.spell_target_options.clear();
+        self.cs.spell_target_branches.clear();
         // 动作计量可以回滚，但本局已经观察到的公开身份不会变回未知。
         self.cs.counter_seen.mine.extend(observed_mine);
         self.cs.counter_seen.opp.extend(observed_opp);
@@ -68,7 +71,8 @@ impl Tracker {
         if self.cards_generation != saved.cards_generation {
             self.rebuild_card_lookups();
         }
-        if let Some((deck, imported)) = opp_import {
+        if let Some((deck, imported, selection)) = opp_import {
+            self.cs.history.opp_beatrix_selection = selection;
             self.reapply_opponent_deck(deck, imported);
         }
     }

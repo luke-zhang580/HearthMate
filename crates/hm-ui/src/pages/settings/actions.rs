@@ -989,6 +989,7 @@ fn layout_reset_patch() -> Value {
         "overlayPosOpp",
         "overlayPosBg",
         "overlayPosArena",
+        "overlayPosArenaDeck",
         "overlayPosMulligan",
         "overlayPosOppHandMarkers",
         "overlayPosStreamerMask",

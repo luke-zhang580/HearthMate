@@ -46,6 +46,9 @@ pub enum OppHandSource {
     /// 从我方偷走
     #[serde(rename = "stolen")]
     Stolen,
+    /// Returned by a public delayed effect such as Irida or Godfrey.
+    #[serde(rename = "recovered")]
+    Recovered,
 }
 
 /// [`OppHandTurnLabelVM::kind`]：起手牌不写回合（它们不是某个回合拿到的），其余写游戏回合。

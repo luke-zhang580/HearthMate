@@ -1,4 +1,4 @@
-//! 卡组库「环境卡组」区：Firestone 公开统计里的构筑卡组榜，一键导入卡组库。
+//! 卡组库「环境卡组」区：按需展开 Firestone 构筑牌表，再导入卡组库。
 //!
 //! 自用口径：
 //! - 只在「云统计」开关打开时向宿主要数据；关着只显示说明，**不发 IPC**（宿主那边同样不出网）；
@@ -9,7 +9,7 @@
 //!
 //! DOM：`#meta-decks-body` 下 `p.hint`（关闭 / 未加载 / 加载中 `[role=status]` / 失败
 //! `.hint.err[role=alert]` / 数据行 / 空）、`.matches-filters.meta-decks-toolbar`（格式 / 职业两个下拉 +
-//! 「加载」）、`.meta-deck-list > .meta-deck-row(.meta-deck-name / .meta-deck-stats.hint / 导入按钮)`。
+//! 「加载」）、`.meta-deck-list`（每套独立展开牌表与导入按钮）。
 
 use std::sync::Arc;
 
@@ -22,6 +22,7 @@ use super::model::{
     filter_meta_decks, meta_class_options, meta_class_selected, meta_deck_import_note,
     meta_deck_name, meta_deck_stats_text, meta_row_name, meta_updated_line, MetaFormat, MetaPhase,
 };
+use super::preview::{is_row_click, DeckPreview};
 use super::{
     bump, request_reload, with_lib, with_lib_mut, Env, MetaQuery, MetaQueryArgs, SaveArgs,
     SavePayload, Tick,
@@ -86,7 +87,7 @@ fn import_meta(tr: Tr, deck: &MetaDeckVM, data: &MetaDecksVM, busy: RwSignal<boo
             }
             toast(ToastKind::Err, tr.get("metaDecks.importFailed"));
         }
-        busy.set(false);
+        let _ = busy.try_set(false);
     });
 }
 
@@ -181,33 +182,71 @@ fn toolbar(
     }
 }
 
-/// 一行环境卡组：「职业 · 卡组名」+「场次 · 胜率」+ 导入按钮（导入期间 loading）。
-fn meta_row(tr: Tr, deck: MetaDeckVM, data: Arc<MetaDecksVM>) -> impl IntoView {
+fn meta_row(
+    env: Env,
+    index: usize,
+    deck: MetaDeckVM,
+    data: Arc<MetaDecksVM>,
+    selected: RwSignal<Option<usize>>,
+) -> impl IntoView {
+    let tr = env.tr;
     let busy = RwSignal::new(false);
+    let open = move || selected.get() == Some(index);
+    let preview = DeckPreview::new(env.card_gen, deck.deck_code.clone(), open);
+
     let name = meta_row_name(tr, &deck);
+    let title = name.clone();
     let stats = meta_deck_stats_text(tr, &deck);
     let on_import = move |_| import_meta(tr, &deck, &data, busy);
+    let panel_id = format!("meta-deck-preview-{index}");
+    let toggle = move || {
+        selected.update(|current| {
+            *current = (*current != Some(index)).then_some(index);
+        });
+    };
     view! {
-        <div class="meta-deck-row">
-            <span class="meta-deck-name">{name}</span>
-            <span class="meta-deck-stats hint">{stats}</span>
-            <button
-                type="button"
-                class="btn secondary"
-                data-meta-decks="import"
-                class:is-loading=move || busy.get()
-                disabled=move || busy.get()
-                on:click=on_import
-            >
-                {icon("i-download", "ic")}
-                <span>{tr.get("metaDecks.import")}</span>
-            </button>
+        <div class="meta-deck-entry">
+            <div class="meta-deck-row" on:click=move |ev| {
+                if is_row_click(&ev) {
+                    toggle();
+                }
+            }>
+                <button
+                    type="button"
+                    class="meta-deck-name deck-preview-toggle"
+                    title=title
+                    data-meta-decks="preview"
+                    aria-controls=panel_id.clone()
+                    aria-expanded=move || open().to_string()
+                    on:click=move |_| toggle()
+                >
+                    {name}
+                </button>
+                <span class="meta-deck-stats hint">{stats}</span>
+            </div>
+            <div class="deck-preview meta-deck-preview" id=panel_id hidden=move || !open()>
+                {move || open().then(|| preview.body(tr))}
+                <div class="meta-deck-preview-actions" hidden=move || !preview.ready()>
+                    <button
+                        type="button"
+                        class="btn primary"
+                        data-meta-decks="import"
+                        class:is-loading=move || busy.get()
+                        disabled=move || busy.get()
+                        on:click=on_import
+                    >
+                        {icon("i-download", "ic")}
+                        <span>{tr.get("metaDecks.import")}</span>
+                    </button>
+                </div>
+            </div>
         </div>
     }
 }
 
 /// 已加载：数据行（更新时间 · 段位 · 时间窗 [· 已过期]）+ 按职业筛过的列表（或「空」）。
-fn ready_view(tr: Tr, data: &Arc<MetaDecksVM>, klass: &str, lang: &str) -> AnyView {
+fn ready_view(env: Env, data: &Arc<MetaDecksVM>, klass: &str, lang: &str) -> AnyView {
+    let tr = env.tr;
     let time = fmt_time(
         &lang_or_default(lang),
         data.updated_at.unwrap_or(data.fetched_at),
@@ -222,9 +261,11 @@ fn ready_view(tr: Tr, data: &Arc<MetaDecksVM>, klass: &str, lang: &str) -> AnyVi
         }
         .into_any();
     }
+    let selected = RwSignal::new(None);
     let rows = decks
         .into_iter()
-        .map(|deck| meta_row(tr, deck.clone(), Arc::clone(data)))
+        .enumerate()
+        .map(|(index, deck)| meta_row(env, index, deck.clone(), Arc::clone(data), selected))
         .map(IntoAny::into_any)
         .collect_view();
     view! {
@@ -253,7 +294,7 @@ fn meta_body(env: Env, enabled: bool, lang: &str) -> AnyView {
         MetaPhase::Idle => hint(tr.get("metaDecks.idle"), "hint", None).into_any(),
         MetaPhase::Loading => hint(tr.get("metaDecks.loading"), "hint", Some("status")).into_any(),
         MetaPhase::Failed => hint(tr.get("metaDecks.failed"), "hint err", Some("alert")).into_any(),
-        MetaPhase::Ready(d) => ready_view(tr, &d, &klass, lang),
+        MetaPhase::Ready(d) => ready_view(env, &d, &klass, lang),
     };
     view! {
         {bar}

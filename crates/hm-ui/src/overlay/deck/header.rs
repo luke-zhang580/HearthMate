@@ -1,7 +1,7 @@
 //! 卡组面板头部的 `.panel-title-row` 与 `.panel-sub-row` 两行。
 //!
 //! 标题 / 职业点 / 职业色带 / DK 符文 / 副标题胶囊只在面板跟帧时更新（[`super::follow`]）；胶囊放不下时按保留优先级
-//! 从低到高摘掉（「先后手 > W-L > 格式 > 职业」），量宽与删减在 [`super::super::sub_chips`]。
+//! 从低到高摘掉（「赛制与先后手 > 战绩 > 职业」），量宽与删减在 [`super::super::sub_chips`]。
 
 use hm_contract::types::{CoinPlay, DeckRunes};
 use leptos::prelude::*;
@@ -80,7 +80,7 @@ fn runes_model(tr: Tr, runes: &DeckRunes) -> Option<RunesModel> {
     })
 }
 
-/// 副标题顺序为职业（标题未包含时）、格式、先后手、本机战绩，各项按自身优先级参与溢出删减。
+/// 副标题依次显示职业、赛制与先后手、本机战绩。赛制和先后手一起参与溢出删减。
 fn sub_chips(tr: Tr, deck: Option<&DeckVM>, game: Option<&GameVM>) -> Vec<SubChip> {
     let chip = |prio: i64, text: String| SubChip {
         class: "sub-chip",
@@ -89,20 +89,23 @@ fn sub_chips(tr: Tr, deck: Option<&DeckVM>, game: Option<&GameVM>) -> Vec<SubChi
         icon: None,
         tip: None,
     };
-    let mut chips = Vec::with_capacity(4);
+    let mut chips = Vec::with_capacity(3);
     if let Some(c) = game.and_then(|g| non_empty(g.my_class.as_deref())) {
         let label = tr.enum_or_empty("class", Some(c));
         if !deck.is_some_and(|d| !label.is_empty() && d.name.contains(&label)) {
             chips.push(chip(1, label));
         }
     }
-    if let Some(f) = game.and_then(|g| non_empty(g.format_type.as_deref())) {
-        chips.push(chip(2, tr.enum_or_empty("ft", Some(f))));
-    }
-    match game.and_then(|g| g.coin_play) {
-        Some(CoinPlay::Play) => chips.push(chip(4, tr.get("overlay.goesFirst"))),
-        Some(CoinPlay::Coin) => chips.push(chip(4, tr.get("overlay.goesSecond"))),
-        None => {}
+    let format = game.and_then(|g| non_empty(g.format_type.as_deref()));
+    let order = match game.and_then(|g| g.coin_play) {
+        Some(CoinPlay::Play) => Some(tr.get("overlay.goesFirst")),
+        Some(CoinPlay::Coin) => Some(tr.get("overlay.goesSecond")),
+        None => None,
+    };
+    match (format.map(|f| tr.enum_or_empty("ft", Some(f))), order) {
+        (Some(format), Some(order)) => chips.push(chip(4, format!("{format} · {order}"))),
+        (Some(label), None) | (None, Some(label)) => chips.push(chip(4, label)),
+        (None, None) => {}
     }
     if let Some(r) = deck.and_then(|d| d.record.as_ref()) {
         let (w, l, rate) = (r.w.to_string(), r.l.to_string(), js_number(r.rate));
@@ -257,7 +260,7 @@ mod tests {
         let got: Vec<(&str, i64)> = chips.iter().map(|c| (c.text.as_str(), c.prio)).collect();
         assert_eq!(
             got,
-            [("法师", 1), ("标准", 2), ("后手", 4), ("5-3（63%）", 3)]
+            [("法师", 1), ("标准 · 后手", 4), ("5-3（63%）", 3)]
         );
         // 缺译回原文（tEnumOr），没有对局信息时一枚都不出
         let raw = sub_chips(

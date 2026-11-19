@@ -150,7 +150,7 @@ impl Smoke {
         let overlay = self
             .with_page("ovl-constructed", overlay_opts, async |tab: &Tab| {
                 tab.wait_for(
-                    "document.documentElement.hasAttribute('data-calib') && document.styleSheets.length >= 3",
+                    "document.documentElement.hasAttribute('data-overlay-ready') && document.styleSheets.length >= 3",
                     10_000,
                 )
                 .await?;

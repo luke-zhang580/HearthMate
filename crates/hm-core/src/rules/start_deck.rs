@@ -124,6 +124,31 @@ impl StartDeckTables {
         )
     }
 
+    /// Publicly played starting cards can establish membership when the list
+    /// is unavailable. Cards copied at setup also supplement a known list.
+    pub(crate) fn open_with_observed<'a>(
+        &self,
+        deck: Option<&StartDeck>,
+        klass: Option<&str>,
+        faction_hero: Option<&str>,
+        observed: impl IntoIterator<Item = &'a str>,
+        setup_copies: impl IntoIterator<Item = &'a str>,
+    ) -> StartDeckOpen {
+        let mut open = self.open(deck, klass);
+        if let Some(hero) = faction_hero {
+            for (group, allowed) in self.groups.values().zip(&mut open.0) {
+                *allowed |= group.gate == "starcraft" && group.ids.contains(hero);
+            }
+        }
+        let missing_deck = deck.is_none_or(|d| !d.unlisted && d.ids.is_empty());
+        for id in observed.into_iter().filter(|_| missing_deck).chain(setup_copies) {
+            for (group, allowed) in self.groups.values().zip(&mut open.0) {
+                *allowed |= group.ids.contains(id);
+            }
+        }
+        open
+    }
+
     /// 候选牌能不能被生成：它所在的每一道闸都要有一组放行。
     #[must_use]
     pub fn admits(&self, open: &StartDeckOpen, card_id: &str) -> bool {

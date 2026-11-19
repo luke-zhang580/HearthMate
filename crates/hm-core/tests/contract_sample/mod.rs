@@ -29,6 +29,7 @@ pub fn app_state() -> AppState {
         seq: 17,
         arena_revision: 3,
         matches_revision: 42,
+        deck_lib_revision: Some(3),
         lang: "zh-CN".into(),
         i18n: map([
             ("status.title", "状态".into()),
@@ -129,6 +130,7 @@ fn settings() -> AppSettings {
         overlay_pos_deck: anchored(factory.overlay_pos_deck),
         overlay_pos_opp: anchored(factory.overlay_pos_opp),
         overlay_pos_bg: anchored(factory.overlay_pos_bg),
+        overlay_pos_arena_deck: anchored(factory.overlay_pos_arena_deck),
         overlay_pos_arena: anchored(factory.overlay_pos_arena),
         overlay_pos_mulligan: anchored(factory.overlay_pos_mulligan),
         overlay_pos_opp_hand_markers: anchored(factory.overlay_pos_opp_hand_markers),

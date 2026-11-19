@@ -101,6 +101,9 @@ fn attack(attacker_controller: i64, attacker_is_hero: bool) -> PowerEvent {
         target_controller: 3 - attacker_controller,
         target_is_hero: true,
         target_has_divine_shield: None,
+        has_redirect_target: None,
+        attack_resolution: None,
+        secret_action: None,
     }
 }
 

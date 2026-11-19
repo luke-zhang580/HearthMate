@@ -661,7 +661,7 @@ impl Smoke {
         };
         self.with_page("ovl-constructed", opts, async |tab: &Tab| {
             tab.wait_for(
-                "document.documentElement.hasAttribute('data-calib')",
+                "document.documentElement.hasAttribute('data-overlay-ready')",
                 10_000,
             )
             .await?;

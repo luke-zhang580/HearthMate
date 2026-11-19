@@ -2,8 +2,8 @@
 
 use hm_contract::badges::CounterBadgeVM;
 use hm_contract::types::{
-    DiscoverCardVM, DiscoverVM, EffectVM, EffectsVM, GraveCardVM, GravePoolBadgeVM,
-    GravePoolCardVM, GravePoolsVM, GraveVM, SecretCardVM, SecretVM,
+    DiscoverCardVM, DiscoverGiftVM, DiscoverVM, EffectVM, EffectsVM, GraveCardVM, GravePoolBadgeVM,
+    GravePoolCardVM, GravePoolsVM, GraveVM, SecretCardVM, SecretVM, SpecialZoneCardVM, SpecialZoneVM,
 };
 use serde_json::{Error, Value};
 
@@ -40,16 +40,25 @@ fn discover_cards(v: &Value) -> Result<Vec<DiscoverCardVM>, Error> {
 }
 
 struct_readers! {
+    fn discover_gift -> DiscoverGiftVM {
+        req entity_id,
+        (card_id, name, cost) = card_head,
+    }
+
     fn discover_card -> DiscoverCardVM {
         req entity_id,
+        opt dark_gift: discover_gift,
         opt assemble_half,
         opt assemble_selected,
         opt assemble_hovered,
         opt assemble: super::cards::assemble_component,
         (card_id, name, cost) = card_head,
         opt in_arena_pool,
+        opt arena_discover_sample_patch,
         opt wr,
         opt wr_n,
+        opt arena_drawn_delta,
+        opt arena_drawn_global,
     }
 
 }
@@ -135,7 +144,26 @@ struct_readers! {
     pub(super) fn effects -> EffectsVM {
         req mine: effect_rows,
         req opp: effect_rows,
+        opt void_mine: special_zone,
+        opt void_opp: special_zone,
+        opt godfrey_mine: special_zone,
+        opt godfrey_opp: special_zone,
     }
+
+    fn special_zone -> SpecialZoneVM {
+        req cards: special_zone_cards,
+        req hidden_count,
+        req partial,
+    }
+
+    fn special_zone_card -> SpecialZoneCardVM {
+        (card_id, name, cost) = card_head,
+        req count,
+    }
+}
+
+fn special_zone_cards(v: &Value) -> Result<Vec<SpecialZoneCardVM>, Error> {
+    seq_with(v, special_zone_card)
 }
 
 fn effect_rows(v: &Value) -> Result<Vec<EffectVM>, Error> {

@@ -21,6 +21,10 @@ impl Stores {
         self.arena.cancel_contains();
     }
 
+    pub fn end_arena_log_session(&self) {
+        self.arena.end_log_session();
+    }
+
     pub fn bind_arena_queue_deck(&self, deck_id: &str, code: &str) -> bool {
         let changed = self
             .arena
@@ -228,6 +232,37 @@ impl Stores {
             cards_revision,
             &cloud_token,
             &arena_view_builder(cards, &cloud.state, cloud_enabled),
+        )
+    }
+
+    pub(crate) fn arena_drafted_cards_at(
+        &self,
+        cloud: &CloudSnapshot,
+        cards_revision: u64,
+        cards: &CardsDb,
+        offer: Option<&hm_contract::types::ArenaOfferVM>,
+        rules: Option<&hm_core::rules::RuleSet>,
+        ready: bool,
+        cloud_enabled: bool,
+    ) -> Arc<Vec<hm_contract::arena_draft::ArenaDraftedCardVM>> {
+        let stats = ready.then(|| {
+            let (token, _) = Self::arena_cloud_token(cloud, cloud_enabled);
+            let mut builder = arena_view_builder(cards, &cloud.state, cloud_enabled);
+            let state = &cloud.state;
+            if state.arena_class_normal_time.is_empty() || state.arena_class_normal_time != state.arena_class_time_slice {
+                builder.classes_normal = None;
+            }
+            if state.arena_class_ug_time.is_empty() || state.arena_class_ug_time != state.arena_class_time_slice {
+                builder.classes_underground = None;
+            }
+            (token, builder)
+        });
+        self.arena.drafted_cards(
+            offer,
+            cards,
+            cards_revision,
+            rules,
+            stats.as_ref().map(|(token, builder)| (token.as_str(), builder)),
         )
     }
 

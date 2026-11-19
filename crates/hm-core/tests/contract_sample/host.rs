@@ -2,7 +2,7 @@
 
 use hm_contract::match_views::WrTone;
 use hm_contract::types::{
-    ArenaDeckFrameStat, ArenaOfferCard, ArenaOfferSource, ArenaOfferVM, ArenaRedraftCardVM,
+    ArenaDeckFrameStat, ArenaOfferCard, ArenaOfferSource, ArenaOfferVM, ArenaPowerSample, ArenaRedraftCardVM,
     ArenaRedraftVM, ArenaSeasonModeVM, ArenaSeasonVM, ArenaStatContext, ArenaStatsMode,
     ArenaWrKind, CardsDbFirestone, CardsDbRelatedError, CardsDbSource, CardsDbStatus, CardsDbVM,
     CatchupPhase, CatchupVM, CloudArchetypeStat, CloudArenaClassRow, CloudArenaClassesVM,
@@ -147,6 +147,12 @@ pub(super) fn hs() -> HsVM {
             ]),
             offsets_suspect: Some(false),
             hover_card_id: Some("CS2_029".into()),
+            hover_context: Some(hm_contract::types::CardQueryContext {
+                side: hm_contract::types::MatchSide::Me,
+                entity_id: Some(42),
+                match_started_at: 1758268000000,
+            }),
+            hover_anchor: Some([0.45, 0.85]),
             bg_shop: Some(vec![
                 "BG_CS2_029".into(),
             ]),
@@ -222,6 +228,7 @@ pub(super) fn hs() -> HsVM {
                     name: "火球术".into(),
                     cost: 4,
                     wr: Some(56.5),
+                    hero_power_global: Some(ArenaPowerSample { wr: 51.5, n: 2400 }),
                     wr_kind: Some(ArenaWrKind::Deck),
                     wr_tone: Some(WrTone::High),
                     n: Some(1200),
@@ -252,6 +259,7 @@ pub(super) fn hs() -> HsVM {
                 },
             ],
             source: ArenaOfferSource::Memory,
+            hero_power_choice: Some(true),
             stats_mode: Some(ArenaStatsMode::Underground),
             stats_context: Some(ArenaStatContext::Mage),
             class_wr: Some(51.5),

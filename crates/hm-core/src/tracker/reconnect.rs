@@ -14,7 +14,7 @@
 
 use indexmap::{IndexMap, IndexSet};
 
-use super::session::{BgSession, ConstructedSession, PerSide, SessionHistory};
+use super::session::{BgSession, ConstructedSession, GameMeta, PerSide, SessionHistory};
 use super::Tracker;
 
 /// 重连快照的时间印记。只存墙钟，不存会话键：有效期只看墙钟，会话键没有读点。
@@ -37,6 +37,8 @@ pub fn reconnect_snapshot_usable(stamp: Option<&ReconnectStamp>, now: i64, ttl_m
 #[derive(Debug, Clone, Default)]
 pub struct ReconnectSnapshot {
     pub stamp: ReconnectStamp,
+    /// Game information may be printed after the reconnect entity snapshot.
+    pub meta: GameMeta,
     /// 断线前双方牌库模型的污染状态，合成局按侧继承。
     pub deck_model_tainted: PerSide<bool>,
     pub history: ReconnectHistory,
@@ -88,8 +90,11 @@ pub struct ReconnectReplayHistory {
     pub active_secrets: IndexMap<i64, IndexSet<String>>,
     /// 对手奥秘的来源（竞技场里决定候选池放宽到狂野；隐藏奥秘的 FULL_ENTITY 带不带 CREATOR 未证）。
     pub secret_creators: IndexMap<i64, String>,
+    pub(super) secret_hand_origins: IndexMap<i64, super::session::SecretHandOrigin>,
     /// 身份已知的对手奥秘（被偷的我方奥秘等；快照里对手奥秘一律隐藏身份）。
     pub opp_known_secrets: IndexMap<i64, String>,
+    /// 活跃对手奥秘已公开的 CLASS，快照不一定再次携带该标签。
+    pub secret_classes: IndexMap<i64, String>,
 }
 
 /// oracle 组。
@@ -140,6 +145,11 @@ pub fn capture_reconnect_history(cs: &ConstructedSession) -> ReconnectHistory {
             opp_hand: cs.opp_hand.clone(),
             opp_known_secrets: cs.opp_known_secrets.clone(),
             secret_creators: cs.secret_creators.clone(),
+            secret_hand_origins: cs.secret_hand_origins.clone(),
+            secret_classes: cs.secret_classes.iter()
+                .filter(|(entity, _)| cs.active_secrets.contains_key(*entity))
+                .map(|(entity, class)| (*entity, class.clone()))
+                .collect(),
         },
     }
 }
@@ -147,13 +157,17 @@ pub fn capture_reconnect_history(cs: &ConstructedSession) -> ReconnectHistory {
 /// 恢复 history 组（无条件）；对手手牌 / 我方「获得」与对手奥秘三张不整表还原，放进重放基线。
 pub fn restore_reconnect_history(cs: &mut ConstructedSession, h: &ReconnectHistory) {
     cs.history = h.state.clone();
+    for batch in cs.history.beatrix_batches.values_mut() { batch.lose_live_positions(); }
+    cs.reconnect_board_replay.void_cards = std::mem::take(&mut cs.history.void_cards);
     // 恢复的牌库来自断线前卡库，重新查询时不能沿用旧的卡号缓存。
     cs.history.opp_deck.invalidate_lookup();
     cs.reconnect_opp_hand_replay = h.replay.opp_hand.clone();
     cs.reconnect_my_hand_gained_replay = h.replay.my_hand_gained.clone();
     cs.reconnect_board_replay.secrets = h.replay.active_secrets.clone();
     cs.reconnect_board_replay.secret_creators = h.replay.secret_creators.clone();
+    cs.reconnect_board_replay.secret_hand_origins = h.replay.secret_hand_origins.clone();
     cs.reconnect_board_replay.opp_known_secrets = h.replay.opp_known_secrets.clone();
+    cs.reconnect_board_replay.secret_classes = h.replay.secret_classes.clone();
 }
 
 /// 采集 oracle 组。
@@ -191,6 +205,7 @@ pub fn capture_reconnect_snapshot(
 ) -> ReconnectSnapshot {
     ReconnectSnapshot {
         stamp: ReconnectStamp { wall },
+        meta: cs.meta.clone(),
         deck_model_tainted: cs.deck_model_tainted,
         history: capture_reconnect_history(cs),
         oracle: capture_oracle(cs),
@@ -226,6 +241,7 @@ pub fn restore_reconnect_snapshot(
     snapshot: &ReconnectSnapshot,
     active_code: Option<&str>,
 ) -> Option<(IndexMap<i64, i64>, i64)> {
+    cs.meta.clone_from(&snapshot.meta);
     cs.deck_model_tainted.opp = snapshot.deck_model_tainted.opp;
     cs.deck_model_tainted.mine = snapshot.deck_model_tainted.mine;
     let mut deck_restore = None;
@@ -271,6 +287,7 @@ pub struct GameIdentity {
     pub match_source_key: Option<String>,
     pub game_start_log_ts: Option<i64>,
     pub game_start_wall: i64,
+    pub meta: GameMeta,
 }
 
 impl Tracker {
@@ -282,12 +299,14 @@ impl Tracker {
                 match_source_key: self.cs.match_source_key.clone(),
                 game_start_log_ts: self.game_start_log_ts,
                 game_start_wall: self.game_start_wall,
+                meta: self.cs.meta.clone(),
             });
         }
         self.reconnect_snapshot.as_ref().map(|s| GameIdentity {
             match_source_key: s.match_source_key.clone(),
             game_start_log_ts: s.game_start_log_ts,
             game_start_wall: s.game_start_wall,
+            meta: s.meta.clone(),
         })
     }
 
@@ -305,6 +324,7 @@ impl Tracker {
             match_source_key: identity.match_source_key,
             game_start_log_ts: identity.game_start_log_ts,
             game_start_wall: identity.game_start_wall,
+            meta: identity.meta,
             ..ReconnectSnapshot::default()
         });
     }
@@ -367,27 +387,42 @@ mod tests {
             my_player_id: _,
             entity_pos: _,
             my_hand: _,
+            pending_hand_exits: _,
+            // A fresh options packet is required after reconnect.
+            spell_target_options: _,
+            spell_target_branches: _,
             entity_keywords: _,
             partial_keywords: _,
             heroes: _,
             hero_classes: _,
+            current_pool_heroes: _,
+            active_faction_heroes: _,
             counts: _,
             game: _,
+            // 赛制和版本由 DebugPrintGame 补发，离场后需先恢复同局的已知值。
             meta: _,
             name: _,
             overload_owed: _,
             overload_locked: _,
             forged_entities: _,
+            coin_entities: _,
+            aya_choices: _,
+            opp_aya_replacement: _,
+            displayed_hand_creators: _,
             turns_in_hand: _,
+            followup_discover_enchants: _,
             ench_parent: _,
             ench_cards: _,
             opp_hand_cost_delta: _,
+            opp_dark_gifts: _,
+            generated_hand_cost_enchants: _,
             opp_hand_cost_unknown: _,
             player_names: _,
             overload_this_game: _,
             corpses: _,
             corpses_spent: _,
             excavate_tier: _,
+            max_excavate_tier: _,
             max_resources: _,
             hero_power_used: _,
             jade_golem: _,
@@ -399,6 +434,7 @@ mod tests {
             cthun_maw: _,
             cthun_heart: _,
             script_data_num1: _,
+            yshaarj_remaining: _,
             script_data_num2: _,
             script_data_invalid: _,
             abyssal_curse_latest: _,
@@ -428,12 +464,14 @@ mod tests {
             hero_vitals: _,
             hero_entity_id: _,
             hero_power_entity: _,
+            hero_power_cards: _,
             minions_in_play: _,
             board_positions: _,
             unknown_type_in_play: _,
             board: _,
             mana: _,
             mana_used: _,
+            hand_limits: _,
             temp_mana: _,
             hero_atk: _,
             spell_power: _,
@@ -442,21 +480,32 @@ mod tests {
             weapon_atk: _,
             effect_damage_unlisted: _,
             entity_cost: _,
+            my_hand_payment: _,
+            nagaling_spells: _,
+            hand_temporary: _,
+            marshspawn_powered: _,
+            astrobiologist_effects: _,
             hand_attack: _,
+            held_school_spells: _,
+            school_holders_at_play: _,
             my_secret_cards: _,
             grave_entity_cards: _,
             fatigue: _,
             effects: _,
+            godfrey_queues: _,
             quest_tag_cache: _,
             secret_classes: _,
             secret_locked: _,
             herald: _,
             amount_healed: _,
+            last_healing_turn: _,
+            healing_deals_damage: _,
             leyline_trigger: _,
             asteroid_damage: _,
             extra_animal_companion: _,
             cthun_abilities: _,
             assembled: _,
+            elise_location_parts: _,
             // 不保存：流水线与会话基础设施（来源键由 Tracker 另存进快照）。
             pending: _,
             local_heuristic: _,
@@ -464,6 +513,8 @@ mod tests {
             recent_discovers: _,
             match_source_key: _,
             pending_secret_elims: _,
+            last_opp_secret_response: _,
+            pending_end_mana_secret: _,
             discover: _,
             pending_overflowed: _,
             // 仅匹配当前卡组代码时恢复。
@@ -488,6 +539,7 @@ mod tests {
             my_hand_gained: _,
             active_secrets: _,
             secret_creators: _,
+            secret_hand_origins: _,
             opp_known_secrets: _,
             // 恢复的落点（由快照写入，本身不被采集）。
             reconnect_held_replay: _,
@@ -496,6 +548,7 @@ mod tests {
             reconnect_board_replay: _,
             // 不保存：按回合滚动的临时量（重连落在某个回合中间，回合边界会重置它们）。
             cards_played_this_turn: _,
+            my_counted_plays: _,
             cards_drawn_this_turn: _,
             spells_this_turn: _,
             spells_last_turn: _,
@@ -504,6 +557,7 @@ mod tests {
             extra_turn_candidate: _,
             current_player_at_turn: _,
             minions_died_this_turn: _,
+            reported_turn_deaths: _,
             turn_start_wall: _,
             turn_played: _,
             turn_drawn: _,
@@ -521,16 +575,41 @@ mod tests {
             countered: _,
             // 不保存：只活在变异体自己那个 PLAY 块里的待定复制（块尾就消费掉）。
             mutant_copies: _,
+            pending_board_copies: _,
+            fins_copies: _,
+            cheese_upgrades: _,
+            // 断线期间组合牌可能移区或变形，快照后需重新取证。
+            murozond_members: _,
+            shuffled_hand_products: _,
             // 不保存：重连 / 中途接入所在的回合看不全，重连时置为未知。
             opp_hero_damaged_on_my_turn: _,
             unobserved_turn: _,
         } = &cs;
         let SessionHistory {
             origin_history: _,
+            hogger_copies: _,
+            beatrix_batches: _,
+            mugzee_opening_powers: _,
+            opp_beatrix_selection: _,
             play_timeline_truncated: _,
             opp_premium: _,
+            opp_last_play: _,
+            opp_play_pools: _,
+            my_amalgam_plays: _,
+            opp_dark_gift_births: _,
+            opp_deck_generation_births: _,
+            opp_drawn_spell_copies: _,
+            opp_shuffled_spell_casts: _,
+            opp_play_products: _,
+            pillar_hands: _,
+            opp_shuffle_choices: _,
+            opp_later_summons: _,
+            ectoplasm_births: _,
+            informant_outcomes: _,
+            observed_assemble_donors: _,
             opp_summoned: _,
             deck_positions: _,
+            deck_ends: _,
             opp_deck: _,
             opp_deck_imported: _,
             mulligan_count: _,
@@ -539,6 +618,7 @@ mod tests {
             sideboard_taken: _,
             opp_deck_origin: _,
             entity_drawers: _,
+            void_cards: _,
             opp_deck_debited: _,
             my_unresolved_draws: _,
             opp_deck_generated: _,
@@ -572,8 +652,10 @@ mod tests {
             conflux_hand_guess: _,
             starships_launched: _,
             deck_burned_by: _,
+            scythe_consumed: _,
             discarded_by_entity: _,
             excavator_removed: _,
+            excavated_twice: _,
             companion_upgrades: _,
             once_per_game: _,
             secret_triggers: _,
@@ -601,6 +683,8 @@ mod tests {
             opp_hand: _,
             opp_known_secrets: _,
             secret_creators: _,
+            secret_hand_origins: _,
+            secret_classes: _,
         } = &snapshot.replay;
     }
 
@@ -628,7 +712,7 @@ mod tests {
             .opp
             .schools_this_turn
             .insert("FIRE".into());
-        cs.history.opp_prepared.insert(33);
+        cs.history.opp_prepared.insert(33, 4);
         cs.history.faceless_enigma.insert(
             5,
             FacelessEnigmaRec {
@@ -839,6 +923,7 @@ mod tests {
             match_source_key: original.clone(),
             game_start_log_ts: Some(1_000),
             game_start_wall: 2_000,
+            ..GameIdentity::default()
         };
 
         let mut plain = tracker();

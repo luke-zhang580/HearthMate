@@ -32,6 +32,7 @@ struct_readers! {
         req spell,
         req weapon,
         req location,
+        opt hero,
     }
 
     fn analysis_rarity -> DeckAnalysisRarity {

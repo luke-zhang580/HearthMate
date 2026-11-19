@@ -1,10 +1,9 @@
 //! Toast（四种反馈通道之一，另三种是行内提示、横幅与对话框；统一通知宿主）。
 //!
 //! DOM：`#toast-host > .toast.<kind>[role=status][aria-live]` → `svg.ic.lg.f` 状态图标 + `span.txt`
-//! + 可选 `button.action` + 常驻条的 `button.close`（`svg.ic.sm` 关闭图标）；样式在
-//!   `components-main.css`（CSS 零改动）。
+//! + 可选 `button.action` + `button.close`（`svg.ic.sm` 关闭图标）；样式在 `components-main.css`。
 //!
-//! 规格：ok / info 4 s、warn 6 s、**err 常驻带关闭键**；hover 暂停（移开重新计满时长）；最多叠 3 条，
+//! 规格：ok / info 4 s、warn 6 s、err 常驻，全部可手动关闭；带动作的定时条 hover 暂停（移开重新计满时长）；最多叠 3 条，
 //! 叠满时挤掉最旧的一条**可自动消失、无动作**的——常驻条与带动作的条受保护（`data-keep`），
 //! 全是受保护的条时允许叠到 5 条，再多才挤最旧的。没有宿主（`ToastHost` 未挂）时打到控制台，不静默吞掉。
 //!
@@ -111,7 +110,7 @@ struct ToastItem {
     kind: ToastKind,
     text: String,
     action_label: Option<String>,
-    /// 停留时长（0 = 常驻，带关闭键）
+    /// 停留时长（0 = 常驻）
     duration_ms: u32,
     /// 受保护：常驻或带动作
     keep: bool,
@@ -312,25 +311,11 @@ fn toast_view(item: ToastItem, tr: Tr) -> impl IntoView {
     } else {
         "polite"
     };
+    let pause_on_hover = action_label.is_some() && duration_ms > 0;
     let action = action_label.map(|label| {
         view! {
             <button type="button" class="action" on:click=move |_| run_action(id)>
                 {label}
-            </button>
-        }
-    });
-    // 常驻条必须给关闭键（err 常驻带 i-close）；读作「关闭」
-    let close = (duration_ms == 0).then(|| {
-        view! {
-            <button
-                type="button"
-                class="close"
-                aria-label=tr.t("fatal.dismiss")
-                on:click=move |_| remove(id)
-            >
-                <svg class="ic sm" aria-hidden="true">
-                    <use href="#i-close"></use>
-                </svg>
             </button>
         }
     });
@@ -340,15 +325,32 @@ fn toast_view(item: ToastItem, tr: Tr) -> impl IntoView {
             role="status"
             aria-live=live
             data-keep=keep.then_some("1")
-            on:mouseenter=move |_| pause(id)
-            on:mouseleave=move |_| resume(id, duration_ms)
+            on:mouseenter=move |_| {
+                if pause_on_hover {
+                    pause(id);
+                }
+            }
+            on:mouseleave=move |_| {
+                if pause_on_hover {
+                    resume(id, duration_ms);
+                }
+            }
         >
             <svg class="ic lg f" aria-hidden="true">
                 <use href=kind.icon()></use>
             </svg>
             <span class="txt">{text}{repeats}</span>
             {action}
-            {close}
+            <button
+                type="button"
+                class="btn icon sm close"
+                aria-label=tr.t("fatal.dismiss")
+                on:click=move |_| remove(id)
+            >
+                <svg class="ic sm" aria-hidden="true">
+                    <use href="#i-close"></use>
+                </svg>
+            </button>
         </div>
     }
 }

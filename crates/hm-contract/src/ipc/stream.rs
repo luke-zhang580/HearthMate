@@ -35,6 +35,9 @@ pub mod events {
     pub const OVERLAY_HOTKEY: &str = "overlay-hotkey";
     /// 锁定态按住 Alt 的临时交互进出（载荷是布尔）。
     pub const OVERLAY_PEEK: &str = "overlay-peek";
+    /// Physical Alt key state while the overlay is visible, independent of cursor hit testing.
+    pub const OVERLAY_POOL_HOLD: &str = "overlay-pool-hold";
+    pub const OVERLAY_PLAYED_POOL_DISMISS: &str = "overlay-played-pool-dismiss";
     /// 剪贴板里出现新的卡组码时推给主窗（载荷是卡组码字符串），主窗弹导入横幅。
     pub const CLIPBOARD_DECK: &str = "clipboard-deck";
     /// 悬浮层要主窗到前台并深链时，宿主转推给主窗（载荷 `{ tab, anchor? }`；与悬浮层调的同名命令是两条路）。
@@ -134,10 +137,11 @@ pub const STATE_STREAM_AUDIENCE_MAIN: &str = "mainProjection";
 /// 主窗投影解的顶层键（`AppState` 的线上名，按 `AppState` 字段序）：hm-ui 主窗的合帧器只拷 / 只留这些，
 /// 声明了 [`STATE_STREAM_AUDIENCE_MAIN`] 的订阅宿主只写这些（含分片键 `settings` / `cloud` / `skin`）。
 /// hm-ui `MainState` 增删顶层字段时同步这里（hm-ui `state.rs` 的守卫用例按样例快照核对解码结果不变）。
-pub const MAIN_PROJECTION_KEYS: [&str; 14] = [
+pub const MAIN_PROJECTION_KEYS: [&str; 15] = [
     "seq",
     "arenaRevision",
     "matchesRevision",
+    "deckLibRevision",
     "lang",
     "settings",
     "hs",

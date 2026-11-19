@@ -15,14 +15,14 @@
 //! 那个，Rust `{:.N}` 取偶数——`52.25` 写 `52.3` 而不是 `52.2`；`Math.round` 得到的 −0 由 `js_number_to_string` 写成 `0`）。
 
 use hm_contract::arena_draft::{
-    ArenaDraftListKind, ArenaDraftListVM, ArenaDraftRedraftRowVM, ArenaDraftRedraftVM,
+    ArenaDraftConditionalOption, ArenaDraftListKind, ArenaDraftListVM, ArenaDraftRedraftRowVM, ArenaDraftRedraftVM,
     ArenaDraftRowVM, ArenaDraftStageKind, ArenaDraftStageVM, ArenaDraftStatVM, ArenaDraftVM,
-    ArenaDraftWidgetVM, ArenaStatTone,
+    ArenaDraftWidgetVM, ArenaDraftedCardVM, ArenaStatTone,
 };
 use hm_contract::jsfmt::{compact_count, js_number_to_string, js_round, js_to_fixed};
 use hm_contract::presentation::UiText;
 use hm_contract::types::{
-    ArenaOfferCard, ArenaOfferVM, ArenaRedraftCardVM, ArenaRedraftVM, ArenaStatContext,
+    ArenaOfferCard, ArenaOfferVM, ArenaRedraftCardVM, ArenaRedraftVM, ArenaRun, ArenaStatContext,
     ArenaStatsMode, ArenaWrKind, MemReaderVM,
 };
 
@@ -54,7 +54,66 @@ pub fn arena_draft_vm(input: &ArenaDraftInput<'_>) -> ArenaDraftVM {
     ArenaDraftVM {
         stage: stage_vm(input, redraft_hint),
         list: list_vm(input),
+        drafted: Vec::new(),
     }
+}
+
+pub(super) fn drafted_cards(
+    run: &ArenaRun,
+    options: &[&str],
+    cards: &crate::cards::CardsDb,
+    rules: Option<&hm_core::rules::RuleSet>,
+) -> Vec<ArenaDraftedCardVM> {
+    use hm_core::rules::arena_draft::{
+        arena_draft_cards_link, arena_draft_condition, arena_draft_discard_link, ArenaDraftGeneration,
+    };
+
+    let deck = super::view::arena_run_effective_deck(run);
+    let mut counts = indexmap::IndexMap::<String, i64>::new();
+    for id in super::live::arena_live_deck_card_ids(&run.picks, deck.as_deref()) {
+        *counts.entry(id).or_default() += 1;
+    }
+    let hero_class = run.hero_card_id.as_deref().and_then(|id| cards.class_of(id));
+    let drafted_ids: Vec<_> = counts.keys().map(String::as_str).collect();
+    let generation = ArenaDraftGeneration::new(cards, rules, hero_class.as_deref(), &drafted_ids, options);
+    let mut rows = Vec::with_capacity(counts.len());
+    for (card_id, count) in &counts {
+        let card = cards.get_by_alias(card_id);
+        let linked_options = options
+            .iter()
+            .copied()
+            .filter(|option| arena_draft_cards_link(cards, rules, option, card_id))
+            .map(str::to_owned)
+            .collect();
+        let discard_options = options.iter().copied()
+            .filter(|option| arena_draft_discard_link(cards, option, card_id))
+            .map(str::to_owned)
+            .collect();
+        let conditional_options = options.iter().filter_map(|option| {
+            let condition = arena_draft_condition(cards, option, card_id)
+                .or_else(|| generation.condition(cards, option, card_id))?;
+            Some(ArenaDraftConditionalOption { card_id: (*option).to_owned(), condition })
+        }).collect();
+        rows.push(ArenaDraftedCardVM {
+            name: card.map_or_else(|| card_id.clone(), |card| card.name.clone()),
+            cost: card.map_or(0, |card| card.cost),
+            rarity: card.and_then(|card| card.rarity.clone()),
+            pick_rate: None,
+            deck_impact: None,
+            deck_impact_tip: None,
+            card_id: card_id.clone(),
+            count: *count,
+            linked_options,
+            discard_options,
+            conditional_options,
+        });
+    }
+    rows.sort_by(|a, b| {
+        a.cost.cmp(&b.cost)
+            .then_with(|| hm_core::collate::compare_card_name(&a.name, &b.name))
+            .then_with(|| a.card_id.cmp(&b.card_id))
+    });
+    rows
 }
 
 /* ───────────────────────── 舞台 ───────────────────────── */
@@ -65,6 +124,9 @@ pub fn arena_draft_vm(input: &ArenaDraftInput<'_>) -> ArenaDraftVM {
 fn stage_vm(input: &ArenaDraftInput<'_>, redraft_hint: Option<UiText>) -> ArenaDraftStageVM {
     if let Some(offer) = input.offer {
         let parents = parent_cards(&offer.cards);
+        if parents.len() == 3 && offer.hero_power_choice == Some(true) {
+            return hero_power_stage_vm(offer, &parents, input.cloud_stats_enabled);
+        }
         if parents.len() == 3 && parents.iter().all(|c| c.card_id.starts_with("HERO_")) {
             return hero_stage_vm(offer, &parents, input.cloud_stats_enabled);
         }
@@ -100,6 +162,53 @@ fn stage_vm(input: &ArenaDraftInput<'_>, redraft_hint: Option<UiText>) -> ArenaD
             vec![draft_miss_reason(input), UiText::key("arena.missRefHint")],
             SEP,
         )),
+        ..ArenaDraftStageVM::default()
+    }
+}
+
+fn hero_power_stage_vm(
+    offer: &ArenaOfferVM,
+    parents: &[&ArenaOfferCard],
+    cloud_stats_enabled: bool,
+) -> ArenaDraftStageVM {
+    let with_head = parents.iter().any(|card| card.n.is_some());
+    let cards = parents
+        .iter()
+        .map(|card| {
+            let name = display_name(&card.name, &card.card_id);
+            let mut stats = vec![ArenaDraftStatVM {
+                label: UiText::raw(name),
+                value: card.wr.map_or_else(|| "—".to_owned(), |wr| format!("{wr:.1}%")),
+                tone: None,
+            }];
+            if let Some(global) = &card.hero_power_global {
+                stats.push(ArenaDraftStatVM {
+                    label: UiText::key("arena.statsGlobal"),
+                    value: format!("{:.1}%", global.wr),
+                    tone: None,
+                });
+            }
+            ArenaDraftWidgetVM {
+                card_id: card.card_id.clone(),
+                recommended: card.recommended == Some(true),
+                tip: hero_power_tip(card),
+                sample: card.n.map(|n| sample_text(compact_count(n as f64))),
+                stats,
+                package: None,
+            }
+        })
+        .collect();
+    let note = join_present([
+        Some(UiText::key("arena.heroPower")),
+        offer.stats_mode.map(mode_text),
+        offer.stats_context.and_then(class_stats_text),
+        stats_missing(parents).then(|| hero_power_stats_miss(cloud_stats_enabled)),
+    ]);
+    ArenaDraftStageVM {
+        kind: ArenaDraftStageKind::Offer,
+        cards,
+        with_head,
+        note,
         ..ArenaDraftStageVM::default()
     }
 }
@@ -258,12 +367,24 @@ fn list_vm(input: &ArenaDraftInput<'_>) -> ArenaDraftListVM {
         };
     }
     let all: Vec<&ArenaOfferCard> = cards.iter().collect();
+    let hero_power_choice = input
+        .offer
+        .is_some_and(|offer| offer.hero_power_choice == Some(true));
     ArenaDraftListVM {
         kind: ArenaDraftListKind::Offer,
         sub,
         waiting: None,
-        stats_miss: stats_missing(&all).then(|| stats_miss_reason(input.cloud_stats_enabled)),
-        rows: cards.iter().map(row_vm).collect(),
+        stats_miss: stats_missing(&all).then(|| {
+            if hero_power_choice {
+                hero_power_stats_miss(input.cloud_stats_enabled)
+            } else {
+                stats_miss_reason(input.cloud_stats_enabled)
+            }
+        }),
+        rows: cards
+            .iter()
+            .map(|card| row_vm(card, hero_power_choice))
+            .collect(),
         redraft: redraft.map(redraft_section),
     }
 }
@@ -272,6 +393,13 @@ fn list_vm(input: &ArenaDraftInput<'_>) -> ArenaDraftListVM {
 /// （`statsContext` 缺省时也写），没有候选时整句为空。
 fn list_sub(offer: Option<&ArenaOfferVM>) -> Option<UiText> {
     let mode = offer.and_then(|o| o.stats_mode).map(mode_text);
+    if let Some(offer) = offer.filter(|offer| offer.hero_power_choice == Some(true)) {
+        return join_present([
+            Some(UiText::key("arena.heroPower")),
+            mode,
+            offer.stats_context.and_then(class_stats_text),
+        ]);
+    }
     let ctx = match offer.and_then(|o| o.stats_context) {
         Some(ctx) if ctx != ArenaStatContext::Global => class_stats_text(ctx),
         _ if offer.is_some_and(|o| !o.cards.is_empty()) => Some(UiText::key("arena.statsGlobal")),
@@ -281,7 +409,7 @@ fn list_sub(offer: Option<&ArenaOfferVM>) -> Option<UiText> {
 }
 
 /// 列表里的一行候选（`renderArenaDraftListPanel` 循环体）。
-fn row_vm(card: &ArenaOfferCard) -> ArenaDraftRowVM {
+fn row_vm(card: &ArenaOfferCard, hero_power_choice: bool) -> ArenaDraftRowVM {
     let right = if card.recommended == Some(true) {
         Some(UiText::key("arena.offerRecommended"))
     } else {
@@ -290,10 +418,31 @@ fn row_vm(card: &ArenaOfferCard) -> ArenaDraftRowVM {
     ArenaDraftRowVM {
         card_id: card.card_id.clone(),
         right,
-        pct: card.wr.map(wr_text),
-        tip: card.wr.map(|_| UiText::join(offer_tip_parts(card), SEP)),
+        pct: card.wr.map(wr_text).or_else(|| {
+            let sample = card.hero_power_global.as_ref()?;
+            Some(UiText::join(vec![UiText::key("arena.statsGlobal"), wr_text(sample.wr)], SEP))
+        }),
+        tip: (card.wr.is_some() || card.hero_power_global.is_some()).then(|| {
+            if hero_power_choice {
+                hero_power_tip(card)
+            } else {
+                UiText::join(offer_tip_parts(card), SEP)
+            }
+        }),
         package: package_score_text(card),
     }
+}
+
+fn hero_power_tip(card: &ArenaOfferCard) -> UiText {
+    let mut parts = vec![UiText::raw(display_name(&card.name, &card.card_id))];
+    if let Some(wr) = card.wr {
+        parts.extend([UiText::key("arena.powerClassRate"), wr_text(wr)]);
+    }
+    parts.extend(card.n.map(|n| sample_text(n.to_string())));
+    if let Some(sample) = &card.hero_power_global {
+        parts.extend([UiText::key("arena.statsGlobal"), wr_text(sample.wr), sample_text(sample.n.to_string())]);
+    }
+    UiText::join(parts, SEP)
 }
 
 /// 重抽参考分节（`appendArenaRedraftSection`）。
@@ -365,6 +514,14 @@ fn stats_miss_reason(cloud_stats_enabled: bool) -> UiText {
     })
 }
 
+fn hero_power_stats_miss(cloud_stats_enabled: bool) -> UiText {
+    UiText::key(if cloud_stats_enabled {
+        "arena.heroPowerNoData"
+    } else {
+        "arena.heroPowerNeedCloud"
+    })
+}
+
 /// 候选的统计是不是全缺（`arenaOfferStatsMissing`）：一张都没有任何一项统计。空列表不算全缺。
 fn stats_missing(cards: &[&ArenaOfferCard]) -> bool {
     !cards.is_empty() && cards.iter().all(|c| !card_has_stats(c))
@@ -378,6 +535,7 @@ fn card_has_stats(card: &ArenaOfferCard) -> bool {
         card.pick_rate,
         card.pick_rate_high_wins,
         card.wr,
+        card.hero_power_global.as_ref().map(|sample| sample.wr),
         card.rank_score,
         card.package_avg,
     ]
@@ -1325,7 +1483,7 @@ mod tests {
             ),
         ]
         .join(" · ");
-        let row = row_vm(&c);
+        let row = row_vm(&c, false);
         assert_eq!(row.tip.as_ref().map(zh_render), Some(expect.clone()));
         assert_eq!(row.pct.as_ref().map(zh_render).as_deref(), Some("56%"));
         assert_eq!(
@@ -1344,7 +1502,7 @@ mod tests {
             zh_render(&widget_vm(&bare, false).tip),
             format!("CS2_033 · {}", zh_key("arena.refDeckWr"))
         );
-        assert!(row_vm(&bare).tip.is_none(), "没有胜率时列表不挂提示");
+        assert!(row_vm(&bare, false).tip.is_none(), "没有胜率时列表不挂提示");
     }
 
     /// 舞台注记与列表副标题的口径差（`arenaDraftNote` vs `renderArenaDraftListPanel` 的 `ctxLabel`）。

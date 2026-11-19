@@ -73,7 +73,7 @@ pub(crate) async fn send_settings(patch: &serde_json::Value) -> Option<IpcApplie
 
 /// JS `String(n)`：整数不带 `.0`、小数取最短往返表示；`-0` 写 `0`，非有限值照 JS 写 `NaN` / `Infinity`。
 ///
-/// 悬浮层避免链接 Rust 浮点格式化链，舞台、手牌标记、字号、大图 meta 与皮肤数值共用此函数：
+/// 悬浮层避免链接 Rust 浮点格式化链，舞台、手牌标记、字号 与皮肤数值共用此函数：
 /// `|x| < 1e15` 的整数走 `i64` 整型格式化（转 `i64` 无截断，`-0` → `0`）；其余在 wasm 里交给 JS
 /// `Number#toString`（[`crate::components::js_number_text`]，即 `String(n)` 本身），原生单测换成与宿主同一份的
 /// `hm_contract::jsfmt::js_number_to_string`（同为 `String(n)` 口径，指数写法也相同）。
@@ -116,86 +116,6 @@ pub(crate) fn to_fixed(x: f64, digits: u32) -> String {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use hm_contract::jsfmt::js_to_fixed as to_fixed;
-
-/// JS `parseFloat`：跳过前导空白，取最长的十进制数字前缀（`"56px"` → 56）；没有数字为 `None`。
-/// wasm 里直接交给 JS（悬浮层包不链 Rust 的浮点解析）。
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn parse_float_prefix(raw: &str) -> Option<f64> {
-    Some(js_sys::parse_float(raw)).filter(|v| !v.is_nan())
-}
-
-/// [`parse_float_prefix`] 的原生单测版：JS 不在，按十进制定点累加（前导空白、符号、整数 / 小数、指数）——尾数逐位
-/// `×10 + d`，小数位与指数合成一个十的幂次，再逐次 `×10` / `÷10`；整数与短小数精确，长小数可能差末位。
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn parse_float_prefix(raw: &str) -> Option<f64> {
-    let bytes = raw.trim_start().as_bytes();
-    let mut i = 0;
-    let negative = match bytes.first() {
-        Some(b'-') => {
-            i = 1;
-            true
-        }
-        Some(b'+') => {
-            i = 1;
-            false
-        }
-        _ => false,
-    };
-    let mut mantissa = 0.0_f64;
-    let mut digits = 0_usize;
-    let mut scale = 0_i32;
-    while let Some(&d) = bytes.get(i).filter(|b| b.is_ascii_digit()) {
-        mantissa = mantissa * 10.0 + f64::from(d - b'0');
-        digits += 1;
-        i += 1;
-    }
-    if bytes.get(i) == Some(&b'.') {
-        i += 1;
-        while let Some(&d) = bytes.get(i).filter(|b| b.is_ascii_digit()) {
-            mantissa = mantissa * 10.0 + f64::from(d - b'0');
-            digits += 1;
-            scale -= 1;
-            i += 1;
-        }
-    }
-    if digits == 0 {
-        return None;
-    }
-    if matches!(bytes.get(i), Some(b'e' | b'E')) {
-        let mut j = i + 1;
-        let exp_negative = match bytes.get(j) {
-            Some(b'-') => {
-                j += 1;
-                true
-            }
-            Some(b'+') => {
-                j += 1;
-                false
-            }
-            _ => false,
-        };
-        let exp_start = j;
-        let mut exp = 0_i32;
-        while let Some(&d) = bytes.get(j).filter(|b| b.is_ascii_digit()) {
-            exp = exp.saturating_mul(10).saturating_add(i32::from(d - b'0'));
-            j += 1;
-        }
-        // `7e` / `7e+`：指数没有数字，JS 只认到 `7`
-        if j > exp_start {
-            scale = scale.saturating_add(if exp_negative { -exp } else { exp });
-        }
-    }
-    // 超出 f64 范围的幂次早已是 0 / ∞，封顶免得长串指数空转
-    let mut value = mantissa;
-    for _ in 0..scale.unsigned_abs().min(400) {
-        if scale > 0 {
-            value *= 10.0;
-        } else {
-            value /= 10.0;
-        }
-    }
-    Some(if negative { -value } else { value })
-}
 
 /* ───────────────────────── 小表排序 ───────────────────────── */
 
@@ -660,34 +580,6 @@ mod tests {
         assert_eq!(to_fixed(3.0, 0), "3");
     }
 
-    #[test]
-    fn parse_float_prefix_matches_js_parse_float() {
-        assert_eq!(parse_float_prefix("56px"), Some(56.0));
-        assert_eq!(parse_float_prefix("  16"), Some(16.0));
-        assert_eq!(parse_float_prefix("72.5px"), Some(72.5));
-        assert_eq!(parse_float_prefix(".5em"), Some(0.5));
-        assert_eq!(parse_float_prefix("-4"), Some(-4.0));
-        assert_eq!(parse_float_prefix("1e2px"), Some(100.0));
-        assert_eq!(parse_float_prefix("3e"), Some(3.0));
-        assert_eq!(parse_float_prefix(""), None);
-        assert_eq!(parse_float_prefix("px"), None);
-        assert_eq!(parse_float_prefix("-"), None);
-        assert_eq!(parse_float_prefix("42vh"), Some(42.0));
-        assert_eq!(parse_float_prefix(" 52.5vh"), Some(52.5));
-        assert_eq!(parse_float_prefix("-3"), Some(-3.0));
-        assert_eq!(parse_float_prefix(".5px"), Some(0.5));
-        assert_eq!(parse_float_prefix("1e2x"), Some(100.0));
-        assert_eq!(parse_float_prefix("7e"), Some(7.0));
-        assert_eq!(parse_float_prefix("vh"), None);
-        assert_eq!(parse_float_prefix("-."), None);
-        // 定点累加：整数与常见小数精确，指数两向、带符号指数
-        assert_eq!(parse_float_prefix("+16vh"), Some(16.0));
-        assert_eq!(parse_float_prefix("46."), Some(46.0));
-        assert_eq!(parse_float_prefix("25e-1"), Some(2.5));
-        assert_eq!(parse_float_prefix("3E+1vh"), Some(30.0));
-        assert_eq!(parse_float_prefix("1e999"), Some(f64::INFINITY));
-        assert_eq!(parse_float_prefix("e5"), None);
-    }
 
     #[test]
     fn display_deck_name_falls_back_to_arena_mode_then_my_deck() {

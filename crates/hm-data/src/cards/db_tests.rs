@@ -360,8 +360,7 @@ fn sentinel_accepts_black_empire_set_37_0() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 竞技场系列合法性只在赛季名单健康时下结论：名单内 `Some(true)`、名单外 `Some(false)`；最近一次派生出错，
-/// 或哨兵在卡库里数出名单外的新系列（名单可能过期）时都回「拿不准」，计数器门控据此不收。
+/// 官方轮换覆盖的卡库版本仍可裁定；缺少已核实轮换且派生失败，或哨兵报出新系列时返回未知。
 #[test]
 fn arena_set_legality_answers_only_with_a_healthy_season_list() {
     let dir = tmp_dir("arena-legality");
@@ -386,6 +385,17 @@ fn arena_set_legality_answers_only_with_a_healthy_season_list() {
         None,
         "派生出错：拿不准"
     );
+    db.build = Some(256_589);
+    assert_eq!(
+        hm_core::CardsDb::arena_set_legality(&db, "TITANS"),
+        Some(true)
+    );
+    assert_eq!(
+        hm_core::CardsDb::arena_set_legality(&db, "REVENDRETH"),
+        Some(false)
+    );
+    db.build = Some(256_590);
+    assert_eq!(hm_core::CardsDb::arena_set_legality(&db, "TITANS"), None);
     db.arena_sets_state.last_error = None;
     let suspect: Vec<CardDataWire> = (0..ARENA_SENTINEL_MIN_NEW_SET_CARDS)
         .map(|i| {

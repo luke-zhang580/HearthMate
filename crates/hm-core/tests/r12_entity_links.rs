@@ -100,6 +100,8 @@ fn tracker() -> Tracker {
         named_card(3, "DRAGON_A", 122_500, "MINION"),
         named_card(3, "SPELL_B", 777, "SPELL"),
         named_card(3, "SPELL_C", 888, "SPELL"),
+        named_card(4, "CATA_479t", 123141, "SPELL"),
+        named_card(4, "CATA_479t2", 123142, "SPELL"),
         named_card(3, "TOK_A", 901, "SPELL"),
         named_card(3, "TOK_B", 902, "SPELL"),
         named_card(3, "TOK_C", 903, "SPELL"),
@@ -369,7 +371,7 @@ fn sands_of_time_created_cards_need_shattered_for_candidates() {
             .as_ref()
             .map(|p| p.iter().map(|c| c.card_id.clone()).collect())
     };
-    assert_eq!(possible(61), want(&["TOK_A", "TOK_B"]), "碎裂过的才给候选");
+    assert_eq!(possible(61), want(&["CATA_479t", "CATA_479t2"]), "碎裂标记只给可能入手的碎片");
     assert_eq!(possible(62), None, "没有 SHATTERED 的不给");
     assert_eq!(
         possible(63),

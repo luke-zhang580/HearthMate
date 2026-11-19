@@ -341,6 +341,30 @@ fn b2_20_fabled_guesses_follow_original_deck_evidence() {
     assert!(t.opp_vm().guess.is_none());
 }
 
+#[test]
+fn azshara_predicts_the_two_locations_from_the_original_deck() {
+    let (mut t, mut p) = begun(
+        tracker(vec![
+            card("TIME_211", 1, "MINION"),
+            card("TIME_211t1", 2, "LOCATION"),
+            card("TIME_211t2", 3, "LOCATION"),
+            card("TIME_211a", 4, "SPELL"),
+            card("TIME_211b", 5, "SPELL"),
+        ]),
+        "60:TIME_211:2:DECK",
+    );
+    log(&mut t, &mut p, &format!("@60 z=HAND\n{}", play(60)));
+    let mut ids: Vec<_> = t
+        .opp_vm()
+        .guess
+        .unwrap()
+        .into_iter()
+        .map(|c| c.card_id)
+        .collect();
+    ids.sort();
+    assert_eq!(ids, ["TIME_211t1", "TIME_211t2"]);
+}
+
 fn candidates(t: &Tracker) -> Vec<(String, bool)> {
     t.secrets_vm()
         .expect("有活跃奥秘")

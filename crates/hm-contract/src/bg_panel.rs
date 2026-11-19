@@ -44,6 +44,10 @@ pub enum BgPinKind {
     Minion,
     #[serde(rename = "race")]
     Race,
+    #[serde(rename = "tier")]
+    Tier,
+    #[serde(rename = "mechanic")]
+    Mechanic,
 }
 
 /// `bg-pin` 的动作：翻转一项置顶 / 开关「记住置顶」。
@@ -104,6 +108,17 @@ pub enum BgCombatSide {
 /* ───────────────────────────── 通用件 ───────────────────────────── */
 
 bg_panel_contract! {
+    /// Marker flags for one occupied board slot, in the live tavern order.
+    pub struct BgShopMarkVM {
+        pub entity_id: i64,
+        pub pinned: bool,
+        pub triple: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub suggested: Option<bool>,
+    }
+}
+
+bg_panel_contract! {
     /// 键值提示的一行（`setTipKv` 的 `[键, 值]`）。
     pub struct BgKvRowVM {
         pub key: UiText,
@@ -126,6 +141,10 @@ bg_panel_contract! {
         pub minions: Vec<String>,
         /// 置顶种族（战棋部落口径：MECHANICAL 记成 MECH），按置顶顺序
         pub races: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub tiers: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub mechanics: Vec<String>,
         /// 「记住置顶」开着：上面两份来自设置（跨局）；关着时来自宿主内存里的本局置顶
         pub remember: bool,
     }
@@ -180,6 +199,10 @@ bg_panel_contract! {
         /// 置顶命中（挂 `.pinned`）：随从本身被置顶为 minion，它的种族被置顶为 race；都没有时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pin: Option<BgPinKind>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub golden: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub suggested: Option<bool>,
         /// 提示：`bg.shopTriple` 与 `bg.pin.shopMinion` / `bg.pin.shopRace` 以 ` · ` 连接；都没有时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub tip: Option<UiText>,
@@ -427,6 +450,15 @@ bg_panel_contract! {
         /// 环境区；异常 / 饰品 / 部落 / 三连 / 血线 / 商店 / MMR 全无时缺省（整块不出）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub env: Option<BgEnvVM>,
+        /// Board slots including unmarked entries, used to center the tavern row.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub shop_marks: Option<Vec<BgShopMarkVM>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub highlight_golden: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub suggest_cards: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub suggest_tribes: Option<bool>,
         /// 生命曲线行；没有曲线时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub hp_curve: Option<BgHpCurveVM>,

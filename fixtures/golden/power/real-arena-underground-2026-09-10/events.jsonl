@@ -1,6 +1,8 @@
 {"logTime":"21:37:31.5476207","type":"gameStart"}
+{"playerId":1,"tag":"MAXHANDSIZE","type":"playerTag","value":10}
 {"playerId":1,"teamId":1,"type":"playerTeam"}
 {"playerId":1,"tag":"MAXRESOURCES","type":"playerTag","value":10}
+{"playerId":2,"tag":"MAXHANDSIZE","type":"playerTag","value":10}
 {"playerId":2,"teamId":2,"type":"playerTeam"}
 {"playerId":2,"tag":"MAXRESOURCES","type":"playerTag","value":10}
 {"beingPlayed":false,"cardId":"","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":4,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"DECK","type":"zone"}
@@ -181,6 +183,7 @@
 {"cardId":"TIME_715","cardType":"SPELL","controller":1,"entityId":7,"tag":"ZONE_POSITION","type":"entityTag","value":4,"zone":"HAND"}
 {"cardId":"REV_COIN2","cardType":"SPELL","controller":1,"entityId":70,"tag":"ZONE_POSITION","type":"entityTag","value":5,"zone":"HAND"}
 {"cardId":"REV_COIN2","cardType":"SPELL","controller":1,"entityId":70,"tag":"NUM_TURNS_IN_HAND","type":"entityTag","value":1,"zone":"HAND"}
+{"cardId":"REV_COIN2","cardType":"SPELL","controller":1,"entityId":70,"tag":"COIN_CARD","type":"entityTag","value":1,"zone":"HAND"}
 {"beingPlayed":false,"cardId":"REV_COIN2","cardType":"SPELL","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":70,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"HAND","type":"zone"}
 {"deck":{"1":26,"2":30},"hand":{"1":5,"2":0},"type":"counts"}
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":61,"from":"DECK","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"HAND","type":"zone"}
@@ -312,6 +315,8 @@
 {"cardId":"","controller":2,"entityId":60,"tag":"ZONE_POSITION","type":"entityTag","value":5,"zone":"HAND"}
 {"blockSeq":33,"entityId":56,"type":"actionCheckpoint"}
 {"playerId":2,"tag":"RESOURCES_USED","type":"playerTag","value":2}
+{"blockSeq":33,"playerId":2,"type":"manaExhausted"}
+{"blockSeq":33,"count":1,"playerId":2,"turn":3,"type":"cardPlayCount"}
 {"cardId":"","controller":2,"entityId":60,"tag":"ZONE_POSITION","type":"entityTag","value":4,"zone":"HAND"}
 {"cardId":"","controller":2,"entityId":50,"tag":"ZONE_POSITION","type":"entityTag","value":3,"zone":"HAND"}
 {"cardId":"","controller":2,"entityId":65,"tag":"ZONE_POSITION","type":"entityTag","value":2,"zone":"HAND"}
@@ -327,6 +332,7 @@
 {"cardId":"DINO_435","controller":2,"creatorCardId":"CAP_407","creatorDbfId":129888,"entityId":81,"premium":0,"type":"reveal","zone":"GRAVEYARD"}
 {"beingPlayed":false,"cardId":"TIME_064","cardType":"MINION","controller":2,"creatorCardId":"CAP_407","creatorDbfId":129888,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":82,"from":"SETASIDE","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"GRAVEYARD","type":"zone"}
 {"cardId":"TIME_064","controller":2,"creatorCardId":"CAP_407","creatorDbfId":129888,"entityId":82,"premium":0,"type":"reveal","zone":"GRAVEYARD"}
+{"cardId":"","controller":2,"entityId":80,"tag":"DISPLAYED_CREATOR","type":"entityTag","value":56,"zone":"SETASIDE"}
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":83,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"SETASIDE","type":"zone"}
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":83,"from":"SETASIDE","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":80,"from":"SETASIDE","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
@@ -339,6 +345,7 @@
 {"cardId":"CAP_407","cardType":"SPELL","controller":2,"entityId":56,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"GRAVEYARD"}
 {"beingPlayed":true,"cardId":"CAP_407","cardType":"SPELL","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":56,"from":"PLAY","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"GRAVEYARD","type":"zone"}
 {"playerId":2,"tag":"HM_PLAY_MANA_SPENT","type":"playerTag","value":2}
+{"playerId":2,"turn":3,"type":"turnEndedWithoutMana"}
 {"cardId":"CAP_105","cardType":"SPELL","controller":1,"entityId":22,"tag":"NUM_TURNS_IN_HAND","type":"entityTag","value":4,"zone":"HAND"}
 {"cardId":"CAP_103","cardType":"WEAPON","controller":1,"entityId":24,"tag":"NUM_TURNS_IN_HAND","type":"entityTag","value":4,"zone":"HAND"}
 {"cardId":"REV_COIN2","cardType":"SPELL","controller":1,"entityId":70,"tag":"NUM_TURNS_IN_HAND","type":"entityTag","value":4,"zone":"HAND"}
@@ -359,6 +366,7 @@
 {"cardId":"CAP_105","cardType":"SPELL","controller":1,"entityId":5,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"HAND"}
 {"cardId":"CAP_105","cardType":"SPELL","controller":1,"entityId":5,"tag":"ZONE_POSITION","type":"entityTag","value":7,"zone":"HAND"}
 {"blockSeq":45,"entityId":70,"type":"actionCheckpoint"}
+{"blockSeq":45,"count":1,"playerId":1,"turn":4,"type":"cardPlayCount"}
 {"cardId":"CAP_105","cardType":"SPELL","controller":1,"entityId":5,"tag":"ZONE_POSITION","type":"entityTag","value":6,"zone":"HAND"}
 {"cardId":"EDR_454","cardType":"LOCATION","controller":1,"entityId":33,"tag":"ZONE_POSITION","type":"entityTag","value":5,"zone":"HAND"}
 {"cardId":"REV_COIN2","cardType":"SPELL","controller":1,"entityId":70,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"HAND"}
@@ -372,6 +380,8 @@
 {"blockSeq":47,"entityId":10,"type":"actionCheckpoint"}
 {"playerId":1,"tag":"TEMP_RESOURCES","type":"playerTag","value":0}
 {"playerId":1,"tag":"RESOURCES_USED","type":"playerTag","value":2}
+{"blockSeq":47,"playerId":1,"type":"manaExhausted"}
+{"blockSeq":47,"count":2,"playerId":1,"turn":4,"type":"cardPlayCount"}
 {"cardId":"CAP_105","cardType":"SPELL","controller":1,"entityId":5,"tag":"ZONE_POSITION","type":"entityTag","value":5,"zone":"HAND"}
 {"cardId":"EDR_454","cardType":"LOCATION","controller":1,"entityId":33,"tag":"ZONE_POSITION","type":"entityTag","value":4,"zone":"HAND"}
 {"cardId":"TLC_600","cardType":"MINION","controller":1,"entityId":25,"tag":"ZONE_POSITION","type":"entityTag","value":3,"zone":"HAND"}
@@ -391,6 +401,8 @@
 {"playerId":1,"tag":"HM_PLAY_MANA_SPENT","type":"playerTag","value":3}
 {"blockSeq":49,"entityId":5,"type":"actionCheckpoint"}
 {"playerId":1,"tag":"RESOURCES_USED","type":"playerTag","value":2}
+{"blockSeq":49,"playerId":1,"type":"manaExhausted"}
+{"blockSeq":49,"count":3,"playerId":1,"turn":4,"type":"cardPlayCount"}
 {"cardId":"CAP_105","cardType":"SPELL","controller":1,"entityId":5,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"HAND"}
 {"beingPlayed":false,"cardId":"CAP_104","cardType":"MINION","controller":1,"creatorCardId":"CAP_105","creatorDbfId":127017,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":87,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"SETASIDE","type":"zone"}
 {"deck":{"1":24,"2":25},"hand":{"1":4,"2":5},"type":"counts"}
@@ -410,6 +422,7 @@
 {"cardId":"CAP_107","cardType":"MINION","controller":1,"entityId":88,"tag":"BATTLECRY","type":"entityTag","value":1,"zone":"HAND"}
 {"cardId":"CAP_107","cardType":"MINION","controller":1,"entityId":88,"tag":"NUM_TURNS_IN_HAND","type":"entityTag","value":1,"zone":"HAND"}
 {"cardId":"CAP_107","cardType":"MINION","controller":1,"entityId":88,"tag":"ZONE_POSITION","type":"entityTag","value":5,"zone":"HAND"}
+{"cardId":"CAP_107","cardType":"MINION","controller":1,"entityId":88,"tag":"DISPLAYED_CREATOR","type":"entityTag","value":5,"zone":"HAND"}
 {"cardId":"CAP_107t","cardType":"MINION","controller":1,"entityId":90,"tag":"ZONE_POSITION","type":"entityTag","value":2,"zone":"PLAY"}
 {"cardId":"CAP_107t","cardType":"MINION","controller":1,"entityId":90,"tag":"ATK","type":"entityTag","value":1,"zone":"PLAY"}
 {"cardId":"CAP_107t","cardType":"MINION","controller":1,"entityId":90,"tag":"HEALTH","type":"entityTag","value":1,"zone":"PLAY"}
@@ -428,6 +441,7 @@
 {"cardId":"CAP_105","cardType":"SPELL","controller":1,"entityId":5,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"GRAVEYARD"}
 {"beingPlayed":true,"cardId":"CAP_105","cardType":"SPELL","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":5,"from":"PLAY","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"GRAVEYARD","type":"zone"}
 {"playerId":1,"tag":"HM_PLAY_MANA_SPENT","type":"playerTag","value":2}
+{"playerId":1,"turn":4,"type":"turnEndedWithoutMana"}
 {"amount":1,"armorAbsorbed":0,"cardId":"HERO_08b","controller":2,"entityId":68,"isHero":true,"type":"damage"}
 {"cardId":"HERO_08b","cardType":"HERO","controller":2,"entityId":68,"tag":"DAMAGE","type":"entityTag","value":1,"zone":"PLAY"}
 {"amount":1,"armorAbsorbed":0,"cardId":"HERO_08b","controller":2,"entityId":68,"isHero":true,"type":"damage"}
@@ -450,6 +464,7 @@
 {"cardId":"","controller":2,"entityId":54,"tag":"ZONE_POSITION","type":"entityTag","value":6,"zone":"HAND"}
 {"blockSeq":63,"entityId":53,"type":"actionCheckpoint"}
 {"playerId":2,"tag":"RESOURCES_USED","type":"playerTag","value":1}
+{"blockSeq":63,"count":1,"playerId":2,"turn":5,"type":"cardPlayCount"}
 {"cardId":"","controller":2,"entityId":54,"tag":"ZONE_POSITION","type":"entityTag","value":5,"zone":"HAND"}
 {"cardId":"","controller":2,"entityId":80,"tag":"ZONE_POSITION","type":"entityTag","value":4,"zone":"HAND"}
 {"cardId":"","controller":2,"entityId":60,"tag":"ZONE_POSITION","type":"entityTag","value":3,"zone":"HAND"}
@@ -472,6 +487,7 @@
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":95,"from":"SETASIDE","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":24,"2":24},"hand":{"1":5,"2":6},"type":"counts"}
 {"cardId":"","controller":2,"entityId":95,"tag":"ZONE_POSITION","type":"entityTag","value":6,"zone":"HAND"}
+{"cardId":"","controller":2,"entityId":95,"tag":"DISPLAYED_CREATOR","type":"entityTag","value":53,"zone":"HAND"}
 {"cardId":"TLC_461","cardType":"MINION","controller":2,"entityId":53,"tag":"COST","type":"entityTag","value":1,"zone":"PLAY"}
 {"beingPlayed":true,"cardId":"TLC_461","cardType":"MINION","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":53,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"cardId":"TLC_461","controller":2,"entityId":53,"premium":0,"type":"reveal","zone":"PLAY"}
@@ -485,18 +501,23 @@
 {"playerId":2,"tag":"HM_PLAY_MANA_SPENT","type":"playerTag","value":1}
 {"blockSeq":65,"entityId":95,"type":"actionCheckpoint"}
 {"playerId":2,"tag":"RESOURCES_USED","type":"playerTag","value":3}
+{"blockSeq":65,"playerId":2,"type":"manaExhausted"}
+{"blockSeq":65,"count":2,"playerId":2,"turn":5,"type":"cardPlayCount"}
 {"cardId":"","controller":2,"entityId":95,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"HAND"}
 {"cardId":"JAIL_312","cardType":"SPELL","controller":2,"entityId":95,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"PLAY"}
 {"cardId":"JAIL_312","cardType":"SPELL","controller":2,"entityId":95,"tag":"NUM_TURNS_IN_HAND","type":"entityTag","value":1,"zone":"PLAY"}
 {"cardId":"JAIL_312","cardType":"SPELL","controller":2,"entityId":95,"tag":"DISPLAY_CARD_ON_MOUSEOVER","type":"entityTag","value":564,"zone":"PLAY"}
 {"cardId":"","controller":2,"entityId":97,"tag":"ZONE_POSITION","type":"entityTag","value":6,"zone":"HAND"}
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":97,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
+{"cardId":"","controller":2,"entityId":97,"tag":"DISPLAYED_CREATOR","type":"entityTag","value":95,"zone":"HAND"}
 {"cardId":"","controller":2,"entityId":98,"tag":"ZONE_POSITION","type":"entityTag","value":7,"zone":"HAND"}
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":98,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":24,"2":24},"hand":{"1":5,"2":7},"type":"counts"}
+{"cardId":"","controller":2,"entityId":98,"tag":"DISPLAYED_CREATOR","type":"entityTag","value":95,"zone":"HAND"}
 {"cardId":"","controller":2,"entityId":99,"tag":"ZONE_POSITION","type":"entityTag","value":8,"zone":"HAND"}
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":99,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":24,"2":24},"hand":{"1":5,"2":8},"type":"counts"}
+{"cardId":"","controller":2,"entityId":99,"tag":"DISPLAYED_CREATOR","type":"entityTag","value":95,"zone":"HAND"}
 {"cardId":"JAIL_312","cardType":"SPELL","controller":2,"entityId":95,"tag":"COST","type":"entityTag","value":2,"zone":"GRAVEYARD"}
 {"beingPlayed":true,"cardId":"JAIL_312","cardType":"SPELL","controller":2,"creatorCardId":"TLC_461","creatorDbfId":118192,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":95,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"cardId":"JAIL_312","controller":2,"creatorCardId":"TLC_461","creatorDbfId":118192,"entityId":95,"premium":0,"type":"reveal","zone":"PLAY"}
@@ -504,6 +525,7 @@
 {"cardId":"JAIL_312","cardType":"SPELL","controller":2,"entityId":95,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"GRAVEYARD"}
 {"beingPlayed":true,"cardId":"JAIL_312","cardType":"SPELL","controller":2,"creatorCardId":"TLC_461","creatorDbfId":118192,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":95,"from":"PLAY","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"GRAVEYARD","type":"zone"}
 {"playerId":2,"tag":"HM_PLAY_MANA_SPENT","type":"playerTag","value":2}
+{"playerId":2,"turn":5,"type":"turnEndedWithoutMana"}
 {"cardId":"CAP_105","cardType":"SPELL","controller":1,"entityId":22,"tag":"NUM_TURNS_IN_HAND","type":"entityTag","value":6,"zone":"HAND"}
 {"cardId":"CAP_103","cardType":"WEAPON","controller":1,"entityId":24,"tag":"NUM_TURNS_IN_HAND","type":"entityTag","value":6,"zone":"HAND"}
 {"cardId":"TLC_600","cardType":"MINION","controller":1,"entityId":25,"tag":"NUM_TURNS_IN_HAND","type":"entityTag","value":6,"zone":"HAND"}
@@ -532,6 +554,7 @@
 {"cardId":"EDR_570","cardType":"SPELL","controller":1,"entityId":14,"tag":"ZONE_POSITION","type":"entityTag","value":6,"zone":"HAND"}
 {"blockSeq":77,"entityId":88,"type":"actionCheckpoint"}
 {"playerId":1,"tag":"RESOURCES_USED","type":"playerTag","value":1}
+{"blockSeq":77,"count":1,"playerId":1,"turn":6,"type":"cardPlayCount"}
 {"cardId":"EDR_570","cardType":"SPELL","controller":1,"entityId":14,"tag":"ZONE_POSITION","type":"entityTag","value":5,"zone":"HAND"}
 {"cardId":"CAP_107","cardType":"MINION","controller":1,"entityId":88,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"HAND"}
 {"cardId":"CAP_107","cardType":"MINION","controller":1,"entityId":88,"tag":"ZONE_POSITION","type":"entityTag","value":4,"zone":"PLAY"}
@@ -540,6 +563,7 @@
 {"beingPlayed":false,"cardId":"CAP_107t","cardType":"MINION","controller":1,"creatorCardId":"CAP_107","creatorDbfId":127099,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":101,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"cardId":"CAP_107t","cardType":"MINION","controller":1,"entityId":101,"tag":"COST","type":"entityTag","value":1,"zone":"HAND"}
 {"cardId":"CAP_107t","cardType":"MINION","controller":1,"entityId":101,"tag":"ATK","type":"entityTag","value":1,"zone":"HAND"}
+{"cardId":"CAP_107t","cardType":"MINION","controller":1,"entityId":101,"tag":"DISPLAYED_CREATOR","type":"entityTag","value":88,"zone":"HAND"}
 {"cardId":"CAP_107","cardType":"MINION","controller":1,"entityId":88,"tag":"COST","type":"entityTag","value":1,"zone":"PLAY"}
 {"beingPlayed":true,"cardId":"CAP_107","cardType":"MINION","controller":1,"creatorCardId":"CAP_105","creatorDbfId":127017,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":88,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"cardId":"CAP_107","cardType":"MINION","controller":1,"entityId":88,"tag":"COST","type":"entityTag","value":1,"zone":"PLAY"}
@@ -551,6 +575,8 @@
 {"playerId":1,"tag":"HM_PLAY_MANA_SPENT","type":"playerTag","value":1}
 {"blockSeq":79,"entityId":22,"type":"actionCheckpoint"}
 {"playerId":1,"tag":"RESOURCES_USED","type":"playerTag","value":3}
+{"blockSeq":79,"playerId":1,"type":"manaExhausted"}
+{"blockSeq":79,"count":2,"playerId":1,"turn":6,"type":"cardPlayCount"}
 {"cardId":"CAP_107t","cardType":"MINION","controller":1,"entityId":101,"tag":"ZONE_POSITION","type":"entityTag","value":5,"zone":"HAND"}
 {"cardId":"EDR_570","cardType":"SPELL","controller":1,"entityId":14,"tag":"ZONE_POSITION","type":"entityTag","value":4,"zone":"HAND"}
 {"cardId":"EDR_454","cardType":"LOCATION","controller":1,"entityId":33,"tag":"ZONE_POSITION","type":"entityTag","value":3,"zone":"HAND"}
@@ -575,6 +601,7 @@
 {"cardId":"CAP_107","cardType":"MINION","controller":1,"entityId":105,"tag":"BATTLECRY","type":"entityTag","value":1,"zone":"HAND"}
 {"cardId":"CAP_107","cardType":"MINION","controller":1,"entityId":105,"tag":"NUM_TURNS_IN_HAND","type":"entityTag","value":1,"zone":"HAND"}
 {"cardId":"CAP_107","cardType":"MINION","controller":1,"entityId":105,"tag":"ZONE_POSITION","type":"entityTag","value":6,"zone":"HAND"}
+{"cardId":"CAP_107","cardType":"MINION","controller":1,"entityId":105,"tag":"DISPLAYED_CREATOR","type":"entityTag","value":22,"zone":"HAND"}
 {"cardId":"CAP_107t","cardType":"MINION","controller":1,"entityId":106,"tag":"ZONE_POSITION","type":"entityTag","value":5,"zone":"PLAY"}
 {"cardId":"CAP_107t","cardType":"MINION","controller":1,"entityId":106,"tag":"ATK","type":"entityTag","value":1,"zone":"PLAY"}
 {"cardId":"CAP_107t","cardType":"MINION","controller":1,"entityId":106,"tag":"HEALTH","type":"entityTag","value":1,"zone":"PLAY"}
@@ -602,6 +629,7 @@
 {"attackerController":1,"attackerIsHero":false,"targetController":2,"targetHasDivineShield":false,"targetIsHero":true,"type":"attack"}
 {"amount":1,"armorAbsorbed":0,"attackerController":1,"attackerEntityId":90,"attackerIsMinion":true,"cardId":"HERO_08b","controller":2,"entityId":68,"isHero":true,"type":"damage"}
 {"cardId":"HERO_08b","cardType":"HERO","controller":2,"entityId":68,"tag":"DAMAGE","type":"entityTag","value":8,"zone":"PLAY"}
+{"playerId":1,"turn":6,"type":"turnEndedWithoutMana"}
 {"cardId":"TLC_461","cardType":"MINION","controller":2,"entityId":53,"tag":"DAMAGE","type":"entityTag","value":1,"zone":"PLAY"}
 {"cardId":"TLC_461","cardType":"MINION","controller":2,"entityId":53,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"PLAY"}
 {"beingPlayed":false,"cardId":"TLC_461","cardType":"MINION","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":53,"from":"PLAY","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"GRAVEYARD","type":"zone"}
@@ -631,6 +659,7 @@
 {"cardId":"","controller":2,"entityId":49,"tag":"ZONE_POSITION","type":"entityTag","value":9,"zone":"HAND"}
 {"blockSeq":99,"entityId":97,"type":"actionCheckpoint"}
 {"playerId":2,"tag":"RESOURCES_USED","type":"playerTag","value":1}
+{"blockSeq":99,"count":1,"playerId":2,"turn":7,"type":"cardPlayCount"}
 {"cardId":"","controller":2,"entityId":49,"tag":"ZONE_POSITION","type":"entityTag","value":8,"zone":"HAND"}
 {"cardId":"","controller":2,"entityId":99,"tag":"ZONE_POSITION","type":"entityTag","value":7,"zone":"HAND"}
 {"cardId":"","controller":2,"entityId":98,"tag":"ZONE_POSITION","type":"entityTag","value":6,"zone":"HAND"}
@@ -661,6 +690,7 @@
 {"playerId":2,"tag":"HM_PLAY_MANA_SPENT","type":"playerTag","value":1}
 {"blockSeq":102,"entityId":98,"type":"actionCheckpoint"}
 {"playerId":2,"tag":"RESOURCES_USED","type":"playerTag","value":2}
+{"blockSeq":102,"count":2,"playerId":2,"turn":7,"type":"cardPlayCount"}
 {"cardId":"","controller":2,"entityId":49,"tag":"ZONE_POSITION","type":"entityTag","value":7,"zone":"HAND"}
 {"cardId":"","controller":2,"entityId":99,"tag":"ZONE_POSITION","type":"entityTag","value":6,"zone":"HAND"}
 {"cardId":"","controller":2,"entityId":98,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"HAND"}
@@ -688,6 +718,7 @@
 {"playerId":2,"tag":"HM_PLAY_MANA_SPENT","type":"playerTag","value":1}
 {"blockSeq":105,"entityId":99,"type":"actionCheckpoint"}
 {"playerId":2,"tag":"RESOURCES_USED","type":"playerTag","value":3}
+{"blockSeq":105,"count":3,"playerId":2,"turn":7,"type":"cardPlayCount"}
 {"cardId":"","controller":2,"entityId":49,"tag":"ZONE_POSITION","type":"entityTag","value":6,"zone":"HAND"}
 {"cardId":"","controller":2,"entityId":99,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"HAND"}
 {"cardId":"EX1_277","cardType":"SPELL","controller":2,"entityId":99,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"PLAY"}
@@ -718,6 +749,7 @@
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":115,"from":"SETASIDE","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"cardId":"","controller":2,"entityId":80,"tag":"PREPARE","type":"entityTag","value":0,"zone":"HAND"}
 {"cardId":"","controller":2,"entityId":80,"tag":"PREPARE_REVEALED","type":"entityTag","value":0,"zone":"HAND"}
+{"playerId":2,"turn":7,"type":"turnEndedWithoutMana"}
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":114,"from":"PLAY","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"GRAVEYARD","type":"zone"}
 {"cardId":"CAP_103","cardType":"WEAPON","controller":1,"entityId":24,"tag":"NUM_TURNS_IN_HAND","type":"entityTag","value":8,"zone":"HAND"}
 {"cardId":"TLC_600","cardType":"MINION","controller":1,"entityId":25,"tag":"NUM_TURNS_IN_HAND","type":"entityTag","value":8,"zone":"HAND"}
@@ -741,6 +773,7 @@
 {"cardId":"TIME_715","cardType":"SPELL","controller":1,"entityId":7,"tag":"ZONE_POSITION","type":"entityTag","value":7,"zone":"HAND"}
 {"blockSeq":121,"entityId":14,"type":"actionCheckpoint"}
 {"playerId":1,"tag":"RESOURCES_USED","type":"playerTag","value":1}
+{"blockSeq":121,"count":1,"playerId":1,"turn":8,"type":"cardPlayCount"}
 {"cardId":"TIME_715","cardType":"SPELL","controller":1,"entityId":7,"tag":"ZONE_POSITION","type":"entityTag","value":6,"zone":"HAND"}
 {"cardId":"CAP_107","cardType":"MINION","controller":1,"entityId":105,"tag":"ZONE_POSITION","type":"entityTag","value":5,"zone":"HAND"}
 {"cardId":"CAP_107t","cardType":"MINION","controller":1,"entityId":101,"tag":"ZONE_POSITION","type":"entityTag","value":4,"zone":"HAND"}
@@ -762,6 +795,8 @@
 {"playerId":1,"tag":"HM_PLAY_MANA_SPENT","type":"playerTag","value":1}
 {"blockSeq":123,"entityId":24,"type":"actionCheckpoint"}
 {"playerId":1,"tag":"RESOURCES_USED","type":"playerTag","value":4}
+{"blockSeq":123,"playerId":1,"type":"manaExhausted"}
+{"blockSeq":123,"count":2,"playerId":1,"turn":8,"type":"cardPlayCount"}
 {"cardId":"TIME_715","cardType":"SPELL","controller":1,"entityId":7,"tag":"ZONE_POSITION","type":"entityTag","value":5,"zone":"HAND"}
 {"cardId":"CAP_107","cardType":"MINION","controller":1,"entityId":105,"tag":"ZONE_POSITION","type":"entityTag","value":4,"zone":"HAND"}
 {"cardId":"CAP_107t","cardType":"MINION","controller":1,"entityId":101,"tag":"ZONE_POSITION","type":"entityTag","value":3,"zone":"HAND"}
@@ -780,6 +815,7 @@
 {"attackerController":1,"attackerIsHero":false,"targetController":2,"targetHasDivineShield":false,"targetIsHero":true,"type":"attack"}
 {"amount":6,"armorAbsorbed":0,"attackerController":1,"attackerEntityId":10,"attackerIsMinion":true,"cardId":"HERO_08b","controller":2,"entityId":68,"isHero":true,"type":"damage"}
 {"cardId":"HERO_08b","cardType":"HERO","controller":2,"entityId":68,"tag":"DAMAGE","type":"entityTag","value":17,"zone":"PLAY"}
+{"playerId":1,"turn":8,"type":"turnEndedWithoutMana"}
 {"cardId":"TLC_600","cardType":"MINION","controller":1,"entityId":25,"tag":"NUM_TURNS_IN_HAND","type":"entityTag","value":9,"zone":"HAND"}
 {"cardId":"EDR_454","cardType":"LOCATION","controller":1,"entityId":33,"tag":"NUM_TURNS_IN_HAND","type":"entityTag","value":8,"zone":"HAND"}
 {"cardId":"CAP_107t","cardType":"MINION","controller":1,"entityId":101,"tag":"NUM_TURNS_IN_HAND","type":"entityTag","value":4,"zone":"HAND"}
@@ -798,6 +834,8 @@
 {"cardId":"","controller":2,"entityId":42,"tag":"ZONE_POSITION","type":"entityTag","value":7,"zone":"HAND"}
 {"blockSeq":136,"entityId":65,"type":"actionCheckpoint"}
 {"playerId":2,"tag":"RESOURCES_USED","type":"playerTag","value":5}
+{"blockSeq":136,"playerId":2,"type":"manaExhausted"}
+{"blockSeq":136,"count":1,"playerId":2,"turn":9,"type":"cardPlayCount"}
 {"cardId":"","controller":2,"entityId":42,"tag":"ZONE_POSITION","type":"entityTag","value":6,"zone":"HAND"}
 {"cardId":"","controller":2,"entityId":49,"tag":"ZONE_POSITION","type":"entityTag","value":5,"zone":"HAND"}
 {"cardId":"","controller":2,"entityId":54,"tag":"ZONE_POSITION","type":"entityTag","value":4,"zone":"HAND"}
@@ -824,6 +862,7 @@
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":122,"from":"SETASIDE","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":22,"2":22},"hand":{"1":5,"2":7},"type":"counts"}
 {"cardId":"","controller":2,"entityId":122,"tag":"ZONE_POSITION","type":"entityTag","value":7,"zone":"HAND"}
+{"cardId":"","controller":2,"entityId":122,"tag":"DISPLAYED_CREATOR","type":"entityTag","value":65,"zone":"HAND"}
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":125,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"SETASIDE","type":"zone"}
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":125,"from":"SETASIDE","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"cardId":"JAIL_123","cardType":"MINION","controller":2,"entityId":65,"tag":"COST","type":"entityTag","value":5,"zone":"PLAY"}
@@ -837,6 +876,7 @@
 {"cardId":"JAIL_123","cardType":"MINION","controller":2,"entityId":65,"tag":"BATTLECRY","type":"entityTag","value":1,"zone":"PLAY"}
 {"playerId":2,"tag":"HM_MINION_MANA_SPENT","type":"playerTag","value":5}
 {"playerId":2,"tag":"HM_PLAY_MANA_SPENT","type":"playerTag","value":5}
+{"playerId":2,"turn":9,"type":"turnEndedWithoutMana"}
 {"cardId":"TLC_600","cardType":"MINION","controller":1,"entityId":25,"tag":"NUM_TURNS_IN_HAND","type":"entityTag","value":10,"zone":"HAND"}
 {"cardId":"EDR_454","cardType":"LOCATION","controller":1,"entityId":33,"tag":"NUM_TURNS_IN_HAND","type":"entityTag","value":9,"zone":"HAND"}
 {"cardId":"CAP_107t","cardType":"MINION","controller":1,"entityId":101,"tag":"NUM_TURNS_IN_HAND","type":"entityTag","value":5,"zone":"HAND"}
@@ -861,6 +901,7 @@
 {"cardId":"EDR_572","cardType":"MINION","controller":1,"entityId":31,"tag":"ZONE_POSITION","type":"entityTag","value":6,"zone":"HAND"}
 {"blockSeq":148,"entityId":105,"type":"actionCheckpoint"}
 {"playerId":1,"tag":"RESOURCES_USED","type":"playerTag","value":1}
+{"blockSeq":148,"count":1,"playerId":1,"turn":10,"type":"cardPlayCount"}
 {"cardId":"EDR_572","cardType":"MINION","controller":1,"entityId":31,"tag":"ZONE_POSITION","type":"entityTag","value":5,"zone":"HAND"}
 {"cardId":"TIME_715","cardType":"SPELL","controller":1,"entityId":7,"tag":"ZONE_POSITION","type":"entityTag","value":4,"zone":"HAND"}
 {"cardId":"CAP_107","cardType":"MINION","controller":1,"entityId":105,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"HAND"}
@@ -870,6 +911,7 @@
 {"beingPlayed":false,"cardId":"CAP_107t","cardType":"MINION","controller":1,"creatorCardId":"CAP_107","creatorDbfId":127099,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":127,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"cardId":"CAP_107t","cardType":"MINION","controller":1,"entityId":127,"tag":"COST","type":"entityTag","value":1,"zone":"HAND"}
 {"cardId":"CAP_107t","cardType":"MINION","controller":1,"entityId":127,"tag":"ATK","type":"entityTag","value":1,"zone":"HAND"}
+{"cardId":"CAP_107t","cardType":"MINION","controller":1,"entityId":127,"tag":"DISPLAYED_CREATOR","type":"entityTag","value":105,"zone":"HAND"}
 {"cardId":"CAP_107","cardType":"MINION","controller":1,"entityId":105,"tag":"COST","type":"entityTag","value":1,"zone":"PLAY"}
 {"beingPlayed":true,"cardId":"CAP_107","cardType":"MINION","controller":1,"creatorCardId":"CAP_105","creatorDbfId":127017,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":105,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"cardId":"CAP_107","cardType":"MINION","controller":1,"entityId":105,"tag":"COST","type":"entityTag","value":1,"zone":"PLAY"}
@@ -881,6 +923,7 @@
 {"playerId":1,"tag":"HM_PLAY_MANA_SPENT","type":"playerTag","value":1}
 {"blockSeq":150,"entityId":101,"type":"actionCheckpoint"}
 {"playerId":1,"tag":"RESOURCES_USED","type":"playerTag","value":2}
+{"blockSeq":150,"count":2,"playerId":1,"turn":10,"type":"cardPlayCount"}
 {"cardId":"CAP_107t","cardType":"MINION","controller":1,"entityId":127,"tag":"ZONE_POSITION","type":"entityTag","value":5,"zone":"HAND"}
 {"cardId":"EDR_572","cardType":"MINION","controller":1,"entityId":31,"tag":"ZONE_POSITION","type":"entityTag","value":4,"zone":"HAND"}
 {"cardId":"TIME_715","cardType":"SPELL","controller":1,"entityId":7,"tag":"ZONE_POSITION","type":"entityTag","value":3,"zone":"HAND"}
@@ -897,6 +940,7 @@
 {"playerId":1,"tag":"HM_PLAY_MANA_SPENT","type":"playerTag","value":1}
 {"blockSeq":152,"entityId":127,"type":"actionCheckpoint"}
 {"playerId":1,"tag":"RESOURCES_USED","type":"playerTag","value":3}
+{"blockSeq":152,"count":3,"playerId":1,"turn":10,"type":"cardPlayCount"}
 {"cardId":"CAP_107t","cardType":"MINION","controller":1,"entityId":127,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"HAND"}
 {"cardId":"CAP_107t","cardType":"MINION","controller":1,"entityId":127,"tag":"ZONE_POSITION","type":"entityTag","value":4,"zone":"PLAY"}
 {"cardId":"CAP_107t","cardType":"MINION","controller":1,"entityId":127,"tag":"COST","type":"entityTag","value":1,"zone":"PLAY"}
@@ -910,6 +954,8 @@
 {"playerId":1,"tag":"HM_PLAY_MANA_SPENT","type":"playerTag","value":1}
 {"blockSeq":154,"entityId":33,"type":"actionCheckpoint"}
 {"playerId":1,"tag":"RESOURCES_USED","type":"playerTag","value":5}
+{"blockSeq":154,"playerId":1,"type":"manaExhausted"}
+{"blockSeq":154,"count":4,"playerId":1,"turn":10,"type":"cardPlayCount"}
 {"cardId":"EDR_572","cardType":"MINION","controller":1,"entityId":31,"tag":"ZONE_POSITION","type":"entityTag","value":3,"zone":"HAND"}
 {"cardId":"TIME_715","cardType":"SPELL","controller":1,"entityId":7,"tag":"ZONE_POSITION","type":"entityTag","value":2,"zone":"HAND"}
 {"cardId":"EDR_454","cardType":"LOCATION","controller":1,"entityId":33,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"HAND"}
@@ -932,6 +978,7 @@
 {"cardId":"EDR_454t","cardType":"MINION","controller":1,"entityId":131,"tag":"TAG_SCRIPT_DATA_NUM_1","type":"entityTag","value":132,"zone":"SETASIDE"}
 {"cardId":"EDR_454t","cardType":"MINION","controller":1,"entityId":131,"tag":"DISPLAY_CARD_ON_MOUSEOVER","type":"entityTag","value":122500,"zone":"SETASIDE"}
 {"cardId":"EDR_454t","cardType":"MINION","controller":1,"entityId":131,"tag":"DISPLAY_CARD_ON_MOUSEOVER","type":"entityTag","value":122500,"zone":"SETASIDE"}
+{"cardId":"EDR_454t","cardType":"MINION","controller":1,"entityId":131,"tag":"DISPLAYED_CREATOR","type":"entityTag","value":33,"zone":"SETASIDE"}
 {"beingPlayed":false,"cardId":"EDR_454t","cardType":"MINION","controller":1,"creatorCardId":"EDR_454","creatorDbfId":114215,"deathrattle":true,"dormant":false,"duringMulligan":false,"entityId":131,"from":"SETASIDE","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"cardId":"EDR_454t","cardType":"MINION","controller":1,"entityId":131,"tag":"COST","type":"entityTag","value":1,"zone":"PLAY"}
 {"cardId":"EDR_454t","cardType":"MINION","controller":1,"entityId":131,"tag":"ATK","type":"entityTag","value":0,"zone":"PLAY"}
@@ -952,6 +999,7 @@
 {"attackerController":1,"attackerIsHero":false,"targetController":2,"targetHasDivineShield":false,"targetIsHero":true,"type":"attack"}
 {"amount":6,"armorAbsorbed":0,"attackerController":1,"attackerEntityId":10,"attackerIsMinion":true,"cardId":"HERO_08b","controller":2,"entityId":68,"isHero":true,"type":"damage"}
 {"cardId":"HERO_08b","cardType":"HERO","controller":2,"entityId":68,"tag":"DAMAGE","type":"entityTag","value":26,"zone":"PLAY"}
+{"playerId":1,"turn":10,"type":"turnEndedWithoutMana"}
 {"cardId":"JAIL_123","cardType":"MINION","controller":2,"entityId":65,"tag":"DAMAGE","type":"entityTag","value":3,"zone":"PLAY"}
 {"cardId":"JAIL_123","cardType":"MINION","controller":2,"entityId":65,"tag":"DAMAGE","type":"entityTag","value":4,"zone":"PLAY"}
 {"cardId":"TLC_600","cardType":"MINION","controller":1,"entityId":25,"tag":"NUM_TURNS_IN_HAND","type":"entityTag","value":11,"zone":"HAND"}
@@ -970,6 +1018,8 @@
 {"cardId":"","controller":2,"entityId":37,"tag":"ZONE_POSITION","type":"entityTag","value":8,"zone":"HAND"}
 {"blockSeq":176,"entityId":122,"type":"actionCheckpoint"}
 {"playerId":2,"tag":"RESOURCES_USED","type":"playerTag","value":6}
+{"blockSeq":176,"playerId":2,"type":"manaExhausted"}
+{"blockSeq":176,"count":1,"playerId":2,"turn":11,"type":"cardPlayCount"}
 {"cardId":"","controller":2,"entityId":37,"tag":"ZONE_POSITION","type":"entityTag","value":7,"zone":"HAND"}
 {"cardId":"","controller":2,"entityId":122,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"HAND"}
 {"cardId":"MEND_505","controller":2,"entityId":122,"tag":"PREMIUM","type":"entityTag","value":3}
@@ -981,12 +1031,16 @@
 {"cardId":"JAIL_123e","controller":2,"creatorCardId":"JAIL_123","creatorDbfId":126354,"entityId":125,"premium":1,"type":"reveal","zone":"PLAY"}
 {"cardId":"","controller":2,"entityId":134,"tag":"ZONE_POSITION","type":"entityTag","value":8,"zone":"HAND"}
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":134,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
+{"cardId":"","controller":2,"entityId":134,"tag":"DISPLAYED_CREATOR","type":"entityTag","value":122,"zone":"HAND"}
 {"cardId":"","controller":2,"entityId":135,"tag":"ZONE_POSITION","type":"entityTag","value":9,"zone":"HAND"}
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":135,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":21,"2":21},"hand":{"1":3,"2":9},"type":"counts"}
+{"cardId":"","controller":2,"entityId":135,"tag":"DISPLAYED_CREATOR","type":"entityTag","value":122,"zone":"HAND"}
 {"cardId":"","controller":2,"entityId":136,"tag":"ZONE_POSITION","type":"entityTag","value":10,"zone":"HAND"}
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":136,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":21,"2":21},"hand":{"1":3,"2":10},"type":"counts"}
+{"cardId":"","controller":2,"entityId":136,"tag":"DISPLAYED_CREATOR","type":"entityTag","value":122,"zone":"HAND"}
+{"controller":2,"prefab":"MEND_505_Arcanomicon_SpawnToHand_Super","sourceCardId":"MEND_505","sourceEntityId":122,"targets":[134,135,136],"type":"subSpellEnd"}
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":137,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"SETASIDE","type":"zone"}
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":138,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"SETASIDE","type":"zone"}
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":139,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"SETASIDE","type":"zone"}
@@ -1057,6 +1111,7 @@
 {"playerId":2,"tag":"CORPSES","type":"playerTag","value":2}
 {"cardId":"TIME_715","cardType":"SPELL","controller":1,"entityId":7,"tag":"COST","type":"entityTag","value":5,"zone":"HAND"}
 {"blockSeq":183,"entityId":136,"type":"actionCheckpoint"}
+{"blockSeq":183,"count":2,"playerId":2,"turn":11,"type":"cardPlayCount"}
 {"cardId":"","controller":2,"entityId":136,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"HAND"}
 {"cardId":"MEND_504","cardType":"SPELL","controller":2,"entityId":136,"tag":"TAG_SCRIPT_DATA_NUM_1","type":"entityTag","value":1,"zone":"HAND"}
 {"cardId":"MEND_504","cardType":"SPELL","controller":2,"entityId":136,"tag":"TAG_SCRIPT_DATA_NUM_2","type":"entityTag","value":1,"zone":"HAND"}
@@ -1069,6 +1124,7 @@
 {"cardId":"","controller":2,"entityId":48,"tag":"ZONE_POSITION","type":"entityTag","value":10,"zone":"HAND"}
 {"cardId":"","controller":2,"entityId":48,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"HAND"}
 {"cardId":"","controller":2,"entityId":48,"tag":"ZONE_POSITION","type":"entityTag","value":10,"zone":"HAND"}
+{"playerId":2,"turn":11,"type":"secondCardDrawn"}
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":151,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"SETASIDE","type":"zone"}
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":151,"from":"SETASIDE","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"cardId":"MEND_504","cardType":"SPELL","controller":2,"entityId":136,"tag":"COST","type":"entityTag","value":0,"zone":"GRAVEYARD"}
@@ -1079,6 +1135,7 @@
 {"beingPlayed":true,"cardId":"MEND_504","cardType":"SPELL","controller":2,"creatorCardId":"MEND_505","creatorDbfId":123514,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":136,"from":"PLAY","premium":1,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"GRAVEYARD","type":"zone"}
 {"cardId":"MEND_504","cardType":"SPELL","controller":2,"entityId":136,"tag":"TAG_SCRIPT_DATA_NUM_2","type":"entityTag","value":0,"zone":"GRAVEYARD"}
 {"blockSeq":185,"entityId":134,"type":"actionCheckpoint"}
+{"blockSeq":185,"count":3,"playerId":2,"turn":11,"type":"cardPlayCount"}
 {"cardId":"","controller":2,"entityId":48,"tag":"ZONE_POSITION","type":"entityTag","value":9,"zone":"HAND"}
 {"cardId":"","controller":2,"entityId":135,"tag":"ZONE_POSITION","type":"entityTag","value":8,"zone":"HAND"}
 {"cardId":"","controller":2,"entityId":134,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"HAND"}
@@ -1104,6 +1161,7 @@
 {"cardId":"MEND_500","cardType":"SPELL","controller":2,"entityId":134,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"GRAVEYARD"}
 {"beingPlayed":true,"cardId":"MEND_500","cardType":"SPELL","controller":2,"creatorCardId":"MEND_505","creatorDbfId":123514,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":134,"from":"PLAY","premium":1,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"GRAVEYARD","type":"zone"}
 {"cardId":"MEND_500","cardType":"SPELL","controller":2,"entityId":134,"tag":"TAG_SCRIPT_DATA_NUM_2","type":"entityTag","value":0,"zone":"GRAVEYARD"}
+{"playerId":2,"turn":11,"type":"turnEndedWithoutMana"}
 {"cardId":"TLC_600","cardType":"MINION","controller":1,"entityId":25,"tag":"NUM_TURNS_IN_HAND","type":"entityTag","value":12,"zone":"HAND"}
 {"cardId":"TIME_715","cardType":"SPELL","controller":1,"entityId":7,"tag":"NUM_TURNS_IN_HAND","type":"entityTag","value":5,"zone":"HAND"}
 {"cardId":"EDR_572","cardType":"MINION","controller":1,"entityId":31,"tag":"NUM_TURNS_IN_HAND","type":"entityTag","value":3,"zone":"HAND"}

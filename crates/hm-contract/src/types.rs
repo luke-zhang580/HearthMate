@@ -78,20 +78,22 @@ macro_rules! tracked_mechanics {
 mod deck;
 pub use deck::{
     CardVM, CreatedCardVM, DeckAnalysis, DeckAnalysisRarity, DeckAnalysisSideboard,
-    DeckAnalysisTypes, DeckRecord, DeckRunes, DeckSource, DeckVM, SavedDeck, SideboardGroupVM,
+    DeckAnalysisTypes, DeckRecord, DeckRunes, DeckSource, DeckVM, OwnHandCardVM, SavedDeck,
+    SideboardGroupVM,
 };
 
 mod opp;
 pub use opp::{
     CardBuffVM, DeckKnownCardVM, DeckKnownSource, DeckPosition, DeckPositionNamed, OppArchetypeVM,
     OppCardVM, OppGuessCardVM, OppHandCardVM, OppHandOrigin, OppHistoryVM, OppSummonedVM, OppVM,
-    PossibleCardVM,
+    IcebeltDrawHint, PossibleCardVM,
 };
 
 mod board;
 pub use board::{
     BoardMinionVM, BoardVM, CardLiteVM, EffectKind, EffectVM, EffectsVM, GraveCardVM, GraveKind,
     GravePoolBadgeVM, GravePoolCardVM, GravePoolsVM, GraveVM, SecretCardVM, SecretVM,
+    SpecialZoneCardVM, SpecialZoneVM,
 };
 
 mod card_detail;
@@ -106,7 +108,7 @@ pub use counters_vm::{CountersVM, SpellSchoolCountVM};
 
 mod game;
 pub use game::{
-    BgVM, CoinPlay, DiscoverCardVM, DiscoverVM, GameVM, SessionRecapVM, StreakResult, StreakVM,
+    BgVM, CoinPlay, DiscoverCardVM, DiscoverGiftVM, DiscoverVM, GameVM, SessionRecapVM, StreakResult, StreakVM,
     UnsupportedMode,
 };
 
@@ -141,7 +143,7 @@ pub use matches::{
 mod arena;
 pub use arena::{
     ArenaDeckEntry, ArenaMode, ArenaOfferCard, ArenaOfferSource, ArenaOfferVM, ArenaPackageHintVM,
-    ArenaPick, ArenaRedraftCardVM, ArenaRedraftVM, ArenaRun, ArenaRunTally, ArenaSideboardEntry,
+    ArenaPick, ArenaPowerSample, ArenaRedraftCardVM, ArenaRedraftVM, ArenaRun, ArenaRunTally, ArenaSideboardEntry,
     ArenaStatContext, ArenaStatsMode, ArenaWrKind, ARENA_RUN_MAX_DECK_CODES, MAX_ARENA_RUNS,
 };
 

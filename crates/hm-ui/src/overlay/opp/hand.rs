@@ -16,7 +16,7 @@ use hm_contract::types::OppHandCardVM;
 use leptos::prelude::*;
 
 use super::super::ctx::use_overlay;
-use super::{hand_drawer, index_keys, keyed_rows, order, pool_flag, ui};
+use super::{hand_drawer_tip, index_keys, keyed_rows, order, pool_flag, ui};
 use crate::components::card_row::{self, row_shell, RowAttrs, RowMark, RowRef, RowSlots};
 use crate::i18n::Tr;
 use crate::pages::tip_kv_attrs;
@@ -134,8 +134,62 @@ pub(super) fn HandSection() -> impl IntoView {
 pub(super) fn packed(c: &OppHandCardVM) -> bool {
     c.known != Some(true)
         && c.opening_coin != Some(true)
+        && c.coin != Some(true)
+        && c.source_kind != OppHandSource::Recovered
+        && c.known_card_type.is_none()
+        && c.known_rarity.is_none()
+        && c.icebelt_draw.is_none()
+        && c.health_payment != Some(true)
+        && c.temporary != Some(true)
+        && c.live_creator_pool != Some(true)
+        && c.visible_cost().is_none()
+        && c.generation_cost.is_none()
+        && c.minimum_discovered_cost.is_none()
+        && c.discovered_printed_cost.is_none()
+        && c.selected_dark_gifts.as_ref().is_none_or(Vec::is_empty)
+        && c.unchosen_options.as_ref().is_none_or(Vec::is_empty)
         && c.possible_cards.as_ref().is_none_or(Vec::is_empty)
         && c.pool_key.as_deref().is_none_or(str::is_empty)
+}
+
+pub(in crate::overlay) fn hidden_hand_cost(tr: Tr, card: &OppHandCardVM) -> Option<String> {
+    if let Some(cost) = card.visible_cost().or(card.generation_cost) {
+        return Some(cost.to_string());
+    }
+    if let Some(minimum) = card.minimum_discovered_cost { return Some(format!("≥{minimum}")); }
+    if let Some(cost) = card.discovered_printed_cost { return Some(cost.to_string()); }
+    card.previous_printed_cost.map(|n| {
+        tr.fmt("overlay.previousPrintedCostShort", &[("n", &n.to_string())])
+    })
+}
+
+pub(in crate::overlay) fn hand_cost_tip(tr: Tr, card: &OppHandCardVM) -> Vec<(String, String)> {
+    let cost_transform = matches!(card.shifting_source_card_id.as_deref(), Some("TTN_485" | "RLK_545"));
+    let cost_label = if cost_transform || card.creator_card_id.as_deref() == Some("BE_009t3") {
+        "overlay.preTransformHandCost"
+    } else {
+        "overlay.oppHandGenerationCost"
+    };
+    let mut rows: Vec<_> = [("overlay.discoveredPrintedCost", card.discovered_printed_cost), ("overlay.minimumDiscoveredCost", card.minimum_discovered_cost), (cost_label, card.generation_cost),
+        ("overlay.previousPrintedCost", card.previous_printed_cost)]
+        .into_iter().filter_map(|(key, cost)| Some((tr.get(key), cost?.to_string()))).collect();
+    if cost_transform && card.generation_cost.is_none() {
+        rows.push((tr.get(cost_label), tr.get("overlay.missingTransformCost")));
+    }
+    rows
+}
+
+pub(in crate::overlay) fn hand_generation_stats_tip(tr: Tr, card: &OppHandCardVM) -> Option<(String, String)> {
+    if let Some([attack, health]) = card.generation_stats {
+        return Some((tr.get("overlay.oppHandGenerationStats"), format!("{attack}/{health}")));
+    }
+    let [attack, health] = card.generation_stat_bonus?;
+    let label = if card.known_card_type.as_deref() == Some("WEAPON") {
+        "overlay.oppHandWeaponBonus"
+    } else {
+        "overlay.oppHandGenerationBonus"
+    };
+    Some((tr.get(label), format!("{attack:+}/{health:+}")))
 }
 
 /// 压缩行里一枚胶囊的渲染数据：每张牌仍单独给出入手回合、来源与悬停详情。
@@ -210,7 +264,7 @@ fn hand_chip_view(tr: Tr, c: &OppHandCardVM) -> AnyView {
 pub(super) struct HandRow {
     /// 行根 class：`row` + `known`（身份已知：左缘 accent）/ `unknown` + `age-old`（久持）
     pub class: String,
-    /// 身份已知时的卡牌 id（卡图背景 + 卡牌大图锚点）
+    /// 身份已知时的卡牌 id（卡图背景及联动描边）
     pub card_id: Option<String>,
     /// `gem` / 隐藏身份 `gem r-unknown back`
     pub gem_class: &'static str,
@@ -234,6 +288,7 @@ fn source_key(source: OppHandSource) -> &'static str {
     match source {
         OppHandSource::Start => "overlay.oppHandStart",
         OppHandSource::Drawn => "overlay.oppHandDrawn",
+        OppHandSource::Recovered => "overlay.oppHandRecovered",
         OppHandSource::Created => "legend.mark.created",
         OppHandSource::Stolen => "legend.mark.stolen",
     }
@@ -282,8 +337,26 @@ pub(super) fn hand_row(tr: Tr, c: &OppHandCardVM) -> HandRow {
             c.name.clone().unwrap_or_default(),
         )
     } else {
-        // 游戏隐藏身份：按背面朝上的牌画（`.row.unknown` / `.gem.r-unknown.back`），不写「?」与说明
-        (None, "gem r-unknown back", String::new(), String::new())
+        let cost = hidden_hand_cost(tr, c);
+        (
+            None,
+            match c.known_rarity.as_deref() {
+                Some("COMMON") => "gem known-rarity r-common",
+                Some("RARE") => "gem known-rarity r-rare",
+                Some("EPIC") => "gem known-rarity r-epic",
+                Some("LEGENDARY") => "gem known-rarity r-legendary",
+                _ if cost.is_some() => "gem",
+                _ => "gem r-unknown back",
+            },
+            cost.unwrap_or_default(),
+            if c.coin == Some(true) {
+                tr.get("overlay.oppHandCoin")
+            } else {
+                super::unknown_hand_card_name(tr, c)
+                    .or_else(|| c.visible_cost().map(|_| tr.get("overlay.myHandUnknown")))
+                    .unwrap_or_default()
+            },
+        )
     };
     HandRow {
         class,
@@ -322,24 +395,32 @@ fn aged_text(tr: Tr, c: &OppHandCardVM) -> Option<String> {
         .map(|n| tr.fmt_plural("overlay.oppHandAged", n, &[]))
 }
 
-/// marks 槽：来源只给「非常规」两种上图标（起手 / 抽到是默认路径，右端胶囊已经说清楚了），其后锻造 / 预备 / 礼物 /
+/// marks 槽：非常规来源与具名抽牌效果先给图标，其后锻造 / 预备 / 礼物 /
 /// 增益与久持标记按此顺序追加。
 fn hand_marks(tr: Tr, c: &OppHandCardVM) -> Vec<(&'static str, String)> {
     let on = |v: Option<bool>| v == Some(true);
     let buffs = c.buffs.as_deref().unwrap_or_default().len();
     let source = c.source_kind;
     let mut marks: Vec<(&'static str, String)> = Vec::new();
+    if on(c.temporary) {
+        marks.push(("i-timer", tr.get("overlay.handTemporaryExpiry")));
+    }
     match source {
         OppHandSource::Created if c.opening_coin != Some(true) => {
             marks.push(("i-sparkle", tr.get("legend.mark.created")));
         }
         OppHandSource::Stolen => marks.push(("i-steal", tr.get("legend.mark.stolen"))),
-        OppHandSource::Start | OppHandSource::Drawn | OppHandSource::Created => {}
+        OppHandSource::Start
+        | OppHandSource::Drawn
+        | OppHandSource::Created
+        | OppHandSource::Recovered => {}
     }
-    if let Some(drawer) = hand_drawer(c) {
-        marks.push(("i-deck", tr.fmt("overlay.drawnBy", &[("name", drawer)])));
+    if let Some((_, tip)) = hand_drawer_tip(tr, c) {
+        let icon = if source == OppHandSource::Recovered { "i-undo" } else { "i-deck" };
+        marks.push((icon, tip));
     }
     let flags = [
+        (on(c.health_payment), "i-heart-f", "overlay.oppHandHealthPayment"),
         (on(c.forged), "i-forge", "legend.mark.forged"),
         (on(c.prepared), PREPARED_ICON, "legend.mark.prepared"),
         (on(c.gift), "i-gift", "legend.mark.gift"),
@@ -372,11 +453,20 @@ fn hand_tip_rows(
         source_key(source)
     };
     let mut kv = vec![(tr.get("overlay.oppHandSource"), tr.get(source_key))];
+    kv.extend(super::icebelt_draw_tip(tr, c));
+    if let Some(rarity) = super::hand_rarity_label(tr, c) {
+        kv.push((tr.get("builder.rarity"), rarity));
+    }
+    kv.extend(hand_cost_tip(tr, c));
+    kv.extend(hand_generation_stats_tip(tr, c));
+    if c.health_payment == Some(true) {
+        kv.push((tr.get("overlay.oppHandPayment"), tr.get("overlay.oppHandHealthPayment")));
+    }
+    if c.temporary == Some(true) {
+        kv.push((tr.get("overlay.handTemporary"), tr.get("overlay.handTemporaryExpiry")));
+    }
     if let Some((d, _)) = cost_delta_badge(c.cost_delta) {
-        kv.push((
-            tr.get("overlay.oppHandCostDelta"),
-            tr.fmt("overlay.oppHandCostDeltaBy", &[("d", d.as_str())]),
-        ));
+        kv.push((tr.get("overlay.oppHandCostDelta"), d));
     }
     if turn == OppHandTurnKind::Turn && c.opening_coin != Some(true) {
         let round = c.turn_label.as_ref().and_then(|t| t.round);
@@ -391,26 +481,18 @@ fn hand_tip_rows(
     if c.prepared == Some(true) {
         kv.push((
             tr.get("legend.mark.prepared"),
-            tr.get("overlay.oppHandPrepared"),
+            c.prepare_discount.map_or_else(
+                || tr.get("overlay.oppHandPrepared"),
+                |amount| tr.fmt("overlay.oppHandPreparedDiscount", &[("n", &amount.to_string())]),
+            ),
         ));
     }
     if let Some(creator) = c.creator_name.as_deref().filter(|n| !n.is_empty()) {
-        kv.push((
-            tr.get("legend.mark.created"),
-            tr.fmt("overlay.createdBy", &[("name", creator)]),
-        ));
+        kv.push(super::hand_creator_tip(tr, c, creator));
     }
-    if let Some(drawer) = hand_drawer(c) {
-        kv.push((
-            tr.get("overlay.oppHandDrawn"),
-            tr.fmt("overlay.drawnBy", &[("name", drawer)]),
-        ));
-    }
+    kv.extend(hand_drawer_tip(tr, c));
     // 附魔：标记只说得出「有几个」，名字得在提示里给全
-    let buffs: Vec<&str> = c.buffs.iter().flatten().map(|b| b.name.as_str()).collect();
-    if !buffs.is_empty() {
-        kv.push((tr.get("legend.mark.buffed"), buffs.join(" · ")));
-    }
+    hand_buff_tips(tr, c, &mut kv);
     let markers = tr.mechanic_labels(c.markers.as_deref().unwrap_or_default());
     let markers = markers.join(" · ");
     if !markers.is_empty() {
@@ -418,6 +500,25 @@ fn hand_tip_rows(
     }
     tr.assemble_tip(&mut kv, c.assemble.as_ref());
     kv
+}
+
+pub(in crate::overlay) fn hand_buff_tips(tr: Tr, card: &OppHandCardVM, rows: &mut Vec<(String, String)>) {
+    let gifts = card.selected_dark_gifts.as_deref().unwrap_or_default();
+    for gift in gifts {
+        let key = format!("overlay.darkGift.{}", gift.card_id);
+        let value = if tr.has(&key) {
+            format!("{} · {}", gift.name, tr.get(&key))
+        } else {
+            gift.name.clone()
+        };
+        rows.push((tr.get("overlay.selectedDarkGift"), value));
+    }
+    let buffs: Vec<_> = card.buffs.iter().flatten()
+        .filter(|buff| !gifts.iter().any(|g| buff.card_id.strip_suffix('e') == Some(g.card_id.as_str())))
+        .map(|buff| buff.name.as_str()).collect();
+    if !buffs.is_empty() {
+        rows.push((tr.get("legend.mark.buffed"), buffs.join(" · ")));
+    }
 }
 
 /// 一行对手手牌（按值建；行数据变了由行级闭包原位重建，tachys 只写变了的文本 / 属性）。
@@ -452,13 +553,21 @@ fn hand_row_view(tr: Tr, c: &OppHandCardVM) -> AnyView {
     row_shell(
         RowAttrs {
             class,
-            card_id,
+            card_id: card_id.or_else(|| {
+                c.pool_anchor_id().filter(|_| c.live_creator_pool == Some(true)).map(str::to_owned)
+            }),
             tip_kv: kv_json,
             title: kv_title,
             entity_id: Some(c.entity_id.to_string()),
             opp_hand: true,
+            hand_position: c.pos,
             opening_coin: c.opening_coin == Some(true),
-            possible_pool: pool_flag(c.possible_cards.as_ref()),
+            possible_pool: if c.live_creator_pool == Some(true) || c.selected_dark_gifts.as_ref().is_some_and(|g| !g.is_empty())
+                || c.unchosen_options.as_ref().is_some_and(|cards| !cards.is_empty()) {
+                Some("1")
+            } else {
+                pool_flag(c.possible_cards.as_ref())
+            },
             order: Some(order::HAND),
             ..RowAttrs::default()
         },
@@ -512,11 +621,10 @@ mod tests {
             ("marker.TAUNT", "嘲讽"),
             ("marker.DEATHRATTLE", "亡语"),
             ("overlay.oppHandCostDelta", "费用修正"),
-            ("overlay.oppHandCostDeltaBy", "{d}（纯净圣母）"),
         ])
     }
 
-    /// 纯净圣母：宿主给的费用修正在宝石后画「−n」/「+n」角标，键值表第二格写来源；未知牌（整行或压缩胶囊）同样画；
+    /// 宿主给的费用修正在宝石后画「−n」/「+n」角标，键值表第二格写修正值；未知牌（整行或压缩胶囊）同样画；
     /// 0 或没有不画。
     #[test]
     fn cost_delta_badge_on_rows_and_chips() {
@@ -534,7 +642,7 @@ mod tests {
         );
         assert_eq!(
             row.kv[1],
-            ("费用修正".to_owned(), "\u{2212}5（纯净圣母）".to_owned())
+            ("费用修正".to_owned(), "\u{2212}5".to_owned())
         );
         assert_eq!(row.gem, "4", "宝石仍写宿主给的费用");
 
@@ -545,6 +653,11 @@ mod tests {
             ..OppHandCardVM::default()
         };
         assert!(packed(&unknown));
+        for cost in [0, 2] {
+            let priced = OppHandCardVM { cost: Some(cost), ..unknown.clone() };
+            assert!(!packed(&priced));
+            assert_eq!(hand_row(zh(), &priced).gem, cost.to_string());
+        }
         let chip = hand_chip(tr, &unknown);
         assert_eq!(
             chip.delta,
@@ -652,7 +765,7 @@ mod tests {
         };
         let u = hand_row(tr, &created);
         assert_eq!(u.class, "row unknown");
-        assert_eq!(u.card_id, None, "未知身份不挂卡图 / 卡牌大图");
+        assert_eq!(u.card_id, None, "未知身份不挂卡图");
         assert_eq!((u.gem_class, u.gem.as_str()), ("gem r-unknown back", ""));
         assert_eq!(u.name, "", "牌背不写说明");
         assert_eq!(ids(&u), ["i-sparkle"]);
@@ -886,7 +999,7 @@ mod tests {
         assert_eq!(hand_chip(tr, &aged_only).icon, None);
     }
 
-    /// 有候选的手牌行挂候选池锚点（交给 `#card-pop`，候选由卡牌大图按实体编号回查当前帧）。
+    /// 有候选的手牌行挂候选池锚点（联动描边按实体编号回查当前帧）。
     #[test]
     fn possible_cards_reach_the_row_attrs() {
         let card = OppHandCardVM {

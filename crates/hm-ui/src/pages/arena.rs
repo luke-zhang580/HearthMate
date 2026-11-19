@@ -490,12 +490,25 @@ fn offer_row(tr: Tr, p: &ArenaOfferCard) -> TwoLineRow {
     let mut stats = Vec::new();
     if let Some(wr) = p.wr.filter(|v| v.is_finite()) {
         stats.push(OfferStat {
-            label: offer_wr_label(tr, p.wr_kind),
+            label: if p.hero_power_global.is_some() {
+                tr.t("arena.powerClassRate")()
+            } else {
+                offer_wr_label(tr, p.wr_kind)
+            },
             value: pct_fixed1(tr, wr),
             tone: "",
             // 形状通道取宿主色阶（WrTone），不在前端比阈值
             shape: p.wr_tone.map_or("", WrTone::shape_class),
             sample: sample_tail(tr, p.n),
+        });
+    }
+    if let Some(sample) = &p.hero_power_global {
+        stats.push(OfferStat {
+            label: tr.t("arena.statsGlobal")(),
+            value: pct_fixed1(tr, sample.wr),
+            tone: "",
+            shape: "",
+            sample: sample_tail(tr, Some(sample.n)),
         });
     }
     if let Some(v) = p.pick_rate.filter(|v| v.is_finite()) {
@@ -536,10 +549,18 @@ fn offer_row(tr: Tr, p: &ArenaOfferCard) -> TwoLineRow {
 fn offer_kv(tr: Tr, p: &ArenaOfferCard) -> Vec<(String, String)> {
     let mut kv = Vec::new();
     if let Some(wr) = p.wr {
-        kv.push((offer_wr_label(tr, p.wr_kind), pct_fixed1(tr, wr)));
+        let label = if p.hero_power_global.is_some() {
+            tr.t("arena.powerClassRate")()
+        } else {
+            offer_wr_label(tr, p.wr_kind)
+        };
+        kv.push((label, pct_fixed1(tr, wr)));
     }
     if let Some(n) = p.n {
         kv.push((tr.t("arena.sampleLabel")(), n.to_string()));
+    }
+    if let Some(sample) = &p.hero_power_global {
+        kv.push((tr.t("arena.statsGlobal")(), format!("{} ({})", pct_fixed1(tr, sample.wr), sample.n)));
     }
     if let Some(played) = p.played_wr {
         let value = match p.played_n {

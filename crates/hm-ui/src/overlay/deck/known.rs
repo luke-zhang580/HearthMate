@@ -41,11 +41,29 @@ pub(in crate::overlay) fn known_row(
     };
     CardRowData {
         cost: c.cost,
+        rarity: c.rarity.clone(),
         name: c.name.clone(),
         right,
         card_id: card_id_opt(&c.card_id),
         tip_kv,
         ..CardRowData::default()
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::overlay) enum KnownGroup {
+    Top,
+    Bottom,
+    Other,
+}
+
+impl KnownGroup {
+    fn labels(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Top => ("top", "overlay.deckTopKnown"),
+            Self::Bottom => ("bottom", "overlay.deckBottomKnown"),
+            Self::Other => ("other", "overlay.deckOtherKnown"),
+        }
     }
 }
 
@@ -55,13 +73,9 @@ pub(in crate::overlay) fn known_row(
 /// 段只在出没时建 / 卸；张数变化更新标题里的 `×n` 与按下标索引的行。换语言时标题及行内来源 / 位置文案各自更新，
 /// 无需替换整个分节。
 #[component]
-pub(super) fn KnownSection(env: DeckEnv, top: bool, count: Memo<usize>) -> impl IntoView {
+pub(super) fn KnownSection(env: DeckEnv, group: KnownGroup, count: Memo<usize>) -> impl IntoView {
     let tr = env.ctx.tr;
-    let (flag, title_key) = if top {
-        ("top", "overlay.deckTopKnown")
-    } else {
-        ("bottom", "overlay.deckBottomKnown")
-    };
+    let (flag, title_key) = group.labels();
     let present = Memo::new(move |_| count.get() > 0);
     move || {
         present.get().then(|| {
@@ -73,7 +87,7 @@ pub(super) fn KnownSection(env: DeckEnv, top: bool, count: Memo<usize>) -> impl 
                 <For
                     each={move || 0..count.get()}
                     key={|ix: &usize| *ix}
-                    children={move |ix: usize| view! { <KnownRow env=env top=top ix=ix/> }.into_any()}
+                    children={move |ix: usize| view! { <KnownRow env=env group=group ix=ix/> }.into_any()}
                 />
             }
         })
@@ -81,33 +95,34 @@ pub(super) fn KnownSection(env: DeckEnv, top: bool, count: Memo<usize>) -> impl 
 }
 
 #[component]
-fn KnownRow(env: DeckEnv, top: bool, ix: usize) -> impl IntoView {
+fn KnownRow(env: DeckEnv, group: KnownGroup, ix: usize) -> impl IntoView {
     let DeckEnv { ctx, live, .. } = env;
     let tr = ctx.tr;
-    let flag = if top { "top" } else { "bottom" };
+    let (flag, _) = group.labels();
     let row = follow(live, move || {
         ctx.frame.lang.with(|lang| {
             ctx.frame.deck.with(|d| {
                 d.as_ref()
                     .and_then(|d| {
-                        if top {
-                            d.top_known.get(ix)
-                        } else {
-                            d.bottom_known.get(ix)
+                        match group {
+                            KnownGroup::Top => d.top_known.get(ix),
+                            KnownGroup::Bottom => d.bottom_known.get(ix),
+                            KnownGroup::Other => d.other_known.as_ref()?.get(ix),
                         }
                     })
-                    .map(|c| known_row(tr, lang, c, true))
+                    .map(|c| (known_row(tr, lang, c, true), c.entity_id))
             })
         })
     });
     move || {
         let _dict = tr.tracked();
-        row.get().map(|data| {
+        row.get().map(|(data, entity_id)| {
             overlay_card_row(
                 data,
                 overlay_row_style(),
                 RowExtra {
                     flag: ("data-deck-known", Some(flag)),
+                    entity_id,
                     order: "1",
                     tip: None,
                     ..RowExtra::default()
@@ -137,6 +152,7 @@ mod tests {
             card_id: "T1".to_owned(),
             name: "寒冰箭".to_owned(),
             cost: 2,
+            rarity: Some("COMMON".into()),
             source: DeckKnownSource::Dredge,
             source_text: Some(UiText::key("overlay.deckKnown.dredge")),
             position_text: Some(UiText::key("overlay.deckPosTop")),
@@ -144,6 +160,7 @@ mod tests {
         };
         let row = known_row(tr, "zh-CN", &c, true);
         assert_eq!(row.right, "挖掘");
+        assert_eq!(row.rarity.as_deref(), Some("COMMON"));
         assert_eq!(row.card_id.as_deref(), Some("T1"));
         assert_eq!(
             row.tip_kv,

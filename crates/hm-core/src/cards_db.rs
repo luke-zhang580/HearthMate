@@ -47,6 +47,8 @@ pub struct CardData {
     pub set: Option<String>,
     pub collectible: bool,
     pub mechanics: Option<Vec<String>>,
+    /// Keywords a Battlegrounds card interacts with, separate from its own mechanics.
+    pub bg_referenced_tags: Option<Vec<String>>,
     pub spell_school: Option<String>,
     pub rune_cost: Option<RuneCost>,
     /// 酒馆战棋：酒馆等级。
@@ -101,6 +103,9 @@ impl CardData {
     pub fn to_lite(&self) -> CardLiteVM {
         CardLiteVM {
             card_id: self.id.clone(),
+            retained_cost: None,
+            generation_cost: None,
+            generation_discount: None,
             name: self.name.clone(),
             cost: self.cost,
             card_type: self.card_type.clone(),
@@ -123,6 +128,13 @@ impl CardData {
             cost: self.cost,
             card_type: self.card_type.clone(),
             races: self.races.clone().unwrap_or_default(),
+            mechanic_tags: self
+                .mechanics
+                .iter()
+                .flatten()
+                .chain(self.bg_referenced_tags.iter().flatten())
+                .cloned()
+                .collect(),
             tech_level: self.tech_level,
             attack: self.attack,
             health: self.health,
@@ -232,9 +244,7 @@ const CARD_CLASSES: [(i64, &str); 12] = [
 
 /// 战棋追踪读到的卡面（[`crate::cards_db::CardData`] 的战棋子集）。
 ///
-/// 战棋侧只用得到 `races` / `tech_level` / 攻血这几项，且随从池要按等级分桶后整桶
-/// 长期持有（[`crate::cards_db::BgMinionPool`]）；存整张 [`crate::cards_db::CardData`] 会把 `mechanics`
-/// 等构筑字段一起拖进池里。保留这个投影结构，由 [`crate::cards_db::CardData::to_bg_card`] 产出。
+/// 随从池按等级长期持有这份投影（[`crate::cards_db::BgMinionPool`]）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BgCard {
     /// `CardData.id`
@@ -245,6 +255,7 @@ pub struct BgCard {
     pub card_type: Option<String>,
     /// `CardData.races`（无则空表）
     pub races: Vec<String>,
+    pub mechanic_tags: Vec<String>,
     /// `CardData.techLevel`（酒馆等级）
     pub tech_level: Option<i64>,
     pub attack: Option<i64>,
@@ -254,7 +265,7 @@ pub struct BgCard {
 /// 机制补充表（hm-data `card-mechanics.json`）按 CardDefs 标签补进 `mechanics` 的关键词。HearthstoneJSON 的
 /// `mechanics` 漏了它们（OLD_GOD、PALADIN_AURA、OBJECTIVE、CORRUPTED_CARD、DONT_PICK_FROM_SUBSETS 原生一次都不出现），
 /// 补充事实未知的牌上它们有没有都说不准。生成器按这张表取标签。
-pub const SUPPLEMENT_TAGS: [&str; 20] = [
+pub const SUPPLEMENT_TAGS: [&str; 21] = [
     "REWIND",
     "KINDRED",
     "HERALD",
@@ -272,6 +283,7 @@ pub const SUPPLEMENT_TAGS: [&str; 20] = [
     "CORRUPT",
     "CORRUPTED_CARD",
     "OBJECTIVE",
+    "SIGIL",
     "PALADIN_AURA",
     "OLD_GOD",
     // 标签 676：不从普通随机生成的子集里挑（`card-support-questions.md` Q25）
@@ -284,10 +296,11 @@ pub const SUPPLEMENT_ACTIONS: [&str; 7] = [
 ];
 
 /// 只供协同高亮使用的派生标签；普通生成池不读取这张表。
-pub const HIGHLIGHT_TAGS: [&str; 31] = [
+pub const HIGHLIGHT_TAGS: [&str; 38] = [
     "END_OF_TURN",
     "EQUIPS_WEAPON",
     "GIVES_DIVINE_SHIELD",
+    "GIVES_REBORN",
     "GENERATES_SPELL",
     "GENERATES_ARCANE_SPELL",
     "GENERATES_FEL_SPELL",
@@ -316,6 +329,12 @@ pub const HIGHLIGHT_TAGS: [&str; 31] = [
     "REF_PREPARE",
     "IS_COIN",
     "IS_TREANT",
+    "SYNERGY_ZERG",
+    "SYNERGY_PROTOSS",
+    "SYNERGY_TARGETS_MINION",
+    "SYNERGY_TARGETS_MYRMIDON",
+    "SYNERGY_CREATES_FOREIGN",
+    "SYNERGY_LATEST_EXPANSION",
 ];
 
 /// 一张牌的补充事实（[`SUPPLEMENT_TAGS`] 与 [`SUPPLEMENT_ACTIONS`]）掌握到什么程度。
@@ -459,12 +478,17 @@ pub trait CardsDb: Send + Sync {
     fn is_standard_set(&self, set: &str) -> bool;
 
     /// 该系列在本赛季竞技场 / 地下竞技场卡池里是否合法：`Some(true)` / `Some(false)` 是按赛季系列名单下的结论，
-    /// `None` = 拿不准（名单派生失败，或卡库里出现名单外的新系列、名单可能已过期）。计数器自动档按本局模式门控
+    /// `None` = 拿不准（名单派生失败且无已核实的轮换，或卡库里出现名单外的新系列）。计数器自动档按本局模式门控
     /// 时只在 `Some(false)` 上收起，拿不准照旧显示。默认实现一律拿不准——只有装了赛季名单的卡库才给结论；
     /// 转发包装必须转发，漏转发会让竞技场局的门控整个失效。
     fn arena_set_legality(&self, set: &str) -> Option<bool> {
         let _ = set;
         None
+    }
+
+    /// Legality for a specific Arena game, which can predate the catalog's rotation.
+    fn arena_set_legality_at_build(&self, set: &str, _game_build: Option<i64>) -> Option<bool> {
+        self.arena_set_legality(set)
     }
 
     /// 卡名（当前语言）；查不到回落 cardId 本身。
@@ -553,6 +577,9 @@ impl<T: CardsDb + ?Sized> CardsDb for Arc<T> {
     }
     fn arena_set_legality(&self, set: &str) -> Option<bool> {
         T::arena_set_legality(self, set)
+    }
+    fn arena_set_legality_at_build(&self, set: &str, game_build: Option<i64>) -> Option<bool> {
+        T::arena_set_legality_at_build(self, set, game_build)
     }
     fn name_of(&self, card_id: &str) -> String {
         T::name_of(self, card_id)

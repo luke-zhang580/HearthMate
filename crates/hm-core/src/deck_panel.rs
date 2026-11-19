@@ -170,6 +170,7 @@ fn decorate_deck(
         .top_known
         .iter_mut()
         .chain(deck.bottom_known.iter_mut())
+        .chain(deck.other_known.iter_mut().flatten())
     {
         decorate_known(known);
     }

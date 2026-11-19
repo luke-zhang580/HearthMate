@@ -8,7 +8,7 @@
 //! 最多 5 个 webview 各实例化一次，只该载自己的代码）。本库放全部模块，两个 bin 各调一个入口函数，悬浮层包的
 //! 调用图里没有主窗页面，链接期就被剥掉：
 //! - [`run_main_window`]（bin `hm-ui`，`index.html`）：主窗壳 `app::MainApp`——侧栏导航、页签路由（`pages`）、
-//!   横幅栈、反馈宿主（`feedback`）、卡牌大图宿主；
+//!   横幅栈、反馈宿主（`feedback`）；
 //! - [`run_overlay_window`]（bin `hm-ui-overlay`，`overlay.html`）：悬浮层与独立面板窗（`overlay`）；
 //!   `?page=status` 时是状态页结论条 PoC（`status`，帧耗时打点页；只在测量包里，feature `replay`）。
 //!

@@ -28,10 +28,12 @@ pub fn generation_restriction_waived(tag: &str, named_mechanic: Option<&str>) ->
 
 /// 有一手说明不能被随机生成、又没有对应机制的单卡（`card-support-questions.md` Q25）：星空投影球、舞动全场
 /// （暴雪社区经理 2024-03-22 在 X 上确认），克苏恩，破碎之劫与快刀乱斩（开发者说明，经 wiki 转引）；玛瑟里顿与
-/// 黑暗之物照 Firestone 19.3.2 的 `BAN_LIST`（`card-support-questions.md` Q24 的全局排除）。按剥前缀后的
-/// id 比较，约束范围同 [`GENERATION_RESTRICTED_MECHANICS`]。夹具库（hm-golden `cards_fixture`）引用同一份。
-pub const GENERATION_RESTRICTED_IDS: [&str; 6] = [
+/// 黑暗之物照 Firestone 19.3.2 的 `BAN_LIST`（`card-support-questions.md` Q24 的全局排除）。
+/// 奇利亚斯豪华版3000型、破碎的巨龙之魂和下水道之王也在该名单里，不能由具名机制池绕过其禁配。
+/// 按剥前缀后的 id 比较。点名卡号的池保留自己的规则，夹具库（hm-golden `cards_fixture`）引用同一份。
+pub const GENERATION_RESTRICTED_IDS: [&str; 9] = [
     "TOY_378", "ETC_079", "DMF_254", "JAIL_500", "BT_850", "LOOT_526",
+    "TOY_330", "CATA_EVENT_110", "JAIL_831",
 ];
 
 /// 竞技场（含地下竞技场）普通随机生成另外不出的牌，照 Firestone 19.3.2 的 `BAN_LIST_ARENA`

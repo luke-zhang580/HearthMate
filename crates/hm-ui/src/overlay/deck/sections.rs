@@ -19,6 +19,7 @@ use leptos::prelude::*;
 
 use super::super::hud::{
     DiscoverSection, EffectsSection, GraveSection, PlayOrderSection, SecretsSection, Side,
+    SpecialZone, SpecialZoneSection,
 };
 use super::DeckEnv;
 
@@ -27,6 +28,8 @@ use super::DeckEnv;
 pub(crate) enum SecKind {
     Grave,
     Effects,
+    Void,
+    Godfrey,
 }
 
 /// `data-sec-host` 按种类与侧别组成 `kind:side`。
@@ -36,6 +39,10 @@ const fn host_key(kind: SecKind, side: Side) -> &'static str {
         (SecKind::Grave, Side::Opp) => "grave:opp",
         (SecKind::Effects, Side::Mine) => "effects:mine",
         (SecKind::Effects, Side::Opp) => "effects:opp",
+        (SecKind::Void, Side::Mine) => "void:mine",
+        (SecKind::Void, Side::Opp) => "void:opp",
+        (SecKind::Godfrey, Side::Mine) => "godfrey:mine",
+        (SecKind::Godfrey, Side::Opp) => "godfrey:opp",
     }
 }
 
@@ -57,6 +64,8 @@ pub(crate) fn SectionHost(
         live.get().then(|| match kind {
             SecKind::Grave => view! { <GraveSection side=side/> }.into_any(),
             SecKind::Effects => view! { <EffectsSection side=side/> }.into_any(),
+            SecKind::Void => view! { <SpecialZoneSection side=side kind=SpecialZone::Void/> }.into_any(),
+            SecKind::Godfrey => view! { <SpecialZoneSection side=side kind=SpecialZone::Godfrey/> }.into_any(),
         })
     };
     view! {
@@ -95,6 +104,8 @@ pub(super) fn StageSections(env: DeckEnv) -> impl IntoView {
         {discover}
         {secrets}
         <SectionHost kind=SecKind::Effects side=Side::Mine order="5" live=live/>
+        <SectionHost kind=SecKind::Void side=Side::Mine order="5" live=live/>
+        <SectionHost kind=SecKind::Godfrey side=Side::Mine order="5" live=live/>
         {play_order}
     }
 }

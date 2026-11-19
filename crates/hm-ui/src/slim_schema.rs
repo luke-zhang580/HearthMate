@@ -419,6 +419,7 @@ macro_rules! slim_schema {
             {
             /// 锁定态：`ctx`（`frame.locked`）、`hotkey`、`phase`
             pub click_through_locked: bool => [req];
+            pub pool_scroll_binding: Option<String> => [opt];
             /// 独立面板窗开关：`chime`（谁放回合提示音）、`phase`
             pub extra_windows: bool => [req];
             /// 等待卡的热键提示：`deck/waiting`
@@ -433,6 +434,8 @@ macro_rules! slim_schema {
             pub overlay_opacity: f64 => [req];
             /// 落位：`layout`、`arena/stage`
             pub overlay_pos_arena: OverlayPixelPos => [req];
+            #[serde(default)]
+            pub overlay_pos_arena_deck: OverlayPixelPos => [opt];
             /// 落位：`layout`
             pub overlay_pos_bg: OverlayPixelPos => [req];
             /// 落位：`layout`
@@ -511,6 +514,8 @@ macro_rules! slim_schema {
             {
             /// 炉石窗口当前悬停卡：`zoom`（内存读卡悬停协同高亮）
             pub hover_card_id: Option<String> => [derive];
+            pub hover_context: Option<hm_contract::types::CardQueryContext> => [derive];
+            pub hover_anchor: Option<[f64; 2]> => [derive];
             }
         );
     };
@@ -545,7 +550,7 @@ macro_rules! slim_schema {
             pub turn: i64 => [req];
             /// 我方回合：`chime`、`deck/turn`
             pub my_turn: bool => [req];
-            /// 卡组面板标题回退的模式名：`deck/header`；卡牌大图 meta 行的竞技场判定：`zoom`
+            /// 卡组面板标题回退的模式名：`deck/header`
             pub game_type: Option<String> => [opt];
             /// `deck/header`
             pub format_type: Option<String> => [opt];
@@ -640,8 +645,9 @@ macro_rules! slim_schema {
             pub name: String => [req];
             /// 底栏剩余张数：`deck/footer`
             pub total_remaining: i64 => [req];
-            /// 底栏手牌汇总；不再重复渲染我方手牌列表。
+            /// 底栏和手牌分区的当前手牌总数。
             pub hand_size: i64 => [req];
+            pub hand: Option<Vec<hm_contract::types::OwnHandCardVM>> => [opt];
             /// 主列表：`deck`、`deck/rows`、`deck/footer`
             pub cards: Vec<CardVM> => [req: super::cards::cards];
             /// 衍生行：`deck`、`deck/rows`
@@ -658,6 +664,7 @@ macro_rules! slim_schema {
             pub top_known: Vec<DeckKnownCardVM> => [req: super::cards::deck_known_cards];
             /// 牌库底已知：`deck`、`deck/known`
             pub bottom_known: Vec<DeckKnownCardVM> => [req: super::cards::deck_known_cards];
+            pub other_known: Option<Vec<DeckKnownCardVM>> => [opt: super::cards::deck_known_cards];
             /// 模型失真（撤概率列）：`deck/rows`
             pub model_tainted: Option<bool> => [opt];
             /// 概率列：`deck/rows`

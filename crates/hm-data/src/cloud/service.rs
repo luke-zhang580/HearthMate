@@ -17,7 +17,7 @@
 //! | `arena-cards-<mode>-<time>-<context>` | 竞技场卡表 |
 //! | `arena-draft-<mode>-<time>-<context>` | 竞技场选秀表 |
 //! | `arena-classes-<mode>-<time>` | 竞技场职业总表 |
-//! | `arena-discover-latest` | 竞技场发现池 |
+//! | `arena-discover-latest` | 竞技场发现样本 |
 //! | `constructed-archetypes-<slice>` | 构筑原型概览 |
 //! | `constructed-archetype-<slice>-<id>` | 构筑原型明细 |
 //! | `constructed-cards-agg-<slice>` | 合并后的聚合件（`data` 是 `{ stats, sourceUpdatedAt }`，不是端点原始载荷） |
@@ -46,6 +46,12 @@ use indexmap::{IndexMap, IndexSet};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::time::Duration;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArenaDiscoverSamples {
+    pub card_ids: Vec<String>,
+    pub patch: Option<i64>,
+}
 
 /// 时钟回拨 / 快照恢复后 `fetchedAt` 落在未来时的容忍上限；超过视为损坏。
 const CLOCK_SKEW_MAX_MS: f64 = 7.0 * 24.0 * 60.0 * 60.0 * 1000.0;
@@ -114,6 +120,7 @@ pub struct LoadedEndpoint {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ConstructedStatsOutcome {
     pub stats: Option<IndexMap<String, ConstructedCardCloudStat>>,
+    pub mulligan_observations: IndexMap<String, hm_core::overlay_stage::ConstructedMulliganStageStat>,
     /// 本轮命中的是单一原型还是跨原型聚合。
     pub selection: Option<ConstructedSelection>,
     /// 本轮构筑数据对应的本地抓取 / 缓存时间。
@@ -244,7 +251,7 @@ impl CloudStatsService {
             .unwrap_or_else(|| ARENA_TIME_SLICE.to_string())
     }
 
-    fn constructed_format(&self) -> String {
+    pub(super) fn constructed_format(&self) -> String {
         if self.slice.constructed_format.as_deref() == Some("wild") {
             "wild".into()
         } else {
@@ -795,8 +802,10 @@ impl CloudStatsService {
             parse::is_valid_arena_draft_payload,
             CloudEndpointKind::ArenaDraft,
         );
-        let match_json = match_json?;
-        let map = parse::parse_arena_card_stats(&match_json, draft_json.as_ref());
+        let map = parse::parse_arena_card_stats(
+            match_json.as_ref().unwrap_or(&Value::Null),
+            draft_json.as_ref(),
+        );
         (!map.is_empty()).then_some(map)
     }
 
@@ -834,8 +843,8 @@ impl CloudStatsService {
         (!map.is_empty()).then_some(map)
     }
 
-    /// Firestone 竞技场发现合法池。
-    pub fn arena_discover_pool(&mut self, http: &dyn HttpClient) -> Option<Vec<String>> {
+    /// Firestone 竞技场发现样本及其统计补丁号。
+    pub fn arena_discover_pool(&mut self, http: &dyn HttpClient) -> Option<ArenaDiscoverSamples> {
         if !self.enabled {
             return None;
         }
@@ -848,7 +857,10 @@ impl CloudStatsService {
             CloudEndpointKind::ArenaCards,
         )?;
         let ids = parse::parse_arena_discover_pool(&json);
-        (!ids.is_empty()).then_some(ids)
+        (!ids.is_empty()).then_some(ArenaDiscoverSamples {
+            card_ids: ids,
+            patch: json.get("patch").and_then(Value::as_i64).filter(|patch| *patch > 0),
+        })
     }
 
     /// Firestone 拼装观测统计原文件。`mode` 为 `constructed` / `arena` / `brawl` / `all`。
@@ -960,6 +972,23 @@ impl CloudStatsService {
 
     /* ---------------- 构筑单卡统计 ---------------- */
 
+    /// 只读同赛制、段位与时间窗的聚合缓存，可以先于整轮网络刷新发布。
+    pub(super) fn cached_constructed_card_stats(&self) -> Option<ConstructedStatsOutcome> {
+        if !self.enabled {
+            return None;
+        }
+        let key = format!("constructed-cards-agg-{}", self.constructed_cache_slice());
+        let cached = self.read_envelope(&key)?;
+        let (stats, source_updated_at) = decode_constructed_aggregate(&cached.data);
+        Some(ConstructedStatsOutcome {
+            stats: Some(stats?),
+            selection: Some(ConstructedSelection::Aggregate),
+            constructed_updated_at: Some(cached.fetched_at),
+            constructed_source_updated_at: source_updated_at,
+            ..Default::default()
+        })
+    }
+
     /// 构筑卡牌 meta：拉取原型概览 + 场次最多的若干原型明细，加权合并 `cardsData`。
     ///
     /// 概览与明细均取当前 format/rank/time 同一切片；概览复用同一缓存键避免重复拉取。
@@ -970,6 +999,26 @@ impl CloudStatsService {
         preferred_card_ids: &[String],
         slice: Option<&ConstructedMulliganSlice>,
         hero_class: Option<&str>,
+        deck_fingerprint: Option<&str>,
+    ) -> ConstructedStatsOutcome {
+        self.get_constructed_card_stats_with_archetype(
+            http,
+            preferred_card_ids,
+            slice,
+            hero_class,
+            deck_fingerprint,
+            None,
+        )
+    }
+
+    pub(super) fn get_constructed_card_stats_with_archetype(
+        &mut self,
+        http: &dyn HttpClient,
+        preferred_card_ids: &[String],
+        slice: Option<&ConstructedMulliganSlice>,
+        hero_class: Option<&str>,
+        deck_fingerprint: Option<&str>,
+        complete_deck_match: Option<(&crate::archetypes::db::Archetype, usize)>,
     ) -> ConstructedStatsOutcome {
         if !self.enabled {
             return ConstructedStatsOutcome::default();
@@ -980,49 +1029,47 @@ impl CloudStatsService {
             .filter(|id| !id.is_empty())
             .collect();
         let agg_key = format!("constructed-cards-agg-{}", self.constructed_cache_slice());
-        let aggregate_envelope = self.read_envelope(&agg_key);
-        let (stale_aggregate, aggregate_source_updated_at) = aggregate_envelope
-            .as_ref()
-            .map_or((None, None), |env| decode_constructed_aggregate(&env.data));
+        let cached = self.cached_constructed_card_stats();
+        let cached_at = cached.as_ref().and_then(|data| data.constructed_updated_at);
 
-        // 统一回落：有旧聚合就沿用其时间戳并按聚合口径上报
         let fallback = |svc: &mut Self| -> ConstructedStatsOutcome {
-            let Some(stats) = stale_aggregate.clone() else {
-                return ConstructedStatsOutcome::default();
-            };
-            let Some(env) = aggregate_envelope.as_ref() else {
-                return ConstructedStatsOutcome {
-                    stats: Some(stats),
-                    selection: Some(ConstructedSelection::Aggregate),
-                    ..ConstructedStatsOutcome::default()
-                };
-            };
-            let fresh = is_cache_fresh(env.fetched_at, svc.now(), CLOUD_CACHE_TTL_MS as f64);
-            if fresh {
-                svc.note_fresh(env.fetched_at);
-            } else {
-                svc.note_stale(env.fetched_at);
+            if let Some(at) = cached_at {
+                if is_cache_fresh(at, svc.now(), CLOUD_CACHE_TTL_MS as f64) {
+                    svc.note_fresh(at);
+                } else {
+                    svc.note_stale(at);
+                }
             }
-            ConstructedStatsOutcome {
-                stats: Some(stats),
-                selection: Some(ConstructedSelection::Aggregate),
-                constructed_updated_at: Some(env.fetched_at),
-                constructed_source_updated_at: aggregate_source_updated_at,
-            }
+            cached.clone().unwrap_or_default()
         };
+        if preferred.is_empty()
+            && cached_at.is_some_and(|at| is_cache_fresh(at, self.now(), CLOUD_CACHE_TTL_MS as f64))
+        {
+            return fallback(self);
+        }
 
-        if let (Some(env), Some(stats)) = (aggregate_envelope.as_ref(), stale_aggregate.as_ref()) {
-            if is_cache_fresh(env.fetched_at, self.now(), CLOUD_CACHE_TTL_MS as f64)
-                && preferred.is_empty()
-            {
-                self.note_fresh(env.fetched_at);
-                return ConstructedStatsOutcome {
-                    stats: Some(stats.clone()),
-                    selection: Some(ConstructedSelection::Aggregate),
-                    constructed_updated_at: Some(env.fetched_at),
-                    constructed_source_updated_at: aggregate_source_updated_at,
-                };
-            }
+        // Only the public archetype ID goes to the established detail endpoint.
+        // The current deck identity is used solely for a local catalog lookup.
+        let format = self.constructed_format();
+        let catalog_match = deck_fingerprint
+            .filter(|_| !preferred.is_empty())
+            .and_then(|deck| {
+                let key = format!("constructed-decks-{}", self.constructed_cache_slice());
+                let cache = self.read_envelope(&key)?;
+                super::meta_decks::public_deck_archetype(&cache.data, deck, &format, hero_class)
+            });
+        let mut catalog_detail = catalog_match.as_ref().and_then(|pick| {
+            let detail = self
+                .load_constructed_archetype_details(http, std::slice::from_ref(pick))
+                .pop()?;
+            (detail.raw.get("id").and_then(Value::as_i64) == Some(pick.id)
+                && detail.raw.get("format").and_then(Value::as_str) == Some(format.as_str()))
+            .then_some(detail)
+        });
+        if let Some(outcome) = catalog_detail.as_ref().and_then(|detail| {
+            constructed_archetype_outcome(detail, preferred.len() as i64, slice, None)
+        }) {
+            return outcome;
         }
 
         let overview_url = self.constructed_overview_url();
@@ -1044,12 +1091,30 @@ impl CloudStatsService {
         else {
             return fallback(self);
         };
-        let (top, plan_all) = parse::select_constructed_archetypes_default(list, hero_class);
+        if let Some(outcome) = complete_deck_match
+            .filter(|_| catalog_match.is_none())
+            .and_then(|(archetype, count)| {
+                let detail = self.load_complete_deck_archetype(http, list, &format, archetype)?;
+                constructed_archetype_outcome(
+                    &detail,
+                    count as i64,
+                    slice,
+                    overview.source_updated_at,
+                )
+            })
+        {
+            return outcome;
+        }
+        let (top, mut plan_all) = parse::select_constructed_archetypes_default(list, hero_class);
         if top.is_empty() {
             return fallback(self);
         }
         let hot_ids: IndexSet<i64> = top.iter().map(|a| a.id).collect();
-        let details = self.load_constructed_archetype_details(http, &plan_all);
+        if let Some(pick) = catalog_match.as_ref() {
+            plan_all.retain(|plan| plan.id != pick.id);
+        }
+        let mut details = self.load_constructed_archetype_details(http, &plan_all);
+        details.extend(catalog_detail.take());
         let hot_details: Vec<&ConstructedArchetypeDetail> =
             details.iter().filter(|d| hot_ids.contains(&d.id)).collect();
         let coverage = hot_details.len() as f64 / top.len() as f64;
@@ -1068,43 +1133,18 @@ impl CloudStatsService {
         let source_updated_at = parse::earliest_source_updated_at(&times);
 
         if !preferred.is_empty() {
-            if let Some((selected, matched_cards)) =
-                pick_preferred_constructed_archetype(&details, &preferred)
-            {
-                let picked = parse::pick_constructed_slice_rows(&selected.raw, slice);
-                let mut selected_map =
-                    parse::parse_constructed_card_stats(std::slice::from_ref(&picked.rows));
-                let mut applied = picked.applied;
-                let sliced = !applied.is_empty();
-                if !valid_card_map(&selected_map) && sliced {
-                    selected_map =
-                        parse::parse_constructed_card_stats(std::slice::from_ref(&selected.rows));
-                    applied = ConstructedMulliganSlice::default();
-                } else if valid_card_map(&selected_map) && sliced {
-                    let unsliced =
-                        parse::parse_constructed_card_stats(std::slice::from_ref(&selected.rows));
-                    if valid_card_map(&unsliced) {
-                        selected_map =
-                            parse::merge_constructed_slice_fallback(&selected_map, &unsliced);
-                    }
-                }
-                if selected.fresh && valid_card_map(&selected_map) {
-                    let local_source = parse::earliest_source_updated_at(&[
-                        selected.source_updated_at,
-                        overview.source_updated_at,
-                    ]);
-                    return ConstructedStatsOutcome {
-                        stats: Some(selected_map),
-                        selection: Some(ConstructedSelection::Archetype {
-                            archetype_id: selected.id,
-                            archetype_name: selected.name.clone(),
+            if catalog_match.is_none() {
+                if let Some(outcome) = pick_preferred_constructed_archetype(&details, &preferred)
+                    .and_then(|(selected, matched_cards)| {
+                        constructed_archetype_outcome(
+                            selected,
                             matched_cards,
-                            coin_play: applied.coin_play,
-                            opponent_class: applied.opponent_class,
-                        }),
-                        constructed_updated_at: Some(selected.fetched_at),
-                        constructed_source_updated_at: local_source,
-                    };
+                            slice,
+                            overview.source_updated_at,
+                        )
+                    })
+                {
+                    return outcome;
                 }
             }
             // 未命中单一原型：用热门 + 本职业明细合并供留牌查询
@@ -1130,6 +1170,7 @@ impl CloudStatsService {
                     selection: Some(ConstructedSelection::Aggregate),
                     constructed_updated_at: Some(fetched_at),
                     constructed_source_updated_at: source_updated_at,
+                    ..Default::default()
                 };
             }
         }
@@ -1144,7 +1185,7 @@ impl CloudStatsService {
         }
         // stale 明细可用于只读回落，但不得把旧数据重新盖章成「刚更新」的聚合缓存
         if !overview.fresh || fresh_coverage < CONSTRUCTED_MIN_DETAIL_COVERAGE {
-            if stale_aggregate.is_some() {
+            if cached.is_some() {
                 return fallback(self);
             }
             return ConstructedStatsOutcome {
@@ -1152,6 +1193,7 @@ impl CloudStatsService {
                 selection: Some(ConstructedSelection::Aggregate),
                 constructed_updated_at: Some(fetched_at),
                 constructed_source_updated_at: source_updated_at,
+                ..Default::default()
             };
         }
         let payload = aggregate_payload(&map, source_updated_at);
@@ -1162,7 +1204,40 @@ impl CloudStatsService {
             selection: Some(ConstructedSelection::Aggregate),
             constructed_updated_at: Some(fetched_at),
             constructed_source_updated_at: source_updated_at,
+            ..Default::default()
         }
+    }
+
+    fn load_complete_deck_archetype(
+        &mut self,
+        http: &dyn HttpClient,
+        overview: &[Value],
+        format: &str,
+        archetype: &crate::archetypes::db::Archetype,
+    ) -> Option<ConstructedArchetypeDetail> {
+        let id = archetype.cloud_id.filter(|id| *id > 0)?;
+        let name = crate::archetypes::db::archetype_cloud_key(archetype)?;
+        let class = parse::normalize_constructed_class_key(&archetype.klass);
+        let agrees = |row: &Value| {
+            row.get("id").and_then(Value::as_i64) == Some(id)
+                && row.get("format").and_then(Value::as_str) == Some(format)
+                && row.get("name").and_then(Value::as_str) == Some(name.as_str())
+                && row
+                    .get("heroCardClass")
+                    .and_then(Value::as_str)
+                    .is_some_and(|key| parse::normalize_constructed_class_key(key) == class)
+        };
+        if !overview.iter().any(agrees) {
+            return None;
+        }
+        let pick = parse::ConstructedArchetypePick {
+            id,
+            name: Some(name.clone()),
+            ..Default::default()
+        };
+        self.load_constructed_archetype_details(http, &[pick])
+            .pop()
+            .filter(|detail| agrees(&detail.raw))
     }
 
     /// 抓取前 N 个原型的卡牌明细；抓不到或形状不对的原型丢弃。
@@ -1248,6 +1323,108 @@ struct ConstructedArchetypeDetail {
     fresh: bool,
     fetched_at: f64,
     source_updated_at: Option<f64>,
+}
+
+fn constructed_archetype_outcome(
+    selected: &ConstructedArchetypeDetail,
+    matched_cards: i64,
+    slice: Option<&ConstructedMulliganSlice>,
+    overview_updated_at: Option<f64>,
+) -> Option<ConstructedStatsOutcome> {
+    if !selected.fresh {
+        return None;
+    }
+    let picked = parse::pick_constructed_slice_rows(&selected.raw, slice);
+    let mut stats = parse::parse_constructed_card_stats(std::slice::from_ref(&picked.rows));
+    let mut applied = picked.applied.clone();
+    if !applied.is_empty() {
+        let unsliced = parse::parse_constructed_card_stats(std::slice::from_ref(&selected.rows));
+        if !valid_card_map(&stats) {
+            stats = unsliced;
+            applied = ConstructedMulliganSlice::default();
+        } else if valid_card_map(&unsliced) {
+            stats = parse::merge_constructed_slice_fallback(&stats, &unsliced);
+        }
+    }
+    valid_card_map(&stats).then(|| ConstructedStatsOutcome {
+        stats: Some(stats),
+        mulligan_observations: constructed_mulligan_observations(
+            selected,
+            &picked,
+            !applied.is_empty(),
+        ),
+        selection: Some(ConstructedSelection::Archetype {
+            archetype_id: selected.id,
+            archetype_name: selected.name.clone(),
+            matched_cards,
+            coin_play: applied.coin_play,
+            opponent_class: applied.opponent_class,
+        }),
+        constructed_updated_at: Some(selected.fetched_at),
+        constructed_source_updated_at: parse::earliest_source_updated_at(&[
+            selected.source_updated_at,
+            overview_updated_at,
+        ]),
+    })
+}
+
+fn constructed_mulligan_observations(
+    detail: &ConstructedArchetypeDetail,
+    picked: &parse::PickedSliceRows,
+    sliced: bool,
+) -> IndexMap<String, hm_core::overlay_stage::ConstructedMulliganStageStat> {
+    use hm_core::overlay_stage::ConstructedMulliganStageStat;
+
+    let build_rows = |rows: &[ConstructedCardDataRow], baseline, sliced| {
+        parse::parse_constructed_observations(rows)
+            .into_iter()
+            .filter_map(move |(id, mut stat)| {
+                if stat.mull_keep.is_none() && stat.mull_wr.is_none() {
+                    return None;
+                }
+                stat.mull_keep_n = stat.mull_keep.and(stat.mull_keep_n);
+                stat.mull_wr_n = stat.mull_wr.and(stat.mull_wr_n);
+                stat.mull_keep_sliced = stat.mull_keep.map(|_| sliced);
+                stat.mull_wr_sliced = stat.mull_wr.map(|_| sliced);
+                Some((
+                    id,
+                    ConstructedMulliganStageStat {
+                        entry: stat.to_vm(),
+                        baseline,
+                    },
+                ))
+            })
+    };
+    if !sliced {
+        return build_rows(
+            &detail.rows,
+            parse::constructed_mulligan_baseline(&detail.raw),
+            false,
+        )
+        .collect();
+    }
+    let mut observations: IndexMap<_, _> = build_rows(
+        &detail.rows,
+        parse::constructed_mulligan_baseline(&detail.raw),
+        false,
+    )
+    .collect();
+    for (id, scoped) in build_rows(&picked.rows, picked.baseline, true) {
+        let base = observations.entry(id).or_insert_with(|| scoped.clone());
+        let scoped_entry = &scoped.entry;
+        let base_entry = &base.entry;
+        let prefer_scope = if scoped_entry.mull_keep.is_none() && base_entry.mull_keep.is_none() {
+            scoped_entry.mull_wr_reliable == Some(true)
+                || scoped_entry.mull_wr_n > base_entry.mull_wr_n
+        } else {
+            scoped_entry.mull_keep_reliable == Some(true)
+                || scoped_entry.mull_keep_n > base_entry.mull_keep_n
+        };
+        if prefer_scope {
+            *base = scoped;
+        }
+    }
+    observations
 }
 
 /// 逐卡统计表按字符串键、数值字段序列化，不会失败；失败时当「非法」或写 `null` 都会把好数据静默丢掉。

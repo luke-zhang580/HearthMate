@@ -14,6 +14,14 @@ pub enum ArenaWrKind {
 }
 
 contract! {
+    /// 同一竞技场模式、同一英雄技能在所有主职业中的加权样本。
+    pub struct ArenaPowerSample {
+        pub wr: f64,
+        pub n: i64,
+    }
+}
+
+contract! {
     /// 竞技场三选一里的一张候选牌。
     ///
     /// 这里的数值几乎全是**百分比 / 百分点 / 评分**，一律 `f64`；只有样本量是计数。
@@ -23,6 +31,8 @@ contract! {
         pub cost: i64,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub wr: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub hero_power_global: Option<ArenaPowerSample>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub wr_kind: Option<ArenaWrKind>,
         /// `wr` 的色阶；`wr` 缺省时缺省
@@ -153,6 +163,8 @@ contract! {
     pub struct ArenaOfferVM {
         pub cards: Vec<ArenaOfferCard>,
         pub source: ArenaOfferSource,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub hero_power_choice: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub stats_mode: Option<ArenaStatsMode>,
         /// global = 全职业表；mage 等 = Firestone 职业分表
@@ -269,6 +281,8 @@ contract! {
         pub start_ts: i64,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub hero_card_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub hero_power_card_id: Option<String>,
         pub picks: Vec<ArenaPick>,
         /// 权威牌集快照（并入前的主牌区）
         #[serde(skip_serializing_if = "Option::is_none")]

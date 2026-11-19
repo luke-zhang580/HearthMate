@@ -41,10 +41,18 @@ enum PlayOrigin {
 #[derive(Debug, Clone, Default)]
 struct EntityOriginFact {
     birth: BirthOrigin,
+    copied_for: Option<i64>,
     identity_uncertain: bool,
     conflicted: bool,
     foreign_control: bool,
     in_hand: bool,
+}
+
+#[derive(Debug, Clone)]
+struct SetupDeckCopy {
+    owner: i64,
+    source: i64,
+    card_id: Option<String>,
 }
 
 impl EntityOriginFact {
@@ -62,6 +70,9 @@ impl EntityOriginFact {
         self.identity_uncertain |=
             observed.identity_changed || observed.transformed_from_card.is_some_and(|id| id > 0);
         let by_game = created_by_game(observed);
+        if observed.copied_from_opponent_at_birth {
+            self.copied_for = observed.initial_controller;
+        }
         let candidate = match observed.definition {
             // The parser leaves opening creations unclassified; the zone move is
             // the evidence, and nothing but the game may have created the card.
@@ -220,6 +231,7 @@ impl Clone for OriginPlay {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct OriginHistory {
     entities: IndexMap<i64, EntityOriginFact>,
+    setup_deck_copies: IndexMap<i64, SetupDeckCopy>,
     plays: VecDeque<OriginPlay>,
     complete: bool,
     observed_raw: bool,
@@ -238,6 +250,7 @@ impl OriginHistory {
 
     pub(super) fn mark_incomplete(&mut self) {
         self.complete = false;
+        self.setup_deck_copies.retain(|_, copy| copy.card_id.is_some());
     }
 
     /// An entity already in the ledger keeps being observed whatever its type
@@ -278,6 +291,35 @@ impl OriginHistory {
         }
     }
 
+    fn note_setup_deck_copy(
+        &mut self,
+        ev: &ZoneEv<'_>,
+        observed: &EntityOriginObservation,
+        birth_source: Option<i64>,
+    ) {
+        if let Some(source) = birth_source.filter(|_| self.entities.contains_key(&ev.entity_id)) {
+            self.setup_deck_copies.entry(ev.entity_id).or_insert(SetupDeckCopy {
+                owner: ev.controller,
+                source,
+                card_id: None,
+            });
+        }
+        let Some(copy) = self.setup_deck_copies.get_mut(&ev.entity_id) else { return };
+        if copy.card_id.is_some() || ev.identity_changed || ev.synthesized_snapshot
+            || ev.card_id.is_empty()
+            || (ev.controller != copy.owner && ev.from_controller != Some(copy.owner))
+            || self.entities.get(&ev.entity_id).is_none_or(|fact| fact.identity_uncertain)
+        {
+            return;
+        }
+        let creators = [observed.creator.as_ref(), observed.displayed_creator.as_ref()];
+        if creators.into_iter().flatten().any(|c| c.entity_id == copy.source)
+            && creators.into_iter().flatten().all(|c| c.entity_id == 0 || c.entity_id == copy.source)
+        {
+            copy.card_id = Some(ev.card_id.to_owned());
+        }
+    }
+
     fn open_play(&mut self, entity_id: i64) {
         // A new root action starts only after the previous PLAY block ended,
         // so a play Zone still missing now was lost (D4).
@@ -312,6 +354,65 @@ impl OriginHistory {
 }
 
 impl Tracker {
+    pub(super) fn note_hogger_copy_face(&mut self, controller: i64, source: i64, entity: i64, id: &str) {
+        if let Some(face @ super::session::OpeningCopyFace::Hidden) = self.cs.history.hogger_copies
+            .get_mut(&(controller, source)).and_then(|copies| copies.get_mut(&entity))
+        {
+            *face = super::session::OpeningCopyFace::Known(id.to_owned());
+        }
+    }
+
+    pub(super) fn observed_start_deck_cards(&self, side: MatchSide) -> impl Iterator<Item = &str> {
+        let actor = self.related_player_id(side);
+        self.cs
+            .history
+            .origin_history
+            .plays
+            .iter()
+            .filter_map(move |play| {
+                (actor > 0
+                    && play.actor == actor
+                    && play.origin == PlayOrigin::Initial
+                    && !play.card_id.is_empty())
+                    .then_some(play.card_id.as_str())
+            })
+    }
+
+    pub(super) fn observed_setup_deck_copies(&self, side: MatchSide) -> impl Iterator<Item = &str> {
+        let actor = self.related_player_id(side);
+        self.cs.history.origin_history.setup_deck_copies.values()
+            .filter(move |copy| copy.owner == actor)
+            .filter_map(|copy| copy.card_id.as_deref())
+    }
+
+    pub(super) fn confirmed_opponent_copy(&self, entity: i64, actor: i64, id: &str) -> bool {
+        let history = &self.cs.history.origin_history;
+        let Some(fact) = history.entities.get(&entity) else { return false };
+        if actor <= 0 || fact.identity_uncertain || fact.conflicted || fact.foreign_control {
+            return false;
+        }
+        fact.copied_for == Some(actor) || history.setup_deck_copies.get(&entity).is_some_and(|copy|
+            copy.owner == actor && copy.card_id.as_deref() == Some(id))
+    }
+
+    pub(super) fn forget_unrevealed_setup_copy(&mut self, entity_id: i64) {
+        let copies = &mut self.cs.history.origin_history.setup_deck_copies;
+        if copies.get(&entity_id).is_some_and(|copy| copy.card_id.is_none()) {
+            copies.swap_remove(&entity_id);
+        }
+    }
+
+    /// A currently tracked card can use its own positive evidence even if
+    /// the full historical timeline was not observed.
+    pub(super) fn proven_noninitial(&self, entity: i64, owner: i64, id: &str) -> bool {
+        self.cs
+            .history
+            .origin_history
+            .entities
+            .get(&entity)
+            .is_some_and(|fact| fact.relative_to(owner, id) == PlayOrigin::NonInitial)
+    }
+
     /// Called once before hand cleanup and before the nonempty-cardId gates in
     /// note_my_play/note_opp_play. An unnamed accepted PLAY is still evidence.
     pub(super) fn note_origin_zone(&mut self, ev: &ZoneEv<'_>) {
@@ -320,13 +421,56 @@ impl Tracker {
         }
         if let Some(observed) = &ev.block_ctx.origin {
             let hand_card = may_be_hand_card(self.origin_card_type(ev).as_deref());
-            self.cs.history.origin_history.observe(
+            let setup_source = if ev.setup_phase && ev.from == "CREATED" && ev.to == "DECK"
+                && !ev.synthesized_snapshot && ev.controller > 0
+                && ev.block_ctx.block_controller == ev.controller
+                && ev.block_ctx.draw_source_card_id.as_deref()
+                    .is_some_and(|id| self.rules.copies_deck_at_setup(id))
+            {
+                ev.block_ctx.block_source_entity.filter(|&id| id > 0 && id != ev.entity_id)
+            } else {
+                None
+            };
+            let history = &mut self.cs.history.origin_history;
+            history.observe(
                 ev.entity_id,
                 observed,
                 opening_hand_creation(ev),
                 hand_card,
                 &|id| self.rules.unreliable_creator(id),
             );
+            // These effects create only copies of an opponent's card. The
+            // original deck/hand entity can stay hidden throughout resolution.
+            if ev.from == "CREATED" && !ev.synthesized_snapshot
+                && observed.definition == OriginDefinition::LiveCreationObserved
+                && observed.initial_controller == Some(ev.controller)
+                && ev.block_ctx.block_controller == ev.controller
+                && observed.creator.as_ref().is_some_and(|c| c.controller == ev.controller
+                    && Some(c.entity_id) == ev.block_ctx.block_source_entity
+                    && observed.displayed_creator.as_ref().is_none_or(|d| d.entity_id == 0 || d.entity_id == c.entity_id)
+                    && matches!(crate::card_id::strip_set_prefix(&c.card_id),
+                        "UNG_032" | "EX1_193" | "EX1_339" | "CS2_003"))
+            {
+                if let Some(fact) = history.entities.get_mut(&ev.entity_id) {
+                    fact.copied_for = Some(ev.controller);
+                }
+            }
+            history.note_setup_deck_copy(ev, observed, setup_source);
+            // An initially hidden duplicate can reveal itself on a later draw or play.
+            // Bind its face to both physical entities before amending the opening result.
+            if !self.cs.history.hogger_copies.is_empty() && !ev.synthesized_snapshot
+                && !ev.identity_changed && !ev.card_id.is_empty()
+                && (ev.from == "DECK" || is_play_move(ev))
+                && ev.from_controller.is_none_or(|owner| owner == ev.controller)
+                && history.entities.get(&ev.entity_id).is_some_and(|fact| !fact.identity_uncertain && !fact.conflicted)
+            {
+                if let Some(source) = observed.creator.as_ref().filter(|c| {
+                    c.card_id == crate::card_id::CHAINBREAKER_HOGGER && c.controller == ev.controller
+                        && observed.displayed_creator.as_ref().is_none_or(|d| d.entity_id == 0 || d.entity_id == c.entity_id)
+                }) {
+                    self.note_hogger_copy_face(ev.controller, source.entity_id, ev.entity_id, ev.card_id);
+                }
+            }
         }
         self.cs
             .history
@@ -377,6 +521,8 @@ impl Tracker {
     pub(super) fn note_origin_rewind(&mut self, source: &str) {
         let rolled_back = std::mem::take(&mut self.cs.history.origin_history.rolled_back);
         if source == "GAME_RESET" && !rolled_back {
+            self.cs.held_school_spells.clear();
+            self.cs.school_holders_at_play = None;
             self.cs.history.origin_history.mark_incomplete();
         }
     }

@@ -260,14 +260,13 @@ pub(super) fn apply_deck(code: String) {
 
 /* ───────────────────────── 对外接口（别的包调用） ───────────────────────── */
 
-/// 锁定 / 锁定热键 / Alt 窥视外的统一收起：工具弹层、图例、卡牌大图
+/// 锁定 / 锁定热键 / Alt 窥视外的统一收起：工具弹层、图例
 /// （含钉住的）、自绘说明。壳在「锁上」那一帧与 toggle-lock 热键（锁定方向）时调；解锁不收。
 pub(crate) fn collapse_floating_pops() {
     if let Some(ctx) = CTX.get() {
         close_tool_pops(ctx);
     }
     legend::hide_legend();
-    crate::components::card_zoom::hide_card_zoom();
     tip::hide_tip();
 }
 
@@ -316,7 +315,7 @@ fn on_tool_click(ctx: OverlayCtx, panel: PanelName, kind: &str, btn: &web_sys::E
         close_tool_pops(ctx);
         // 再点一次收起（图例按钮是开关）
         if let Some(anchor) = btn.dyn_ref::<web_sys::HtmlElement>() {
-            legend::toggle_legend(ctx.tr, anchor);
+            legend::toggle_legend(panel, anchor);
         }
         return;
     }

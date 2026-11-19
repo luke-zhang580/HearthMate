@@ -39,6 +39,7 @@ impl Default for OvlSettings {
         let d = AppSettings::default();
         Self {
             click_through_locked: d.click_through_locked,
+            pool_scroll_binding: Some(d.pool_scroll_binding),
             extra_windows: d.extra_windows,
             hotkey_toggle_overlay: d.hotkey_toggle_overlay,
             overlay_enabled: d.overlay_enabled,
@@ -46,6 +47,7 @@ impl Default for OvlSettings {
             overlay_hints_seen: d.overlay_hints_seen,
             overlay_opacity: d.overlay_opacity,
             overlay_pos_arena: d.overlay_pos_arena,
+            overlay_pos_arena_deck: d.overlay_pos_arena_deck,
             overlay_pos_bg: d.overlay_pos_bg,
             overlay_pos_deck: d.overlay_pos_deck,
             overlay_pos_mulligan: d.overlay_pos_mulligan,

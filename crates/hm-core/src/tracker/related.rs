@@ -546,20 +546,6 @@ pub fn refine_died_gen_pool(cards: Vec<CardData>, filter: &GenPoolFilter) -> Vec
     out
 }
 
-/// 「你上一个回合之后」阵亡的判定窗口：对手回合 + 当前你的回合。
-#[must_use]
-pub fn died_after_my_last_turn(turns: Option<&[i64]>, game_turn: i64, my_turn: bool) -> bool {
-    let Some(turns) = turns.filter(|t| !t.is_empty()) else {
-        return false;
-    };
-    let min_turn = if my_turn {
-        (game_turn - 1).max(1)
-    } else {
-        game_turn
-    };
-    turns.iter().any(|x| *x >= min_turn)
-}
-
 /// 从某侧墓地按 `kind` 取匹配集合。
 #[must_use]
 pub fn collect_grave_gen_pool_cards(
@@ -572,24 +558,23 @@ pub fn collect_grave_gen_pool_cards(
     my_turn: bool,
 ) -> Vec<CardData> {
     let mut matched: Vec<(CardData, i64)> = Vec::new();
+    let window_start = if my_turn {
+        (game_turn - 1).max(1)
+    } else {
+        game_turn
+    };
+    let windowed =
+        filter.died_this_turn == Some(true) || filter.died_after_my_last_turn == Some(true);
     for e in grave.values() {
         if e.kind != kind {
             continue;
         }
-        if kind == GraveKind::Died {
-            if filter.died_this_turn == Some(true)
-                && !e
-                    .died_turns
-                    .as_deref()
-                    .is_some_and(|t| t.contains(&game_turn))
-            {
-                continue;
-            }
-            if filter.died_after_my_last_turn == Some(true)
-                && !died_after_my_last_turn(e.died_turns.as_deref(), game_turn, my_turn)
-            {
-                continue;
-            }
+        let latest = e.deaths.iter().rev().find(|death| {
+            (filter.died_this_turn != Some(true) || death.turn == game_turn)
+                && (filter.died_after_my_last_turn != Some(true) || death.turn >= window_start)
+        });
+        if kind == GraveKind::Died && windowed && latest.is_none() {
+            continue;
         }
         let Some(c) = cards_db.get_by_alias(&e.card_id) else {
             continue;
@@ -597,11 +582,15 @@ pub fn collect_grave_gen_pool_cards(
         if !zone_matches_gen_pool(c, filter, klass) {
             continue;
         }
-        let seq = e.last_seq.unwrap_or(0);
-        if let Some((_, previous)) = matched.iter_mut().find(|(card, _)| card.id == c.id) {
+        let seq = latest.map_or(0, |death| death.seq);
+        if let Some((_, previous)) = matched.iter_mut().find(|(card, _)| card.id == e.card_id) {
             *previous = (*previous).max(seq);
         } else {
-            matched.push((c.clone(), seq));
+            let mut card = c.clone();
+            // The catalog can supply a reprint's metadata, but the row in the
+            // graveyard still identifies the exact card that entered it.
+            card.id.clone_from(&e.card_id);
+            matched.push((card, seq));
         }
     }
     if kind == GraveKind::Died && filter.last_died == Some(true) {

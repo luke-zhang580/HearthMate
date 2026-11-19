@@ -95,6 +95,33 @@ contract! {
 }
 
 contract! {
+    /// A card currently in the local player's hand. Entity identity keeps same-name copies separate.
+    pub struct OwnHandCardVM {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub condition_met: Option<UiText>,
+        pub entity_id: i64,
+        pub card_id: String,
+        pub name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub cost: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub base_cost: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub rarity: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub pos: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub creator_name: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub acquired: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub forged: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub temporary: Option<bool>,
+    }
+}
+
+contract! {
     /// 我方卡组面板。
     pub struct DeckVM {
         pub name: String,
@@ -107,6 +134,8 @@ contract! {
         pub hero_dbf: Option<i64>,
         pub total_remaining: i64,
         pub hand_size: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub hand: Option<Vec<OwnHandCardVM>>,
         pub cards: Vec<CardVM>,
         pub created_cards: Vec<CreatedCardVM>,
         /// 牌库中身份未知的牌数（裂魂者敌方复制、隐藏洗入等）
@@ -127,6 +156,9 @@ contract! {
         pub top_known: Vec<DeckKnownCardVM>,
         /// 我方牌库底已知牌（挖掘置底等）
         pub bottom_known: Vec<DeckKnownCardVM>,
+        /// Publicly identified deck copies outside the two named edge groups.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub other_known: Option<Vec<DeckKnownCardVM>>,
         /// 我方牌库整体变形 / 送进虚空：逐张剩余与抽牌概率不再可信，张数格留空、不给概率。
         /// 只写 `Some(true)`，本局粘性。
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -156,6 +188,8 @@ contract! {
         pub spell: i64,
         pub weapon: i64,
         pub location: i64,
+        #[serde(default)]
+        pub hero: i64,
     }
 }
 

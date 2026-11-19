@@ -49,7 +49,7 @@ use crate::ipc::{reply, validate};
 
 /// 通道 `overlay-set-ignore`：上报可交互矩形并请求穿透状态。
 ///
-/// 入参（见 [`crate::ipc`] 头注释）：`{ ignore: bool, rects?: [{x,y,w,h}] }`。
+/// 入参为 [`hm_contract::overlay::OverlayIgnoreRequest`]。单独请求穿透时可省略矩形和候选窗编号。
 /// 整个对象是**一个**参数，形参名按登记面（`IPC_CHANNEL_POLICY`）叫 `payload`
 /// ——名字对不上 Tauri 就静默喂 `None`。
 ///
@@ -83,11 +83,15 @@ fn overlay_set_ignore_blocking(
     let rects = payload.as_ref().and_then(|p| p.get("rects"));
     let want_ignore = ipc_validate::parse_overlay_ignore(ignore);
     let parsed = ipc_validate::parse_overlay_rects(rects);
+    let direct = ipc_validate::parse_overlay_rects(payload.as_ref().and_then(|p| p.get("direct_rects")));
+    let played_pool = payload.as_ref().and_then(|p| p.get("played_pool")).and_then(Value::as_u64);
     // rects 缺省（只想改 ignore）时不清空已上报的矩形，避免一次调用把整层变成死穿透
     let has_rects = rects.is_some_and(Value::is_array);
     ctx.with(|c| {
         if has_rects {
             c.overlay_rects = parsed;
+            c.overlay_direct_rects = direct;
+            c.overlay_played_pool = played_pool;
         }
     });
     crate::overlay::apply_overlay_ignore(&app, want_ignore);

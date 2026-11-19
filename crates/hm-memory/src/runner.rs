@@ -491,9 +491,9 @@ const DRAFT_DECK_SIZE: i32 = 30;
 /// 模式读到的牌集，旗标未知时取读到的最大一副。宁可在地下重抽期少报一次，也不在
 /// 牌集已满时误报「读不到候选」。
 fn draft_deck_complete(decks: &hs::DraftDecks) -> bool {
-    let total = |d: &Option<Vec<protocol::DeckSlot>>| -> Option<i32> {
+    let total = |d: &Option<protocol::DeckSlots>| -> Option<i32> {
         d.as_ref()
-            .map(|slots| slots.iter().map(|s| s.count.max(0)).sum())
+            .map(|deck| deck.slots.iter().map(|s| s.count.max(0)).sum())
     };
     let normal = total(&decks.draft);
     let underground = total(&decks.underground_draft).max(total(&decks.underground_redraft));
@@ -534,6 +534,7 @@ fn finish_game_data<M: mem::Mem>(
     let hover = reader.read_hover_full();
     if let Some(card) = hover.card {
         frame.hover_card = Some(card);
+        frame.hover_entity = hover.entity;
     } else if frame.scene == Some(hs::SCENE_GAMEPLAY) {
         // 只在对局中报：别的场景没有输入单例是常态（真机缺陷 #10）
         frame.hover_miss = hover.miss;
@@ -634,13 +635,12 @@ mod tests {
             frame.arena_miss
         };
         let deck = |count: i32| hs::DraftDecks {
-            draft: Some(if count == 0 {
-                Vec::new()
-            } else {
-                vec![protocol::DeckSlot {
+            draft: Some(protocol::DeckSlots {
+                slots: (count > 0).then(|| protocol::DeckSlot {
                     card_id: "CS2_029".to_string(),
                     count,
-                }]
+                }).into_iter().collect(),
+                ..protocol::DeckSlots::default()
             }),
             ..hs::DraftDecks::default()
         };

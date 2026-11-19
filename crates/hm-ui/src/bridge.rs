@@ -1444,7 +1444,7 @@ mod tests {
             same::<Option<hm_contract::types::CardDetailVM>>(input);
             same::<Vec<hm_contract::types::SavedDeck>>(input);
         }
-        // 两类成功形状——`get-card-details` 的 `CardDetailVM` 对象（主窗 `card_zoom` 也走这条）
+        // 两类成功形状——`get-card-details` 的 `CardDetailVM` 对象
         // 与非空的 `Vec<SavedDeck>`。由真值序列化而来，形状与宿主写出的一致
         {
             use hm_contract::types::{CardDetailVM, CardLiteVM, DynamicRelatedVM, SavedDeck};

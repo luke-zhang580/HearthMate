@@ -234,7 +234,8 @@ pub fn run() {
 
     // 单实例必须最先注册（第二个实例启动时由它把参数转交给已有实例后立刻退出）
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    {
+    if !smoke {
+        // 隔离的冒烟进程需要等自己的两个渲染窗口就绪后写回执。
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             // 第二个实例：把主窗拉到前台；本进程正在退出时
             // 改为收尾完重启一次（见 app::on_second_instance）

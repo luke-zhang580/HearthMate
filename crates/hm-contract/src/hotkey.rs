@@ -207,6 +207,78 @@ pub fn normalize_accel(raw: &str) -> String {
     raw.trim().to_owned()
 }
 
+pub const POOL_HOLD_SETTING: &str = "poolScrollBinding";
+pub const DEFAULT_POOL_HOLD: &str = "Alt";
+
+pub fn default_pool_hold() -> String {
+    DEFAULT_POOL_HOLD.into()
+}
+
+/// A hold observed without reserving a system shortcut. Key codes are Win32
+/// virtual keys so the settings validator and native poller accept the same keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PoolHoldBinding {
+    Modifier(i32),
+    Key { key: i32, modifiers: ParsedAccel },
+    Mouse(i32),
+}
+
+impl PoolHoldBinding {
+    pub const CTRL: i32 = 0x11;
+    pub const ALT: i32 = 0x12;
+    pub const SHIFT: i32 = 0x10;
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        Some(match raw.trim() {
+            "Ctrl" | "Control" => Self::Modifier(Self::CTRL),
+            "Alt" => Self::Modifier(Self::ALT),
+            "Shift" => Self::Modifier(Self::SHIFT),
+            "MouseMiddle" => Self::Mouse(0x04),
+            "Mouse4" => Self::Mouse(0x05),
+            "Mouse5" => Self::Mouse(0x06),
+            accel => {
+                let modifiers = parse_accel(accel)?;
+                Self::Key { key: pool_virtual_key(modifiers.code)?, modifiers }
+            }
+        })
+    }
+
+    pub fn held(self, alt: bool, down: impl Fn(i32) -> bool) -> bool {
+        let matches_modifiers = |ctrl, want_alt, shift, meta| {
+            alt == want_alt && down(Self::CTRL) == ctrl && down(Self::SHIFT) == shift
+                && (down(0x5b) || down(0x5c)) == meta
+        };
+        match self {
+            Self::Modifier(key) => matches_modifiers(key == Self::CTRL, key == Self::ALT, key == Self::SHIFT, false),
+            Self::Key { key, modifiers } => down(key)
+                && matches_modifiers(modifiers.ctrl, modifiers.alt, modifiers.shift, modifiers.super_key),
+            Self::Mouse(key) => down(key),
+        }
+    }
+}
+
+fn pool_virtual_key(code: &str) -> Option<i32> {
+    let byte = |s: &str| (s.len() == 1).then(|| i32::from(s.as_bytes()[0]));
+    if let Some(key) = code.strip_prefix("Key").or_else(|| code.strip_prefix("Digit")) {
+        return byte(key);
+    }
+    if let Some(key) = code.strip_prefix("Numpad").and_then(byte) {
+        return Some(0x60 + key - i32::from(b'0'));
+    }
+    if let Some(number) = code.strip_prefix('F').and_then(|n| n.parse::<i32>().ok()) {
+        return Some(0x70 + number - 1);
+    }
+    Some(match code {
+        "Tab" => 0x09, "Enter" => 0x0d, "Space" => 0x20,
+        "PageUp" => 0x21, "PageDown" => 0x22, "End" => 0x23, "Home" => 0x24,
+        "ArrowLeft" => 0x25, "ArrowUp" => 0x26, "ArrowRight" => 0x27, "ArrowDown" => 0x28,
+        "Insert" => 0x2d, "Semicolon" => 0xba, "Equal" => 0xbb, "Comma" => 0xbc,
+        "Minus" => 0xbd, "Period" => 0xbe, "Slash" => 0xbf, "Backquote" => 0xc0,
+        "BracketLeft" => 0xdb, "Backslash" => 0xdc, "BracketRight" => 0xdd, "Quote" => 0xde,
+        _ => return None,
+    })
+}
+
 /// 解析后的加速键：修饰键集合 + 主键的键码名（= `keyboard_types::Code` 的 `Display`，如 `KeyA` / `Enter` / `Numpad0` /
 /// `ArrowUp`）。两个串解析结果相等 ⇔ 宿主 `Shortcut::id()` 相等（`id = mods << 16 | code`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

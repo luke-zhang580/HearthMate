@@ -119,15 +119,17 @@ fn appstate_sample_roundtrips_field_for_field() {
     assert!(diffs.is_empty(), "往返不一致：\n{}", diffs.join("\n"));
 }
 
-/// 饱和样本必须真的把 `CountersVM` 的 344 个字段都铺满——否则上面那条断言是空转。
+/// 饱和样本必须覆盖 `CountersVM` 的 346 个字段。
 /// （英雄技能次数 / 友方随从阵亡两对协同旗，312 → 316；
 /// 亚基巨怪 / 狡诈的郊狼两枚回合窗口量各带值与协同旗，316 → 324；弃牌数 / 邪能法术数 / 雷弗拉尔三枚各带值与协同旗，324 → 336；动物伙伴一枚带值与协同旗，336 → 340；
-/// 2 费打出一枚带值与协同旗，340 → 344）
+/// 2 费打出一枚带值与协同旗，340 → 344；双方最高发掘层级，344 → 346）
 #[test]
 fn counters_sample_is_saturated() {
     let original: Value = serde_json::from_str(SAMPLE).expect("夹具不是合法 JSON");
     let counters = original["counters"].as_object().expect("counters 段缺失");
-    assert_eq!(counters.len(), 344, "CountersVM 字段数变了，重新生成夹具");
+    assert_eq!(counters.len(), 346, "CountersVM 字段数变了，重新生成夹具");
+    assert_eq!(counters["myExcavateMax"], 4);
+    assert_eq!(counters["oppExcavateMax"], 3);
 }
 
 /// CardVM 中标为缺省省略的字段，在此样本无值时不写出。
@@ -965,10 +967,11 @@ fn literal_enums_roundtrip_every_value() {
     check(
         &[
             ArenaDraftListKind::Offer,
+            ArenaDraftListKind::Ready,
             ArenaDraftListKind::Redraft,
             ArenaDraftListKind::Waiting,
         ],
-        &["offer", "redraft", "waiting"],
+        &["offer", "ready", "redraft", "waiting"],
     );
     check(
         &[
@@ -987,8 +990,9 @@ fn literal_enums_roundtrip_every_value() {
                 OppHandSource::Drawn,
                 OppHandSource::Created,
                 OppHandSource::Stolen,
+                OppHandSource::Recovered,
             ],
-            &["start", "drawn", "created", "stolen"],
+            &["start", "drawn", "created", "stolen", "recovered"],
         );
         check(
             &[OppHandTurnKind::Start, OppHandTurnKind::Turn],
@@ -1027,7 +1031,10 @@ fn literal_enums_roundtrip_every_value() {
     // 战棋面板的置顶类 / 命令动作 / 头部胶囊 / 名次色档 / 上次战斗的列
     {
         use hm_core::bg::panel::{BgCombatSide, BgPinKind, BgPinOp, BgPlaceTone, BgSubChipKind};
-        check(&[BgPinKind::Minion, BgPinKind::Race], &["minion", "race"]);
+        check(
+            &[BgPinKind::Minion, BgPinKind::Race, BgPinKind::Tier, BgPinKind::Mechanic],
+            &["minion", "race", "tier", "mechanic"],
+        );
         check(
             &[BgPinOp::Toggle, BgPinOp::Remember],
             &["toggle", "remember"],

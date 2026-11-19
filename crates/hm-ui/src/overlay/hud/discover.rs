@@ -1,7 +1,6 @@
 //! 发现 / 三选助手区块：卡组面板阶段区块（B 级），不折叠。
 //!
-//! 只读宿主：竞技场发现池命中（`DiscoverCardVM.inArenaPool`）与构筑云统计抽到胜率（`.wr` / `.wrN`，宿主
-//! `hm_data::state_view::attach_store_lookups` 挂的；不回退 `metaStats`——样本库会把演示胜率画成真数）。胜率按 `js_round` 取整后填文案。
+//! 只显示宿主按当前模式提供的发现统计。竞技场的职业差值和全职业回退由宿主计算。
 
 use hm_contract::jsfmt::js_round;
 use hm_contract::types::{DiscoverCardVM, DiscoverVM};
@@ -19,14 +18,22 @@ pub(super) fn discover_head(tr: Tr, d: &DiscoverVM) -> String {
     }
 }
 
-/// 一行候选：右端「发现池」+「抽到 N%」；在发现池里的行挂 `.arena-offer-best`（只加在行上，`.cnt` 不加 best）；
-/// 有胜率时行说明带样本数。
+/// 右端优先显示竞技场职业差值；说明保留绝对胜率、样本数和数据范围。
 pub(super) fn discover_row(tr: Tr, c: &DiscoverCardVM) -> HudRowData {
-    let in_pool = c.in_arena_pool == Some(true);
+    let arena_observation = (c.in_arena_pool == Some(true)).then(|| {
+        c.arena_discover_sample_patch.map_or_else(
+            || tr.get("overlay.discoverInPool"),
+            |patch| tr.fmt("overlay.discoverInPoolPatch", &[("patch", &patch.to_string())]),
+        )
+    });
     // 胜率 0–100，取整后按整数写（不走浮点格式化）
     let wr =
         c.wr.filter(|w| w.is_finite())
             .map(|w| (js_round(w) as i64).to_string());
+    let delta = c.arena_drawn_delta.filter(|d| d.is_finite()).map(|d| {
+        let signed = format!("{d:+.1}");
+        tr.fmt("overlay.discoverArenaImpact", &[("n", &signed)])
+    });
     let wr_text = wr
         .as_deref()
         .map(|n| tr.fmt("overlay.discoverWr", &[("n", n)]));
@@ -45,36 +52,35 @@ pub(super) fn discover_row(tr: Tr, c: &DiscoverCardVM) -> HudRowData {
     if c.assemble_hovered == Some(true) {
         bits.push(tr.get("pop.assembleHovered"));
     }
-    if in_pool {
-        bits.push(tr.get("overlay.discoverInPool"));
-    }
-    if let Some(wr) = &wr_text {
-        bits.push(wr.clone());
+    if let Some(metric) = delta.as_ref().or(wr_text.as_ref()) {
+        bits.push(metric.clone());
     }
     bits.retain(|s| !s.is_empty());
     let right = bits.join(" ");
     let assemble = c.assemble.as_ref().map(|text| tr.assemble_text(text));
-    let sample = wr.as_deref().map(|n| match c.wr_n.filter(|s| *s != 0) {
+    let sample = wr.as_deref().map(|n| match c.wr_n.filter(|s| *s > 0) {
         Some(s) => {
             let s = s.to_string();
             tr.fmt("overlay.discoverWrSample", &[("n", n), ("s", s.as_str())])
         }
         None => wr_text.clone().unwrap_or_default(),
     });
-    // 拼装文案与胜率样本都有时两句都留
-    let tip = match (assemble, sample) {
-        (Some(text), Some(sample)) => Some(format!("{text} · {sample}")),
-        (text, sample) => text.or(sample),
-    };
-    let extra: &[&str] = if in_pool { &["arena-offer-best"] } else { &[] };
+    let notes = [
+        assemble,
+        sample,
+        delta.map(|d| tr.fmt("overlay.discoverArenaImpactTip", &[("delta", &d)])),
+        (c.arena_drawn_global == Some(true)).then(|| tr.get("overlay.mullArenaAllClasses")),
+        arena_observation,
+    ];
+    let tip = notes.into_iter().flatten().collect::<Vec<_>>().join(" · ");
     HudRowData {
         entity_id: Some(c.entity_id),
         cost: c.cost,
         name: c.name.clone(),
         right,
         card_id: c.card_id.clone(),
-        class: row_class(false, extra),
-        tip,
+        class: row_class(false, &[]),
+        tip: (!tip.is_empty()).then_some(tip),
         ..HudRowData::default()
     }
 }
@@ -82,14 +88,19 @@ pub(super) fn discover_row(tr: Tr, c: &DiscoverCardVM) -> HudRowData {
 #[derive(Clone, Debug, PartialEq)]
 struct DiscoverModel {
     head: String,
-    rows: Vec<HudRowData>,
+    rows: Vec<(HudRowData, Option<HudRowData>)>,
 }
 
 fn discover_view(m: DiscoverModel) -> AnyView {
     let DiscoverModel { head, rows } = m;
     let rows = rows
         .into_iter()
-        .map(|r| hud_row(r).into_any())
+        .map(|(row, gift)| match gift {
+            Some(gift) => view! {
+                <div class="discover-gift-pair">{hud_row(row)}{hud_row(gift)}</div>
+            }.into_any(),
+            None => hud_row(row).into_any(),
+        })
         .collect_view();
     view! {
         <div class="discover-block" data-card-side="me">
@@ -119,13 +130,25 @@ pub(crate) fn DiscoverSection() -> impl IntoView {
                 .filter(|d| !d.cards.is_empty())
                 .map(|d| DiscoverModel {
                     head: discover_head(tr, d),
-                    rows: d.cards.iter().map(|c| discover_row(tr, c)).collect(),
+                    rows: d.cards.iter().map(|c| {
+                        let gift = c.dark_gift.as_ref().map(|g| HudRowData {
+                            entity_id: Some(g.entity_id),
+                            card_id: g.card_id.clone(),
+                            name: g.name.clone(),
+                            cost: g.cost,
+                            class: row_class(false, &[]),
+                            ..HudRowData::default()
+                        });
+                        (discover_row(tr, c), gift)
+                    }).collect(),
                 })
         })
     });
     swap_block(
         model,
-        |m: &DiscoverModel| rows_shape(false, m.rows.iter().map(|r| r.card_id.as_str())),
+        |m: &DiscoverModel| rows_shape(false, m.rows.iter().flat_map(|(row, gift)| {
+            std::iter::once(row.card_id.as_str()).chain(gift.iter().map(|g| g.card_id.as_str()))
+        })),
         discover_view,
         &[PanelName::Deck],
     )
@@ -175,6 +198,7 @@ mod tests {
 
         let pooled = DiscoverCardVM {
             in_arena_pool: Some(true),
+            arena_discover_sample_patch: Some(255130),
             wr: Some(54.5),
             wr_n: Some(1200),
             ..card("B")
@@ -182,15 +206,15 @@ mod tests {
         let row = discover_row(tr, &pooled);
         // Math.round(54.5) === 55
         let wr = tr.fmt("overlay.discoverWr", &[("n", "55")]);
-        assert_eq!(
-            row.right,
-            format!("{} {wr}", tr.get("overlay.discoverInPool"))
-        );
-        assert_eq!(row.class, "row arena-offer-best");
-        assert!(!row.cnt_best, "发现池只标行，不给计数加 best");
+        assert_eq!(row.right, wr);
+        assert_eq!(row.class, "row");
+        assert!(!row.cnt_best);
         assert_eq!(
             row.tip,
-            Some(tr.fmt("overlay.discoverWrSample", &[("n", "55"), ("s", "1200")]))
+            Some(format!("{} · {}",
+                tr.fmt("overlay.discoverWrSample", &[("n", "55"), ("s", "1200")]),
+                tr.fmt("overlay.discoverInPoolPatch", &[("patch", "255130")]),
+            ))
         );
 
         let no_sample = DiscoverCardVM {

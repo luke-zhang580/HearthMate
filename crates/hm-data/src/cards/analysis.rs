@@ -104,6 +104,7 @@ where
             "SPELL" => types.spell += n,
             "WEAPON" => types.weapon += n,
             "LOCATION" => types.location += n,
+            "HERO" => types.hero += n,
             _ => {}
         }
         let r = c.rarity.as_deref().unwrap_or("").to_ascii_uppercase();
@@ -172,17 +173,19 @@ mod tests {
             card(1, 2, "MINION", "COMMON", "TITANS"),
             card(2, 9, "SPELL", "LEGENDARY", "TITANS"),
             card(3, 1, "WEAPON", "RARE", "CORE"),
+            card(4, 7, "HERO", "LEGENDARY", "CORE"),
         ];
         let def = DeckDefinitionLike {
-            cards: vec![(1, 2), (2, 1)],
+            cards: vec![(1, 2), (2, 1), (4, 1)],
             sideboards: vec![(3, 3)],
         };
         let out = analyze_deck(&def, |dbf| cards.iter().find(|c| c.dbf_id == dbf));
-        assert_eq!(out.curve, vec![0, 3, 2, 0, 0, 0, 0, 1]);
+        assert_eq!(out.curve, vec![0, 3, 2, 0, 0, 0, 0, 2]);
         assert_eq!(out.types.minion, 2);
         assert_eq!(out.types.spell, 1);
         assert_eq!(out.types.weapon, 3);
-        assert_eq!(out.rarity.legendary, 1);
+        assert_eq!(out.types.hero, 1);
+        assert_eq!(out.rarity.legendary, 2);
         // CORE 免尘，武器不计
         assert_eq!(out.dust, 2 * 40 + 1600);
         let sb = out.sideboard.expect("sideboard");

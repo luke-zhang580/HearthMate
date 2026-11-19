@@ -10,14 +10,15 @@
 //! `None` 表示不是这类查询，`Some(None)` 表示已命中但事实不足或当前展不开；后者不能显示为空池。
 
 use crate::card_id::strip_set_prefix;
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 
 use crate::cards_db::{AssembleMode, CardData, CardPoolFormat, MechanicFacts};
 use crate::rules::deck_affect::{DeckAffectSource, HandAffectEntity};
 use crate::rules::deck_model::SideboardKind;
 use crate::rules::gen_pool::{
-    card_matches_gen_pool_class, gen_pool_card_of, gen_pool_needs_klass, GenPoolCostSource,
-    GenPoolCostState, GenPoolFilter, GenPoolFormat, GenPoolSource,
+    card_matches_gen_pool_class, discover_source_class_on_empty_pool, gen_pool_card_of,
+    gen_pool_needs_klass, GenPoolCostSource, GenPoolCostState, GenPoolFilter, GenPoolFormat,
+    GenPoolSource,
 };
 use crate::rules::pools::{
     card_matches_draw_pool, draw_pool_card_of, draw_pool_depends_on_facts, is_supplement_mechanic,
@@ -38,11 +39,121 @@ use super::related::{
     resolve_deck_affect_related, sort_gen_pool, tess_oracle_cards, zone_matches_gen_pool,
     DeckAffectRelated, PoolUnknowns,
 };
+use super::session::{CreatorPoolActor, GenerationHero, NightmareFuelPool};
 use super::views::{grave_vm_from, mechanic_pool_cards};
 use super::Tracker;
 use crate::rules::pools::PoolKind;
 
+#[derive(Clone, Copy)]
+struct GenPoolContext<'a> {
+    side: MatchSide,
+    faction_hero: Option<&'static str>,
+    hero_class: Option<&'a str>,
+    pool_class: Option<&'a str>,
+    opponent_class_at_birth: Option<&'a str>,
+    entity_id: Option<i64>,
+}
+
 impl Tracker {
+    /// Patch 27.2 changed OG_311's Discover restriction and its enchantment.
+    /// The Caverns of Time reprint (WON_333) only has the new text.
+    pub(super) fn original_darkness_buff(&self) -> Option<i64> {
+        let build = self.cs.meta.build_number.filter(|&n| n > 0)?;
+        Some(if build < 183_876 { 1 } else { 2 })
+    }
+
+    pub(super) fn last_completed_turn(&self, side: MatchSide) -> Option<i64> {
+        let observed = match side {
+            MatchSide::Me => self.turn_history.my_completed,
+            MatchSide::Opp => self.turn_history.opp_completed,
+        };
+        observed.or_else(|| last_played_turn_of(side == MatchSide::Me, self.cs.game.turn, self.cs.game.my_turn))
+    }
+    pub(super) fn hand_copy_related(&self, pool: &super::session::HandCopyPool) -> DynamicRelatedVM {
+        let mut unknown_count = pool.unknown_count;
+        let cards = pool.cards
+            .values()
+            .filter_map(|id| match self.cards.get_by_alias(id) {
+                Some(card) => Some(card.to_lite()),
+                None => {
+                    unknown_count += 1;
+                    None
+                }
+            })
+            .collect();
+        DynamicRelatedVM {
+            kind: DynamicRelatedKind::Genpool,
+            title_key: Some("pop.genPoolHandCopy".to_owned()),
+            cards,
+            unknown_count: (unknown_count > 0).then_some(unknown_count),
+            ..DynamicRelatedVM::default()
+        }
+    }
+
+    pub(super) fn mirror_candidates(&self, effect: crate::events::HandMirror, side: MatchSide) -> Option<super::session::MirrorCandidates> {
+        use crate::events::HandMirror;
+        let (cards, known, total) = match effect {
+            HandMirror::Chameleos => {
+                let cards: Vec<_> = self.identified_hand_cards(side).into_iter()
+                    .filter_map(|(_, id)| self.cards.get_by_alias(id).map(|c| c.id.clone())).collect();
+                let count = match side {
+                    MatchSide::Me => self.cs.counts.hand_known.mine.then_some(self.cs.counts.hand.mine)
+                        .unwrap_or_else(|| self.cs.my_hand.keys().filter(|e| !self.cs.pending_hand_exits.contains(*e)).count() as i64),
+                    MatchSide::Opp => self.cs.counts.hand_known.opp.then_some(self.cs.counts.hand.opp)
+                        .unwrap_or(self.cs.opp_hand.len() as i64),
+                };
+                let known = cards.len() as i64;
+                (cards, known, Some(count))
+            }
+            HandMirror::DisguisedKthir => {
+                let size = self.deck_count_observed(side).then_some(match side {
+                    MatchSide::Me => self.cs.counts.deck.mine,
+                    MatchSide::Opp => self.cs.counts.deck.opp,
+                });
+                let mut public = IndexMap::<String, i64>::new();
+                for card in self.public_deck_copies(side) { *public.entry(card.id.clone()).or_default() += 1; }
+                let mut copies = public.clone();
+                let modeled = match side {
+                    MatchSide::Me => self.my_related_deck_reliable(),
+                    MatchSide::Opp => self.opp_deck_model_reliable(),
+                };
+                for card in modeled.then(|| self.related_deck_cards(side)).flatten().unwrap_or_default() {
+                    let remaining = match side {
+                        MatchSide::Me => self.deck.get(card.dbf_id).map_or(0, |e| e.remaining.max(0))
+                            + self.cs.created.get(&card.id).copied().unwrap_or(0).max(0),
+                        MatchSide::Opp => self.cs.history.opp_deck.get(card.dbf_id).map_or(0, |e| e.remaining.max(0)),
+                    };
+                    let count = copies.entry(card.id).or_default();
+                    *count = (*count).max(remaining);
+                }
+                if size.is_some_and(|n| copies.values().sum::<i64>() > n) { copies = public; }
+                let known = copies.values().sum();
+                (copies.into_iter().filter(|(_, n)| *n > 0).map(|(id, _)| id).collect(), known, size)
+            }
+        };
+        if total.is_some_and(|n| n < known) { return None; }
+        let unknown = total.unwrap_or(known) - known;
+        (!cards.is_empty() || unknown > 0).then_some(super::session::MirrorCandidates { cards, unknown })
+    }
+
+    pub(super) fn current_mirror_pool(&self, effect: crate::events::HandMirror, zone_owner: MatchSide) -> Option<DynamicRelatedVM> {
+        use crate::events::HandMirror;
+        let title = match (effect, zone_owner) {
+            (HandMirror::Chameleos, MatchSide::Opp) => "pop.currentCopyHand",
+            (HandMirror::DisguisedKthir, MatchSide::Opp) => "pop.currentCopyDeck",
+            (HandMirror::Chameleos, MatchSide::Me) => "pop.currentCopyOwnHand",
+            (HandMirror::DisguisedKthir, MatchSide::Me) => "pop.currentCopyOwnDeck",
+        };
+        Some(self.mirror_related(&self.mirror_candidates(effect, zone_owner)?, title))
+    }
+
+    pub(super) fn mirror_related(&self, candidates: &super::session::MirrorCandidates, title: &str) -> DynamicRelatedVM {
+        let cards: Vec<_> = candidates.cards.iter().filter_map(|id| self.cards.get_by_alias(id).map(CardData::to_lite)).collect();
+        let unknown = candidates.unknown + (candidates.cards.len() - cards.len()) as i64;
+        DynamicRelatedVM { kind: DynamicRelatedKind::Genpool, title_key: Some(title.into()), cards,
+            unknown_count: (unknown > 0).then_some(unknown), ..Default::default() }
+    }
+
     /// 墓地视图；历史缺口时机制池徽章整块隐藏，两侧张数合计为 None，
     /// 逐张观测到的墓地行照旧。
     #[must_use]
@@ -85,6 +196,30 @@ impl Tracker {
         }
     }
 
+    /// Keep independently observed dead copies. Firestone collapses repeated
+    /// references to an entity only after applying the card's eligibility rules.
+    fn death_entity_cards(&self, side: MatchSide, cards: &[CardData]) -> Vec<CardLiteVM> {
+        let grave = self.related_grave(side);
+        let mut entries = cards
+            .iter()
+            .enumerate()
+            .flat_map(|(index, card)| {
+                grave
+                    .get(&super::model::grave_key(&card.id, GraveKind::Died))
+                    .into_iter()
+                    .flat_map(move |row| row.deaths.iter().map(move |death| (death, index)))
+            })
+            .collect::<Vec<_>>();
+        entries.sort_by_key(|(death, _)| death.seq);
+        let mut seen = IndexSet::new();
+        entries.retain(|(death, _)| death.entity_id <= 0 || seen.insert(death.entity_id));
+        entries.sort_by_key(|(_, index)| *index);
+        entries
+            .into_iter()
+            .map(|(_, index)| cards[index].to_lite())
+            .collect()
+    }
+
     /// 测试用的我方无实体动态关联查询；生产卡牌详情通过
     /// [`Tracker::dynamic_related_for`] 提供查询方与经校验的实体。
     #[cfg(any(test, feature = "test-support"))]
@@ -101,12 +236,91 @@ impl Tracker {
         side: MatchSide,
         entity_id: Option<i64>,
     ) -> Option<DynamicRelatedVM> {
+        self.dynamic_related_inner(card_id, side, entity_id, false)
+    }
+
+    pub(super) fn dynamic_related_inner(
+        &self,
+        card_id: &str,
+        side: MatchSide,
+        entity_id: Option<i64>,
+        hand_preview: bool,
+    ) -> Option<DynamicRelatedVM> {
         // 每局一次的牌这一方确定用掉之后，后来的同名牌不再触发：候选与关联不出
         if self.once_per_game_used(side, card_id) {
             return None;
         }
+        if let Some(effect) = crate::events::HandMirror::from_card(card_id) {
+            let entity = entity_id?;
+            if !self.identified_hand_cards(side).into_iter().any(|(id, face)| id == entity && face == card_id) { return None; }
+            return self.current_mirror_pool(effect, other_side(side));
+        }
+        if strip_set_prefix(card_id) == crate::card_id::COMMANDER_BEATRIX {
+            return self.beatrix_details(side, entity_id);
+        }
+        if card_id == crate::card_id::MUG_ZEE {
+            return self.mugzee_details(side, entity_id);
+        }
+        if strip_set_prefix(card_id) == crate::card_id::CHAINBREAKER_HOGGER {
+            let owner = self.related_player_id(side);
+            let mut triggers = self.cs.history.hogger_copies.iter()
+                .filter(|((actor, source), _)| *actor == owner && entity_id.is_none_or(|id| id == *source));
+            let (_, entries) = triggers.next()?;
+            if triggers.next().is_some() { return None; }
+            let cards: Vec<_> = entries.values().filter_map(super::session::OpeningCopyFace::known)
+                .filter_map(|id| self.cards.get_by_alias(id)).map(CardData::to_lite).collect();
+            let unknown = entries.len() - cards.len();
+            return Some(DynamicRelatedVM {
+                kind: DynamicRelatedKind::Genpool, title_key: Some("pop.hoggerCopies".into()),
+                unknown_count: (unknown > 0).then_some(unknown as i64), cards, ..Default::default()
+            });
+        }
+        if strip_set_prefix(card_id) == crate::card_id::MUROZOND {
+            return self.murozond_related(None);
+        }
+        if strip_set_prefix(card_id) == crate::card_id::AYA {
+            return self.aya_related(side, entity_id);
+        }
+        if strip_set_prefix(card_id) == crate::card_id::DREAMPLANNER_ZEPHRYS {
+            let tours = crate::card_id::ZEPHRYS_TOURS.map(|(id, _)| id);
+            return self.zephrys_tours_related(&tours);
+        }
+        if card_id == crate::card_id::NIGHTMARE_FUEL {
+            return self.nightmare_fuel_deck_candidates(side)
+                .map(|pool| self.nightmare_fuel_related(&pool));
+        }
+        if card_id == crate::card_id::ECTOPLASM {
+            let entity = entity_id.filter(|entity| self.detail_zone_entity_matches(*entity, card_id, side))?;
+            return self.ectoplasm_related(&self.cs.history.ectoplasm_births.get(&entity)?.cards);
+        }
+        if super::elise::is_elise_location(card_id) {
+            return self.elise_location_related(card_id, side, entity_id?);
+        }
+        if side == MatchSide::Opp && strip_set_prefix(card_id) == crate::card_id::DEJA_VU {
+            let source = entity_id?;
+            let mut pools = self
+                .cs
+                .opp_hand
+                .values()
+                .filter_map(|card| self.confirmed_hand_copy_pool(card))
+                .filter(|pool| pool.source_entity == source);
+            let pool = pools.next()?;
+            return pools
+                .all(|other| other == pool)
+                .then(|| self.hand_copy_related(pool));
+        }
         if let Some(vm) = self.q8_history_related(card_id, side, entity_id) {
             return vm;
+        }
+        if matches!(strip_set_prefix(card_id), "JAIL_327" | "JAIL_516") {
+            let rule = self.rules.highlight_of(card_id)?;
+            let pool = self.deck_cost_candidates(rule, side);
+            return Some(DynamicRelatedVM {
+                kind: DynamicRelatedKind::Drawpool,
+                title_key: Some("pop.pool_summonMinion".into()),
+                cards: pool.cards.iter().map(CardData::to_lite).collect(),
+                unknown_count: pool.unknown_count, ..Default::default()
+            });
         }
         if let Some(vm) = self.r12_enchant_link_related(card_id, entity_id) {
             return vm;
@@ -172,12 +386,25 @@ impl Tracker {
                 });
             }
         }
-        if let Some(assembled) = self.assemble_related(card_id, side) {
-            return assembled;
+        if card_id == crate::card_id::FLAMESPITTER {
+            return Some(DynamicRelatedVM {
+                kind: DynamicRelatedKind::Genpool,
+                cards: vec![self.cards.get_by_alias(crate::card_id::OVERDRIVE)?.to_lite()],
+                ..DynamicRelatedVM::default()
+            });
+        }
+        if card_id == crate::card_id::TINKER {
+            let hero_class = self.current_pool_hero_class(self.related_player_id(side));
+            return self.tinker_related(side, hero_class.as_deref(), true);
+        }
+        if self.rules.assemble().and_then(|rules| rules.rule(card_id)).is_some() {
+            let klass = self.class_of_player(self.related_player_id(side));
+            return self.assemble_related(card_id, side, klass.as_deref()).flatten();
         }
         // 墓地机制池。重连 / 中途接入的缺口期间登场又阵亡的随从不在墓地里，集合不完整：命中即整块不出
         // 与 SecretsTriggered、Played 来源一样，集合不完整时不展示残缺候选。
-        if let Some(kind) = self.rules.pool_kind_of(strip_set_prefix(card_id)) {
+        let base = strip_set_prefix(card_id);
+        if let Some(kind) = self.rules.pool_kind_of(base) {
             if self.cs.play_timeline.has_gap() {
                 return None;
             }
@@ -185,9 +412,23 @@ impl Tracker {
             if cards.is_empty() {
                 return None;
             }
+            let single_grave = kind != PoolKind::Murloc;
+            let cards = if matches!(
+                base,
+                "BE_017" | "DAL_724" | "ICC_835" | "LOOT_507" | "LOOT_507t" | "LOOT_507t2" | "OG_133" | "SCH_514"
+            ) {
+                self.death_entity_cards(side, &cards)
+            } else {
+                cards.iter().map(CardData::to_lite).collect()
+            };
             return Some(DynamicRelatedVM {
-                kind: DynamicRelatedKind::Affected,
-                cards: cards.iter().map(|c| c.to_lite()).collect(),
+                kind: if single_grave {
+                    DynamicRelatedKind::Genpool
+                } else {
+                    DynamicRelatedKind::Affected
+                },
+                cards,
+                pool_source: single_grave.then_some(PoolSource::Died),
                 ..DynamicRelatedVM::default()
             });
         }
@@ -245,8 +486,16 @@ impl Tracker {
             });
         }
         // 生成 / 发现池（同上，命中即 return）
-        if self.rules.gen_pool_of(card_id).is_some() {
-            return self.gen_pool_related(card_id, side, entity_id);
+        if card_id == crate::card_id::ALAKIR_LORD_OF_STORMS
+            || self.rules.gen_pool_of(card_id).is_some()
+        {
+            return self.gen_pool_related(card_id, side, entity_id).or_else(|| {
+                if hand_preview {
+                    self.known_hand_deck_pool(card_id, side, entity_id?)
+                } else {
+                    None
+                }
+            });
         }
         match self.rules.oracle_of(card_id) {
             Some(OracleKind::Tess) => self.tess_oracle(side),
@@ -275,6 +524,12 @@ impl Tracker {
                     .player_names
                     .keys()
                     .chain(self.cs.history.secret_triggers.keys())
+                    .chain(self.cs.history.hogger_copies.keys().map(|(actor, _)| actor))
+                    .chain(self.cs.history.beatrix_batches.values().map(|batch| &batch.owner))
+                    .chain(self.cs.history.mugzee_opening_powers.keys().map(|(owner, _)| owner))
+                    .chain(self.cs.hero_power_entity.keys())
+                    .chain(self.cs.minions_in_play.values().map(|m| &m.controller))
+                    .chain(self.cs.effects.values().map(|effect| &effect.controller))
                 {
                     if pid <= 0 || pid == self.cs.my_player_id {
                         continue;
@@ -308,7 +563,7 @@ impl Tracker {
         )
     }
 
-    fn related_grave(&self, side: MatchSide) -> &IndexMap<String, super::model::GraveEntry> {
+    pub(super) fn related_grave(&self, side: MatchSide) -> &IndexMap<String, super::model::GraveEntry> {
         match side {
             MatchSide::Me => &self.cs.history.grave.mine,
             MatchSide::Opp => &self.cs.history.grave.opp,
@@ -317,7 +572,7 @@ impl Tracker {
 
     /// 活动卡组绑定后是否具备可供查询的卡组模型。
     /// （`!(activeSource === 'none' && entries.size === 0)`）。
-    fn has_imported_deck(&self) -> bool {
+    pub(super) fn has_imported_deck(&self) -> bool {
         !(self.active_source == DeckSource::None && self.deck.is_empty())
     }
 
@@ -336,6 +591,17 @@ impl Tracker {
                 .map(|e| e.remaining)
                 .sum::<i64>()
                 == self.cs.counts.deck.opp
+            && {
+                let mut seen = IndexMap::<i64, i64>::new();
+                self.cs.history.deck_known.opp.values().all(|known| {
+                    let Some(entry) = self.cards.get_by_alias(&known.card_id)
+                        .and_then(|card| self.cs.history.opp_deck.get(card.dbf_id))
+                    else { return false };
+                    let copies = seen.entry(entry.dbf_id).or_default();
+                    *copies += 1;
+                    *copies <= entry.remaining
+                })
+            }
     }
 
     /// 整副变形、挂账的匿名离库或卡库查不到的抽牌：我方卡组模型的 `remaining`
@@ -348,6 +614,46 @@ impl Tracker {
 
     pub(super) fn my_related_deck_reliable(&self) -> bool {
         self.has_imported_deck() && !self.my_deck_model_tainted()
+    }
+
+    /// A resolved mass replacement invalidates the imported list unless every
+    /// remaining copy can be accounted for and is exempt from the spell.
+    pub(super) fn note_deck_replacement_spell(&mut self, side: MatchSide, spell: &str) {
+        let (size, deck, reliable) = match side {
+            MatchSide::Me => (self.cs.counts.deck.mine, &self.deck, self.my_related_deck_reliable()),
+            MatchSide::Opp => (self.cs.counts.deck.opp, &self.cs.history.opp_deck, self.opp_deck_model_reliable()),
+        };
+        let spell = strip_set_prefix(spell);
+        let exempt = |card: &CardData| match spell {
+            "VAC_941" => card.classes.as_deref().filter(|classes| !classes.is_empty())
+                .map_or_else(|| card.card_class.as_deref() == Some("WARLOCK"),
+                    |classes| classes.iter().any(|class| class == "WARLOCK")),
+            "DMF_108" => card.card_type.as_deref()
+                .is_some_and(|kind| !matches!(kind, "" | "INVALID" | "SPELL")),
+            _ => false,
+        };
+        if self.deck_count_observed(side) {
+            let mut known_count = 0;
+            if self.public_deck_copies(side).all(|card| {
+                known_count += 1;
+                exempt(card)
+            }) && known_count <= size {
+                if reliable {
+                    if deck.values().map(|entry| entry.remaining).sum::<i64>() == size
+                        && deck.values().filter(|entry| entry.remaining > 0)
+                            .all(|entry| self.cards.get_by_dbf(entry.dbf_id).is_some_and(exempt))
+                    {
+                        return;
+                    }
+                } else if known_count == size {
+                    return;
+                }
+            }
+        }
+        match side {
+            MatchSide::Me => self.cs.deck_model_tainted.mine = true,
+            MatchSide::Opp => self.cs.deck_model_tainted.opp = true,
+        }
     }
 
     fn deck_count_observed(&self, side: MatchSide) -> bool {
@@ -382,13 +688,96 @@ impl Tracker {
         {
             return None;
         }
-        let mut cards = IndexMap::new();
-        for known in self.cs.history.deck_known.opp.values() {
-            if let Some(card) = self.cards.get_by_alias(&known.card_id) {
-                cards.insert(card.id.clone(), card.clone());
-            }
+        Some(self.public_deck_candidates(MatchSide::Opp))
+    }
+
+    /// Card faces are distinct, but each publicly identified copy occupies one slot.
+    fn public_deck_copies(&self, side: MatchSide) -> impl Iterator<Item = &CardData> {
+        let known = match side {
+            MatchSide::Me => &self.cs.history.deck_known.mine,
+            MatchSide::Opp => &self.cs.history.deck_known.opp,
+        };
+        known.values().filter_map(|entry| self.cards.get_by_alias(&entry.card_id))
+            .chain(self.beatrix_deck_faces(side).map(|(_, face)| face))
+    }
+
+    fn public_deck_candidates(&self, side: MatchSide) -> Vec<CardData> {
+        let mut seen = IndexSet::new();
+        sort_gen_pool(self.public_deck_copies(side)
+            .filter(|c| seen.insert(&c.id)).cloned().collect())
+    }
+
+    fn unmodeled_own_deck_observed(&self, deck_side: MatchSide) -> bool {
+        deck_side == MatchSide::Me
+            && (self.cs.game.in_game || self.cs.game.result.is_some())
+            && self.deck_count_observed(MatchSide::Me) && !self.has_imported_deck()
+            && !self.my_deck_model_tainted()
+    }
+
+    /// Keep the entity attached to each visible copy when no complete deck list is available.
+    pub(super) fn unbound_highlight_deck(
+        &self,
+        side: MatchSide,
+    ) -> Option<std::borrow::Cow<'_, IndexMap<i64, super::session::DeckKnownEntry>>> {
+        let size = match side {
+            MatchSide::Me if self.unmodeled_own_deck_observed(side) => self.cs.counts.deck.mine,
+            MatchSide::Opp if self.deck_count_observed(side) && !self.opp_deck_model_reliable() => self.cs.counts.deck.opp,
+            _ => return None,
+        };
+        let known = self.deck_known_with_beatrix(side);
+        (known.len() as i64 <= size).then_some(known)
+    }
+
+    // Render independently eligible, publicly identified copies when a full deck pool cannot be resolved.
+    // The partial list is never passed to the inference path that can assign a face to a hidden card.
+    fn known_hand_deck_pool(&self, id: &str, side: MatchSide, entity: i64) -> Option<DynamicRelatedVM> {
+        let filter = self.rules.gen_pool_of(id)?;
+        let source @ (GenPoolSource::Deck | GenPoolSource::OppDeck) = filter.source? else { return None };
+        let simple = GenPoolFilter {
+            source: Some(source), card_type: filter.card_type.clone(), race: filter.race.clone(),
+            any_class: filter.any_class, exclude_self: filter.exclude_self, ..Default::default()
+        };
+        if *filter != simple || !self.identified_hand_cards(side).into_iter()
+            .any(|(held, face)| held == entity && face == id)
+        {
+            return None;
         }
-        Some(sort_gen_pool(cards.into_values().collect()))
+        let deck_side = relative_source_side(source, side);
+        let (size, uncertain) = match deck_side {
+            MatchSide::Me => (self.cs.counts.deck.mine, self.my_deck_model_tainted()),
+            MatchSide::Opp => (
+                self.cs.counts.deck.opp,
+                self.cs.deck_model_tainted.opp || self.cs.pending_deck_exit.values().any(|p| !p.mine),
+            ),
+        };
+        if uncertain || !self.deck_count_observed(deck_side)
+            || self.deck_known_with_beatrix(deck_side).len() as i64 > size
+        {
+            return None;
+        }
+        let candidates = self.public_deck_candidates(deck_side).into_iter()
+            .filter(|face| zone_matches_gen_pool(face, filter, None)).collect();
+        let cards = exclude_gen_pool_self(id, filter, candidates);
+        (!cards.is_empty()).then(|| DynamicRelatedVM {
+            kind: DynamicRelatedKind::Genpool, title_key: Some("pop.confirmedDeckCandidates".into()),
+            pool_source: Some(pool_source_of(source)), cards: cards.iter().map(CardData::to_lite).collect(),
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn opposing_deck_candidates(&self, deck_side: MatchSide) -> Option<Vec<CardData>> {
+        let (identified, total) = match deck_side {
+            MatchSide::Me => (self.cs.history.deck_known.mine.len(), self.cs.counts.deck.mine),
+            MatchSide::Opp => (self.cs.history.deck_known.opp.len(), self.cs.counts.deck.opp),
+        };
+        let identified = identified + self.beatrix_deck_faces(deck_side).count();
+        if self.deck_count_observed(deck_side) && (identified as i64) > total {
+            return None;
+        }
+        if self.unmodeled_own_deck_observed(deck_side) {
+            return Some(self.public_deck_candidates(deck_side));
+        }
+        self.related_deck_cards(deck_side)
     }
 
     pub(super) fn related_deck_unknown(&self, side: MatchSide) -> i64 {
@@ -412,13 +801,7 @@ impl Tracker {
                 .map(|e| e.remaining.max(0))
                 .sum()
         } else {
-            self.cs
-                .history
-                .deck_known
-                .opp
-                .values()
-                .filter(|e| self.cards.get_by_alias(&e.card_id).is_some())
-                .count() as i64
+            self.public_deck_copies(MatchSide::Opp).count() as i64
         };
         self.cs.counts.deck.opp.saturating_sub(known).max(0)
     }
@@ -446,7 +829,7 @@ impl Tracker {
                 return Some(None);
             };
             // 拼装半段判不出 / 挂着赋予机制的附魔：整块不出
-            let Some(mut cards) = self.hand_gen_pool(&filter, klass.as_deref(), MatchSide::Opp)
+            let Some(mut cards) = self.hand_gen_pool(&filter, klass.as_deref(), MatchSide::Opp, None)
             else {
                 return Some(None);
             };
@@ -455,7 +838,7 @@ impl Tracker {
                     klass.as_deref().and_then(|k| card_is_other_class(c, k)) == Some(want)
                 })
             });
-            let mut unknown = self.related_hand_unknowns(&filter, MatchSide::Opp);
+            let mut unknown = self.related_hand_unknowns(&filter, MatchSide::Opp, None);
             if hand.other_class.is_some() {
                 for (eid, rec) in &self.cs.opp_hand {
                     if rec
@@ -561,6 +944,23 @@ impl Tracker {
         card_id: &str,
         side: MatchSide,
     ) -> Option<Option<super::related::DeckAffectRelated>> {
+        if strip_set_prefix(card_id) == "JAIL_434" {
+            let actor = self.related_player_id(side);
+            let mut copies = IndexMap::new();
+            for (entity, id) in self.identified_hand_cards(side) {
+                if self.confirmed_opponent_copy(entity, actor, id) {
+                    if let Some(card) = self.cards.get_by_alias(id) {
+                        copies.entry(id).or_insert(card);
+                    }
+                }
+            }
+            return Some((!copies.is_empty()).then(|| DeckAffectRelated {
+                kind: DynamicRelatedKind::Affected,
+                affect_kind: Some(hm_contract::types::AffectKind::CostReduce),
+                cards: sort_gen_pool(copies.into_values().cloned().collect()),
+                unknown_count: None, pool_source: None,
+            }));
+        }
         if side == MatchSide::Opp {
             return self.opp_deck_affect_related(card_id);
         }
@@ -714,6 +1114,64 @@ impl Tracker {
         })
     }
 
+    fn mugzee_details(&self, side: MatchSide, source: Option<i64>) -> Option<DynamicRelatedVM> {
+        let owner = self.related_player_id(side);
+        let mut records = self.cs.history.mugzee_opening_powers.iter()
+            .filter(|((player, entity), _)| *player == owner && source.is_none_or(|id| id == *entity));
+        let observed = records.next().map(|(_, powers)| powers);
+        let mut branches = Vec::new();
+        let mut push = |label: &str, cards: Vec<CardLiteVM>| {
+            if !cards.is_empty() {
+                branches.push(DynamicRelatedBranchVM { label: label.into(), cards, ..Default::default() });
+            }
+        };
+        if records.next().is_none() {
+            if let Some(powers) = observed {
+                push("mugzeeGranted", powers.values().filter_map(|id| self.cards.get_by_alias(id))
+                    .map(CardData::to_lite).collect());
+            }
+        }
+        if observed.is_some() || source.is_none_or(|id| self.original_deck_entity(id, side == MatchSide::Me)) {
+            if let Some(deck) = self.start_deck_copies(side).filter(|deck| {
+                deck.iter().any(|(card, _)| card.id == crate::card_id::MUG_ZEE)
+                    && deck.iter().all(|(card, _)| matches!(card.card_type.as_deref(),
+                        Some("MINION" | "SPELL" | "WEAPON" | "HERO" | "LOCATION")))
+            }) {
+                let mut minions = Vec::new();
+                let mut spells = Vec::new();
+                for (card, copies) in deck {
+                    match card.card_type.as_deref() {
+                        Some("MINION") if card.id != crate::card_id::MUG_ZEE || copies > 1 => minions.push(card),
+                        Some("SPELL") => spells.push(card),
+                        _ => {}
+                    }
+                }
+                let mut eligible = Vec::new();
+                let conditions = [
+                    (minions, "JAIL_800hp1", "mugzeeOtherMinions"),
+                    (spells, "JAIL_800hp2", "mugzeeSpells"),
+                ];
+                // A manually selected list may belong to a different game.
+                // A public grant takes precedence over a contradictory list.
+                if !conditions.iter().any(|(blockers, power, _)| !blockers.is_empty()
+                    && observed.is_some_and(|powers| powers.values().any(|id| id == power))) {
+                    for (blockers, power, label) in conditions {
+                        if blockers.is_empty() {
+                            eligible.extend(self.cards.get_by_alias(power).map(CardData::to_lite));
+                        } else {
+                            push(label, sort_gen_pool(blockers).iter().map(CardData::to_lite).collect());
+                        }
+                    }
+                    if observed.is_none() { push("mugzeeEligible", eligible); }
+                }
+            }
+        }
+        Some(DynamicRelatedVM {
+            kind: DynamicRelatedKind::Affected, cards: branches.first()?.cards.clone(),
+            branches: Some(branches), ..Default::default()
+        })
+    }
+
     /// 己方起始卡组里的每种牌和张数：导入卡组的起始张数（`DeckEntry::initial`），不随抽牌、洗入变化。
     /// 「如果你的套牌里没有相同的牌 / 没有法术牌」（[`Tracker::deck_condition_for`] 的 `startDeck`）与
     /// 「起始随从的总消耗」（威拉诺兹，`condition_hints`）共用这一份清单，两处口径不会再分叉。
@@ -724,11 +1182,19 @@ impl Tracker {
     /// 条件卡文又用“套牌”指起始卡组，两种读法都成立；尚无带 Beatrix 的真机证据，
     /// 拿到证据前不猜。
     pub(super) fn my_start_deck_copies(&self) -> Option<Vec<(CardData, i64)>> {
-        if !self.my_related_deck_reliable() || self.has_merged_sideboard() {
-            return None;
-        }
+        self.start_deck_copies(MatchSide::Me)
+    }
+
+    fn start_deck_copies(&self, side: MatchSide) -> Option<Vec<(CardData, i64)>> {
+        let deck = match side {
+            MatchSide::Me if self.my_related_deck_reliable() && !self.has_merged_sideboard() => &self.deck,
+            MatchSide::Opp if self.opp_deck_model_reliable() && !self.cs.history.opp_deck.values()
+                .any(|entry| entry.initial > 0 && matches!(self.sideboard_kind_of(entry.dbf_id), Some(SideboardKind::Merge { .. }))) =>
+                &self.cs.history.opp_deck,
+            _ => return None,
+        };
         let mut out: IndexMap<String, (CardData, i64)> = IndexMap::new();
-        for e in self.deck.entries().values().filter(|e| e.initial > 0) {
+        for e in deck.entries().values().filter(|e| e.initial > 0) {
             let card = self.cards.get_by_dbf(e.dbf_id)?;
             out.entry(card.id.clone())
                 .or_insert_with(|| (card.clone(), 0))
@@ -922,48 +1388,54 @@ impl Tracker {
     ///
     /// 三态同 [`resolve_deck_affect_related`]：职业还没识别、或没有统计又没有可靠卡面条件（拉基）时命中但隐藏；
     /// 组件成员在补充事实上拿不准时同样隐藏。
-    fn assemble_related(&self, card_id: &str, side: MatchSide) -> Option<Option<DynamicRelatedVM>> {
+    fn assemble_related(
+        &self, card_id: &str, side: MatchSide, klass: Option<&str>,
+    ) -> Option<Option<DynamicRelatedVM>> {
         let table = self.rules.assemble()?;
         let rule = table.rule(card_id)?;
         let mut metadata = AssemblePoolVM {
             game_build: table.game_build.clone(),
             ..AssemblePoolVM::default()
         };
-        let klass = self.class_of_player(self.related_player_id(side));
         if klass.is_none() {
             return Some(None);
         }
         let stats = self
             .cards
-            .assemble_card_pool(card_id, self.assemble_mode(), klass.as_deref());
-        if stats.is_none() && rule.unknown {
+            .assemble_card_pool(card_id, self.assemble_mode(), klass);
+        let observed = self.cs.history.observed_assemble_donors
+            .get(&(self.related_player_id(side), card_id.to_owned()));
+        if stats.is_none() && rule.unknown && observed.is_none() {
             return Some(None);
         }
-        let format = self.constructed_format();
+        let Some(format) = self.collectible_gen_format(&GenPoolFilter::default()) else {
+            return Some(None);
+        };
         let pool = |base: &GenPoolFilter| {
             let mut filter = base.clone();
             filter.ids = Some(table.components.keys().cloned().collect());
             if self
                 .cards
-                .collectible_pool_unknown(&filter, format, klass.as_deref())
+                .collectible_pool_unknown(&filter, format, klass)
                 > 0
             {
                 return None;
             }
             Some(
                 self.cards
-                    .collectible_pool(&filter, format, klass.as_deref())
+                    .collectible_pool(&filter, format, klass)
                     .into_iter()
                     .filter(|c| table.components.contains_key(&c.id))
                     .collect::<Vec<_>>(),
             )
         };
+        let any_class = |base: &GenPoolFilter| GenPoolFilter {
+            any_class: Some(true),
+            ..base.clone()
+        };
+        let offered = |id: &str| observed.is_some_and(|ids| ids.contains(strip_set_prefix(id)));
         let (primary, secondary) = match &stats {
             Some(stats) => {
-                let any_class = |base: &GenPoolFilter| GenPoolFilter {
-                    any_class: Some(true),
-                    ..base.clone()
-                };
                 let (Some(bodies), Some(parts)) = (
                     pool(&any_class(&GenPoolFilter::default())),
                     pool(&any_class(&rule.secondary)),
@@ -971,9 +1443,17 @@ impl Tracker {
                     return Some(None);
                 };
                 (
-                    ranked_by_games(bodies, &stats.bases),
-                    ranked_by_games(parts, &stats.donors),
+                    ranked_by_games(bodies, &stats.bases, |_| false),
+                    ranked_by_games(parts, &stats.donors, offered),
                 )
+            }
+            None if rule.unknown => {
+                let Some(parts) = pool(&any_class(&rule.secondary)) else { return Some(None) };
+                let parts: Vec<_> = parts.into_iter().filter(|card| offered(&card.id)).collect();
+                if parts.is_empty() {
+                    return Some(None);
+                }
+                (Vec::new(), parts)
             }
             None => {
                 let (Some(bodies), Some(parts)) = (pool(&rule.primary), pool(&rule.secondary))
@@ -1014,10 +1494,34 @@ impl Tracker {
         }))
     }
 
-    /// 拼装统计取哪一份（Firestone `assembleModeOf`）：竞技场、乱斗各自统计，其余都按构筑。
+    pub(super) fn tinker_related(&self, side: MatchSide, klass: Option<&str>, include_overdrive: bool) -> Option<DynamicRelatedVM> {
+        let assembled = self.assemble_related(crate::card_id::TINKER, side, klass).flatten();
+        if !include_overdrive {
+            return assembled;
+        }
+        let Some(token) = self.cards.get_by_alias(crate::card_id::OVERDRIVE) else {
+            return assembled;
+        };
+        let Some(mut pool) = assembled else {
+            return Some(DynamicRelatedVM {
+                kind: DynamicRelatedKind::Genpool,
+                cards: vec![token.to_lite()],
+                ..DynamicRelatedVM::default()
+            });
+        };
+        pool.branches.get_or_insert_with(Vec::new).push(DynamicRelatedBranchVM {
+            label: "overdrive".into(),
+            cards: vec![token.to_lite()],
+            pool_source: None,
+            unknown_count: None,
+        });
+        Some(pool)
+    }
+
+    /// 两种竞技场共用竞技场观测统计，实际候选再过本场轮换。
     fn assemble_mode(&self) -> AssembleMode {
         match self.cs.meta.game_type.as_deref() {
-            Some("GT_ARENA") => AssembleMode::Arena,
+            mode if hm_contract::game_type::is_arena_type(mode) => AssembleMode::Arena,
             Some("GT_TAVERNBRAWL") => AssembleMode::Brawl,
             _ => AssembleMode::Constructed,
         }
@@ -1030,8 +1534,199 @@ impl Tracker {
         side: MatchSide,
         entity_id: Option<i64>,
     ) -> Option<DynamicRelatedVM> {
+        if card_id == crate::card_id::SCION_OF_INSIGHT {
+            let hero = self.generation_hero(self.related_player_id(side));
+            return self.scion_rune_pool(side, &hero, 0);
+        }
+        if card_id == crate::card_id::ALAKIR_LORD_OF_STORMS {
+            let attack = self
+                .gen_pool_state_cost(card_id, GenPoolCostState::SourceAttack, side, entity_id)
+                .or_else(|| {
+                    let entity = entity_id?;
+                    if side != MatchSide::Me
+                        || self.cs.my_hand.get(&entity).map(String::as_str) != Some(card_id)
+                    {
+                        return None;
+                    }
+                    let count = self
+                        .cs
+                        .herald
+                        .get(&self.cs.my_player_id)
+                        .copied()
+                        .unwrap_or(0);
+                    let bonus_per_hand = if count >= 4 {
+                        4
+                    } else if count >= 2 {
+                        2
+                    } else {
+                        1
+                    };
+                    self.cards
+                        .get_by_alias(card_id)?
+                        .attack?
+                        .checked_add(2 * bonus_per_hand)
+                })?;
+            let hero = self.generation_hero(self.related_player_id(side));
+            return self.attack_generated_pool(card_id, attack, side, &hero);
+        }
         let filter = self.rules.gen_pool_of(card_id)?.clone();
-        self.related_filter(card_id, &filter, side, entity_id)
+        if card_id == "CATA_614" {
+            let entity = entity_id?;
+            let klass = if let Some(class) = self.informant_class(entity) {
+                class
+            } else {
+                self.informant_offered_class(entity, side).or_else(|| {
+                    let (controller, class) = self.cs.history.informant_outcomes.get(&entity)?;
+                    (*controller == self.related_player_id(side)).then_some(class.as_str())
+                })?
+            };
+            return self.informant_pool(&filter, klass, side);
+        }
+        let mut pool = self.related_filter(card_id, &filter, side, entity_id)?;
+        if card_id == crate::card_id::BWONSAMDI {
+            pool.title_key = Some("pop.bwonsamdiCurrentPool".into());
+        }
+        Some(pool)
+    }
+
+    /// If the class tag was absent, two or more publicly identified offers can identify the class.
+    fn informant_offered_class(&self, source: i64, side: MatchSide) -> Option<&str> {
+        let choice = self.cs.discover.as_ref()?;
+        let player = self.related_player_id(side);
+        if player <= 0
+            || choice.player_id != Some(player)
+            || choice.source_entity_id != Some(source)
+            || choice.source_card_id.as_deref() != Some("CATA_614")
+            || choice.cards.len() < 2
+        {
+            return None;
+        }
+        self.infer_informant_class(choice.cards.iter().map(|card| card.card_id.as_str()))
+    }
+
+    pub(super) fn infer_informant_class<'a>(
+        &self,
+        ids: impl IntoIterator<Item = &'a str>,
+    ) -> Option<&str> {
+        fn classes(card: &CardData) -> &[String] {
+            card.classes
+                .as_deref()
+                .filter(|classes| !classes.is_empty())
+                .unwrap_or_else(|| card.card_class.as_slice())
+        }
+        let mut spells = ids.into_iter().map(|id| {
+            self.cards
+                .get_by_alias(id)
+                .filter(|card| card.card_type.as_deref() == Some("SPELL"))
+        }).peekable();
+        let first = spells.next()??;
+        spells.peek()?;
+        let mut common: Vec<&str> = classes(first)
+            .iter()
+            .map(String::as_str)
+            .filter(|class| !class.is_empty() && *class != "NEUTRAL")
+            .collect();
+        for card in spells {
+            let offered_classes = classes(card?);
+            common.retain(|class| offered_classes.iter().any(|candidate| candidate == class));
+        }
+        let [class] = common.as_slice() else {
+            return None;
+        };
+        Some(*class)
+    }
+
+    pub(super) fn informant_pool(
+        &self,
+        filter: &GenPoolFilter,
+        klass: &str,
+        side: MatchSide,
+    ) -> Option<DynamicRelatedVM> {
+        let mut filter = filter.clone();
+        filter.pool_classes = Some(vec![klass.to_owned()]);
+        filter.class_only = None;
+        self.related_filter("CATA_614", &filter, side, None)
+    }
+
+    pub(super) fn scion_rune_pool(&self, side: MatchSide, hero: &GenerationHero, gained: u8) -> Option<DynamicRelatedVM> {
+        let id = crate::card_id::SCION_OF_INSIGHT;
+        let class = hero.class.as_deref()?;
+        let filter = GenPoolFilter {
+            any_class: Some(true),
+            any: Some(
+                ["BLOOD", "FROST", "UNHOLY"]
+                    .into_iter()
+                    .map(|rune| GenPoolFilter {
+                        rune: Some(rune.to_owned()),
+                        ..GenPoolFilter::default()
+                    })
+                    .collect(),
+            ),
+            ..GenPoolFilter::default()
+        };
+        let mut pool = self.related_filter_for_hero(id, &filter, side, hero, None)?;
+        // Firestone retries an empty themed Discover using the source's class.
+        // The public keyword effects subsequently narrow that original offering pool.
+        let eligible = |card: &CardData, class: &str| {
+            card.classes.as_deref().is_some_and(|classes| classes.iter().any(|c| c == "NEUTRAL"))
+                || super::related::card_is_other_class(card, class) != Some(true)
+        };
+        let has_class_card = pool.cards.iter().any(|c| {
+            self.cards.get_by_alias(&c.card_id).is_some_and(|card| eligible(card, class))
+        });
+        let source_class = (!has_class_card).then(|| self.cards.class_of(id)).flatten();
+        let offering_class = source_class.as_deref().unwrap_or(class);
+        pool.cards.retain(|c| self.cards.get_by_alias(&c.card_id).is_some_and(|card| {
+            eligible(card, offering_class) && (gained == 0 || card.rune_cost.as_ref().is_some_and(|runes| {
+                let mask = u8::from(runes.blood > 0)
+                    | (u8::from(runes.frost > 0) << 1)
+                    | (u8::from(runes.unholy > 0) << 2);
+                mask == gained
+            }))
+        }));
+        Some(pool)
+    }
+
+    /// Expand the pool using the attack observed on the exact generator.
+    pub(super) fn attack_generated_pool(
+        &self,
+        id: &str,
+        attack: i64,
+        side: MatchSide,
+        hero: &GenerationHero,
+    ) -> Option<DynamicRelatedVM> {
+        if id == crate::card_id::ALAKIR_LORD_OF_STORMS {
+            let filter = GenPoolFilter {
+                card_type: Some("MINION".into()),
+                any_class: Some(true),
+                ..GenPoolFilter::default()
+            };
+            let mut pool = self.related_filter_for_hero(id, &filter, side, hero, None)?;
+            let max_cost = pool.cards.iter().map(|card| card.cost).max()?;
+            let cost = attack.min(max_cost).min(10);
+            pool.cards.retain(|card| card.cost == cost);
+            return Some(pool);
+        }
+        let mut filter = self.rules.gen_pool_of(id)?.clone();
+        if filter.cost_state.take() != Some(GenPoolCostState::SourceAttack) {
+            return None;
+        }
+        filter.cost = Some(attack);
+        self.related_filter_for_hero(id, &filter, side, hero, None)
+    }
+
+    pub(super) fn ascent_spell_pool(&self, ascent: super::session::AscentCost) -> Option<DynamicRelatedVM> {
+        let id = crate::card_id::YOGG_ASCENT;
+        let mut filter = self.rules.gen_pool_of(id)?.clone();
+        let relative = filter.relative_cost.take()?;
+        filter.cost = Some(ascent.preview_cost?.checked_add(relative.offset)?);
+        let mut pool = self.related_filter(id, &filter, MatchSide::Opp, None)?;
+        pool.title_key = Some(if ascent.observed.is_some() {
+            "pop.ascentObservedPool"
+        } else {
+            "pop.ascentPrintedPool"
+        }.to_owned());
+        Some(pool)
     }
 
     pub(super) fn related_filter(
@@ -1041,19 +1736,310 @@ impl Tracker {
         side: MatchSide,
         entity_id: Option<i64>,
     ) -> Option<DynamicRelatedVM> {
-        let klass = self.class_of_player(self.related_player_id(side));
-        let klass = klass.as_deref();
+        let hero = self.generation_hero(self.related_player_id(side));
+        self.related_filter_for_hero(card_id, filter, side, &hero, entity_id)
+    }
+
+    pub(super) fn related_filter_for_hero(
+        &self,
+        card_id: &str,
+        filter: &GenPoolFilter,
+        side: MatchSide,
+        hero: &GenerationHero,
+        entity_id: Option<i64>,
+    ) -> Option<DynamicRelatedVM> {
+        let hero_class = hero.class.as_deref();
+        self.related_filter_with_context(
+            card_id,
+            filter,
+            GenPoolContext {
+                faction_hero: hero.faction_hero,
+                side,
+                hero_class,
+                pool_class: hero_class,
+                opponent_class_at_birth: None,
+                entity_id,
+            },
+        )
+    }
+
+    pub(super) fn related_filter_for_birth(
+        &self,
+        card_id: &str,
+        filter: &GenPoolFilter,
+        actor: Option<&CreatorPoolActor>,
+    ) -> Option<DynamicRelatedVM> {
+        if strip_set_prefix(card_id) == crate::card_id::MERCH_SELLER
+            && !matches!(actor?.action, Some(super::session::CreatorPoolAction::Trigger(_)))
+        {
+            return None;
+        }
+        if strip_set_prefix(card_id) == crate::card_id::BLOODSCALP_STRATEGIST {
+            let actor = actor?;
+            if !matches!(actor.action, Some(super::session::CreatorPoolAction::Play(_)))
+                || actor.hero.class.is_none() {
+                return None;
+            }
+        }
+        if card_id == crate::card_id::NIGHTMARE_FUEL {
+            return actor?.deck_candidates.as_ref().map(|pool| self.nightmare_fuel_related(pool));
+        }
+        let filter = if card_id == crate::card_id::SANDS_OF_TIME && actor?.sands_of_time_rewound? {
+            self.rules.gen_pool_of(crate::card_id::SANDS_OF_TIME_REWIND)?
+        } else {
+            filter
+        };
+        let mana_filter;
+        let filter = if filter.cost_state == Some(GenPoolCostState::RemainingMana)
+            && crate::card_id::discovers_at_remaining_mana(card_id)
+        {
+            mana_filter = GenPoolFilter {
+                cost: Some(actor?.discover_mana?),
+                cost_state: None,
+                ..filter.clone()
+            };
+            &mana_filter
+        } else {
+            filter
+        };
+        let hero_class = actor.and_then(|actor| actor.hero.class.as_deref());
+        let opponent_class_at_birth = if filter.source == Some(GenPoolSource::OppClass) {
+            let actor = actor?;
+            // These Firestone selectors prefer the initial class. A match with a hero
+            // class change still needs direct game evidence to distinguish the two pools.
+            if actor.opponent_class_changed
+                && matches!(strip_set_prefix(card_id), "BRM_030" | "GIL_827" | "OG_330" | "WON_317")
+            {
+                return None;
+            }
+            Some(actor.opponent_class.as_deref()?)
+        } else {
+            if hero_class.is_none() && gen_pool_needs_klass(filter) {
+                return None;
+            }
+            None
+        };
+        self.related_filter_with_context(
+            card_id,
+            filter,
+            GenPoolContext {
+                faction_hero: actor.and_then(|actor| actor.hero.faction_hero),
+                side: actor.map_or(MatchSide::Opp, |actor| actor.side),
+                hero_class,
+                pool_class: hero_class,
+                opponent_class_at_birth,
+                entity_id: None,
+            },
+        )
+    }
+
+    pub(super) fn zephrys_tours_related(&self, tours: &[&str]) -> Option<DynamicRelatedVM> {
+        let branches: Vec<_> = crate::card_id::ZEPHRYS_TOURS.into_iter()
+            .filter(|(id, _)| tours.contains(id))
+            .filter_map(|(id, label)| {
+                let filter = self.rules.gen_pool_of(id)?;
+                let cards = self.related_filter(id, filter, MatchSide::Me, None)?.cards;
+                Some(DynamicRelatedBranchVM {
+                    label: label.into(),
+                    cards,
+                    pool_source: None,
+                    unknown_count: None,
+                })
+            })
+            .collect();
+        Some(DynamicRelatedVM {
+            kind: DynamicRelatedKind::Genpool,
+            cards: branches.first()?.cards.clone(),
+            branches: Some(branches),
+            ..DynamicRelatedVM::default()
+        })
+    }
+
+    /// Nightmare Fuel can list known eligible minions even when another
+    /// deck slot has unknown identity. Its type is unknown, so no card back
+    /// is added to the minion candidates.
+    pub(super) fn nightmare_fuel_deck_candidates(&self, side: MatchSide) -> Option<NightmareFuelPool> {
+        let filter = self.rules.gen_pool_of(crate::card_id::NIGHTMARE_FUEL)?;
+        let deck_side = other_side(side);
+        let partial = !self.deck_count_observed(deck_side) || self.related_deck_unknown(deck_side) > 0;
+        let cards = self.related_deck_cards(deck_side)?.into_iter()
+            .filter(|card| zone_matches_gen_pool(card, filter, None))
+            .map(|card| card.id)
+            .collect::<Box<[_]>>();
+        (!cards.is_empty() || !partial).then_some(NightmareFuelPool { cards, partial })
+    }
+
+    fn nightmare_fuel_related(&self, pool: &NightmareFuelPool) -> DynamicRelatedVM {
+        DynamicRelatedVM {
+            kind: DynamicRelatedKind::Genpool,
+            pool_source: Some(PoolSource::OppDeck),
+            title_key: pool.partial.then(|| "overlay.oppDeckKnown".into()),
+            cards: pool.cards.iter().filter_map(|id| self.cards.get_by_alias(id))
+                .map(CardData::to_lite).collect(),
+            ..DynamicRelatedVM::default()
+        }
+    }
+
+    /// A historical collection pool can be rebuilt from the generating player
+    /// and the match catalog. Leave live zones and changing thresholds to their
+    /// effect-specific recorders.
+    pub(super) fn stable_play_creator_filter(&self, id: &str, entity: i64) -> Option<&GenPoolFilter> {
+        self.shared_creator_filter(id, entity)
+            .filter(|filter| stable_creator_source(id, filter))
+    }
+
+    /// Public identities remain attributable when a mode has no verified generation catalog.
+    pub(super) fn observed_creator_filter(&self, id: &str, entity: i64) -> Option<&GenPoolFilter> {
+        let mode = self.cs.meta.game_type.as_deref();
+        if hm_contract::game_type::is_arena_type(mode)
+            || hm_contract::game_type::GameType::TavernBrawl.is(mode)
+            || hm_contract::game_type::GameType::Ranked.is(mode)
+        {
+            self.shared_creator_rule(id, entity).filter(|filter| stable_creator_source(id, filter))
+        } else {
+            self.stable_play_creator_filter(id, entity)
+        }
+    }
+
+    pub(super) fn moon_blessing_related(
+        &self,
+        actor: &CreatorPoolActor,
+        birth: super::session::MoonBlessingBirth,
+    ) -> Option<DynamicRelatedVM> {
+        if !self.supports_opponent_creator_pool() {
+            return None;
+        }
+        let id = crate::card_id::MOON_BLESSING;
+        let mut filter = self.rules.gen_pool_of(id)?.clone();
+        filter.cost_state = None;
+        filter.max_cost = Some(birth.remaining_mana?.checked_add(birth.imbue?)?);
+        self.related_filter_for_birth(id, &filter, Some(actor))
+    }
+
+    pub(super) fn remaining_fabled_members(
+        &self, source: i64, power: std::num::NonZeroI64,
+    ) -> Option<Vec<&'static str>> {
+        let mut seen = indexmap::IndexSet::new();
+        let mut members = 0;
+        for member in self.cs.murozond_members.values().filter(|member| member.source == source && member.power == power) {
+            members += 1;
+            if member.original.as_deref().is_some_and(|id| !seen.insert(id)) {
+                return None;
+            }
+        }
+        let first = seen.first()?;
+        let group = crate::rules::fabled::murozond_bundles().find(|group| group.contains(first))?;
+        if !seen.iter().all(|id| group.contains(id)) || seen.len() == group.len() {
+            return None;
+        }
+        (members <= group.len())
+            .then(|| group.iter().copied().filter(|id| !seen.contains(id)).collect())
+    }
+
+    pub(super) fn murozond_related(&self, remaining: Option<Vec<&'static str>>) -> Option<DynamicRelatedVM> {
+        let ids = remaining.unwrap_or_else(|| crate::rules::fabled::murozond_bundles().flatten().copied().collect());
+        let cards: Vec<_> = ids.into_iter()
+            .filter_map(|id| self.cards.get_by_alias(id))
+            .map(|card| card.to_lite())
+            .collect();
+        (!cards.is_empty()).then_some(DynamicRelatedVM {
+            kind: DynamicRelatedKind::Genpool,
+            cards,
+            ..DynamicRelatedVM::default()
+        })
+    }
+
+    pub(super) fn public_hand_birth_related(
+        &self,
+        actor: &CreatorPoolActor,
+        source: &str,
+        birth: super::session::PublicHandBirth,
+    ) -> Option<DynamicRelatedVM> {
+        use crate::card_id::PublicHandEffect;
+
+        if let PublicHandEffect::FabledBundle(power) = birth.effect {
+            let remaining = power.zip(actor.displayed_source)
+                .and_then(|(power, source)| self.remaining_fabled_members(source, power));
+            return self.murozond_related(remaining);
+        }
+        if birth.effect == PublicHandEffect::RepeatableSpell {
+            return None;
+        }
+        if let PublicHandEffect::Assembly { selected_half } = birth.effect {
+            let range = self.supports_opponent_creator_pool()
+                .then(|| self.assemble_related(source, actor.side, actor.hero.class.as_deref()).flatten()).flatten();
+            let Some(half) = selected_half else { return range };
+            let donor = self.cards.get_by_dbf(birth.target_dbf?)?;
+            let table = self.rules.assemble()?;
+            let component = table.components.get(&donor.id)?;
+            let mut pool = range.unwrap_or_else(|| DynamicRelatedVM {
+                kind: DynamicRelatedKind::Genpool,
+                assemble: Some(AssemblePoolVM { game_build: table.game_build.clone(), ..Default::default() }),
+                ..Default::default()
+            });
+            pool.assemble.as_mut()?.components.insert(donor.id.clone(), component.clone());
+            let branches = pool.branches.get_or_insert_with(Vec::new);
+            branches.retain(|branch| branch.label != "assembleSecondary");
+            branches.push(DynamicRelatedBranchVM {
+                label: if half == 1 { "assembleSelectedFirst" } else { "assembleSelectedSecond" }.into(),
+                cards: vec![donor.to_lite()], ..Default::default()
+            });
+            return Some(pool);
+        }
+        if birth.effect == PublicHandEffect::AmalgamTribe {
+            let target = self.cards.get_by_dbf(birth.target_dbf?)?;
+            return self.amalgam_related(source, actor.side, &actor.hero, [target.id.as_str()]);
+        }
+        if !self.supports_opponent_creator_pool() {
+            return None;
+        }
+        let mut filter = self.rules.gen_pool_of(source)?.clone();
+        if birth.effect == PublicHandEffect::OnyxiaMinion {
+            filter.cost_state = None;
+            filter.cost = birth.script_value.filter(|value| matches!(value, 2 | 4 | 8));
+            filter.cost?;
+        }
+        self.related_filter_for_birth(source, &filter, Some(actor))
+    }
+
+    pub(super) fn ectoplasm_related(&self, ids: &[String]) -> Option<DynamicRelatedVM> {
+        if ids.is_empty() {
+            return None;
+        }
+        let cards: Vec<_> = ids.iter().filter_map(|id| self.cards.get_by_alias(id))
+            .map(|card| card.to_lite()).collect();
+        let missing = (ids.len() - cards.len()) as i64;
+        Some(DynamicRelatedVM {
+            kind: DynamicRelatedKind::Genpool,
+            title_key: Some("pop.ectoplasmSummons".into()),
+            cards,
+            unknown_count: (missing > 0).then_some(missing),
+            ..DynamicRelatedVM::default()
+        })
+    }
+
+    fn related_filter_with_context(
+        &self,
+        card_id: &str,
+        filter: &GenPoolFilter,
+        context: GenPoolContext<'_>,
+    ) -> Option<DynamicRelatedVM> {
+        if strip_set_prefix(card_id) == "OG_311" && self.original_darkness_buff() != Some(2) {
+            // The bundled Paladin-only pool cannot reconstruct the old Discover pool.
+            // Public choices and subsequently revealed cards are tracked separately.
+            return None;
+        }
         if let Some(branches) = filter.branches.as_deref().filter(|b| !b.is_empty()) {
             let mut out: Vec<DynamicRelatedBranchVM> = Vec::new();
             for b in branches {
                 // 单支展不开就整支不出（不是整块隐藏）：另一支还能看
                 let Some(raw) =
-                    self.resolve_gen_pool_cards(card_id, &b.filter, klass, side, entity_id)
+                    self.resolve_gen_pool_at(card_id, &b.filter, context, true)
                 else {
                     continue;
                 };
                 // 隐藏身份的牌拿不准是否属于这一支：整支不出
-                let branch_unknown = self.gen_pool_unknowns(&b.filter, side);
+                let branch_unknown = self.gen_pool_unknowns(&b.filter, context);
                 if !branch_unknown.certainly_in(&b.filter) {
                     continue;
                 }
@@ -1082,31 +2068,29 @@ impl Tracker {
                 ..DynamicRelatedVM::default()
             });
         }
-        let raw = self.resolve_gen_pool_cards(card_id, filter, klass, side, entity_id)?;
-        let unknown = self.gen_pool_unknowns(filter, side);
+        let raw = self.resolve_gen_pool_at(card_id, filter, context, true)?;
+        let unknown = self.gen_pool_unknowns(filter, context);
         if !unknown.certainly_in(filter) {
             return None;
         }
         let cards = exclude_gen_pool_self(card_id, filter, raw);
+        let cards = if filter.source == Some(GenPoolSource::Died)
+            && matches!(
+                strip_set_prefix(card_id),
+                "BE_017t5" | "CFM_621t37" | "CFM_621t38" | "CFM_621t39" | "EDR_892" | "ETC_208" | "TLC_106" | "TLC_818" | "TOY_607"
+            )
+        {
+            self.death_entity_cards(context.side, &cards)
+        } else {
+            cards.iter().map(CardData::to_lite).collect()
+        };
         Some(DynamicRelatedVM {
             kind: DynamicRelatedKind::Genpool,
-            cards: cards.iter().map(CardData::to_lite).collect(),
+            cards,
             pool_source: filter.source.map(pool_source_of),
             unknown_count: unknown.count(),
             ..DynamicRelatedVM::default()
         })
-    }
-
-    /// 按 source 取材并应用过滤器；None 表示当前无法展开，应隐藏。
-    fn resolve_gen_pool_cards(
-        &self,
-        card_id: &str,
-        filter: &GenPoolFilter,
-        klass: Option<&str>,
-        query_side: MatchSide,
-        entity_id: Option<i64>,
-    ) -> Option<Vec<CardData>> {
-        self.resolve_gen_pool_at(card_id, filter, klass, query_side, entity_id, true)
     }
 
     /// `root`：不在 `any` 子池里。Discover 的来源职业回退只在根上判空
@@ -1115,20 +2099,37 @@ impl Tracker {
         &self,
         card_id: &str,
         filter: &GenPoolFilter,
-        klass: Option<&str>,
-        query_side: MatchSide,
-        entity_id: Option<i64>,
+        context: GenPoolContext<'_>,
         root: bool,
     ) -> Option<Vec<CardData>> {
+        let GenPoolContext { side: query_side, pool_class: klass, entity_id, .. } = context;
         if self.battlecry_source_left_hand(filter, query_side, entity_id) {
             return None;
         }
         if let Some(relative) = &filter.relative_cost {
-            let costs = self.relative_pool_costs(relative, query_side, entity_id)?;
+            let transformed = entity_id.filter(|_| query_side == MatchSide::Opp)
+                .and_then(|id| self.cs.opp_hand.get(&id)?.cost_transform)
+                .filter(|change| change.effect.card_id() == card_id);
+            let mut costs = if let Some(change) = transformed {
+                if !self.known_hand_transform_cost(change) { return None; }
+                vec![(change.previous_cost?, relative.offset)]
+            } else {
+                self.relative_pool_costs(relative, query_side, entity_id)?
+            };
+            let build = self.cs.meta.build_number.filter(|&n| n > 0);
+            if card_id == "RLK_545" {
+                build?;
+                for (_, offset) in &mut costs { *offset = self.transform_offset(card_id, *offset); }
+            }
+            if card_id == "TTN_485" && build.is_none_or(|n| n < 219_846)
+                && costs.iter().any(|(input, offset)| input.saturating_add(*offset) > 10)
+            {
+                return None;
+            }
             let mut base = filter.clone();
             base.relative_cost = None;
             let cards =
-                self.resolve_gen_pool_at(card_id, &base, klass, query_side, entity_id, root)?;
+                self.resolve_gen_pool_at(card_id, &base, context, root)?;
             return super::relative_pools::restrict_costs(cards, costs, relative);
         }
         if let Some(state) = filter.cost_state {
@@ -1142,7 +2143,7 @@ impl Tracker {
             }
             resolved.cost_state = None;
             return self
-                .resolve_gen_pool_at(card_id, &resolved, klass, query_side, entity_id, root);
+                .resolve_gen_pool_at(card_id, &resolved, context, root);
         }
         // 分支过滤器只能由 `gen_pool_related` 展开，递归到这里说明规则表写错了
         if filter.branches.as_deref().is_some_and(|b| !b.is_empty()) {
@@ -1153,7 +2154,7 @@ impl Tracker {
             let mut base = filter.clone();
             base.uncast_spell_school = None;
             let mut cards =
-                self.resolve_gen_pool_at(card_id, &base, klass, query_side, entity_id, root)?;
+                self.resolve_gen_pool_at(card_id, &base, context, root)?;
             // 在合法池上做上下文过滤，不把耗尽的派系展开成 any=[]（空 OR 会放宽）。
             cards.retain(|c| {
                 c.card_type.as_deref() == Some("SPELL")
@@ -1168,7 +2169,7 @@ impl Tracker {
             let mut base = filter.clone();
             base.unplayed_minion_type = None;
             let mut cards =
-                self.resolve_gen_pool_at(card_id, &base, klass, query_side, entity_id, root)?;
+                self.resolve_gen_pool_at(card_id, &base, context, root)?;
             // ALL 类型恒入池；单 / 双类型随从有一种类型还能让计数增加就入池（HDT `MountainMap`）
             cards.retain(|c| {
                 c.card_type.as_deref() == Some("MINION")
@@ -1180,16 +2181,21 @@ impl Tracker {
             return Some(cards);
         }
         if filter.any.as_deref().is_some_and(|a| !a.is_empty()) {
-            let cards = self.any_gen_pool(card_id, filter, klass, query_side, entity_id)?;
-            if root && cards.is_empty() && discover_class_fallback_applies(filter) {
-                if let Some(klass) = self.discover_fallback_class(card_id, klass) {
-                    return self.any_gen_pool(card_id, filter, Some(klass), query_side, entity_id);
+            let cards = self.any_gen_pool(card_id, filter, context)?;
+            if root {
+                if let Some(klass) = discover_source_class_on_empty_pool(
+                    &*self.cards, card_id, filter, klass, &cards,
+                ) {
+                    return self.any_gen_pool(card_id, filter, GenPoolContext {
+                        pool_class: Some(klass),
+                        ..context
+                    });
                 }
             }
             return Some(cards);
         }
-        let cards = self.resolve_gen_pool_leaf(card_id, filter, klass, query_side, root)?;
-        if self.observed_leaf_uncertain(card_id, filter, klass, query_side, &cards) {
+        let cards = self.resolve_gen_pool_leaf(card_id, filter, context, root)?;
+        if self.observed_leaf_uncertain(card_id, filter, context, &cards) {
             return None;
         }
         Some(cards)
@@ -1200,10 +2206,10 @@ impl Tracker {
         &self,
         card_id: &str,
         filter: &GenPoolFilter,
-        klass: Option<&str>,
-        query_side: MatchSide,
+        context: GenPoolContext<'_>,
         root: bool,
     ) -> Option<Vec<CardData>> {
+        let GenPoolContext { side: query_side, pool_class: klass, .. } = context;
         let source = filter.source.unwrap_or(GenPoolSource::Collectible);
         let source_side = relative_source_side(source, query_side);
         // 逐叶处理职业条件：历史/牌库中的「其他职业」也需要我方职业，
@@ -1241,14 +2247,18 @@ impl Tracker {
         }
         match source {
             GenPoolSource::Deck | GenPoolSource::OppDeck => {
-                let cards = self
-                    .related_deck_cards(source_side)?
+                let candidates = if source == GenPoolSource::OppDeck {
+                    self.opposing_deck_candidates(source_side)?
+                } else {
+                    self.related_deck_cards(source_side)?
+                };
+                let cards = candidates
                     .into_iter()
                     .filter(|c| zone_matches_gen_pool(c, filter, klass))
                     .collect();
                 Some(sort_gen_pool(refine_died_gen_pool(cards, filter)))
             }
-            GenPoolSource::Hand => self.hand_gen_pool(filter, klass, source_side),
+            GenPoolSource::Hand => self.hand_gen_pool(filter, klass, source_side, context.entity_id),
             // 缺口期间的触发 / 打出 / 施放没有记录，聚合集合不完整；时间线按缺口下限单独判定。
             GenPoolSource::SecretsTriggered => (!self.cs.play_timeline.has_gap()).then(|| {
                 self.zone_pool_by_id(
@@ -1302,7 +2312,7 @@ impl Tracker {
             }),
             GenPoolSource::StartingHand => self.starting_hand_gen_pool(filter, klass, source_side),
             GenPoolSource::OppClass | GenPoolSource::Collectible | GenPoolSource::Past => {
-                self.class_gen_pool(card_id, filter, klass, source_side, root)
+                self.class_gen_pool(card_id, filter, context, root)
             }
         }
     }
@@ -1329,19 +2339,17 @@ impl Tracker {
         &self,
         card_id: &str,
         filter: &GenPoolFilter,
-        klass: Option<&str>,
-        query_side: MatchSide,
-        entity_id: Option<i64>,
+        context: GenPoolContext<'_>,
     ) -> Option<Vec<CardData>> {
         let mut seen: IndexMap<String, CardData> = IndexMap::new();
         let mut resolved = false;
         for sub in filter.any.iter().flatten() {
             let merged = filter.merged_for_any_branch(sub);
             let Some(part) =
-                self.resolve_gen_pool_at(card_id, &merged, klass, query_side, entity_id, false)
+                self.resolve_gen_pool_at(card_id, &merged, context, false)
             else {
                 // 展不开的子池照常跳过；在补充事实上拿不准的子池让整个并集拿不准
-                if self.gen_pool_uncertain(card_id, &merged, klass, query_side) {
+                if self.gen_pool_uncertain(card_id, &merged, context) {
                     return None;
                 }
                 continue;
@@ -1354,65 +2362,92 @@ impl Tracker {
         resolved.then(|| sort_gen_pool(refine_died_gen_pool(seen.into_values().collect(), filter)))
     }
 
+    /// Use the Arena season only when the card DB can vouch for its rotation.
+    pub(super) fn has_arena_generation_sets(&self) -> bool {
+        hm_contract::game_type::is_arena_type(self.cs.meta.game_type.as_deref())
+            && self
+                .cards
+                .arena_set_legality_at_build("CORE", self.cs.meta.build_number)
+                == Some(true)
+    }
+
+    pub(super) fn collectible_gen_format(&self, filter: &GenPoolFilter) -> Option<CardPoolFormat> {
+        match filter.format {
+            Some(GenPoolFormat::Standard) => Some(CardPoolFormat::Standard),
+            Some(GenPoolFormat::Wild) => Some(CardPoolFormat::Wild),
+            None if hm_contract::game_type::is_arena_type(self.cs.meta.game_type.as_deref()) => {
+                self.has_arena_generation_sets().then_some(CardPoolFormat::Arena)
+            }
+            None => Some(self.constructed_format()),
+        }
+    }
+
     /// 收藏 / 过去系列 / 对手职业池。
     fn class_gen_pool(
         &self,
         card_id: &str,
         filter: &GenPoolFilter,
-        klass: Option<&str>,
-        source_side: MatchSide,
+        context: GenPoolContext<'_>,
         root: bool,
     ) -> Option<Vec<CardData>> {
         let source = filter.source.unwrap_or(GenPoolSource::Collectible);
         let opp_klass;
         let pool_klass = if source == GenPoolSource::OppClass {
-            opp_klass = self.class_of_player(self.related_player_id(source_side));
+            opp_klass = self.opponent_pool_class(context);
             // 对手职业未知：不猜 → 隐藏
             opp_klass.as_deref()?
         } else {
-            klass.unwrap_or_default()
+            context.pool_class.unwrap_or_default()
         };
         let pool_klass = (!pool_klass.is_empty()).then_some(pool_klass);
-        // 起始牌库看生成方：对手职业池的 `source_side` 是对手
-        let gen_side = if source == GenPoolSource::OppClass {
-            other_side(source_side)
-        } else {
-            source_side
-        };
         let get_pool = |klass| {
             let cards = if source == GenPoolSource::Past {
                 self.cards.past_pool(&filter.without_source(), klass)
             } else {
                 let filter = filter.without_source();
-                // 规则写死了赛制（具象炉石恒标准池）就不随对局；否则按当前对局的格式
-                let format = match filter.format {
-                    Some(GenPoolFormat::Standard) => CardPoolFormat::Standard,
-                    Some(GenPoolFormat::Wild) => CardPoolFormat::Wild,
-                    None => self.constructed_format(),
-                };
+                let format = self.collectible_gen_format(&filter)?;
                 // 成员在补充事实上拿不准：整块不出，也不当空池去回退
                 (self.cards.collectible_pool_unknown(&filter, format, klass) == 0)
                     .then(|| self.cards.collectible_pool(&filter, format, klass))
             };
-            cards.map(|cards| self.start_deck_admitted(cards, gen_side))
+            cards.map(|cards| self.start_deck_admitted(cards, context))
         };
         let cards = get_pool(pool_klass)?;
-        if root && cards.is_empty() && discover_class_fallback_applies(filter) {
-            if let Some(fallback) = self.discover_fallback_class(card_id, pool_klass) {
+        if root {
+            if let Some(fallback) = discover_source_class_on_empty_pool(
+                &*self.cards, card_id, filter, pool_klass, &cards,
+            ) {
                 return get_pool(Some(fallback));
             }
         }
         Some(cards)
     }
 
+    fn opponent_pool_class(&self, context: GenPoolContext<'_>) -> Option<String> {
+        context.opponent_class_at_birth.map(str::to_owned).or_else(|| {
+            self.current_pool_hero_class(self.related_player_id(other_side(context.side)))
+        })
+    }
+
     /// 起始牌库同组（`card-support-questions.md` Q24，按 Firestone）：生成方起始牌库里没有同组的牌时，
-    /// 克苏恩、迦拉克隆、灌注、兆示、星际派系的牌不进普通随机生成池；起始牌库未知时按生成方职业猜。
-    fn start_deck_admitted(&self, mut cards: Vec<CardData>, side: MatchSide) -> Vec<CardData> {
+    /// 克苏恩、迦拉克隆、灌注、兆示、星际派系的牌不进普通随机生成池。
+    /// 开局复制牌的公开身份补充牌表；无牌表时也使用打出的起始牌及生成方职业。
+    fn start_deck_admitted(
+        &self,
+        mut cards: Vec<CardData>,
+        context: GenPoolContext<'_>,
+    ) -> Vec<CardData> {
         let Some(tables) = self.rules.start_deck() else {
             return cards;
         };
-        let klass = self.class_of_player(self.related_player_id(side));
-        let open = tables.open(self.start_deck(side).as_ref(), klass.as_deref());
+        let side = context.side;
+        let open = tables.open_with_observed(
+            self.start_deck(side).as_ref(),
+            context.hero_class,
+            context.faction_hero,
+            self.observed_start_deck_cards(side),
+            self.observed_setup_deck_copies(side),
+        );
         cards.retain(|c| tables.admits(&open, &c.id));
         cards
     }
@@ -1441,22 +2476,6 @@ impl Tracker {
         Some(deck)
     }
 
-    /// Discover 的本职业池为空时改用来源卡的唯一职业（HDT DiscoverPoolCard）；
-    /// 不猜中立牌的随机职业，与当前池职业相同时不回退。
-    fn discover_fallback_class(&self, card_id: &str, klass: Option<&str>) -> Option<&str> {
-        let card = self.cards.get_by_alias(card_id)?;
-        let fallback = match card
-            .classes
-            .as_deref()
-            .filter(|classes| !classes.is_empty())
-        {
-            Some([fallback]) => Some(fallback.as_str()),
-            None => card.card_class.as_deref(),
-            _ => None,
-        };
-        fallback.filter(|c| *c != "NEUTRAL" && Some(*c) != klass.filter(|k| !k.is_empty()))
-    }
-
     /// 这张牌的补充事实未知：卡面上没有补充标签不代表它没有。
     fn facts_unknown(&self, card: &CardData) -> bool {
         self.cards.mechanic_facts(&card.id) == MechanicFacts::Unknown
@@ -1469,15 +2488,14 @@ impl Tracker {
         &self,
         card_id: &str,
         filter: &GenPoolFilter,
-        klass: Option<&str>,
-        query_side: MatchSide,
+        context: GenPoolContext<'_>,
         strict: &[CardData],
     ) -> bool {
         if !is_observed_leaf(filter) || !gen_pool_names_supplement(filter) {
             return false;
         }
         let relaxed = without_supplement_conditions(filter);
-        let Some(loose) = self.resolve_gen_pool_leaf(card_id, &relaxed, klass, query_side, false)
+        let Some(loose) = self.resolve_gen_pool_leaf(card_id, &relaxed, context, false)
         else {
             return true;
         };
@@ -1498,16 +2516,14 @@ impl Tracker {
         &self,
         card_id: &str,
         filter: &GenPoolFilter,
-        klass: Option<&str>,
-        query_side: MatchSide,
+        context: GenPoolContext<'_>,
     ) -> bool {
         if let Some(any) = filter.any.as_deref().filter(|a| !a.is_empty()) {
             return any.iter().any(|sub| {
                 self.gen_pool_uncertain(
                     card_id,
                     &filter.merged_for_any_branch(sub),
-                    klass,
-                    query_side,
+                    context,
                 )
             });
         }
@@ -1520,12 +2536,13 @@ impl Tracker {
         };
         if is_observed_leaf(&leaf) {
             return self
-                .resolve_gen_pool_leaf(card_id, &leaf, klass, query_side, false)
+                .resolve_gen_pool_leaf(card_id, &leaf, context, false)
                 .is_some_and(|strict| {
-                    self.observed_leaf_uncertain(card_id, &leaf, klass, query_side, &strict)
+                    self.observed_leaf_uncertain(card_id, &leaf, context, &strict)
                 });
         }
         let source = leaf.source.unwrap_or(GenPoolSource::Collectible);
+        let klass = context.pool_class;
         if source != GenPoolSource::OppClass && klass.is_none() && gen_pool_needs_klass(&leaf) {
             return false;
         }
@@ -1539,17 +2556,19 @@ impl Tracker {
         if leaf.ids.as_deref().is_some_and(|ids| !ids.is_empty()) {
             return false;
         }
-        let opp_klass = (source == GenPoolSource::OppClass).then(|| {
-            self.class_of_player(self.related_player_id(relative_source_side(source, query_side)))
-        });
+        let opp_klass = (source == GenPoolSource::OppClass)
+            .then(|| self.opponent_pool_class(context));
         let pool_klass = match &opp_klass {
             Some(None) => return false,
             Some(Some(k)) => Some(k.as_str()),
             None => klass,
         };
+        let Some(format) = self.collectible_gen_format(&leaf) else {
+            return true;
+        };
         self.cards.collectible_pool_unknown(
             &leaf.without_source(),
-            self.constructed_format(),
+            format,
             pool_klass.filter(|k| !k.is_empty()),
         ) > 0
     }
@@ -1702,6 +2721,15 @@ impl Tracker {
             return None;
         }
         match state {
+            GenPoolCostState::BwonsamdiBoons => {
+                if self.cs.play_timeline.has_gap() {
+                    return None;
+                }
+                let boons = self.cs.effects.values().filter(|effect| {
+                    effect.controller == player && crate::card_id::is_bwonsamdi_player_boon(&effect.card_id)
+                }).count();
+                Some(4 + 2 * i64::try_from(boons).ok()?)
+            }
             GenPoolCostState::Leyline => {
                 self.cs.leyline_effect_increase.get(&player)?.checked_add(6)
             }
@@ -1768,6 +2796,23 @@ impl Tracker {
             }
             GenPoolCostState::RemainingMana => {
                 let entity = entity_id?;
+                let remaining = self.remaining_mana_of(player)?;
+                if side == MatchSide::Me && self.cs.my_hand.contains_key(&entity)
+                    && crate::card_id::discovers_at_remaining_mana(card_id)
+                {
+                    use super::session::HandPayment;
+                    let cost = *self.cs.entity_cost.get(&entity)?;
+                    let after = match self.cs.my_hand_payment.get(&entity) {
+                        None => remaining.checked_sub(cost)?,
+                        Some(HandPayment::Health) => {
+                            let hp = super::views::constructed_hero_vitals(self.cs.hero_vitals.get(&player))?.hp;
+                            if hp <= cost { return None; }
+                            remaining
+                        }
+                        Some(HandPayment::Unknown) => return None,
+                    };
+                    return (after >= 0).then_some(after);
+                }
                 let in_play = self.cs.effects.get(&entity).is_some_and(|e| {
                     e.controller == player && e.kind == hm_contract::types::EffectKind::Location
                 });
@@ -1781,12 +2826,6 @@ impl Tracker {
                 if !in_play && !(in_hand && self.cs.entity_cost.get(&entity) == Some(&0)) {
                     return None;
                 }
-                let remaining = self
-                    .cs
-                    .mana
-                    .get(&player)?
-                    .checked_add(*self.cs.temp_mana.get(&player)?)?
-                    .checked_sub(*self.cs.mana_used.get(&player)?)?;
                 // Zero-mana cast/activation requirements need separate source evidence.
                 (remaining > 0).then_some(remaining)
             }
@@ -1808,6 +2847,9 @@ impl Tracker {
                     return None;
                 }
                 if state == GenPoolCostState::SourceScript1 {
+                    if strip_set_prefix(card_id) == crate::card_id::DELICIOUS_CHEESE {
+                        return self.cheese_held_cost(entity);
+                    }
                     self.cs
                         .script_data_num1
                         .get(&entity)
@@ -1833,13 +2875,21 @@ impl Tracker {
     }
 
     pub(super) fn related_weapon(&self, player: i64) -> Option<&super::model::EffectEntry> {
+        // Stat-based pools require an unambiguous weapon identity.
+        if self.has_untyped_play_entity(player) {
+            return None;
+        }
+        self.weapon_slot(player).flatten()
+    }
+
+    fn has_untyped_play_entity(&self, player: i64) -> bool {
+        self.cs.unknown_type_in_play.values().any(|owner| *owner <= 0 || *owner == player)
+    }
+
+    /// Distinguish a verified empty slot from incomplete controller or zone evidence.
+    pub(super) fn weapon_slot(&self, player: i64) -> Option<Option<&super::model::EffectEntry>> {
         use hm_contract::types::EffectKind;
-        if self
-            .cs
-            .unknown_type_in_play
-            .values()
-            .any(|owner| *owner <= 0 || *owner == player)
-            || self
+        if player <= 0 || self
                 .cs
                 .effects
                 .values()
@@ -1852,7 +2902,10 @@ impl Tracker {
             .effects
             .values()
             .filter(|e| e.controller == player && e.kind == EffectKind::Weapon);
-        let weapon = weapons.next()?;
+        let weapon = weapons.next();
+        if weapon.is_none() && (self.cs.play_timeline.has_gap() || self.has_untyped_play_entity(player)) {
+            return None;
+        }
         weapons.next().is_none().then_some(weapon)
     }
 
@@ -1869,6 +2922,7 @@ impl Tracker {
         filter: &GenPoolFilter,
         klass: Option<&str>,
         side: MatchSide,
+        source_entity: Option<i64>,
     ) -> Option<Vec<CardData>> {
         let reads_mechanics = gen_pool_mechanic_keys(filter).next().is_some();
         let granted_hosts = if reads_mechanics {
@@ -1878,6 +2932,11 @@ impl Tracker {
         };
         let mut current = Vec::new();
         for (eid, card) in self.related_hand_entries(filter, side) {
+            // Hand previews describe the resolution after this card has left
+            // hand. Another copy can still be an eligible hand entity.
+            if source_entity == Some(eid) {
+                continue;
+            }
             let Some(mut card) = card else { continue };
             if reads_mechanics {
                 let mechanics = if granted_hosts.contains(&eid) {
@@ -2011,7 +3070,12 @@ impl Tracker {
         }
     }
 
-    fn related_hand_unknowns(&self, filter: &GenPoolFilter, side: MatchSide) -> PoolUnknowns {
+    fn related_hand_unknowns(
+        &self,
+        filter: &GenPoolFilter,
+        side: MatchSide,
+        source_entity: Option<i64>,
+    ) -> PoolUnknowns {
         let total = match side {
             MatchSide::Me => self.cs.counts.hand.mine.max(self.cs.my_hand.len() as i64),
             MatchSide::Opp => self.cs.counts.hand.opp.max(self.cs.opp_hand.len() as i64),
@@ -2024,26 +3088,29 @@ impl Tracker {
             total.saturating_sub(entries.len() as i64).max(0),
         );
         for (eid, card) in entries {
-            if card.is_none() {
+            if card.is_none() && source_entity != Some(eid) {
                 unknown.add_hand_entity(side, eid);
             }
         }
         unknown
     }
 
-    fn gen_pool_unknowns(&self, filter: &GenPoolFilter, query_side: MatchSide) -> PoolUnknowns {
+    fn gen_pool_unknowns(&self, filter: &GenPoolFilter, context: GenPoolContext<'_>) -> PoolUnknowns {
         let mut unknown = PoolUnknowns::default();
         if let Some(any) = filter.any.as_deref().filter(|a| !a.is_empty()) {
             for sub in any {
                 unknown
-                    .merge(self.gen_pool_unknowns(&filter.merged_for_any_branch(sub), query_side));
+                    .merge(self.gen_pool_unknowns(&filter.merged_for_any_branch(sub), context));
             }
             return unknown;
         }
         let source = filter.source.unwrap_or(GenPoolSource::Collectible);
-        let side = relative_source_side(source, query_side);
+        let side = relative_source_side(source, context.side);
         let count = match source {
-            GenPoolSource::Hand => return self.related_hand_unknowns(filter, side),
+            GenPoolSource::Hand => return self.related_hand_unknowns(filter, side, context.entity_id),
+            GenPoolSource::OppDeck if self.unmodeled_own_deck_observed(side) => {
+                self.cs.counts.deck.mine.saturating_sub(self.public_deck_copies(side).count() as i64).max(0)
+            }
             GenPoolSource::Deck | GenPoolSource::OppDeck => self.related_deck_unknown(side),
             GenPoolSource::SecretsTriggered => self
                 .cs
@@ -2100,13 +3167,11 @@ impl Tracker {
         {
             filtered = grave
                 .iter()
-                .filter(|(_, entry)| {
-                    entry
-                        .died_turns
-                        .as_deref()
-                        .is_some_and(|turns| turns.iter().any(|turn| *turn > last_turn))
+                .filter_map(|(key, entry)| {
+                    let mut entry = entry.clone();
+                    entry.deaths.retain(|death| death.turn > last_turn);
+                    (!entry.deaths.is_empty()).then(|| (key.clone(), entry))
                 })
-                .map(|(key, entry)| (key.clone(), entry.clone()))
                 .collect();
             effective_filter = filter.clone();
             effective_filter.died_after_my_last_turn = None;
@@ -2146,16 +3211,7 @@ impl Tracker {
         let skip_self = filter.exclude_self != Some(false);
         let turn = self.cs.game.turn;
         let last_turn = (filter.played_last_turn == Some(true))
-            .then(|| {
-                let observed = if side == MatchSide::Me {
-                    self.turn_history.my_completed
-                } else {
-                    self.turn_history.opp_completed
-                };
-                observed.or_else(|| {
-                    last_played_turn_of(side == MatchSide::Me, turn, self.cs.game.my_turn)
-                })
-            })
+            .then(|| self.last_completed_turn(side))
             .flatten();
         let casts = matches!(
             filter.source,
@@ -2240,6 +3296,11 @@ impl Tracker {
                 None if complete && unresolved.is_empty() => Some(Vec::new()),
                 _ => None,
             };
+        }
+        if strip_set_prefix(card_id) == crate::card_id::CHRONO_LORD_EPOCH {
+            // The history lists each play. Two same-name minions are two possible board targets.
+            return (complete && unresolved.is_empty())
+                .then(|| ordered.into_iter().map(|(_, card)| card).collect());
         }
         (complete && unresolved.iter().all(|(_, id)| seen.contains_key(id)))
             .then(|| sort_gen_pool(seen.into_values().collect()))
@@ -2405,10 +3466,10 @@ impl Tracker {
             return None;
         }
         let pid = self.related_player_id(side);
-        let mut seen = std::collections::HashSet::new();
         let mut cards = Vec::new();
         for (controller, card_id) in self.cs.has_been_reborn.values() {
-            if *controller != pid || !seen.insert(strip_set_prefix(card_id).to_owned()) {
+            // The ledger is keyed by entity. Separate minions with the same face can all return.
+            if *controller != pid {
                 continue;
             }
             if let Some(card) = self.cards.get_by_alias(card_id).cloned() {
@@ -2570,7 +3631,7 @@ impl Tracker {
     ) -> Option<Option<DynamicRelatedVM>> {
         let card = match strip_set_prefix(card_id) {
             // 1078：锤子要施放的法术 / 蛋要孵化的随从 / 学徒要施放的法术（值 = 关联牌 dbfId）
-            "BE_055t" | "EDR_454t" | "TIME_704t" => entity_id
+            crate::card_id::ARCHAEDAS_HAMMER | "EDR_454t" | "TIME_704t" => entity_id
                 .and_then(|entity| self.cs.linked_dbf.get(&entity))
                 .and_then(|dbf| self.cards.get_by_dbf(*dbf)),
             // 4：光环要重放的那张牌的实体 → 卡号（查不到不猜）
@@ -2732,26 +3793,6 @@ fn pool_source_of(source: GenPoolSource) -> PoolSource {
 const UNCAST_SPELL_SCHOOLS: [&str; 7] =
     ["ARCANE", "FIRE", "FROST", "NATURE", "HOLY", "SHADOW", "FEL"];
 
-/// 只有 Discover 的「玩家职业 + 中立」池在本职业为空时回退；随机生成、对手职业、
-/// 不限职业、其他职业与固定职业池不回退。`any` 要求每个子池都符合。
-fn discover_class_fallback_applies(filter: &GenPoolFilter) -> bool {
-    matches!(
-        filter.source.unwrap_or(GenPoolSource::Collectible),
-        GenPoolSource::Collectible | GenPoolSource::Past
-    ) && filter.exclude_self != Some(false)
-        && filter.any_class != Some(true)
-        && filter.exclude_player_class != Some(true)
-        && filter
-            .pool_classes
-            .as_deref()
-            .is_none_or(|classes| classes.is_empty())
-        && filter
-            .any
-            .iter()
-            .flatten()
-            .all(|sub| discover_class_fallback_applies(&filter.merged_for_any_branch(sub)))
-}
-
 /// 叶子池取材于对局内集合（不是收藏 / 过去系列 / 对手职业池）。
 fn is_observed_leaf(filter: &GenPoolFilter) -> bool {
     filter.not_in_initial_deck.is_some()
@@ -2759,6 +3800,26 @@ fn is_observed_leaf(filter: &GenPoolFilter) -> bool {
             filter.source.unwrap_or(GenPoolSource::Collectible),
             GenPoolSource::Collectible | GenPoolSource::Past | GenPoolSource::OppClass
         )
+}
+
+fn stable_creator_source(id: &str, filter: &GenPoolFilter) -> bool {
+    !matches!(strip_set_prefix(id), "CATA_614" | "TIME_EVENT_999t") && stable_creator_filter(filter)
+}
+
+fn stable_creator_filter(filter: &GenPoolFilter) -> bool {
+    !is_observed_leaf(filter)
+        && filter.cost_state.is_none()
+        && filter.relative_cost.is_none()
+        && filter.uncast_spell_school != Some(true)
+        && filter.unplayed_minion_type != Some(true)
+        && !filter.needs_play_timeline()
+        && filter
+            .any
+            .iter()
+            .flatten()
+            .chain(filter.all.iter().flatten())
+            .all(stable_creator_filter)
+        && filter.branches.iter().flatten().all(|branch| stable_creator_filter(&branch.filter))
 }
 
 /// 手牌来源池里一张实体的机制从哪儿来（见 [`Tracker::hand_gen_pool`]）。
@@ -2818,25 +3879,29 @@ fn gen_pool_has_set_keys(filter: &GenPoolFilter) -> bool {
 
 /// Firestone `rankOptions`：只留统计里见过的牌（按精确卡号或剥 `CORE_` / `VAN_` 后的基础卡号查），按出现局数
 /// 从多到少、同数按卡名；有局数时占比四舍五入到 0.1% 为 0 的不列。
-fn ranked_by_games(cards: Vec<CardData>, games: &IndexMap<String, i64>) -> Vec<CardData> {
-    let mut seen: Vec<(CardData, i64)> = cards
+fn ranked_by_games(
+    cards: Vec<CardData>, games: &IndexMap<String, i64>, offered: impl Fn(&str) -> bool,
+) -> Vec<CardData> {
+    let mut seen: Vec<_> = cards
         .into_iter()
         .filter_map(|c| {
+            let pinned = offered(&c.id);
             let n = games
                 .get(&c.id)
                 .or_else(|| games.get(strip_set_prefix(&c.id)))
-                .copied()?;
-            Some((c, n))
+                .copied()
+                .or(pinned.then_some(0))?;
+            Some((c, n, pinned))
         })
         .collect();
     let total = seen
         .iter()
-        .fold(0_i64, |sum, (_, n)| sum.saturating_add(*n));
+        .fold(0_i64, |sum, (_, n, _)| sum.saturating_add(*n));
     if total > 0 {
-        seen.retain(|(_, n)| n.saturating_mul(2000) >= total);
+        seen.retain(|(_, n, pinned)| *pinned || n.saturating_mul(2000) >= total);
     }
-    seen.sort_by(|(a, x), (b, y)| y.cmp(x).then_with(|| a.name.cmp(&b.name)));
-    seen.into_iter().map(|(c, _)| c).collect()
+    seen.sort_by(|(a, x, _), (b, y, _)| y.cmp(x).then_with(|| a.name.cmp(&b.name)));
+    seen.into_iter().map(|(c, _, _)| c).collect()
 }
 
 /// `myPlayed` / `oppPlayed`（`cardId → 次数`）里张数为正的那些 id。
@@ -2968,6 +4033,54 @@ mod tests {
 
     fn want(list: &[&str]) -> Option<Vec<String>> {
         Some(list.iter().map(|id| (*id).to_owned()).collect())
+    }
+
+    #[test]
+    fn a_public_starting_card_unlocks_its_generation_group() {
+        let cards = vec![
+            card("QUERY", "SPELL", "NEUTRAL"),
+            card("CREATOR", "SPELL", "NEUTRAL"),
+            card("CS2_231", "MINION", "NEUTRAL"),
+            card("OG_162", "MINION", "NEUTRAL"),
+            card("OG_280", "MINION", "NEUTRAL"),
+            card("DRG_099", "MINION", "NEUTRAL"),
+        ];
+        let rules = gen_pool(json!({"QUERY": {"type": "MINION", "anyClass": true}}));
+        let start_deck = serde_json::from_str(include_str!(
+            "../../../../data/rules/startDeckGroups.json"
+        ))
+        .unwrap();
+        let mut t = tracker(cards, &[rules, ("startDeckGroups.json", start_deck)]);
+        let mut p = P::new();
+        send(&mut t, &crate::test_support::scenario::header(&mut p));
+        send(
+            &mut t,
+            &[E::LocalPlayer {
+                player_id: 1,
+                name: None,
+            }],
+        );
+        log(
+            &mut p,
+            &mut t,
+            "+4\n:p=2\n:z=DECK\n@1 STEP=MAIN_READY\n@4 z=HAND",
+        );
+        assert_eq!(pool(&t, "QUERY", MatchSide::Opp), want(&["CS2_231"]));
+
+        log(
+            &mut p,
+            &mut t,
+            "+80 CREATOR\n:t=S\n:p=2\n:z=PLAY\n>POWER 80 0\n\
+             +81 OG_162\n:t=M\n:p=2\n:z=HAND\n:CREATOR=80\n.\n>PLAY 81 0\n@81 z=PLAY\n.",
+        );
+        assert_eq!(pool(&t, "QUERY", MatchSide::Opp), want(&["CS2_231"]));
+
+        log(&mut p, &mut t, "~4 OG_162\n:t=M\n>PLAY 4 0\n@4 z=PLAY\n.");
+        assert_eq!(
+            pool(&t, "QUERY", MatchSide::Opp),
+            want(&["CS2_231", "OG_162", "OG_280"]),
+        );
+        assert_eq!(pool(&t, "QUERY", Me), want(&["CS2_231"]));
     }
 
     fn send(t: &mut Tracker, events: &[E]) {
@@ -3108,6 +4221,14 @@ mod tests {
         }));
         let mut t = tracker(cards, &[rules]);
         assert_eq!(pool(&t, "BAR_030", Me), want(&["N_BEAST", "W_WEAPON"]));
+        let q = hm_contract::types::CardQueryContext {
+            side: Me, entity_id: None, match_started_at: t.match_started_at().unwrap(),
+        };
+        let detail = t.card_related_context("BAR_030", Some(&q)).dynamic.unwrap();
+        let branches: Vec<_> = detail.branches.unwrap().into_iter()
+            .map(|b| (b.label, ids(b.cards))).collect();
+        assert_eq!(branches, [("beast".to_owned(), vec!["N_BEAST".to_owned()]),
+            ("weapon".to_owned(), vec!["W_WEAPON".to_owned()])]);
         assert_eq!(pool(&t, "H_KODO", Me), want(&["W_WEAPON"]));
         assert_eq!(
             pool(&t, "H_DISCOVER", Me),

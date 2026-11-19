@@ -960,9 +960,7 @@ fn result_row(tr: Tr, card: DraftCard) -> impl IntoView {
     let tip_title = tip.clone();
     let gem = gem_class(card.rarity.as_deref());
     let cost = card.cost.to_string();
-    let data_cost = cost.clone();
     let data_id = card.card_id.clone();
-    let data_name = card.name.clone();
     view! {
         // `card-row` 必须保留：层叠冒烟 `LAYOUT-PAGES` 的 `judge_builder_rows` 按
         // `#builder-results .card-row` / `#builder-list .card-row` 量行皮肤，
@@ -972,8 +970,6 @@ fn result_row(tr: Tr, card: DraftCard) -> impl IntoView {
             type="button"
             class="card-row hm-cardrow"
             data-card-id=data_id
-            data-card-name=data_name
-            data-card-cost=data_cost
             on:click=move |ev: web_sys::MouseEvent| pick_card(tr, &card, &ev)
         >
             <span class=gem>{cost}</span>
@@ -1115,7 +1111,6 @@ fn draft_row(card: DraftCard, remove: &str) -> impl IntoView {
     let tip_title = tip.clone();
     let gem = gem_class(card.rarity.as_deref());
     let cost = card.cost.to_string();
-    let data_cost = cost.clone();
     let aria = remove.to_owned();
     let btn_tip = remove.to_owned();
     let btn_title = remove.to_owned();
@@ -1123,8 +1118,6 @@ fn draft_row(card: DraftCard, remove: &str) -> impl IntoView {
         <div
             class="card-row"
             data-card-id=card.card_id
-            data-card-name=card.name
-            data-card-cost=data_cost
         >
             <span class=gem>{cost}</span>
             <span class="name" data-tip=tip title=tip_title>

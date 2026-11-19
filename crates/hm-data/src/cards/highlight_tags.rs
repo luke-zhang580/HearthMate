@@ -83,12 +83,25 @@ mod tests {
         let t = table().expect("valid bundled table");
         let b = &t.builds["19.3.2@2026-11-07"];
         assert_eq!(b.hs_build, "256589");
-        assert_eq!(b.cards.len(), 2267);
-        assert_eq!(b.tags.len(), 31);
+        assert_eq!(b.cards.len(), 3439);
+        assert_eq!(b.cards.values().filter(|entry| entry.tags.iter().any(|tag| tag == "GIVES_REBORN")).count(), 74);
+        assert_eq!(b.tags.len(), HIGHLIGHT_TAGS.len());
         assert_eq!(
             b.source_sha256,
             "438187aca7fd80196e232d2c72b2f6e96c11c585594f2f0bd6c5a4b9cc666af7"
         );
+    }
+
+    #[test]
+    fn board_conditions_and_counters_recognize_every_tagged_treant() {
+        let rules = hm_core::rules::RuleSet::load(&hm_contract::repo_root!().join("data/rules"));
+        let treants = rules.special_counters().treant_token_ids();
+        let build = &table().expect("reference tags").builds["19.3.2@2026-11-07"];
+        for (id, entry) in &build.cards {
+            if entry.tags.iter().any(|tag| tag == "IS_TREANT") {
+                assert!(treants.contains(hm_core::card_id::strip_set_prefix(id)), "missing Treant {id}");
+            }
+        }
     }
 
     #[test]

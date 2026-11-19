@@ -6,7 +6,8 @@
 //! 输出结构用 `hm_contract::types::{ArenaOfferCard, ArenaWrKind, ArenaRedraftCardVM}`（契约，直出 IPC）。
 
 use crate::cards::firestone::related_synergy_hit;
-use crate::cards::{card_id_lookup_keys, strip_set_prefix};
+use crate::cards::strip_set_prefix;
+pub use crate::cloud::parse::arena_stat_id_keys;
 use crate::cloud::parse::{
     wilson_lower_bound, ArenaCardCloudStat, ARENA_CLASS_CONTEXTS, ARENA_MIN_WR_SAMPLE,
     ARENA_OVERLAY_LOW_DATA, WILSON_Z95,
@@ -160,22 +161,6 @@ pub fn arena_class_context(card_class: Option<&str>) -> Option<String> {
     ARENA_CLASS_CONTEXTS
         .contains(&lower.as_str())
         .then_some(lower)
-}
-
-/// 云表查表键：多键共用 `card_id_lookup_keys`，再补一个竞技场上游混写的
-/// `Core_` 变体——它不属于通用口径，不该反向污染其它调用方。
-#[must_use]
-pub fn arena_stat_id_keys(card_id: &str) -> Vec<String> {
-    let id = card_id.trim();
-    if id.is_empty() {
-        return Vec::new();
-    }
-    let mut keys = card_id_lookup_keys(id);
-    let mixed_case = format!("Core_{}", strip_set_prefix(id));
-    if !keys.contains(&mixed_case) {
-        keys.push(mixed_case);
-    }
-    keys
 }
 
 /// 在一张云表里查一张卡（[`arena_stat_id_keys`] 的多键口径）。
@@ -451,7 +436,7 @@ fn included_deck_wr(st: Option<&ArenaCardCloudStat>) -> Option<f64> {
 /// Firestone overlay 有分母就展示；推荐另走样本门槛。
 const OVERLAY_WR_MIN_N: f64 = 1.0;
 
-fn arena_offer_recommendable(card: &ArenaOfferCard) -> bool {
+pub(crate) fn arena_offer_recommendable(card: &ArenaOfferCard) -> bool {
     card.wr.is_some_and(f64::is_finite) && card.n.unwrap_or(0) as f64 >= ARENA_MIN_WR_SAMPLE
 }
 
@@ -481,6 +466,29 @@ impl std::fmt::Debug for ScoreArenaOfferInput<'_> {
     }
 }
 
+fn arena_offer_samples<'a>(
+    card_id: &str,
+    input: &ScoreArenaOfferInput<'a>,
+) -> (Option<&'a ArenaCardCloudStat>, Option<&'a ArenaCardCloudStat>) {
+    let (row, from_global) = lookup_arena_stat_for_offer(card_id, input.stats, input.global_stats);
+    let performance = if !from_global
+        && row.is_some_and(|row| {
+            row.offered_n.is_some()
+                && row.deck_n.is_none()
+                && row.drawn_n.is_none()
+                && row.played_n.is_none()
+                && row.in_starting_deck.is_none()
+                && row.mulligan.is_none()
+                && row.mulligan_matchups.is_empty()
+        })
+    {
+        input.global_stats.and_then(|stats| lookup_arena_stat(stats, card_id))
+    } else {
+        row
+    };
+    (performance, row)
+}
+
 /// 给一组候选牌打分。只有最优的一张标 `recommended`。
 #[must_use]
 pub fn score_arena_offer(input: &ScoreArenaOfferInput<'_>) -> Vec<ArenaOfferCard> {
@@ -488,7 +496,7 @@ pub fn score_arena_offer(input: &ScoreArenaOfferInput<'_>) -> Vec<ArenaOfferCard
     let mut existing_impacts: Vec<f64> = Vec::new();
     if let Some(class_wr) = class_wr {
         for id in input.picked_card_ids {
-            let (stat, _) = lookup_arena_stat_for_offer(id, input.stats, input.global_stats);
+            let (stat, _) = arena_offer_samples(id, input);
             if let Some(wr) = included_deck_wr(stat) {
                 existing_impacts.push(wr - class_wr);
             }
@@ -498,7 +506,7 @@ pub fn score_arena_offer(input: &ScoreArenaOfferInput<'_>) -> Vec<ArenaOfferCard
     let mut cards: Vec<ArenaOfferCard> = Vec::with_capacity(input.card_ids.len());
     for card_id in input.card_ids {
         let info = (input.lookup)(card_id);
-        let (st, _) = lookup_arena_stat_for_offer(card_id, input.stats, input.global_stats);
+        let (st, draft) = arena_offer_samples(card_id, input);
         let mut row = ArenaOfferCard {
             card_id: card_id.clone(),
             name: info
@@ -575,17 +583,19 @@ pub fn score_arena_offer(input: &ScoreArenaOfferInput<'_>) -> Vec<ArenaOfferCard
                     row.played_n = Some(played_n as i64);
                 }
             }
-            row.pick_rate = st.pick_rate.filter(|p| p.is_finite());
-            row.pick_rate_high_wins = st.pick_rate_high_wins.filter(|p| p.is_finite());
-            if let (Some(base), Some(high)) = (row.pick_rate, row.pick_rate_high_wins) {
-                row.pick_rate_impact = Some(round1(high - base));
-            }
-            if let Some(offered_n) = st.offered_n.filter(|n| n.is_finite() && *n > 0.0) {
-                row.offered_n = Some(offered_n as i64);
-            }
             let data_points = st.in_starting_deck.or(st.deck_n).or(st.drawn_n);
             if data_points.is_some_and(|d| d < ARENA_OVERLAY_LOW_DATA) {
                 row.low_data = Some(true);
+            }
+        }
+        if let Some(draft) = draft {
+            row.pick_rate = draft.pick_rate.filter(|p| p.is_finite());
+            row.pick_rate_high_wins = draft.pick_rate_high_wins.filter(|p| p.is_finite());
+            if let (Some(base), Some(high)) = (row.pick_rate, row.pick_rate_high_wins) {
+                row.pick_rate_impact = Some(round1(high - base));
+            }
+            if let Some(offered_n) = draft.offered_n.filter(|n| n.is_finite() && *n > 0.0) {
+                row.offered_n = Some(offered_n as i64);
             }
         }
         cards.push(row);
@@ -905,27 +915,23 @@ pub fn rank_arena_redraft(input: &ArenaRedraftInput<'_>) -> Vec<ArenaRedraftCard
 /// `^[A-Za-z][A-Za-z0-9_]{2,80}$` 且不是英雄技能。
 #[must_use]
 pub fn is_arena_card_id(id: &str) -> bool {
+    arena_id_shape(id) && !is_arena_hero_power_id(id)
+}
+
+fn arena_id_shape(id: &str) -> bool {
     let len = id.chars().count();
     if !(3..=81).contains(&len) {
         return false;
     }
     let mut chars = id.chars();
-    let ok = chars.next().is_some_and(|c| c.is_ascii_alphabetic())
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
-    if !ok {
-        return false;
-    }
-    // HERO_POWER_RE：/^HERO_.*bp\d*$/i
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+pub(crate) fn is_arena_hero_power_id(id: &str) -> bool {
     let upper = id.to_ascii_uppercase();
-    if upper.starts_with("HERO_") {
-        let tail: String = upper.chars().collect();
-        if let Some(idx) = tail.rfind("BP") {
-            if tail[idx + 2..].chars().all(|c| c.is_ascii_digit()) {
-                return false;
-            }
-        }
-    }
-    true
+    upper.starts_with("HERO_")
+        && upper.rsplit_once("BP").is_some_and(|(_, suffix)| suffix.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// 全有或全无：任一项不是合法竞技场卡 id 就整表否决。
@@ -943,9 +949,13 @@ const ARENA_PACKAGE_MAX: usize = 12;
 /// 进程内侧车帧的三选一候选：只接受恰好 3 张、全部合法（与 HDT `Choices.Count is 0 or 3` 同闸）。
 #[must_use]
 pub fn sanitize_arena_draft_choices(ids: &[String]) -> Option<Vec<String>> {
-    (ids.len() == 3)
-        .then(|| arena_id_list_strict(ids))
-        .flatten()
+    if ids.len() != 3 {
+        return None;
+    }
+    if ids.iter().map(|id| id.trim()).all(|id| arena_id_shape(id) && is_arena_hero_power_id(id)) {
+        return Some(ids.iter().map(|id| id.trim().to_owned()).collect());
+    }
+    arena_id_list_strict(ids)
 }
 
 /// 进程内侧车帧的礼包子卡：与三选一对齐的恰好 3 组、组长 ≤12；组内非法 id 逐张丢、不整组否决。
@@ -1282,6 +1292,33 @@ mod tests {
         assert_eq!(cards[2].wr, Some(90.0), "有分母就展示，只是不推荐");
         assert_eq!(cards[0].wr_kind, Some(ArenaWrKind::Deck));
         assert!(cards[0].wr_lower_bound.expect("wlb") < 60.0);
+    }
+
+    #[test]
+    fn arena_draft_offer_preserves_local_pick_rate_and_global_winrate() {
+        let mut draft = ArenaCardCloudStat::default();
+        draft.offered_n = Some(82.0);
+        draft.picked_n = Some(0.0);
+        draft.pick_rate = Some(0.0);
+        let stats = stats_of(&[("A", draft.clone()), ("B", draft)]);
+        let mut global = stat(55.0, 5000.0);
+        global.pick_rate = Some(48.0);
+        let global = stats_of(&[("A", global)]);
+        let cards = score_arena_offer(&ScoreArenaOfferInput {
+            card_ids: &["A".into(), "B".into()],
+            picked_card_ids: &[],
+            stats: &stats,
+            global_stats: Some(&global),
+            class_winrate: None,
+            lookup: &lookup_none,
+            related_ids_of: None,
+        });
+        assert_eq!(cards[0].wr, Some(55.0));
+        assert_eq!(cards[0].pick_rate, Some(0.0));
+        assert_eq!(cards[0].offered_n, Some(82));
+        assert_eq!(cards[1].wr, None);
+        assert_eq!(cards[1].pick_rate, Some(0.0));
+        assert_eq!(cards[1].recommended, None);
     }
 
     #[test]

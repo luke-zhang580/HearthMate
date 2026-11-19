@@ -1743,20 +1743,20 @@ impl Smoke {
         ];
         let measure = format!(
             "(() => {{ {RECT_HELPERS}
-            const z = document.querySelector('#calib-zones .calib-zone[data-zone=\"endTurn\"]');
-            if (!z) return {{ missing: true }};
-            const px = (v) => parseFloat(v) || 0;
-            const zone = {{ l: px(z.style.left), t: px(z.style.top), w: px(z.style.width), h: px(z.style.height) }};
+            const boardRight = Math.min(innerWidth, innerWidth / 2 + 2 * innerHeight / 3);
+            const x = boardRight - 0.17 * innerHeight;
+            const l = Math.max(0, Math.round(x));
+            const zone = {{ l, t: Math.round(0.4 * innerHeight), w: Math.min(innerWidth, Math.round(x + 0.15 * innerHeight)) - l, h: Math.round(0.14 * innerHeight) }};
             zone.r = zone.l + zone.w; zone.b = zone.t + zone.h;
             const d = window.__r7Rect(document.getElementById('deck-panel'));
             const hit = window.__r7Hit(d, zone);
-            return {{ zone, deck: d, covered: hit ? Math.round((hit.area / (zone.w * zone.h)) * 100) : 0, bottomInView: d.b <= innerHeight + 0.5 }};
+            return {{ drawn: !!document.querySelector('#calib-zones, .calib-zone'), zone, deck: d, covered: hit ? Math.round((hit.area / (zone.w * zone.h)) * 100) : 0, bottomInView: d.b <= innerHeight + 0.5 }};
           }})()"
         );
         let (pass, detail) = self
             .overlay_cases(&cases, &measure, |r, _| {
-                if r.prop("missing").truthy() {
-                    return vec!["校准层没有结束回合避让区".to_owned()];
+                if r.prop("drawn").truthy() {
+                    return vec!["仍在绘制棋盘区域框".to_owned()];
                 }
                 let mut out = Vec::new();
                 if r.prop("covered").num() > 0.0 {
@@ -2002,9 +2002,9 @@ const RECT_HELPERS: &str = "
   window.__r7Hit = (a, b) => { const ix = Math.min(a.r, b.r) - Math.max(a.l, b.l); const iy = Math.min(a.b, b.b) - Math.max(a.t, b.t); return ix > 0 && iy > 0 ? { area: ix * iy, ratio: (ix * iy) / Math.min(a.w * a.h, b.w * b.h), ix } : null; };
 ";
 
-/// 悬浮层首帧已解出契约：`html[data-calib]` 只在首帧（`settings` 到手）之后由壳写（hm-ui `overlay/phase.rs` 根属性表，
+/// 悬浮层首帧已解出契约：`html[data-overlay-ready]` 只在首帧（`settings` 到手）之后由壳写（hm-ui `overlay/phase.rs` 根属性表，
 /// 独立面板窗写 `off`）；帧解不出契约时页面停在空骨架，这个属性一直不在。
-const OVL_FIRST_FRAME_JS: &str = "document.documentElement.hasAttribute('data-calib')";
+const OVL_FIRST_FRAME_JS: &str = "document.documentElement.hasAttribute('data-overlay-ready')";
 const OVL_FIRST_FRAME_MS: u64 = 10_000;
 
 /// 悬浮层页日志里判空页面 / 崩溃的标记：hm-ui `state.rs` 的「宿主帧不符合契约」（整帧拒收）、`fatal.rs` 的 fatal init
@@ -2036,7 +2036,7 @@ fn frame_reasons(r: &Value) -> Vec<String> {
     let mut out = Vec::new();
     if !frame.prop("mounted").truthy() {
         out.push(format!(
-            "悬浮层首帧没挂上（{OVL_FIRST_FRAME_MS} ms 内 html[data-calib] 未写，空页面）"
+            "悬浮层首帧没挂上（{OVL_FIRST_FRAME_MS} ms 内 html[data-overlay-ready] 未写，空页面）"
         ));
     }
     for line in frame.prop("bad").items() {

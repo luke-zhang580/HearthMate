@@ -627,6 +627,8 @@ fn ctx(dir: &std::path::Path) -> Ctx {
             overlay_ignoring: true,
             overlay_ignoring_applied: None,
             overlay_rects: Vec::new(),
+            overlay_direct_rects: Vec::new(),
+            overlay_played_pool: None,
             own_overlay_foreground: false,
             onboard: crate::context::OnboardDiag::default(),
         },
@@ -1004,6 +1006,7 @@ fn arena_package_hints_attach_only_in_arena_games() {
                 cost: 5,
                 count: 1,
                 premium: None,
+                rarity: None,
             }],
             ..hm_contract::types::OppVM::default()
         },
@@ -1046,7 +1049,6 @@ fn lookups() -> StoreLookups {
         opp_name: opp.map(str::to_owned),
         result: result.to_string(),
         game_type: None,
-        mulligan_stats: false,
     };
     StoreLookups {
         matches: vec![
@@ -1184,7 +1186,6 @@ fn deck_record_and_opp_history_skip_deckless_game_types() {
         opp_name: opp.map(str::to_owned),
         result: result.to_string(),
         game_type: gt.map(str::to_owned),
-        mulligan_stats: false,
     };
     let lk = StoreLookups {
         matches: vec![
@@ -1281,6 +1282,113 @@ fn discover_wr_falls_back_to_the_normalized_card_id() {
     assert_eq!(cards[0].wr, Some(57.5));
     assert_eq!(cards[0].wr_n, Some(1200));
     assert!(cards[1].wr.is_none(), "查不到就不下伪分");
+}
+
+#[test]
+fn arena_discover_uses_drawn_stats_for_the_match_mode_and_scope() {
+    use hm_contract::types::{ArenaMode, DiscoverCardVM, DiscoverVM};
+    use hm_data::cloud::parse::{parse_arena_card_stats, parse_arena_class_stats};
+    use serde_json::json;
+    use std::sync::Arc;
+
+    let table = |id, drawn, wins| {
+        Arc::new(parse_arena_card_stats(&json!({"stats": [{
+            "cardId": id, "stats": {"drawn": drawn, "drawnThenWin": wins,
+                "inStartingDeck": 1000, "inStartingDeckThenWin": 900}
+        }]}), None))
+    };
+    let baseline = |games, wins| Arc::new(parse_arena_class_stats(&json!({"stats": [{
+        "playerClass": "priest", "totalGames": games, "totalsWins": wins
+    }]})));
+    let mut cloud = crate::stores::CloudState::default();
+    cloud.arena_by_class_normal.insert("priest".into(), table("BE_151", 280, 140));
+    cloud.arena_by_class_ug.insert("priest".into(), table("BE_151", 1822, 1000));
+    cloud.arena_cards = Some(table("BE_183", 1612, 988));
+    cloud.arena_class_normal = Some(baseline(8194, 4492));
+    cloud.arena_class_ug = Some(baseline(78928, 43056));
+    cloud.arena_class_time_slice = "last-patch".into();
+    cloud.arena_class_normal_time = "last-patch".into();
+    cloud.arena_class_ug_time = "last-patch".into();
+    cloud.arena_patch_start_ms = Some(1_793_732_400_000); // 37.0.2
+
+    let discover = DiscoverVM {
+        cards: ["BE_151", "BE_183", "BE_151", "EX1_001"].into_iter().enumerate()
+            .map(|(i, id)| DiscoverCardVM {
+                entity_id: i as i64 + 10,
+                card_id: id.into(),
+                assemble_half: (i == 2).then_some(1),
+                ..DiscoverCardVM::default()
+            })
+            .collect(),
+        ..DiscoverVM::default()
+    };
+    let mut lk = lookups();
+    Arc::make_mut(&mut lk.discover_wr).insert("EX1_001".into(), (99.0, Some(1000.0)));
+    let lookups = Arc::new(lk);
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = ctx(dir.path());
+    for (mode, game_type, drawn, wins, games, class_wins) in [
+        (ArenaMode::Normal, "GT_ARENA", 280, 140, 8194, 4492),
+        (ArenaMode::Underground, "GT_UNDERGROUND_ARENA", 1822, 1000, 78928, 43056),
+    ] {
+        let mut engine = super::EngineFrameInput::default();
+        engine.snapshot.game.game_type = Some(game_type.into());
+        engine.snapshot.game.my_class = Some("PRIEST".into());
+        engine.snapshot.game.match_started_at = cloud.arena_patch_start_ms;
+        engine.snapshot.discover = Some(discover.clone());
+        let input = super::frame::arena_match_meta(&engine.snapshot.game, &cloud, true).unwrap();
+        let data = DataPlane {
+            arena_discover: super::frame::arena_discover_stats(&cloud, &input, &discover),
+            lookups: Arc::clone(&lookups),
+            ..DataPlane::default()
+        };
+        let frame = build_frame_with(&mut c, engine.clone(), 1, &data).hot_map();
+        let rows = frame["discover"]["cards"].as_array().expect("discover rows in overlay frame");
+        let wr = 100.0 * f64::from(wins) / f64::from(drawn);
+        let delta = wr - 100.0 * f64::from(class_wins) / f64::from(games);
+        assert_eq!(rows[0]["wrN"], json!(drawn));
+        assert!((rows[0]["wr"].as_f64().unwrap() - wr).abs() < 0.001);
+        assert!((rows[0]["arenaDrawnDelta"].as_f64().unwrap() - delta).abs() < 0.001);
+        if mode == ArenaMode::Normal {
+            assert_eq!(rows[1]["wrN"], json!(1612));
+            assert_eq!(rows[1]["arenaDrawnGlobal"], json!(true));
+            assert!(rows[1]["arenaDrawnDelta"].is_null());
+        } else {
+            assert!(rows[1]["wr"].is_null(), "normal table leaked into Underground");
+        }
+        assert!(rows[2]["wr"].is_null(), "graft received ordinary Discover stats");
+        assert!(rows[3]["wr"].is_null(), "Constructed table leaked into Arena");
+
+        let data = DataPlane { lookups: Arc::clone(&lookups), ..DataPlane::default() };
+        let frame = build_frame_with(&mut c, engine, 2, &data).hot_map();
+        assert!(frame["discover"]["cards"][3]["wr"].is_null());
+    }
+
+    // The historical Underground fixture actually offered these three options.
+    cloud.arena_ug_cards = Some(table("TIME_054", 742, 363));
+    let mut engine = super::EngineFrameInput::default();
+    engine.snapshot.game.game_type = Some("GT_UNDERGROUND_ARENA".into());
+    engine.snapshot.game.match_started_at = Some(1_789_047_451_000);
+    let mut historical_offer = discover;
+    historical_offer.cards.truncate(3);
+    for (card, id) in historical_offer.cards.iter_mut().zip(["CAP_104", "CAP_107", "TIME_054"]) {
+        card.card_id = id.into();
+        card.assemble_half = None;
+    }
+    engine.snapshot.discover = Some(historical_offer.clone());
+    let input = super::frame::arena_match_meta(&engine.snapshot.game, &cloud, true).unwrap();
+    assert_eq!(input.mode, ArenaMode::Underground);
+    let data = DataPlane {
+        arena_discover: super::frame::arena_discover_stats(&cloud, &input, &historical_offer),
+        lookups,
+        ..DataPlane::default()
+    };
+    assert!(data.arena_discover.is_none());
+    let frame = build_frame_with(&mut c, engine, 3, &data).hot_map();
+    let rows = frame["discover"]["cards"].as_array().expect("historical Discover rows");
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[2]["cardId"], json!("TIME_054"));
+    assert!(rows[2]["wr"].is_null());
 }
 
 fn bg_with_two_heroes() -> hm_contract::types::AppState {
@@ -1984,6 +2092,10 @@ fn frame_main_projection_view_keeps_only_main_projection_keys() {
     let data = DataPlane {
         meta: crate::state::ShardValue::by_content(json!({ "CS2_029": { "wr": 55.0 } })),
         meta_sample: true,
+        lookups: std::sync::Arc::new(StoreLookups {
+            deck_lib_revision: 2,
+            ..StoreLookups::default()
+        }),
         ..DataPlane::default()
     };
     let engine = super::EngineFrameInput {
@@ -2023,6 +2135,7 @@ fn frame_main_projection_view_keeps_only_main_projection_keys() {
     let lean = view(FrameAudience::MainProjection);
     let main = view(FrameAudience::Main);
     let overlay = view(FrameAudience::Overlay);
+    assert_eq!(lean["deckLibRevision"], 2);
     assert_eq!(
         overlay["counters"],
         json!({"myMaxResources": 7, "oppMaxResources": 8})
@@ -2167,15 +2280,28 @@ fn frame_carries_overlay_vm() {
     assert_eq!(ov["phase"], json!("nodeck"), "{ov}");
     assert_eq!(
         ov["autoExpand"],
-        json!(["fxMine", "fxOpp", "secrets"]),
+        json!(["fxMine", "fxOpp", "voidMine", "voidOpp", "godfreyMine", "godfreyOpp", "secrets"]),
         "{ov}"
     );
+
+    // 后台时两侧面板都隐藏，回到游戏后恢复。
+    c.hs_window_vm = Some(hm_contract::types::HsWindowVM {
+        foreground: Some(false),
+        ..Default::default()
+    });
+    let hot = build_frame_with(&mut c, engine(true, 4, true), 3, &data).hot_map();
+    assert_eq!(hot["overlay"]["panels"]["deck"], json!(false));
+    assert_eq!(hot["overlay"]["panels"]["opp"], json!(false));
+    c.hs_window_vm.as_mut().unwrap().foreground = Some(true);
+    let hot = build_frame_with(&mut c, engine(true, 4, true), 4, &data).hot_map();
+    assert_eq!(hot["overlay"]["panels"]["deck"], json!(true));
+    assert_eq!(hot["overlay"]["panels"]["opp"], json!(true));
 
     // 面板在独立窗：全屏层收起列表面板；局内有卡组不挂阶段标记
     let mut detach = serde_json::Map::new();
     detach.insert("extraWindows".to_string(), json!(true));
     c.settings.set(&detach).expect("写盘");
-    let hot = build_frame_with(&mut c, engine(true, 4, true), 3, &data).hot_map();
+    let hot = build_frame_with(&mut c, engine(true, 4, true), 5, &data).hot_map();
     let ov = &hot["overlay"];
     assert_eq!(ov["panels"]["deck"], json!(false), "{ov}");
     assert_eq!(ov["panels"]["opp"], json!(false), "{ov}");
@@ -2294,10 +2420,11 @@ fn frame_carries_mulligan_stage() {
     }
 }
 
-/// 留牌缺失原因：整排没有留牌率时，战绩页留牌统计卡里有这套卡组（同牌表、有调度决策的局）才在原因后
-/// 接「战绩页有本机留牌统计」；只有不带调度决策的局不加；换成别的卡组跟着变。
 #[test]
-fn mulligan_miss_points_to_local_stats_of_this_deck() {
+fn mulligan_stage_uses_personal_samples_from_the_exact_deck_and_queue() {
+    use hm_contract::presentation::UiText;
+    use hm_contract::types::CoinPlay;
+    use hm_data::matches::{service::MatchService, MatchStoreOptions};
     use serde_json::json;
     const DECK_A: &str = "AAECAa0GAewHAoYIicMCAA==";
     const DECK_A_SHARE: &str =
@@ -2312,13 +2439,15 @@ fn mulligan_miss_points_to_local_stats_of_this_deck() {
         pos: Some(pos),
         ..hm_contract::types::CardLiteVM::default()
     };
-    let engine = |code: &str| super::EngineFrameInput {
+    let engine = |code: &str, format: &str| super::EngineFrameInput {
         snapshot: hm_contract::types::AppState {
             game: hm_contract::types::GameVM {
                 in_game: true,
                 turn: 1,
                 during_mulligan: Some(true),
                 game_type: Some("GT_RANKED".to_string()),
+                format_type: Some(format.into()),
+                coin_play: Some(CoinPlay::Play),
                 ..hm_contract::types::GameVM::default()
             },
             deck: Some(hm_contract::types::DeckVM {
@@ -2326,42 +2455,176 @@ fn mulligan_miss_points_to_local_stats_of_this_deck() {
                 mulligan_hand: Some(vec![lite("A1", 1), lite("B2", 2), lite("C3", 3)]),
                 ..hm_contract::types::DeckVM::default()
             }),
+            opp: hm_contract::types::OppVM { klass: Some("MAGE".into()), ..Default::default() },
             ..hm_contract::types::AppState::default()
         },
         ..super::EngineFrameInput::default()
     };
-    let with_rows = |rows: Vec<(&str, bool)>| DataPlane {
+    let store = MatchService::open(
+        &dir.path().join("personal-matches.json"),
+        &dir.path().join("personal-pending.json"),
+        MatchStoreOptions::default(),
+    );
+    for (seq, format, mode, opponent, coin, id, replaced) in [
+        (1, "FT_STANDARD", "GT_RANKED", "MAGE", "play", "A1", false),
+        (2, "FT_STANDARD", "GT_RANKED", "MAGE", "coin", "A1", true),
+        (3, "FT_STANDARD", "GT_RANKED", "ROGUE", "play", "B2", true),
+        (4, "FT_WILD", "GT_RANKED", "MAGE", "play", "OTHER", false),
+        (5, "FT_WILD", "GT_CASUAL", "MAGE", "play", "A1", true),
+    ] {
+        let card = json!({ "cardId": id, "name": id });
+        assert!(store.on_match(&json!({
+            "ts": 1794400000000_i64 + seq, "sourceKey": format!("personal-{seq}"),
+            "formatType": format, "gameType": mode, "oppClass": opponent, "coinPlay": coin,
+            "deckCode": DECK_A_SHARE, "result": "WON", "turns": 12, "durationSec": 90,
+            "mulligan": {"initial": [card.clone()], "replaced": replaced.then_some(card).into_iter().collect::<Vec<_>>(), "final": [], "coin": coin == "coin"},
+        }), true).appended);
+    }
+    let data = DataPlane {
         lookups: std::sync::Arc::new(StoreLookups {
-            matches: rows
-                .into_iter()
-                .map(|(code, mulligan_stats)| crate::stores::MatchLite {
-                    deck_fingerprint: hm_core::deckstring::deck_list_fingerprint(Some(code)),
-                    deck_code: Some(code.to_string()),
-                    opp_name: None,
-                    result: "WON".to_string(),
-                    game_type: Some("GT_RANKED".to_string()),
-                    mulligan_stats,
-                })
-                .collect::<Vec<_>>()
-                .into(),
+            personal_mulligan: store.snapshot().personal_mulligan.clone(),
             ..StoreLookups::default()
         }),
+        cloud_stats_enabled: Some(false),
         ..DataPlane::default()
     };
-    let cloud_only = json!({ "key": "overlay.mullMissCloud" });
-    let with_local = json!({
-        "parts": [{ "key": "overlay.mullMissCloud" }, { "key": "overlay.mullMissLocal" }],
-        "sep": " · ",
+    let hot = build_frame_with(&mut c, engine(DECK_A, "FT_STANDARD"), 1, &data).hot_map();
+    let stage = &hot["overlay"]["mulligan"];
+    let rate = |rate| serde_json::to_value(UiText::with_vars(
+        "overlay.mullPersonalValue", [("rate", UiText::raw(rate)), ("n", UiText::raw("1"))],
+    )).unwrap();
+    assert!(stage["miss"].is_null());
+    assert_eq!(stage["cards"][0]["personalKeep"], rate("100%"));
+    assert_eq!(stage["cards"][1]["personalKeep"], rate("0%"));
+    assert!(stage["cards"][0]["tone"].is_null());
+    let wild = build_frame_with(&mut c, engine(DECK_A, "FT_WILD"), 2, &data).hot_map();
+    assert_eq!(wild["overlay"]["mulligan"]["miss"]["parts"][1]["key"], "overlay.mullMissLocal");
+    let other = build_frame_with(&mut c, engine(DECK_B, "FT_STANDARD"), 3, &data).hot_map();
+    assert_eq!(other["overlay"]["mulligan"]["miss"]["key"], "overlay.mullMissDisabled");
+}
+
+#[test]
+fn arena_mulligan_uses_its_mode_and_opponent_sample() {
+    use hm_contract::overlay::OverlayVM;
+    use hm_contract::presentation::UiText;
+    use hm_contract::types::{AppState, ArenaMode, CardLiteVM, DeckVM, OppVM};
+    use hm_data::cloud::parse::{parse_arena_card_stats, parse_arena_class_stats};
+    use serde_json::json;
+    use std::sync::Arc;
+
+    // Public Firestone cache samples, Priest vs. Death Knight, last-patch slice.
+    let table = |card_id, aggregate, matchup| {
+        Arc::new(parse_arena_card_stats(
+            &json!({"stats": [{
+                "cardId": card_id,
+                "stats": aggregate,
+                "matchups": [{"opponentClass": "deathknight", "stats": matchup}]
+            }]}),
+            None,
+        ))
+    };
+    let normal = table(
+        "TIME_003",
+        json!({"drawnBeforeMulligan": 74, "keptInMulligan": 36,
+            "inHandAfterMulligan": 63, "inHandAfterMulliganThenWin": 21}),
+        json!({"drawnBeforeMulligan": 18, "keptInMulligan": 10,
+            "inHandAfterMulligan": 14, "inHandAfterMulliganThenWin": 3}),
+    );
+    let underground = table(
+        "BE_327",
+        json!({"drawnBeforeMulligan": 1178, "keptInMulligan": 783,
+            "inHandAfterMulligan": 1525, "inHandAfterMulliganThenWin": 855}),
+        json!({"drawnBeforeMulligan": 290, "keptInMulligan": 187,
+            "inHandAfterMulligan": 375, "inHandAfterMulliganThenWin": 202}),
+    );
+    let mut cloud = crate::stores::CloudState::default();
+    cloud.arena_by_class_normal.insert("priest".into(), normal);
+    cloud.arena_by_class_ug.insert("priest".into(), underground);
+    let priest_baseline = |games, wins, vs_games, vs_wins| json!({
+        "playerClass": "priest", "totalGames": games, "totalsWins": wins,
+        "matchups": [{"opponentClass": "deathknight", "totalGames": vs_games, "totalsWins": vs_wins}],
     });
-    for (seq, deck, rows, want) in [
-        (1, DECK_A, vec![(DECK_A_SHARE, true)], &with_local),
-        (2, DECK_A, vec![(DECK_A, false)], &cloud_only),
-        (3, DECK_B, vec![(DECK_A, true)], &cloud_only),
+    cloud.arena_class_normal = Some(Arc::new(parse_arena_class_stats(&json!({"stats": [
+        priest_baseline(8773, 4822, 1722, 886),
+    ]}))));
+    cloud.arena_class_ug = Some(Arc::new(parse_arena_class_stats(&json!({"stats": [
+        priest_baseline(73262, 39988, 16950, 8947),
+        priest_baseline(6, 4, 4, 3),
+        priest_baseline(3, 1, 1, 0),
+        priest_baseline(7, 3, 2, 1),
+    ]}))));
+    cloud.arena_class_normal_time = "last-patch".into();
+    cloud.arena_class_ug_time = "last-patch".into();
+    cloud.arena_class_time_slice = "last-patch".into();
+    let hand: Vec<_> = ["TIME_003", "BE_327", "EX1_001"]
+        .into_iter()
+        .enumerate()
+        .map(|(index, id)| CardLiteVM {
+            card_id: id.to_string(),
+            pos: Some(index as i64 + 1),
+            ..CardLiteVM::default()
+        })
+        .collect();
+    let opp = OppVM { klass: Some("DEATHKNIGHT".into()), ..OppVM::default() };
+
+    for (mode, game_type, index, sample, keep, opening_win, reliable, impact, baseline_n) in [
+        (ArenaMode::Normal, "GT_ARENA", 0, 18, "55.6%", "21.4%", false, "-30.0", 1722),
+        (ArenaMode::Underground, "GT_UNDERGROUND_ARENA", 1, 290, "64.5%", "53.9%", true, "+1.1", 16957),
     ] {
-        let hot = build_frame_with(&mut c, engine(deck), seq, &with_rows(rows)).hot_map();
-        let miss = &hot["overlay"]["mulligan"]["miss"];
-        assert_eq!(miss, want, "第 {seq} 帧：{}", hot["overlay"]);
+        let arena_mulligan = super::frame::arena_mulligan_stats(
+            &cloud,
+            &crate::stores::ArenaMetaInput {
+                mode,
+                hero_class: Some("PRIEST".into()),
+                cloud_enabled: true,
+            },
+            &opp,
+            &hand,
+        );
+        let data = DataPlane {
+            arena_mulligan,
+            meta: crate::state::ShardValue::by_content(json!({"EX1_001": {"mullKeep": 99}})),
+            ..DataPlane::default()
+        };
+        let mut snapshot = AppState {
+            deck: Some(DeckVM { mulligan_hand: Some(hand.clone()), ..DeckVM::default() }),
+            overlay: Some(OverlayVM::default()),
+            ..AppState::default()
+        };
+        snapshot.game.game_type = Some(game_type.to_string());
+        snapshot.overlay.as_mut().unwrap().panels.mulligan_stage = true;
+        super::frame::attach_mulligan_stage(&mut snapshot, &data);
+        let stage = snapshot.overlay.unwrap().mulligan.unwrap();
+        assert!(stage.miss.is_none());
+        assert_eq!(stage.cards[index].keep_text, UiText::raw(keep));
+        assert_eq!(stage.cards[index].wr_text, UiText::raw(opening_win));
+        assert_eq!(stage.cards[index].wr_label, Some(UiText::key("overlay.mullArenaOpeningWr")));
+        assert_eq!(stage.cards[index].wr_impact, Some(UiText::with_vars(
+            "overlay.mullArenaImpactValue",
+            [("value", UiText::raw(impact))],
+        )));
+        assert_eq!(stage.cards[index].tone.is_some(), reliable);
+        let stats = data.arena_mulligan.unwrap();
+        let row = &stats[&hand[index].card_id];
+        assert_eq!(row.entry.mull_keep_n, Some(sample));
+        assert_eq!(row.baseline.unwrap().1, baseline_n);
+        assert!(stage.cards[1 - index].keep_pct.is_none());
+        assert!(stage.cards[2].keep_pct.is_none(), "Constructed stats leaked into Arena");
     }
+    cloud.arena_class_ug_time = "past-3".into();
+    let stats = super::frame::arena_mulligan_stats(
+        &cloud,
+        &crate::stores::ArenaMetaInput {
+            mode: ArenaMode::Underground,
+            hero_class: Some("PRIEST".into()),
+            cloud_enabled: true,
+        },
+        &opp,
+        &hand,
+    )
+    .unwrap();
+    assert!(stats["BE_327"].baseline.is_none());
+    assert!(stats["BE_327"].entry.mull_wr.is_some());
 }
 
 /// 设置开关逐键落到 `OverlayFlags`：全新安装的设置（出厂值 `default_settings_map`）与契约 `AppSettings::default()`
@@ -2830,7 +3093,7 @@ fn frame_carries_bg_panel_for_overlay_windows_only() {
         snapshot: bg_with_two_heroes(),
         bg_session_pins: hm_core::bg::panel::BgPins {
             minions: vec!["BG_SESSION".to_string()],
-            races: Vec::new(),
+            ..Default::default()
         },
         ..super::EngineFrameInput::default()
     };

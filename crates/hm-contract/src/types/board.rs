@@ -5,6 +5,25 @@ use super::*;
 /* ═════════════════════════ 奥秘 / 墓地 / 场面 ═════════════════════════ */
 
 contract! {
+    /// Identified cards awaiting a delayed return, grouped by card ID.
+    pub struct SpecialZoneCardVM {
+        pub card_id: String,
+        pub name: String,
+        pub cost: i64,
+        pub count: i64,
+    }
+}
+
+contract! {
+    /// Known rows and unidentified cards in a dedicated tracker section.
+    pub struct SpecialZoneVM {
+        pub cards: Vec<SpecialZoneCardVM>,
+        pub hidden_count: i64,
+        pub partial: bool,
+    }
+}
+
+contract! {
     /// 奥秘候选一张。
     pub struct SecretCardVM {
         pub card_id: String,
@@ -191,6 +210,15 @@ contract! {
         pub card_id: String,
         pub name: String,
         pub cost: i64,
+        /// Observed mana cost retained by a hand transformation. The art shows the printed cost.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub retained_cost: Option<i64>,
+        /// Cost set by the generation effect for this specific result.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub generation_cost: Option<i64>,
+        /// Amount deducted from this recipient's card by the generation effect.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub generation_discount: Option<i64>,
         #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
         pub card_type: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -291,5 +319,13 @@ contract! {
     pub struct EffectsVM {
         pub mine: Vec<EffectVM>,
         pub opp: Vec<EffectVM>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub void_mine: Option<SpecialZoneVM>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub void_opp: Option<SpecialZoneVM>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub godfrey_mine: Option<SpecialZoneVM>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub godfrey_opp: Option<SpecialZoneVM>,
     }
 }

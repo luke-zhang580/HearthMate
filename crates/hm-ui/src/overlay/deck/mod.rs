@@ -30,6 +30,7 @@
 //! 给对手面板复用（墓地 / 持续物常驻宿主）。
 
 mod footer;
+mod hand;
 mod header;
 pub(super) mod known;
 mod rows;
@@ -54,8 +55,9 @@ use crate::overlay::frame::OvlDeck as DeckVM;
 use crate::ui_text;
 
 use self::footer::DeckFooter;
+use self::hand::OwnHand;
 use self::header::{header_memo, DeckSubRow, DeckTitleRow};
-use self::known::KnownSection;
+use self::known::{KnownGroup, KnownSection};
 use self::rows::{Gained, MainRows, Sideboards};
 use self::sections::{SecKind, SectionHost, StageSections};
 use self::turn::TurnLine;
@@ -121,6 +123,7 @@ pub(super) struct DeckShape {
     /// 牌库顶 / 底已知牌张数
     pub top: usize,
     pub bottom: usize,
+    pub other_known: usize,
     /// 备牌组的主人卡 id（每组一把折叠钥匙 `spare:<id>`）
     pub spare: Vec<String>,
     /// 衍生 / 洗入分节：专家档出分节标题、衍生牌行数、有没有「未知牌」行
@@ -157,6 +160,7 @@ pub(super) fn deck_shape(deck: Option<&DeckVM>, expert: bool) -> DeckShape {
             .collect(),
         top: d.top_known.len(),
         bottom: d.bottom_known.len(),
+        other_known: d.other_known.as_ref().map_or(0, Vec::len),
         spare: d
             .sideboards
             .iter()
@@ -220,6 +224,7 @@ pub(crate) fn DeckPanel() -> AnyView {
     let main_keys = Memo::new(move |_| shape.with(|s| s.main.clone()));
     let top_n = Memo::new(move |_| shape.with(|s| s.top));
     let bottom_n = Memo::new(move |_| shape.with(|s| s.bottom));
+    let other_n = Memo::new(move |_| shape.with(|s| s.other_known));
     let spare_keys = Memo::new(move |_| shape.with(|s| s.spare.clone()));
     let gained = Memo::new(move |_| shape.with(|s| s.gained));
 
@@ -246,8 +251,6 @@ pub(crate) fn DeckPanel() -> AnyView {
                 if has_cards.get() {
                     view! {
                         <MainRows env=env keys=main_keys/>
-                        <KnownSection env=env top=true count=top_n/>
-                        <KnownSection env=env top=false count=bottom_n/>
                         <Sideboards env=env keys=spare_keys/>
                         <Gained env=env shape=gained/>
                     }
@@ -261,6 +264,10 @@ pub(crate) fn DeckPanel() -> AnyView {
             view! {
                 <StageSections env=env/>
                 {main}
+                <KnownSection env=env group=KnownGroup::Top count=top_n/>
+                <KnownSection env=env group=KnownGroup::Bottom count=bottom_n/>
+                <KnownSection env=env group=KnownGroup::Other count=other_n/>
+                <OwnHand env=env/>
                 <SectionHost kind=SecKind::Grave side=Side::Mine order="8" live=live/>
             }
         })

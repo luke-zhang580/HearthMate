@@ -564,15 +564,24 @@ fn respond_with_wait<S: ArtSink + 'static>(
     let Some(art) = hm_data::art::url::parse_card_art_key(&key) else {
         return error_response(StatusCode::BAD_REQUEST);
     };
-    let file = hm_data::art::cache::card_art_file_path(stores.card_art_root(), &art);
     let pool = stores.art_fetch();
     let held_key = hm_data::art::url::card_art_cache_key(&art);
     // 命中刷新访问时刻：缓存淘汰按最近访问而不是写入时刻。
     // 卡图按内容寻址（文件名带版本），可以长缓存
+    let read = |candidate: &hm_data::art::url::NormalizedCardArt| {
+        let path = hm_data::art::cache::card_art_file_path(stores.card_art_root(), candidate)?;
+        hm_data::art::cache::read_cached_card_art(&path)
+    };
     let disk = || {
-        file.as_ref()
-            .and_then(|f| hm_data::art::cache::read_cached_card_art(f.as_path()))
-            .map(|b| (b, "public, max-age=31536000, immutable"))
+        if let Some(bytes) = read(&art) {
+            return Some((bytes, "public, max-age=31536000, immutable"));
+        }
+        // The gallery and the detail panel display the same localized face at two sizes.
+        if art.kind == hm_data::art::url::CardArtKind::Render && art.size == 256 {
+            return read(&hm_data::art::url::NormalizedCardArt { size: 512, ..art.clone() })
+                .map(|bytes| (bytes, "no-store"));
+        }
+        None
     };
     // 真机缺陷 #15：原画代图只在内存里短时持有，也不让 WebView 长缓存（到期后要能换成上游补上的整卡图）
     let held = || pool.held_fallback(&held_key).map(|b| (b, "no-store"));
@@ -582,7 +591,7 @@ fn respond_with_wait<S: ArtSink + 'static>(
         } else {
             ART_PREMIUM_WAIT_TIMEOUT
         };
-        pool.request_and_wait(stores, art, budget)
+        pool.request_and_wait(stores, art.clone(), budget)
             .then(|| disk().or_else(held))
             .flatten()
     });
@@ -1107,6 +1116,25 @@ mod tests {
         let res = super::respond(Some(&stores), "/tile/SLOW_001.png");
         assert_eq!(res.status(), tauri::http::StatusCode::OK);
         assert_eq!(res.body(), &PNG.to_vec());
+    }
+
+    #[test]
+    fn thumbnail_uses_cached_large_face_until_exact_size_is_available() {
+        let dir = tempfile::tempdir().unwrap();
+        let stores = crate::stores::test_stores(dir.path());
+        let cache = stores.card_art_root();
+        std::fs::create_dir_all(cache).unwrap();
+        std::fs::write(cache.join("render_zhCN_512_EDR_100t7.png"), PNG).unwrap();
+        let path = "/render/zhCN/256/EDR_100t7.png";
+        let large = super::respond(Some(&stores), path);
+        assert_eq!(large.status(), tauri::http::StatusCode::OK);
+        assert_eq!(large.body().as_slice(), PNG);
+        assert_eq!(large.headers()["Cache-Control"], "no-store");
+        let small = [PNG.as_slice(), &[1]].concat();
+        std::fs::write(cache.join("render_zhCN_256_EDR_100t7.png"), &small).unwrap();
+        let exact = super::respond(Some(&stores), path);
+        assert_eq!(exact.body(), &small);
+        assert_eq!(exact.headers()["Cache-Control"], "public, max-age=31536000, immutable");
     }
 
     /// HearthstoneJSON 卡图全失败时，开了国服兜底就从国服官网卡库取中文整卡图、

@@ -121,13 +121,35 @@ fn my_extra_turn_does_not_start_the_opponent_turn() {
     assert!(!excluded(&t, "DMF_107"), "额外回合边界不判非公平游戏");
 }
 
-/// 毒镖陷阱：我方回合英雄技能使用次数上涨即排除；本局头一次从缺省（0）到 1 也算。
+/// 毒镖陷阱需要同一英雄技能效果和次数，根 PLAY 封口后排除。
 #[test]
 fn hero_power_on_my_turn_excludes_dart_trap() {
+    let (mut t, mut p) = started();
+    let mut events = Vec::new();
+    for command in [
+        "FULL_ENTITY - Creating ID=61 CardID=CS2_034",
+        "    tag=CONTROLLER value=1",
+        "    tag=CARDTYPE value=HERO_POWER",
+        "    tag=ZONE value=PLAY",
+        "BLOCK_START BlockType=PLAY Entity=61 EffectCardId= EffectIndex=0 Target=0",
+        "    BLOCK_START BlockType=POWER Entity=61 EffectCardId= EffectIndex=0 Target=0",
+        "    BLOCK_END",
+        "    TAG_CHANGE Entity=2 tag=NUM_TIMES_HERO_POWER_USED_THIS_GAME value=1",
+    ] {
+        p.handle_line_into(&format!("D 10:00:00.0000000 GameState.DebugPrintPower() - {command}"), &mut events);
+    }
+    feed_parsed(&mut t, &events);
+    assert!(!excluded(&t, "LOE_021"));
+    events.clear();
+    p.handle_line_into("D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_END", &mut events);
+    feed_parsed(&mut t, &events);
+    assert!(excluded(&t, "LOE_021"), "{:?}", t.cs.active_secrets[&50]);
+
+    // 累计标签也会来自快照，不能单独作为一次操作。
     let (mut t, _) = started();
     let used = |n: i64| json!({ "type": "playerTag", "playerId": 1, "tag": "NUM_TIMES_HERO_POWER_USED_THIS_GAME", "value": n });
     feed(&mut t, vec![used(1)]);
-    assert!(excluded(&t, "LOE_021"), "{:?}", t.cs.active_secrets[&50]);
+    assert!(!excluded(&t, "LOE_021"));
 
     // 对手回合里的变化不是我方用了英雄技能
     let (mut t, _) = started();

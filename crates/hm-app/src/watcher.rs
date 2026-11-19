@@ -975,7 +975,7 @@ impl LogWatcher {
         let key = dir.to_string_lossy().into_owned();
         // 换会话要先把竞技场 contains 静默窗收掉（在 `Ctx` 锁之外调）
         if let Some(ctx) = app.try_state::<AppContext>() {
-            ctx.stores().cancel_arena_contains();
+            ctx.stores().end_arena_log_session();
             self.rebase_saved_receipt(app, &ctx);
         }
         if let Some(tz) = app.try_state::<AppContext>().and_then(|ctx| {
@@ -1398,7 +1398,7 @@ impl LogWatcher {
             return Ok((None, None));
         };
         let checkpoint_path = ctx.paths().user_data.join(checkpoint::FILE_NAME);
-        let saved = match checkpoint::Checkpoint::load(&checkpoint_path, &session, file) {
+        let mut saved = match checkpoint::Checkpoint::load(&checkpoint_path, &session, file) {
             Ok(Some(saved)) => saved,
             Ok(None) => return Ok((None, None)),
             Err(error) => {
@@ -1417,6 +1417,13 @@ impl LogWatcher {
             );
             return Ok((None, None));
         }
+        saved.align_game_start(
+            &mut CancellableReader {
+                inner: &mut *file,
+                cancelled: || cancellation.check(false),
+            },
+            None,
+        )?;
         // 断点冻结过时，它之后可能积了整个会话的日志；超出历史窗口或局数上限就不整段重放
         let pending = size.saturating_sub(saved.replay_start);
         let over = if pending > MAX_REVERSE_SCAN_BYTES {
@@ -1816,24 +1823,26 @@ impl LogWatcher {
             SessionCancellation::new(self.logs_dir.clone(), self.session_dir.clone());
         let mut file = File::open(&power.path)?;
         let meta = file.metadata()?;
+        let mut reader = CancellableReader {
+            inner: &mut file,
+            cancelled: || cancellation.check(false),
+        };
         let saved = checkpoint::Checkpoint::capture(
             session,
-            &mut CancellableReader {
-                inner: &mut file,
-                cancelled: || cancellation.check(false),
-            },
+            &mut reader,
             &meta,
             consumed,
             floor,
             self.checkpoint.as_ref(),
         )?;
         // in_game=false 也可能是断线离场，仍要保留重连上下文；只有确认旧局已结束才跳过它
-        let saved = if self.game.ended {
+        let mut saved = if self.game.ended {
             saved.without_game_context()
         } else {
             saved.with_game(self.game.identity.clone())
         }
         .with_store_key(store_key);
+        saved.align_game_start(&mut reader, self.checkpoint.as_ref())?;
         if cancellation.check(true) {
             return Err(std::io::Error::other("session changed before checkpoint"));
         }

@@ -3,7 +3,6 @@
 //!
 //! 阶段与显隐结论来自宿主 OverlayVM；这里写入根节点，并维护宿主不留的
 //! 帧间记账——「本局每个折叠键只自动展开一次」（[`FoldBook`]）、淡入（[`just_shown_step`]）、锁上那一帧收起浮层、
-//! 「面板在独立窗」翻转那一帧收起卡牌大图（[`detached_flipped`]）。
 //!
 //! 根属性只有壳写：
 //!
@@ -11,7 +10,7 @@
 //! | --- | --- |
 //! | html[lang] | state.lang |
 //! | html[data-locked] | 全屏层 true / false；独立面板窗摘掉 |
-//! | html[data-calib] | 解锁且预览时 preview，其余 off；独立窗恒 off |
+//! | html[data-overlay-ready] | 设置首帧已到达 |
 //! | html[data-halo] | 生效皮肤不透明度低于 .7 时 on；独立窗恒 off |
 //! | html[data-peek] | 锁定态按 Alt 时 true，松开摘掉 |
 //! | --overlay-scale / --overlay-user-scale | 面板实际缩放 / 用户倍率；独立窗恒 1 |
@@ -20,7 +19,7 @@
 //! | body.solo-panel | 独立面板窗安装时添加 |
 //!
 //! 首帧前不写帧派生属性；独立窗的 body.solo-panel 在安装时添加。面板根字号写在
-//! 面板根节点 style 上，归 layout::bind_panel；html[data-dragging] 归 drag 的拖动、拉伸生命周期。
+//! 面板根节点 style 上，归 layout::bind_panel。
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -60,15 +59,6 @@ pub(crate) fn phase_attr(solo: Option<PanelName>, vm: &OverlayVM) -> Option<&'st
     })
 }
 
-/// html[data-calib]：全屏层解锁且预览开着时常显避让区。
-pub(crate) fn calib_attr(solo: bool, locked: bool, preview: bool) -> &'static str {
-    if !solo && !locked && preview {
-        "preview"
-    } else {
-        "off"
-    }
-}
-
 /// `html[data-halo]`：`alpha` 是本窗口实际注入的 `--panel-alpha`（没注入为 `None`）。
 pub(crate) fn halo_on(alpha: Option<f64>, solo: bool) -> bool {
     !solo && alpha.is_some_and(|a| a.is_finite() && a < HALO_ALPHA_BELOW)
@@ -102,12 +92,6 @@ pub(crate) fn font_scale_css(s: &super::frame::OvlSettings) -> String {
 /// 锁定态是否由上一帧 false 变为 true；首帧不算翻转。
 pub(crate) fn locked_just_now(prev: Option<bool>, now: Option<bool>) -> bool {
     prev == Some(false) && now == Some(true)
-}
-
-/// 面板独立窗口径是否翻转：尚无前值时按 false。翻转那一帧收起可能锚在
-/// 面板行上的卡牌大图。`now` 为 `None`（首帧前）时不算。
-pub(crate) fn detached_flipped(prev: Option<bool>, now: Option<bool>) -> bool {
-    now.is_some_and(|now| now != prev.unwrap_or(false))
 }
 
 /// 淡入记账的一步：首帧按隐藏起算。
@@ -299,12 +283,7 @@ pub(crate) fn install(ctx: OverlayCtx, skin_frame: Memo<Option<SkinFrameVM>>) {
             }
         }),
     );
-    root_attr(
-        "data-calib",
-        when_settings(ctx, move |s| {
-            RootWrite::Set(calib_attr(solo, s.click_through_locked, s.overlay_preview).to_owned())
-        }),
-    );
+    root_attr("data-overlay-ready", when_settings(ctx, |_| RootWrite::Set("1".to_owned())));
     // data-halo：本窗口实际注入的 `--panel-alpha`（宿主钳过的那套；皮肤关着 / 宿主没给分片时没注入）
     root_attr(
         "data-halo",
@@ -378,22 +357,6 @@ pub(crate) fn install(ctx: OverlayCtx, skin_frame: Memo<Option<SkinFrameVM>>) {
 
     install_folds(ctx);
     install_just_shown(ctx);
-
-    // 面板在独立窗（extraWindows）这一口径翻转时收起卡牌大图（它可能锚在刚被收起的面板行上）
-    let detached = Memo::new(move |_| {
-        ctx.frame
-            .settings
-            .with(|s| s.as_ref().map(|s| !solo && s.extra_windows))
-    });
-    Effect::new(move |prev: Option<Option<bool>>| {
-        let now = detached.get();
-        // 存在活跃大图时收起，包括钉住的大图。
-        if detached_flipped(prev.flatten(), now) && crate::components::card_zoom::card_zoom_active()
-        {
-            crate::components::card_zoom::hide_card_zoom();
-        }
-        now
-    });
 
     // 锁上的那一帧收起浮层：托盘 / 主窗 / 工具条三条锁定路径都经设置回推到这里
     let locked = Memo::new(move |_| {
@@ -499,11 +462,7 @@ mod tests {
     }
 
     #[test]
-    fn calib_halo_and_font_scale() {
-        assert_eq!(calib_attr(false, false, true), "preview");
-        assert_eq!(calib_attr(false, true, true), "off", "锁定");
-        assert_eq!(calib_attr(true, false, true), "off", "独立面板窗");
-        assert_eq!(calib_attr(false, false, false), "off");
+    fn halo_and_font_scale() {
         assert!(halo_on(Some(0.56), false));
         assert!(!halo_on(Some(0.7), false), "恰好 .7 不加");
         assert!(!halo_on(Some(0.4), true), "独立面板窗不加");
@@ -579,18 +538,6 @@ mod tests {
         assert!(locked_just_now(Some(false), Some(true)));
         assert!(!locked_just_now(Some(true), Some(true)));
         assert!(!locked_just_now(Some(true), Some(false)), "解锁不收");
-    }
-
-    #[test]
-    fn detached_flip_starts_from_false() {
-        assert!(!detached_flipped(None, None), "首帧前");
-        assert!(!detached_flipped(None, Some(false)), "初值 false");
-        assert!(
-            detached_flipped(None, Some(true)),
-            "首帧就在独立窗也算翻转（同 TS）"
-        );
-        assert!(!detached_flipped(Some(true), Some(true)));
-        assert!(detached_flipped(Some(true), Some(false)));
     }
 
     #[test]

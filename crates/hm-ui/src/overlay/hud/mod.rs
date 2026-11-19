@@ -43,7 +43,7 @@ use crate::overlay::layout::request_refit;
 use crate::pages::{active_focus_key, refocus_later};
 
 pub(crate) use discover::DiscoverSection;
-pub(crate) use effects::EffectsSection;
+pub(crate) use effects::{EffectsSection, SpecialZone, SpecialZoneSection};
 pub(crate) use grave::{grave_head, install_grave_reset, GraveSection};
 pub(crate) use hp::HeroHpPills;
 pub(crate) use play_order::PlayOrderSection;
@@ -140,11 +140,12 @@ pub(super) enum TrigChip {
 #[derive(Clone, Debug, PartialEq, Default)]
 pub(super) struct HudRowData {
     pub(super) entity_id: Option<i64>,
+    pub(super) card_zone: Option<&'static str>,
     pub(super) cost: i64,
     pub(super) name: String,
     /// `.cnt` 文案
     pub(super) right: String,
-    /// 非空才写 `data-card-id` 与卡图背景（卡牌大图的锚点）
+    /// 非空才写 `data-card-id` 与卡图背景
     pub(super) card_id: String,
     /// 行根 class 全串（[`row_class`]）
     pub(super) class: String,
@@ -240,6 +241,7 @@ fn trigs_slot(trigs: Vec<TrigChip>) -> Option<impl IntoView> {
 pub(super) fn hud_row(d: HudRowData) -> impl IntoView {
     let HudRowData {
         entity_id,
+        card_zone,
         cost,
         name,
         right,
@@ -265,6 +267,7 @@ pub(super) fn hud_row(d: HudRowData) -> impl IntoView {
             tip: tip.clone(),
             title: tip,
             entity_id: entity_id.map(|n| n.to_string()),
+            card_zone,
             quest_done,
             ..RowAttrs::default()
         },

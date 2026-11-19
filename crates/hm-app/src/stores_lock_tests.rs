@@ -559,6 +559,7 @@ fn store_flush_tick_catches_up_latest_cloud_identity_after_blocked_round() {
         format: format.into(),
         hero_class: "MAGE".into(),
         mulligan: hm_data::cloud::parse::constructed_mulligan_slice_from(coin, Some("WARRIOR")),
+        ..ConstructedInput::default()
     };
     let old = input("OLD", "standard", Some("play"));
     let middle = input("MIDDLE", "standard", Some("coin"));

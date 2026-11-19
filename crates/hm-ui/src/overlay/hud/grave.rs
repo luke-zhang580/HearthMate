@@ -100,6 +100,7 @@ fn grave_row(c: &GraveCardVM, marks: RowMarks, counted: bool) -> HudRowData {
             String::new()
         },
         card_id: c.card_id.clone(),
+        card_zone: (c.kind == GraveKind::Died).then_some("graveyard"),
         class: row_class(false, &[]),
         marks,
         ..HudRowData::default()

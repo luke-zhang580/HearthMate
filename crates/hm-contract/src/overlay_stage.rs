@@ -39,7 +39,7 @@ stage_contract! {
         /// 留牌率 0–100；无留牌数据缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub keep_pct: Option<f64>,
-        /// 留牌胜率 0–100；只在有留牌率时给
+        /// 换牌后在手胜率 0–100，构筑原型可独立展示。
         #[serde(skip_serializing_if = "Option::is_none")]
         pub keep_wr: Option<f64>,
         /// 留牌色阶（有留牌率就给，不论样本是否可靠）：keep 为留牌率 ≥55、swap 为 ≤45、其余 mid；keep 的格子挂「推荐」
@@ -51,6 +51,17 @@ stage_contract! {
         pub keep_text: UiText,
         /// 留牌胜率格的数值（同上）
         pub wr_text: UiText,
+        /// 赛制有自己的胜率定义时，附上对应标签。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub wr_label: Option<UiText>,
+        /// 换牌后在手胜率与同范围基准的百分点差。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub wr_impact: Option<UiText>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub wr_impact_label: Option<UiText>,
+        /// 本机同牌表的历史留牌率和起手出现次数。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub personal_keep: Option<UiText>,
         /// 格子头行的样本量（样本 1.2k）；没有样本量缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub sample: Option<UiText>,
@@ -90,6 +101,8 @@ pub enum OppHandMarkerBadge {
     Gift,
     /// 生成牌（`i-sparkle`）
     Created,
+    /// 由延迟效果取回（`i-undo`）
+    Recovered,
 }
 
 stage_contract! {
@@ -103,6 +116,10 @@ stage_contract! {
         /// 已预备角标（拥挤态不出）；只写 true
         #[serde(skip_serializing_if = "Option::is_none")]
         pub prepared: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub health_payment: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub temporary: Option<bool>,
         /// 身份已知（cardId 与卡名都有）时的费用宝石；未知牌缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub cost: Option<i64>,

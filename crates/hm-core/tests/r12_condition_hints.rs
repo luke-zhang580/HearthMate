@@ -1,4 +1,4 @@
-//! 七张手牌条件卡的条件区块与已满足原因。
+//! 手牌条件卡的条件区块与已满足原因。
 //!
 //! 规则用仓库真表（`data/rules/poolRules.json` 的 `deckCondition` 段，`conditionKind`）；开局（`CREATE_GAME` +
 //! 天梯形状的名字行 → `GameStart` / `LocalPlayer`）、区移动与牌库张数（解析器按 HAND / DECK 区里的实体数发的
@@ -13,6 +13,7 @@
 //! 根心之石「如果你在上回合没有使用随从牌」、顽强的防御者 / P1CK-P0K3T「如果你的牌库中有25张或以上的牌」。
 
 use hm_contract::presentation::UiText;
+use hm_contract::types::CardQueryContext;
 use hm_contract::types::{DynamicRelatedKind, MatchSide};
 use hm_core::cards_db::CardData;
 use hm_core::deckstring::{encode_deckstring, DeckDefinition, SideboardCard};
@@ -59,6 +60,12 @@ fn spell(id: &str, dbf: i64, cost: i64, school: Option<&str>) -> CardData {
 
 fn cards() -> Vec<CardData> {
     vec![
+        card("WW_432", 98001, 4, "MINION"),
+        card("WW_349", 98002, 7, "MINION"),
+        spell("TLC_434", 98003, 1, None),
+        spell("BOT_299", 48515, 1, None),
+        spell("WW_009", 98004, 2, Some("FROST")),
+        card("WW_437", 98005, 7, "MINION"),
         // 七张条件卡（类型 / 费用 / 学派同 HSJSON 256589）
         spell("CATA_557", 122_932, 2, None),
         card("CATA_EVENT_002", 126_847, 3, "MINION"),
@@ -68,6 +75,15 @@ fn cards() -> Vec<CardData> {
         card("JAIL_311", 126_104, 4, "MINION"),
         card("JAIL_456", 127_322, 2, "MINION"),
         // 陪练
+        CardData { races: Some(vec!["MURLOC".into()]), ..card("UNG_937", 41478, 2, "MINION") },
+        card("BOT_419", 49621, 2, "MINION"),
+        CardData { races: Some(vec!["MECHANICAL".into()]), ..card("GVG_082", 2050, 1, "MINION") },
+        card("LOE_039", 2911, 4, "MINION"),
+        card("CORE_LOE_039", 86548, 4, "MINION"),
+        card("GVG_123", 2249, 3, "MINION"),
+        card("WON_033", 102558, 3, "MINION"),
+        CardData { races: Some(vec!["TOTEM".into()]), ..card("SCH_612t", 59552, 1, "MINION") },
+        CardData { races: Some(vec!["ALL".into()]), ..card("GIL_681", 49502, 3, "MINION") },
         spell("FIRE_1", 301, 2, Some("FIRE")),
         spell("FROST_1", 302, 2, Some("FROST")),
         spell("S_1", 201, 2, None),
@@ -158,6 +174,152 @@ fn cast(eid: i64) -> String {
 }
 
 const TO_OPP: &str = "@1 TURN=4\n@3 CURRENT_PLAYER=1";
+
+fn resource_note(t: &Tracker, face: &str, entity: i64, side: MatchSide) -> Option<UiText> {
+    t.card_related_context(face, Some(&CardQueryContext {
+        side, entity_id: Some(entity), match_started_at: t.match_started_at().unwrap(),
+    })).condition_note
+}
+
+#[test]
+fn excavate_counter_tracks_each_player_and_rejects_stale_or_incomplete_queries() {
+    let db = MapCardsDb {
+        alias_lookup: true,
+        ..MapCardsDb::from_cards(vec![
+            card("WW_001t4", 801, 1, "MINION"),
+            card("WW_001t9", 802, 2, "SPELL"),
+            card("WW_001t12", 803, 3, "SPELL"),
+        ])
+    };
+    let mut t = Tracker::new(Box::new(db)).with_rules(Box::new(repo_rules()))
+        .with_now(Box::new(|| 1_789_819_200_000));
+    let mut p = begun(&mut t, "10:WW_432:1:HAND");
+    let me = CardQueryContext {
+        side: MatchSide::Me, entity_id: None, match_started_at: t.match_started_at().unwrap(),
+    };
+    let opp = CardQueryContext { side: MatchSide::Opp, ..me.clone() };
+    let next = |tracker: &Tracker, q: &CardQueryContext| tracker.excavate_preview(q)
+        .condition.map(|pool| pool.cards[0].card_id.clone());
+    log(&mut t, &mut p, "@2 MAX_EXCAVATE_TIER=2\n@3 MAX_EXCAVATE_TIER=3\n@3 CURRENT_EXCAVATE_TIER=1");
+    assert_eq!(next(&t, &me).as_deref(), Some("WW_001t4"));
+    assert_eq!(next(&t, &opp).as_deref(), Some("WW_001t9"));
+    log(&mut t, &mut p, "@2 CURRENT_EXCAVATE_TIER=2");
+    assert_eq!(next(&t, &me).as_deref(), Some("WW_001t12"));
+    log(&mut t, &mut p, "@2 CURRENT_EXCAVATE_TIER=0");
+    assert_eq!(next(&t, &me).as_deref(), Some("WW_001t4"));
+    assert!(next(&t, &CardQueryContext { match_started_at: 1, ..me.clone() }).is_none());
+    assert!(next(&t, &CardQueryContext { entity_id: Some(10), ..me.clone() }).is_none());
+    log(&mut t, &mut p, "@2 CURRENT_EXCAVATE_TIER=3");
+    assert!(next(&t, &me).is_none());
+    let mut p = reconnect_gap(&mut t, 5, 1, "10:WW_432:1:HAND");
+    let query = CardQueryContext { match_started_at: t.match_started_at().unwrap(), ..me };
+    assert!(next(&t, &query).is_none());
+    log(&mut t, &mut p, "@2 CURRENT_EXCAVATE_TIER=1");
+    assert_eq!(next(&t, &query).as_deref(), Some("WW_001t9"));
+}
+
+#[test]
+fn excavation_threshold_survives_treasure_cycles_and_reconnects_for_its_owner() {
+    let mut t = tracker();
+    let cards = "10:WW_432:1:HAND 11:WW_349:2:HAND";
+    let mut p = begun(&mut t, cards);
+    let left = |n: &str| Some(UiText::with_vars("pop.excavationsLeft", [("n", UiText::raw(n))]));
+    let ready = Some(UiText::key("pop.excavatedTwice"));
+    assert_eq!(resource_note(&t, "WW_432", 10, MatchSide::Me), left("2"));
+    log(&mut t, &mut p, "@2 CURRENT_EXCAVATE_TIER=1\n@2 CURRENT_EXCAVATE_TIER=1");
+    assert_eq!(resource_note(&t, "WW_432", 10, MatchSide::Me), left("1"));
+    log(&mut t, &mut p, "@2 CURRENT_EXCAVATE_TIER=2\n@2 CURRENT_EXCAVATE_TIER=3\n@2 CURRENT_EXCAVATE_TIER=0");
+    assert_eq!(resource_note(&t, "WW_432", 10, MatchSide::Me), ready);
+    for id in ["WW_432", "WW_349", "WW_356", "WW_413", "WW_437", "DEEP_007"] {
+        assert_eq!(t.condition_met_reason(id), ready, "{id}");
+    }
+    let mut p = reconnect_gap(&mut t, 5, 1, cards);
+    log(&mut t, &mut p, "@2 CURRENT_EXCAVATE_TIER=1\n@3 CURRENT_EXCAVATE_TIER=1");
+    assert_eq!(resource_note(&t, "WW_432", 10, MatchSide::Me), ready);
+    assert_eq!(resource_note(&t, "WW_349", 11, MatchSide::Opp), None);
+    log(&mut t, &mut p, "@3 CURRENT_EXCAVATE_TIER=2");
+    assert_eq!(resource_note(&t, "WW_349", 11, MatchSide::Opp), ready);
+    log(&mut t, &mut p, &play_minion(10));
+    assert_eq!(resource_note(&t, "WW_432", 10, MatchSide::Me), None);
+    let _ = begun(&mut t, cards);
+    assert_eq!(resource_note(&t, "WW_432", 10, MatchSide::Me), left("2"));
+}
+
+#[test]
+fn excavate_history_lists_spells_played_without_counting_them_as_treasures() {
+    let mut t = tracker();
+    let mut p = begun(&mut t, "10:WW_432:1:HAND 11:WW_009:1:HAND 12:WW_437:1:HAND 13:WW_009:1:HAND");
+    let query = |t: &Tracker| t.card_related_context("WW_432", Some(&CardQueryContext {
+        side: MatchSide::Me, entity_id: Some(10), match_started_at: t.match_started_at().unwrap(),
+    }));
+    let targets = query(&t).highlight.unwrap().targets;
+    assert!(targets.iter().any(|target| target.entity_id == Some(11)));
+    assert!(!targets.iter().any(|target| target.entity_id == Some(12)));
+    log(&mut t, &mut p, ">PLAY 11 0\n@11 z=PLAY\n@11 COUNTER=1\n@11 z=GRAVEYARD\n.");
+    log(&mut t, &mut p, &cast(13));
+    let detail = query(&t);
+    let history = detail.condition.unwrap();
+    assert_eq!(history.title_key.as_deref(), Some("pop.playedExcavationCards"));
+    assert_eq!(history.cards.iter().map(|c| c.card_id.as_str()).collect::<Vec<_>>(), ["WW_009"]);
+    assert_eq!(detail.condition_note, Some(UiText::with_vars("pop.excavationsLeft", [("n", UiText::raw("2"))])));
+}
+
+#[test]
+fn last_researcher_play_keeps_its_own_excavation_threshold() {
+    let mut t = tracker();
+    let mut p = begun(&mut t, "10:WW_432:2:HAND 11:WW_432:2:HAND");
+    let played = |t: &Tracker| t.card_related_context("WW_432", Some(&CardQueryContext {
+        side: MatchSide::Opp, entity_id: None, match_started_at: t.match_started_at().unwrap(),
+    }));
+    log(&mut t, &mut p, "@3 CURRENT_EXCAVATE_TIER=1");
+    log(&mut t, &mut p, &play_minion(10));
+    log(&mut t, &mut p, "@3 CURRENT_EXCAVATE_TIER=2");
+    assert_eq!(played(&t).condition_note, Some(UiText::key("pop.excavationShortAtPlay")));
+    assert!(played(&t).dynamic.is_none());
+    log(&mut t, &mut p, &play_minion(11));
+    assert_eq!(played(&t).condition_note, Some(UiText::key("pop.excavatedTwiceAtPlay")));
+}
+
+#[test]
+fn omega_assembly_checks_the_holders_permanent_crystals() {
+    let mut t = tracker();
+    let mut p = begun(&mut t, "10:BOT_299:1:HAND 11:BOT_299:2:HAND");
+    log(&mut t, &mut p, "+12 HERO_08\n:t=H\n:p=2\n:z=PLAY\n@3 HERO_ENTITY=12");
+    let mine = |t: &Tracker| resource_note(t, "BOT_299", 10, MatchSide::Me);
+    assert_eq!(mine(&t), None);
+    log(&mut t, &mut p, "@2 RESOURCES=9\n@2 TEMP_RESOURCES=1\n@3 RESOURCES=10\n@3 RESOURCES_USED=10");
+    assert_eq!(mine(&t), Some(UiText::plural("pop.manaCrystalsLeft", 1, [])));
+    assert_eq!(resource_note(&t, "BOT_299", 11, MatchSide::Opp), Some(UiText::key("pop.omegaAssemblyReady")));
+    log(&mut t, &mut p, "@2 RESOURCES=10\n@2 RESOURCES_USED=9");
+    assert_eq!(mine(&t), Some(UiText::key("pop.omegaAssemblyReady")));
+    for face in ["BOT_216", "BOT_296", "BOT_299", "BOT_536", "BOT_543", "DAL_770", "MIS_712", "VAC_950"] {
+        assert_eq!(t.condition_met_reason(face), Some(UiText::key("pop.hasTenManaCrystals")), "{face}");
+    }
+    log(&mut t, &mut p, "@2 RESOURCES=11");
+    assert_eq!(mine(&t), Some(UiText::key("pop.omegaAssemblyReady")));
+    log(&mut t, &mut p, "@2 RESOURCES=8");
+    assert_eq!(mine(&t), Some(UiText::plural("pop.manaCrystalsLeft", 2, [])));
+    log(&mut t, &mut p, "@2 RESOURCES=-1");
+    assert_eq!(mine(&t), None);
+}
+
+#[test]
+fn paleomancy_uses_the_current_corpse_balance_of_the_holder() {
+    let mut t = tracker();
+    let mut p = begun(&mut t, "10:TLC_434:1:HAND 11:TLC_434:2:HAND");
+    log(&mut t, &mut p, "+12 HERO_08\n:t=H\n:p=2\n:z=PLAY\n@3 HERO_ENTITY=12");
+    let mine = |t: &Tracker| resource_note(t, "TLC_434", 10, MatchSide::Me);
+    assert_eq!(mine(&t), None);
+    log(&mut t, &mut p, "@2 CORPSES=4\n@3 CORPSES=7");
+    assert_eq!(mine(&t), Some(UiText::plural("pop.corpsesLeft", 1, [])));
+    assert_eq!(resource_note(&t, "TLC_434", 11, MatchSide::Opp), Some(UiText::key("pop.keepThreeUndead")));
+    log(&mut t, &mut p, "@2 CORPSES=5");
+    assert_eq!(t.condition_met_reason("TLC_434"), Some(UiText::key("pop.keepThreeUndead")));
+    log(&mut t, &mut p, "@2 CORPSES_SPENT_THIS_GAME=12\n@2 CORPSES=0");
+    assert_eq!(mine(&t), Some(UiText::plural("pop.corpsesLeft", 5, [])));
+    log(&mut t, &mut p, "@2 CORPSES=-1");
+    assert_eq!(mine(&t), None);
+}
 const TO_ME: &str = "@1 TURN=5\n@2 CURRENT_PLAYER=1";
 
 /// 场景行版重连快照头（客户端内重连：同一局重打 `CREATE_GAME`，GameEntity 带当前回合、STEP 已是 `MAIN_ACTION`，
@@ -611,6 +773,29 @@ fn vyranoth_sums_the_starting_minions() {
     assert_eq!(hint(&t, "CATA_213"), met());
 }
 
+#[test]
+fn elise_counts_distinct_printed_costs_in_the_starting_deck() {
+    let mut database = cards();
+    database.extend((0..10).map(|cost| card(&format!("COST_{cost}"), 8000 + cost, cost, "SPELL")));
+    let mut t = Tracker::new(Box::new(MapCardsDb::from_cards(database)))
+        .with_rules(Box::new(repo_rules()));
+    start(&mut t);
+    assert_eq!(hint(&t, "TLC_100"), None);
+
+    let mut deck = (0..9).map(|cost| (8000 + cost, 2)).collect::<Vec<_>>();
+    import_deck(&mut t, &deck, Vec::new());
+    let (title, costs) = hint(&t, "TLC_100").expect("九种费用的提示");
+    assert_eq!(title, "pop.conditionStartDistinctCosts");
+    assert_eq!(costs.len(), 9);
+    assert_eq!(reason(&t, "TLC_100"), None);
+
+    deck.push((8009, 1));
+    import_deck(&mut t, &deck, Vec::new());
+    assert_eq!(hint(&t, "TLC_100"), met());
+    assert_eq!(reason(&t, "TLC_100"), with_var("cond.startDistinctCosts", "n", "10"));
+    assert!(t.deck_condition_for("TLC_100", MatchSide::Opp).is_none());
+}
+
 /// 起始卡组里有卡库查不到的条目时不知道随从总消耗，整块不出；卡组带指挥官碧阿崔克丝的
 /// merge 备牌区（并入的 10 张算不算起始卡组还没有真机证据）时也不出，与“套牌里没有相同的牌”同一份起始卡组清单；
 /// 主卡组里只是带这张牌、备牌区没选牌时照常计（她本身是 5 费随从）。
@@ -704,5 +889,100 @@ fn hand_conditions_stay_silent_outside_a_game() {
     for id in CONDITION_CARDS {
         assert_eq!(hint(&t, id), None, "{id}：对局已结束");
         assert_eq!(reason(&t, id), None, "{id}：对局已结束");
+    }
+}
+
+#[test]
+fn marshspawn_uses_our_previous_turn_and_cast_resolution() {
+    let mut t = tracker();
+    let mut p = begun(&mut t, "10:S_1:1:HAND 20:S_1:2:HAND 21:S_1:1:HAND");
+    log(&mut t, &mut p, &cast(10));
+    for id in ["BT_115", "CORE_BT_115"] {
+        assert_eq!(hint(&t, id), unmet("pop.conditionLastTurnSpell", &[]));
+    }
+    log(&mut t, &mut p, &format!("{TO_OPP}\n{}\n{TO_ME}", cast(20)));
+    for id in ["BT_115", "CORE_BT_115"] {
+        assert_eq!(reason(&t, id), plain("cond.lastTurnSpell"));
+        assert_eq!(hint(&t, id), met());
+    }
+    log(&mut t, &mut p, ">PLAY 21 0\n@21 z=PLAY\n@21 COUNTER=1\n@21 z=GRAVEYARD\n.\n@1 TURN=6\n@3 CURRENT_PLAYER=1");
+    assert_eq!(hint(&t, "BT_115"), unmet("pop.conditionLastTurnSpell", &[]));
+    reconnect_gap(&mut t, 6, 2, "10:S_1:1:GRAVEYARD");
+    assert_eq!(hint(&t, "BT_115"), None);
+}
+
+#[test]
+fn marshspawn_uses_the_client_hand_tag_until_that_entity_leaves() {
+    let mut t = tracker();
+    let mut p = begun(&mut t, "12:CORE_BT_115:1:HAND 13:BT_115:2:HAND");
+    log(&mut t, &mut p, "@13 POWERED_UP=1");
+    assert_eq!(reason(&t, "BT_115"), None);
+    log(&mut t, &mut p, "@12 386=1");
+    let hand_reason = |t: &Tracker| t.deck_vm().and_then(|deck| deck.hand)
+        .and_then(|hand| hand.into_iter().find(|c| c.entity_id == 12)).and_then(|c| c.condition_met);
+    assert_eq!(hand_reason(&t), Some(hm_contract::presentation::UiText::key("cond.lastTurnSpell")));
+    log(&mut t, &mut p, "@12 POWERED_UP=0");
+    assert_eq!(hand_reason(&t), None);
+    log(&mut t, &mut p, "@12 POWERED_UP=1\n@12 z=DECK\n@12 z=HAND");
+    assert_eq!(hand_reason(&t), None);
+}
+
+#[test]
+fn discover_battlecries_highlight_only_the_friendly_minions_that_enable_them() {
+    use hm_contract::types::{CardQueryContext, HighlightTargetZone};
+    let mut t = tracker();
+    let mut p = begun(&mut t, "12:UNG_937:1:HAND 13:BOT_419:1:HAND 14:GIL_681:2:PLAY");
+    let detail = |t: &Tracker, card: &str, entity| t.card_related_context(card, Some(&CardQueryContext {
+        side: MatchSide::Me, entity_id: Some(entity), match_started_at: t.match_started_at().unwrap(),
+    }));
+    let title = |t: &Tracker, card, entity| detail(t, card, entity).condition.and_then(|c| c.title_key);
+    assert_eq!(title(&t, "UNG_937", 12).as_deref(), Some("pop.conditionNeedsMurloc"));
+    assert_eq!(title(&t, "BOT_419", 13).as_deref(), Some("pop.conditionNeedsTreant"));
+
+    log(&mut t, &mut p, &dealt("21:GIL_681:1:PLAY 22:GIL_681:1:PLAY 23:SCH_612t:1:PLAY"));
+    log(&mut t, &mut p, "@22 DORMANT=1");
+    for (card, entity, ally) in [("UNG_937", 12, 21), ("BOT_419", 13, 23)] {
+        let d = detail(&t, card, entity);
+        let condition = d.condition.unwrap();
+        assert_eq!(condition.title_key.as_deref(), Some("pop.conditionMet"));
+        assert_eq!(condition.cards.len(), 1);
+        let targets = d.highlight.unwrap().targets.into_iter()
+            .filter(|target| target.zone == HighlightTargetZone::Board)
+            .map(|target| (target.side, target.entity_id)).collect::<Vec<_>>();
+        assert_eq!(targets, [(MatchSide::Me, Some(ally))]);
+    }
+    log(&mut t, &mut p, "@21 z=GRAVEYARD\n@23 z=GRAVEYARD");
+    assert_eq!(reason(&t, "UNG_937"), None);
+    assert_eq!(reason(&t, "BOT_419"), None);
+    log(&mut t, &mut p, &dealt("24:NOT_IN_DB:1:PLAY"));
+    assert!(detail(&t, "UNG_937", 12).condition.is_none());
+    log(&mut t, &mut p, "@12 z=PLAY");
+    assert!(detail(&t, "UNG_937", 12).condition.is_none());
+}
+
+#[test]
+fn mech_battlecries_highlight_the_same_public_enabler_for_all_four_printings() {
+    use hm_contract::types::{CardQueryContext, HighlightTargetZone};
+    let mut t = tracker();
+    let mut p = begun(&mut t, "12:LOE_039:1:HAND 13:CORE_LOE_039:1:HAND 14:GVG_123:1:HAND 15:WON_033:1:HAND 16:GVG_082:2:PLAY");
+    for active in [false, true] {
+        if active {
+            log(&mut t, &mut p, &dealt("21:GVG_082:1:PLAY 22:GIL_681:1:PLAY"));
+            log(&mut t, &mut p, "@22 DORMANT=1");
+        }
+        for (id, entity) in [("LOE_039", 12), ("CORE_LOE_039", 13), ("GVG_123", 14), ("WON_033", 15)] {
+            let d = t.card_related_context(id, Some(&CardQueryContext {
+                side: MatchSide::Me, entity_id: Some(entity), match_started_at: t.match_started_at().unwrap(),
+            }));
+            let title = d.condition.unwrap().title_key;
+            if active {
+                assert_eq!(title.as_deref(), Some("pop.conditionMet"));
+                let ids: Vec<_> = d.highlight.unwrap().targets.into_iter()
+                    .filter(|t| t.zone == HighlightTargetZone::Board).map(|t| t.entity_id).collect();
+                assert_eq!(ids, [Some(21)], "{id}");
+            } else {
+                assert_eq!(title.as_deref(), Some("pop.conditionNeedsMech"));
+            }
+        }
     }
 }

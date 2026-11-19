@@ -26,6 +26,8 @@ pub(super) fn counters() -> CountersVM {
         opp_corpses_spent: 14,
         my_excavate: 15,
         opp_excavate: 16,
+        my_excavate_max: Some(4),
+        opp_excavate_max: Some(3),
         my_dragons_played: 17,
         opp_dragons_played: 18,
         my_max_resources: 19,

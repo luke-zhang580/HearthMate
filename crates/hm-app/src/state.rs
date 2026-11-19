@@ -216,6 +216,7 @@ impl ShardValue {
 pub struct ConstructedCloudKeys {
     /// 当前卡组的 `(cardId, initial)`。
     pub deck_cards: Vec<(String, i64)>,
+    pub deck_code: Option<String>,
     /// 当前卡组的英雄 dbfId（对局外反查职业用）。
     pub deck_hero_dbf: Option<i64>,
     /// `coin` / `play`。
@@ -251,6 +252,7 @@ impl ConstructedCloudKeys {
                     .collect()
             }),
             deck_hero_dbf: deck.and_then(|d| d.hero_dbf),
+            deck_code: deck.and_then(|d| d.code.clone()),
             coin_play: game.coin_play.map(|c| match c {
                 hm_contract::types::CoinPlay::Coin => "coin",
                 hm_contract::types::CoinPlay::Play => "play",

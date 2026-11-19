@@ -56,6 +56,40 @@ fn prod() -> Tracker {
     ready(Tracker::new(Box::new(db)).with_rules(rules()))
 }
 
+#[test]
+fn arena_discover_keeps_the_public_result_with_an_incomplete_payment_log() {
+    use hm_contract::types::CardQueryContext;
+    use std::io::{BufRead, BufReader};
+
+    let path = repo_root().join("fixtures/golden/power/real-arena-underground-2026-09-10/input.log");
+    let mut tracker = Tracker::new(Box::new(hm_golden::cards_fixture::bundled_production_db()))
+        .with_now(Box::new(|| 1_789_819_200_000))
+        .with_rules(rules());
+    let mut parser = P::new();
+    let mut events = Vec::new();
+    for line in BufReader::new(std::fs::File::open(path).unwrap()).lines() {
+        let line = line.unwrap();
+        if line.starts_with("D 21:39:20.4541328") && line.contains("tag=NUM_RESOURCES_SPENT_THIS_GAME value=3") {
+            continue;
+        }
+        parser.handle_line_into(&line, &mut events);
+        for event in events.drain(..) {
+            tracker.on_power(&event);
+            if matches!(&event, E::Reveal { entity_id: 95, card_id, .. } if card_id == "JAIL_312") {
+                let query = CardQueryContext {
+                    side: Opp, entity_id: None, match_started_at: tracker.match_started_at().unwrap(),
+                };
+                let detail = tracker.opponent_row_details("TLC_461", Some(&query));
+                assert!(detail.dynamic.is_none());
+                let names: Vec<_> = detail.played_reveals.iter().map(|card| card.card_id.as_str()).collect();
+                assert_eq!(names, ["JAIL_312"]);
+                return;
+            }
+        }
+    }
+    panic!("the discover result was never revealed");
+}
+
 fn close_def(text: &str) -> String {
     let last = text
         .lines()
@@ -384,7 +418,8 @@ H1|TTN_485|CS2_200:4|$7~CS2_186 -CS2_032
 H1|TTN_485|CS2_200:0|$3
 H1|TTN_485|CS2_200:7|$10
 H1|TTN_485|CS2_200:10|$10
-H1|JAIL_458t4||$0 1 2 3 4 5 6 7 8 9 10 12 100~END_013 -CS2_182
+H1|JAIL_458t4@TINY_PAL_AMMO||JAIL_458t1 JAIL_458t2 JAIL_458t3
+H1|JAIL_458t4@TINY_PAL_BATTLECRY||$0 1 2 3 4 5 6 7 8 9 10 12 100~END_013 -CS2_182
 H1|ULD_304 JAIL_122 TOY_531 LOE_086 GDB_311|CS2_029|$4~CS2_182 -CS2_029
 H1|SCH_157|CS2_029|$4~CS2_029 -CS2_182
 H1|MIS_303|CS2_029|$5
@@ -394,6 +429,12 @@ K1|LOOT_539@summonMinion|CS2_029|$4
 H1|OG_101#100|OG_101:0|$9|@2 RESOURCES=10;@2 TEMP_RESOURCES=2;@2 RESOURCES_USED=3
 H1|CATA_EVENT_400#100|CATA_EVENT_400:0|$9|@2 RESOURCES=10;@2 TEMP_RESOURCES=2;@2 RESOURCES_USED=3
 H1|YOP_029#100|YOP_029:0|$9|@2 RESOURCES=10;@2 TEMP_RESOURCES=2;@2 RESOURCES_USED=3
+H1|YOP_029#100|YOP_029:1|$9|@2 RESOURCES=10;@2 TEMP_RESOURCES=0;@2 RESOURCES_USED=0
+H1|TLC_461#100|TLC_461:2|$4|@2 RESOURCES=7;@2 TEMP_RESOURCES=1;@2 RESOURCES_USED=2
+H1|YOP_029#100|YOP_029:1|$0|@2 RESOURCES=1;@2 TEMP_RESOURCES=0;@2 RESOURCES_USED=0
+H1|YOP_029#100|YOP_029:2|?|@2 RESOURCES=1;@2 TEMP_RESOURCES=0;@2 RESOURCES_USED=0
+H1|YOP_029#100|YOP_029:1|?|@2 RESOURCES=10;@2 TEMP_RESOURCES=0;@2 RESOURCES_USED=0;@100 CARD_ALTERNATE_COST=99
+H1|YOP_029#100|YOP_029:1|$9|@2 RESOURCES=10;@2 TEMP_RESOURCES=0;@2 RESOURCES_USED=0;@100 CARD_ALTERNATE_COST=1;@100 CARD_ALTERNATE_COST=0
 B1|EDR_520#100|EDR_520:1|$9|@2 RESOURCES=10;@2 TEMP_RESOURCES=2;@2 RESOURCES_USED=3
 H1|JAIL_EVENT_102@cost2||$2
 H1|JAIL_EVENT_102@friendlyEvolve||$3
@@ -408,6 +449,8 @@ H1|MEND_100t#100|MEND_100t:3:0:3|?|@100 TAG_SCRIPT_DATA_NUM_1=3junk"
     check_table(cases, |row| {
         let f: Vec<_> = row.split('|').collect();
         prepare_pool(&mut t, f[0], f[2], f.get(4).copied());
+        // This table exercises the rules from the bundled 256589 card snapshot.
+        t.cs.meta.build_number = Some(256589);
         for query in f[1].split_whitespace() {
             pool(&t, query, f[3]);
         }
@@ -570,7 +613,7 @@ fn generated_pools() {
     t.cs.heroes.insert(2, "HERO_01".into());
     t.deck.clear();
     t.deck.add(t.cards.get("CS2_172").unwrap().dbf_id, 1);
-    let samples: Vec<_> = "CS2_172 CS2_029 CS2_150 CS2_182 CS2_117 EX1_008 EX1_096 RLK_024 RLK_015 BE_571 RLK_063 CS2_032 BAR_328 AV_209 CS2_106 BT_732 CFM_651 CATA_151 TSC_029 GIL_681 CS2_120 AT_037 CS2_200 AT_058 EX1_610 EX1_287 AV_244 AT_003 CS2_025 BAR_854 CS2_062 AT_063 TSC_639 EX1_298 AT_094 SCH_427 TTN_908 BE_005 EX1_621 AT_016 CS2_013 AT_051 AT_123 AV_133 EX1_402 EX1_410 CS2_024 TTN_429 EX1_562 WW_824 CATA_139 TIME_003 CS2_065 CS2_186 CS2_171 CS2_108 CS1_130 CS2_125 EX1_189 EX1_283 EX1_016 EX1_160 CS2_009 BT_035 EX1_561 EX1_613 EX1_559 CS2_173 EX1_116 EX1_543 EX1_082 CS2_008 BOT_544 EX1_017 BT_715 AV_133 AT_120 AT_017 NEW1_030 CS2_005 GIL_549 ICC_910 UNG_208 TSC_937 BOT_906 CS2_097 EX1_350 ICC_834 CS2_045 HERO_04ay DRG_660 EX1_130 MIS_006 EX1_164 EX1_279 NX2_037".split_whitespace().collect();
+    let samples: Vec<_> = "CS2_172 CS2_029 CS2_150 CS2_182 CS2_117 EX1_008 EX1_096 RLK_024 RLK_015 BE_571 RLK_063 CS2_032 BAR_328 AV_209 CS2_106 BT_732 CFM_651 CATA_151 TSC_029 GIL_681 CS2_120 AT_037 CS2_200 AT_058 EX1_610 EX1_287 AV_244 AT_003 CS2_025 BAR_854 CS2_062 AT_063 TSC_639 EX1_298 AT_094 SCH_427 TTN_908 BE_005 EX1_621 AT_016 CS2_013 AT_051 AT_123 AV_133 EX1_402 EX1_410 CS2_024 TTN_429 EX1_562 WW_824 CATA_139 TIME_003 CS2_065 CS2_186 CS2_171 CS2_108 CS1_130 CS2_125 EX1_189 EX1_283 EX1_016 EX1_160 CS2_009 BT_035 EX1_561 EX1_613 EX1_559 CS2_173 EX1_116 EX1_543 EX1_082 CS2_008 BOT_544 EX1_017 BT_715 AV_133 AT_120 AT_017 NEW1_030 CS2_005 GIL_549 ICC_910 UNG_208 TSC_937 BOT_906 CS2_097 EX1_350 ICC_834 CS2_045 HERO_04ay DRG_660 EX1_130 MIS_006 EX1_164 EX1_279 NX2_037 TIME_034".split_whitespace().collect();
     let cases = table!(
         "TTN_039 TTN_039t|38|1
 TTN_076 TTN_076t|1|38
@@ -582,9 +625,10 @@ FIR_900|0|1
 TOY_830@cost5|2|3
 TOY_830@cost3|4|0
 TOY_830@cost1|5|6
-RLK_066 BE_298@blood|7|8
-RLK_116 BE_298@unholy|9|7
-RLK_025 TLC_435 BE_298@frost|8|7 10
+RLK_066|7|8
+RLK_116|9|7
+RLK_025 TLC_435|8|7 10
+BE_298|7 8 9|3
 TOY_822|1|11
 RLK_215|12|1
 ETC_400|13|14
@@ -636,7 +680,8 @@ WW_001t24|47|33
 WW_824t|48|49
 WW_415|50|18
 AV_107 AT_018 WON_063|33|18
-END_036 TIME_035|51|0
+END_036|96|0 51
+TIME_035|51 96|0
 AT_044 OG_123|52|1
 BE_183 JAIL_735 GDB_479 WW_001t27|33|53
 BE_265 LOOT_154 TIME_872 END_013 ETC_506t TLC_449 WW_400t1|54|0
@@ -673,7 +718,9 @@ TIME_055|53|22
 TLC_830t@atk8|69|0
 TRL_077|70|3
 TTN_317|62|71|D
-TTN_429 VAC_702t|65|3
+TTN_429|65|3
+VAC_702t|66|65 3
+VAC_702t|65|66 3|R
 WW_001t14 WW_400t5|68|3
 TLC_830t@atk6|72|69 0
 TLC_830t@atk4|73|72 0
@@ -716,6 +763,7 @@ MIS_701|80|51 18 32 83|P"
         let hero = match f.get(3) {
             Some(&"D") => "HERO_06",
             Some(&"K") => "HERO_11",
+            Some(&"R") => "HERO_03",
             _ => "HERO_08",
         };
         t.cs.heroes.insert(1, hero.into());
@@ -996,11 +1044,12 @@ fn player_effects() {
             ("unique", ""),
         ],
     );
-    eq!(rows.len() => 160);
+    eq!(rows.len() => 164);
     // Inventory lock (HDT EffectSystem list plus the Aviana / Tyrande / Wheel of Death / Anachronos
     // counters, sorted rows + LF). The lifecycle takes mode / target from this data, so two rows are
     // pinned to card text: Loatheb (enemy), King Tide (both players).
-    eq!(hm_core::util::sha256_hex(format!("{}\n",rows.join("\n")).as_bytes()) => "aa0b2aabeb919a44f4752e0d611d976c3a78fe5603019083f41d04bc6f8ae98d");
+    // Additional effects: Stampede and Talanji's three player Boons.
+    eq!(hm_core::util::sha256_hex(format!("{}\n",rows.join("\n")).as_bytes()) => "7c160648689feb82e283eebecd10ce17d923b04c9e0bd22f965bcf214a50d589");
     for (id, want) in rows![("FP1_030e", "temporary enemy"); ("VAC_524e", "temporary both")] {
         eq!(format!("{} {}", field(&rules[id], "mode", ""), field(&rules[id], "target", "")) => want, "{id}");
     }
@@ -1032,7 +1081,13 @@ fn player_effects() {
                     };
                     eq!(list.len() => usize::from(n>0), "{id} owner={owner} side={side} {counts:?}");
                     if let Some(e) = list.first() {
-                        eq!((e.card_id.as_str(),e.kind,e.stacks,e.entity_id) => (display,kind,(!unique && n>1).then_some(n as i64),None), "{id}");
+                        eq!((e.card_id.as_str(),e.kind,e.stacks) => (display,kind,(!unique && n>1).then_some(n as i64)), "{id}");
+                        if matches!(id.as_str(), "CAP_406e" | "UNG_916e") {
+                            let anchor = &t.cs.effects[&e.entity_id.expect("hoverable effect entity")];
+                            eq!((anchor.controller,anchor.card_id.as_str()) => (side as i64,id.as_str()), "{id}");
+                        } else {
+                            eq!(e.entity_id => None, "{id}");
+                        }
                     }
                 }
             };
@@ -1803,6 +1858,8 @@ fn assembly_boundaries() {
     }
     assert!(t.cs.assembled.is_empty(), "ephemeral state");
     let discover = E::Discover {
+        originating_card_id: None,
+        originating_entity_id: None,
         choice_id: 7,
         player_id: Some(1),
         source_card_id: Some("FIR_952".into()),
@@ -1813,6 +1870,7 @@ fn assembly_boundaries() {
             .map(|c| hm_core::events::DiscoverChoice {
                 entity_id: c.entity_id,
                 card_id: c.card_id.clone(),
+                ..Default::default()
             })
             .collect(),
     };

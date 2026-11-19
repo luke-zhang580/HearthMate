@@ -363,6 +363,8 @@ mod tests {
 
         // 已 panic：同步段就早退（不走 spawn_local）
         let req = OverlayIgnoreRequest {
+            direct_rects: Vec::new(),
+            played_pool: None,
             ignore: false,
             rects: vec![hm_contract::overlay::OverlayRectVM {
                 x: 1.0,

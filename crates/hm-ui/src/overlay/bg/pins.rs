@@ -4,7 +4,7 @@
 //! 开还是关」；按下态与描边读取宿主后续推帧的 `bgPanel.pins` / `bgPanel.pool`。
 //! 本局置顶生命周期与有效置顶集合都由宿主维护，前端不另存置顶状态。
 
-use hm_contract::bg_panel::{BgPinKind, BgPinOp, BgPinRequest, BgRaceChipVM};
+use hm_contract::bg_panel::{BgPanelVM, BgPinKind, BgPinOp, BgPinRequest, BgRaceChipVM};
 use hm_contract::ipc::IpcReply;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -46,8 +46,7 @@ fn send(req: BgPinRequest) {
 }
 
 /// 随从池行尾图钉的点击委托（挂在 `.bg-pool-block` 上一个 `on:click`）：点中 `.bg-pin` 时按所在行的
-/// `data-card-id`（池里的原 cardId，宿主按根 id 归一）翻转置顶，并停止冒泡，
-/// 避免同一次点击又触发卡牌大图的钉住操作；其余点击放行。
+/// `data-card-id`（池里的原 cardId，宿主按根 id 归一）翻转置顶。
 pub(super) fn row_pin_click(ev: web_sys::MouseEvent) {
     let Some(target) = ev
         .target()
@@ -98,12 +97,89 @@ const fn remember_class(on: bool) -> &'static str {
     }
 }
 
+fn shop_setting_button(
+    ctx: OverlayCtx,
+    key: &'static str,
+    label: &'static str,
+    selected: fn(&BgPanelVM) -> Option<bool>,
+) -> impl IntoView {
+    let active = Memo::new(move |_| ctx.frame.bg_panel.with(|p| {
+        p.as_ref().and_then(selected) == Some(true)
+    }));
+    view! {
+        <button type="button"
+            data-bg-shop-setting=key
+            data-bg-shop-golden=(key == "bgShopHighlightGolden").then_some("1")
+            class=move || remember_class(active.get())
+            aria-pressed=move || pressed(active.get())
+            on:click=move |ev: web_sys::MouseEvent| {
+                ev.stop_propagation();
+                super::super::tools::set_setting_one(key, serde_json::Value::Bool(!active.get_untracked()));
+            }
+        >
+            {ctx.tr.t(label)}
+        </button>
+    }
+}
+
+pub(super) fn shop_pin_button(
+    ctx: OverlayCtx,
+    kind: BgPinKind,
+    id: String,
+    name_key: &'static str,
+    icon_only: bool,
+) -> impl IntoView {
+    let check_id = id.clone();
+    let enabled = Memo::new(move |_| ctx.frame.bg_panel.with(|panel| {
+        let Some(p) = panel else { return false; };
+        let list = match kind {
+            BgPinKind::Tier => &p.pins.tiers,
+            BgPinKind::Mechanic => &p.pins.mechanics,
+            BgPinKind::Minion => &p.pins.minions,
+            BgPinKind::Race => &p.pins.races,
+        };
+        list.contains(&check_id)
+    }));
+    let label_id = id.clone();
+    let label = move || {
+        let name = if kind == BgPinKind::Tier {
+            ctx.tr.fmt(name_key, &[("n", label_id.as_str())])
+        } else {
+            ctx.tr.get(name_key)
+        };
+        ctx.tr.fmt(
+            if enabled.get() { "bg.pin.shopOff" } else { "bg.pin.shopOn" },
+            &[("name", name.as_str())],
+        )
+    };
+    let title = label.clone();
+    let aria = label.clone();
+    let selector = if kind == BgPinKind::Tier { "tier" } else { "mechanic" };
+    view! {
+        <button type="button"
+            class=move || race_button_class(enabled.get())
+            aria-label=aria
+            aria-pressed=move || pressed(enabled.get())
+            title=title
+            data-bg-shop-pin=selector
+            on:click=move |ev: web_sys::MouseEvent| {
+                ev.stop_propagation();
+                send(toggle_request(kind, id.clone()));
+            }
+        >
+            <svg class="ic xs" aria-hidden="true"><use href="#i-pin"/></svg>
+            {(!icon_only).then(|| view! { <span>{label}</span> })}
+        </button>
+    }
+}
+
 /// 置顶操作条 `.bg-pin-bar`：选中某个种族时给「置顶该种族」开关；「记住置顶」开关常驻
 /// （关 = 置顶只在本局有效，开 = 存进设置跨局保留）。
 pub(super) fn pin_bar(
     ctx: OverlayCtx,
     races: Memo<Vec<BgRaceChipVM>>,
     effective: Memo<Option<String>>,
+    mechanic: RwSignal<Option<&'static str>>,
 ) -> impl IntoView {
     let tr = ctx.tr;
     let race_btn =
@@ -141,6 +217,11 @@ pub(super) fn pin_bar(
                         }
                     })
             }}
+            {move || mechanic.get().and_then(|id| {
+                hm_contract::bg::BG_POOL_MECHANICS.iter().find(|(tag, _)| *tag == id)
+                    .map(|(_, label)| shop_pin_button(ctx, BgPinKind::Mechanic,
+                        id.to_owned(), label, false))
+            })}
             <button
                 type="button"
                 class=move || remember_class(remembered.get())
@@ -154,6 +235,9 @@ pub(super) fn pin_bar(
             >
                 <span>{tr.t("bg.pin.remember")}</span>
             </button>
+            {shop_setting_button(ctx, "bgShopHighlightGolden", "bg.pin.highlightGolden", |p| p.highlight_golden)}
+            {shop_setting_button(ctx, "bgShopSuggestCards", "bg.pin.suggestCards", |p| p.suggest_cards)}
+            {shop_setting_button(ctx, "bgShopSuggestTribes", "bg.pin.suggestTribes", |p| p.suggest_tribes)}
         </div>
     }
 }

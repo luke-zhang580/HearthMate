@@ -36,6 +36,7 @@ pub enum GenPoolSource {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GenPoolCostState {
+    BwonsamdiBoons,
     CorpsesUpTo8,
     ArmorUpTo10,
     WeaponAttack,
@@ -145,6 +146,8 @@ pub struct GenPoolBranch {
 pub struct GenPoolFilter {
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub card_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exclude_type: Option<String>,
     /// 多类型（如三职业 Discover 的随从 / 法术 / 武器，排除英雄）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub types: Option<Vec<String>>,
@@ -331,6 +334,7 @@ impl GenPoolFilter {
     pub fn merged_with(&self, sub: &Self) -> Self {
         Self {
             card_type: sub.card_type.clone().or_else(|| self.card_type.clone()),
+            exclude_type: sub.exclude_type.clone().or_else(|| self.exclude_type.clone()),
             types: sub.types.clone().or_else(|| self.types.clone()),
             mechanic: sub.mechanic.clone().or_else(|| self.mechanic.clone()),
             mechanics: sub.mechanics.clone().or_else(|| self.mechanics.clone()),

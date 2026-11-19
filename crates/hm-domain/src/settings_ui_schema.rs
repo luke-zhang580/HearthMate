@@ -530,6 +530,17 @@ const ROWS: &[RowDef] = &[
         ..BASE
     },
     RowDef {
+        id: "set-pool-scroll-binding",
+        key: Some(hm_contract::hotkey::POOL_HOLD_SETTING),
+        group: SettingGroup::Overlay,
+        label_key: Some("settings.poolScrollBinding"),
+        hint_key: Some("settings.poolScrollBindingHint"),
+        deps: &[D_OVERLAY],
+        control: Ctl::Hotkey { clear_id: "btn-pool-scroll-clear" },
+        mode: SettingRowMode::Both,
+        ..BASE
+    },
+    RowDef {
         id: "set-hotkey-panel-deck",
         key: Some("hotkeyPanelDeck"),
         group: SettingGroup::Overlay,
@@ -955,7 +966,7 @@ const ROWS: &[RowDef] = &[
         label_key: Some("settings.memoryReader"),
         hint_key: Some("settings.memoryReaderHint"),
         hint_tip_key: Some("settings.memoryReaderHintMore"),
-        badge_key: Some("settings.experimental"),
+        badge_key: None,
         keywords_key: Some("settings.memoryReader.keywords"),
         mode: SettingRowMode::Both,
         ..BASE
@@ -1184,7 +1195,7 @@ const ROWS: &[RowDef] = &[
 ];
 
 /// 普通模式平铺的行顺序；专家模式开关固定收尾。
-pub const NORMAL_ORDER: [&str; 19] = [
+pub const NORMAL_ORDER: [&str; 20] = [
     "set-lang",
     "set-autolaunch",
     "set-tray-resident",
@@ -1195,6 +1206,7 @@ pub const NORMAL_ORDER: [&str; 19] = [
     "set-scale",
     "set-detail-level",
     "set-hotkey",
+    "set-pool-scroll-binding",
     "set-skin-base",
     "set-cloud-stats",
     "set-memory-reader",
@@ -1244,13 +1256,14 @@ pub enum HiddenReason {
 }
 
 /// 没有设置行的 `SETTING_SCHEMA` 键（表驱动测试：每个键恰好一行或在这里登记）。
-pub const HIDDEN_SETTING_KEYS: [(&str, HiddenReason); 29] = [
+pub const HIDDEN_SETTING_KEYS: [(&str, HiddenReason); 35] = [
     ("overlayPreview", HiddenReason::OtherSurface),
     ("counterModes", HiddenReason::OtherSurface),
     ("overlayPosDeck", HiddenReason::Geometry),
     ("overlayPosOpp", HiddenReason::Geometry),
     ("overlayPosBg", HiddenReason::Geometry),
     ("overlayPosArena", HiddenReason::Geometry),
+    ("overlayPosArenaDeck", HiddenReason::Geometry),
     ("overlayPosMulligan", HiddenReason::Geometry),
     ("overlayPosOppHandMarkers", HiddenReason::Geometry),
     ("overlaySizeDeck", HiddenReason::Geometry),
@@ -1272,7 +1285,12 @@ pub const HIDDEN_SETTING_KEYS: [(&str, HiddenReason); 29] = [
     ("lastSeenVersion", HiddenReason::Internal),
     ("bgPinnedMinions", HiddenReason::OtherSurface),
     ("bgPinnedRaces", HiddenReason::OtherSurface),
+    ("bgPinnedTiers", HiddenReason::OtherSurface),
+    ("bgPinnedMechanics", HiddenReason::OtherSurface),
     ("bgPinsRemember", HiddenReason::OtherSurface),
+    ("bgShopHighlightGolden", HiddenReason::OtherSurface),
+    ("bgShopSuggestCards", HiddenReason::OtherSurface),
+    ("bgShopSuggestTribes", HiddenReason::OtherSurface),
     ("settingsVersion", HiddenReason::Internal),
 ];
 

@@ -19,7 +19,7 @@ use std::sync::Arc;
 use crate::bg::session::{is_golden_card_id, BgSession};
 use crate::bg::view::bg_minion_in_available_races;
 use crate::cards_db::{BgCard, BgMinionPool, CardsDb};
-use hm_contract::bg::{BgPoolMinionVM, BgPoolTierVM, BgPoolVM};
+use hm_contract::bg::{BgCardRefVM, BgPoolMinionVM, BgPoolTierVM, BgPoolVM, BgShopSlotVM, BG_POOL_MECHANICS};
 
 /// 战棋共享池每酒馆等级份数（T1–T7）。
 ///
@@ -125,7 +125,7 @@ pub fn bg_pool_remaining(seen: i64, copies: Option<i64>) -> Option<i64> {
 }
 
 /// [`build_bg_pool_vm`] 的记忆化缓存：按卡库池身份 + 占用修订号 + 部落键 +
-/// Duo 口径命中。由 [`crate::bg::ops::BgOps`] 持有，一局一份。
+/// Duo 口径及可用酒馆等级命中。由 [`crate::bg::ops::BgOps`] 持有，一局一份。
 #[derive(Debug, Clone)]
 pub struct BgPoolCache {
     by_tier: BgMinionPool,
@@ -133,6 +133,7 @@ pub struct BgPoolCache {
     /// B1：部落过滤与 Duo 口径都会改变整份 VM，命中缓存前必须一起比对
     races_key: String,
     duo: bool,
+    available_tiers: Vec<i64>,
     vm: BgPoolVM,
     /// 这份 VM 的身份（进程内唯一，每次重建取新号）
     id: u64,
@@ -150,12 +151,45 @@ impl BgPoolCache {
         self.id
     }
 
-    fn hits(&self, by_tier: &BgMinionPool, seen_rev: u64, races_key: &str, duo: bool) -> bool {
+    fn hits(
+        &self,
+        by_tier: &BgMinionPool,
+        seen_rev: u64,
+        races_key: &str,
+        duo: bool,
+        available_tiers: &[i64],
+    ) -> bool {
         Arc::ptr_eq(&self.by_tier, by_tier)
             && self.seen_rev == seen_rev
             && self.races_key == races_key
             && self.duo == duo
+            && self.available_tiers == available_tiers
     }
+}
+
+/// Tavern tiers the lobby can offer, plus Tier 7 when our current effect grants access.
+fn available_tavern_tiers(session: &BgSession, player_id: i64) -> Vec<i64> {
+    let anomaly = session.bg_anomaly_card_id.as_deref();
+    match anomaly {
+        Some("BG27_Anomaly_100") => return vec![3, 4, 5, 6],
+        Some("BG27_Anomaly_800") => return vec![1, 2, 3, 4],
+        Some("BG27_Anomaly_101") => return vec![1, 3, 5],
+        Some("BG27_Anomaly_102") => return vec![2, 4, 6],
+        _ => {}
+    }
+    let tier_seven = anomaly == Some("BG27_Anomaly_504")
+        || (player_id > 0
+            && (session
+                .bg_hero_power_by_pid
+                .get(&player_id)
+                .is_some_and(|power| power.card_id == "BG27_HERO_801p2")
+                || session.bg_my_trinkets.values().any(|id| id == "BG30_MagicItem_993")
+                || session
+                    .bg_quest_reward_eids
+                    .values()
+                    .any(|q| q.pid == player_id && q.card_id == "BG33_Reward_010")));
+    let first = if anomaly == Some("BG27_Anomaly_556") { 2 } else { 1 };
+    (first..=if tier_seven { 7 } else { 6 }).collect()
 }
 
 /// 组装随从池 VM。非战棋局由调用方返回 `None`。
@@ -167,6 +201,7 @@ pub fn build_bg_pool_vm(
     by_tier: &BgMinionPool,
     seen_rev: u64,
     is_duo: bool,
+    player_id: i64,
     cache: &mut Option<BgPoolCache>,
 ) -> BgPoolVM {
     // B1：本局轮出的部落不该继续占着列表——它们已经不会再出现在酒馆里。
@@ -177,15 +212,14 @@ pub fn build_bg_pool_vm(
         .cloned()
         .collect::<Vec<_>>()
         .join(",");
+    let available_tiers = available_tavern_tiers(session, player_id);
     if let Some(cached) = cache.as_ref() {
-        if cached.hits(by_tier, seen_rev, &races_key, is_duo) {
+        if cached.hits(by_tier, seen_rev, &races_key, is_duo, &available_tiers) {
             return cached.vm.clone();
         }
     }
-    let mut tier_keys: Vec<i64> = by_tier.keys().copied().collect();
-    tier_keys.sort_unstable();
     let mut tiers = Vec::new();
-    for tier in tier_keys {
+    for &tier in &available_tiers {
         let Some(cards) = by_tier.get(&tier) else {
             continue;
         };
@@ -207,6 +241,7 @@ pub fn build_bg_pool_vm(
         seen_rev,
         races_key,
         duo: is_duo,
+        available_tiers,
         vm: vm.clone(),
         id: NEXT_POOL_VM_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
     });
@@ -223,6 +258,7 @@ fn pool_minion_vm(session: &BgSession, card: &BgCard, copies: Option<i64>) -> Bg
         card_id: card.id.clone(),
         name: card.name.clone(),
         races: card.races.clone(),
+        mechanics: bg_mechanic_keys(card.mechanic_tags.iter().map(String::as_str)),
         // 没占用时 `seen` 缺省、`remaining` 直接给整份额；占着时才扣
         seen: (mine > 0).then_some(mine),
         remaining: if mine > 0 {
@@ -230,6 +266,64 @@ fn pool_minion_vm(session: &BgSession, card: &BgCard, copies: Option<i64>) -> Bg
         } else {
             copies
         },
+    }
+}
+
+fn bg_mechanic_keys<'a>(tags: impl Iterator<Item = &'a str> + Clone) -> Vec<String> {
+    BG_POOL_MECHANICS
+        .iter()
+        .map(|(key, _)| *key)
+        .filter(|key| {
+            tags.clone().any(|tag| {
+                let normalized = match tag {
+                    "END_OF_TURN_TRIGGER" => "END_OF_TURN",
+                    "MODULAR" => "MAGNETIC",
+                    "BACON_ACTIVATE_TOOLTIP" => "INTERACTABLE_OBJECT",
+                    tag => tag,
+                };
+                normalized == *key
+            })
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+pub(crate) fn bg_shop_slot(
+    entity_id: i64,
+    position: i64,
+    card_id: &str,
+    minion: bool,
+    premium: bool,
+    cards: &dyn CardsDb,
+) -> BgShopSlotVM {
+    let card = cards.get_by_alias(card_id);
+    let (base, golden) = if minion {
+        bg_pool_base_of(card_id, premium, cards)
+    } else {
+        (card_id.to_owned(), false)
+    };
+    let mechanics = card.map_or_else(Vec::new, |card| {
+        bg_mechanic_keys(
+            card.mechanics.as_deref().unwrap_or_default().iter()
+                .chain(card.bg_referenced_tags.as_deref().unwrap_or_default())
+                .map(String::as_str),
+        )
+    });
+    BgShopSlotVM {
+        entity_id,
+        position,
+        minion_card_id: minion.then(|| card_id.to_owned()),
+        spell: (!minion).then(|| BgCardRefVM {
+            card_id: card_id.to_owned(),
+            name: card.map(|card| card.name.as_str()).filter(|name| !name.is_empty())
+                .unwrap_or(card_id).to_owned(),
+        }),
+        normal_card_id: (base != card_id).then_some(base),
+        tier: card.and_then(|card| card.tech_level).filter(|tier| *tier > 0),
+        mechanics,
+        races: card.and_then(|card| card.races.clone()).unwrap_or_default(),
+        golden: (golden || (minion && card_id.starts_with(BACON_UPS_PREFIX))).then_some(true),
+        ..BgShopSlotVM::default()
     }
 }
 
@@ -265,14 +359,14 @@ mod tests {
         let session = BgSession::default();
         let by_tier = BgMinionPool::default();
         let mut cache: Option<BgPoolCache> = None;
-        build_bg_pool_vm(&session, &by_tier, 0, false, &mut cache);
+        build_bg_pool_vm(&session, &by_tier, 0, false, 0, &mut cache);
         let first = cache.as_ref().map(BgPoolCache::id).expect("建过即有身份");
-        build_bg_pool_vm(&session, &by_tier, 0, false, &mut cache);
+        build_bg_pool_vm(&session, &by_tier, 0, false, 0, &mut cache);
         assert_eq!(cache.as_ref().map(BgPoolCache::id), Some(first), "命中缓存");
-        build_bg_pool_vm(&session, &by_tier, 1, false, &mut cache);
+        build_bg_pool_vm(&session, &by_tier, 1, false, 0, &mut cache);
         let second = cache.as_ref().map(BgPoolCache::id).expect("重建");
         assert_ne!(second, first, "占用修订号变了：重建换新号");
-        build_bg_pool_vm(&session, &by_tier, 1, true, &mut cache);
+        build_bg_pool_vm(&session, &by_tier, 1, true, 0, &mut cache);
         assert_ne!(
             cache.as_ref().map(BgPoolCache::id),
             Some(second),
@@ -281,7 +375,7 @@ mod tests {
         // 卡库换了一份池（身份按 Arc 判）：同样重建
         let other = BgMinionPool::default();
         let before = cache.as_ref().map(BgPoolCache::id);
-        build_bg_pool_vm(&session, &other, 1, true, &mut cache);
+        build_bg_pool_vm(&session, &other, 1, true, 0, &mut cache);
         assert_ne!(cache.as_ref().map(BgPoolCache::id), before);
     }
 
@@ -295,7 +389,7 @@ mod tests {
             ..BgCard::default()
         };
         let by_tier: BgMinionPool = Arc::new([(3, vec![minion])].into_iter().collect());
-        let vm = build_bg_pool_vm(&BgSession::default(), &by_tier, 0, true, &mut None);
+        let vm = build_bg_pool_vm(&BgSession::default(), &by_tier, 0, true, 0, &mut None);
         assert_eq!(vm.tiers[0].minions[0].remaining, Some(13));
     }
 

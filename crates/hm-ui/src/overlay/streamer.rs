@@ -200,7 +200,7 @@ fn mask_class(visible: bool, bg: bool) -> &'static str {
     }
 }
 
-/// 主播遮罩两片（壳把它放在骨架里 `#calib-zones` 之后、`#deck-panel` 之前）。
+/// 主播遮罩两片（壳把它放在骨架里 `#deck-panel` 之前）。
 #[component]
 pub(crate) fn StreamerMasks() -> impl IntoView {
     let ctx = use_overlay();

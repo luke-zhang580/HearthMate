@@ -30,7 +30,7 @@ use super::drag::{self, StageKey};
 use super::geometry::{
     arena_draft_stage_pos, arena_draft_stage_rect, body_zoom_fit, body_zoom_needs_fix,
     body_zoom_refit, clamp_overlay_panel_pos, counter_host_needs_refit, measure_visible_span,
-    mulligan_stats_rects, overlay_default_panel_pos, overlay_effective_scale,
+    mulligan_stats_rects, overlay_default_panel_pos, overlay_edge_gap, overlay_effective_scale,
     overlay_left_panel_width, overlay_panel_auto_max_height, overlay_panel_fixed_height,
     overlay_panel_top_avoiding, overlay_panel_width, overlay_panel_zoom_key, overlay_stage_scale,
     resolve_overlay_panel_pos, secret_cands_placement, MulliganRectsInput, PanelSide, Rect,
@@ -50,8 +50,6 @@ pub(super) const VIEW_MARGIN: f64 = 60.0;
 const AVOID_GAP: f64 = 6.0;
 /// 正文缩放二次校正的容差。
 const ZOOM_SLOP: f64 = 2.0;
-/// 全屏层竞技场列表面板的缺省左缘下限 / 上缘：左缘 `max(28, (客户区宽 - 280) / 2)`，上缘 28。
-const ARENA_LIST_EDGE: f64 = 28.0;
 /// 贴屏奥秘候选浮窗的节点 id。
 const SECRET_CANDS_ID: &str = "secret-cands";
 /// 计数徽章宿主（徽章由 `badges.rs` 渲染）。徽章在 `.panel-body`
@@ -493,7 +491,7 @@ struct Geo {
     pos_deck: OverlayPixelPos,
     pos_opp: OverlayPixelPos,
     pos_bg: OverlayPixelPos,
-    pos_arena: OverlayPixelPos,
+    pos_arena_deck: OverlayPixelPos,
     pos_mulligan: OverlayPixelPos,
     size_deck: OverlaySize,
     size_opp: OverlaySize,
@@ -507,7 +505,7 @@ impl Geo {
             pos_deck: s.overlay_pos_deck.clone(),
             pos_opp: s.overlay_pos_opp.clone(),
             pos_bg: s.overlay_pos_bg.clone(),
-            pos_arena: s.overlay_pos_arena.clone(),
+            pos_arena_deck: s.overlay_pos_arena_deck.clone(),
             pos_mulligan: s.overlay_pos_mulligan.clone(),
             size_deck: s.overlay_size_deck.clone(),
             size_opp: s.overlay_size_opp.clone(),
@@ -699,7 +697,6 @@ fn layout_full(ctx: OverlayCtx, g: &Geo, env: &Env) {
     let left_w = overlay_left_panel_width(env.vw, env.vh, PANEL_W);
     let deck_w = overlay_panel_width(g.size_deck.w, PANEL_W) * env.scale;
     let opp_w = overlay_panel_width(g.size_opp.w, left_w) * env.scale;
-    let list_w = PANEL_W * env.scale;
     let avoid = mulligan_avoid_rects(ctx, g, env);
     let deck_def = overlay_default_panel_pos(PanelSide::Right, deck_w, env.vw, env.vh);
     let opp_def = overlay_default_panel_pos(PanelSide::Left, opp_w, env.vw, env.vh);
@@ -717,15 +714,18 @@ fn layout_full(ctx: OverlayCtx, g: &Geo, env: &Env) {
         let max_h = overlay_panel_auto_max_height(top, env.vh, env.scale, PANEL_MIN_H);
         put(PanelName::Bg, Prop::MaxHeight, &px(max_h));
     }
-    // 全屏选秀用卡下舞台；列表面板只在显示时（独立窗之外几乎不会）才落位，不让位
-    if panel_el(PanelName::Arena).is_some_and(|el| !is_hidden(&el)) {
-        let def = Xy {
-            x: f64::max(ARENA_LIST_EDGE, (env.vw - PANEL_W) / 2.0),
-            y: ARENA_LIST_EDGE,
-        };
-        let _arena = place(PanelName::Arena, &g.pos_arena, def, list_w, env, &[]);
-        put(PanelName::Arena, Prop::Width, "280px");
+    if let Some(el) = panel_el(PanelName::Arena).filter(|el| !is_hidden(el)) {
+        let width = left_w * env.scale;
+        let gap = overlay_edge_gap(env.vh);
+        let def = Xy { x: gap, y: gap };
+        let arena = place(PanelName::Arena, &g.pos_arena_deck, def, width, env, &[]);
+        let top = arena.map_or_else(|| f64::from(el.offset_top()), |b| b.y);
+        put(PanelName::Arena, Prop::Width, &px(left_w));
         put(PanelName::Arena, Prop::Transform, &transform);
+        // Keep the game navigation along the bottom usable even with a tall deck.
+        let before_nav = ((env.vh * 0.84 - top) / env.scale).floor().max(PANEL_MIN_H);
+        let max_h = overlay_panel_auto_max_height(top, env.vh, env.scale, PANEL_MIN_H).min(before_nav);
+        put(PanelName::Arena, Prop::MaxHeight, &px(max_h));
     }
     apply_size(
         PanelName::Deck,
@@ -1337,13 +1337,12 @@ mod tests {
         }
     }
 
-    /// 1280×800 调度期，缺省对手面板（屏上宽 224）让到留牌评分格下方；调度结束回 80。
+    /// 1024×768 调度期，缺省对手面板让到留牌评分格下方；调度结束回默认上缘。
     #[test]
-    fn opp_panel_yields_below_mulligan_cells_at_1280x800() {
-        let (vw, vh) = (1280.0, 800.0);
+    fn opp_panel_yields_below_mulligan_cells_at_1024x768() {
+        let (vw, vh) = (1024.0, 768.0);
         let scale = overlay_effective_scale(1.0, vh);
         let w = PANEL_W * scale;
-        assert_eq!(w, 224.0);
         let sentinel = pos(-1.0, -1.0);
         let stage = arena_draft_stage_pos(
             Some(&sentinel),
@@ -1363,19 +1362,19 @@ mod tests {
         let mut i = input(&sentinel, def, w, vw, vh);
         i.scale = scale;
         // 调度结束（没有评分格）：上缘 10%
-        assert_eq!(place_xy(&i).y, 80.0);
+        assert_eq!(place_xy(&i).y, def.y);
         i.avoid = &rects;
         let want = overlay_panel_top_avoiding(
             Rect {
                 x: def.x,
-                y: 80.0,
+                y: def.y,
                 w,
                 h: 0.0,
             },
             &rects,
             AVOID_GAP,
         );
-        assert!(want > 80.0, "前置：缺省对手面板压着最左一格");
+        assert!(want > def.y, "前置：缺省对手面板压着最左一格");
         assert_eq!(place_xy(&i).y, want);
     }
 

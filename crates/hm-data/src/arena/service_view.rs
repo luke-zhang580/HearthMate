@@ -1,10 +1,11 @@
 //! 竞技场服务的轮次/三选一缓存。只缓存已取得的输入，评分时不持状态锁。
 use super::{lock, ArenaMatchRow, ArenaService};
+use crate::arena::store::ArenaOfferSignature;
 use crate::arena::view::{
     arena_season_row_of, arena_season_vm, attach_arena_high_win_ranks, ArenaOfferInput,
     ArenaViewBuilder,
 };
-use crate::arena::{runs, season};
+use crate::arena::{draft_view, live, runs, season};
 use hm_contract::ipc::ArenaRunRow;
 use hm_contract::types::ArenaRun;
 use std::sync::{atomic::Ordering, Arc};
@@ -45,6 +46,7 @@ pub(super) struct ArenaCache {
     scored: u64,
     offer: Option<(String, Option<hm_contract::types::ArenaOfferVM>)>,
     offer_builds: u64,
+    drafted: Option<(u64, Arc<Vec<hm_contract::arena_draft::ArenaDraftedCardVM>>)>,
 }
 
 /// 命中只克隆 Arc；未命中才让宿主取战绩投影，避免每帧复制活动集。
@@ -63,6 +65,46 @@ pub struct ArenaRunsBuild {
 }
 
 impl ArenaService {
+    pub fn drafted_cards(
+        &self,
+        offer: Option<&hm_contract::types::ArenaOfferVM>,
+        cards: &crate::cards::CardsDb,
+        cards_revision: u64,
+        rules: Option<&hm_core::rules::RuleSet>,
+        ready_stats: Option<(&str, &ArenaViewBuilder<'_>)>,
+    ) -> Arc<Vec<hm_contract::arena_draft::ArenaDraftedCardVM>> {
+        use std::hash::{Hash as _, Hasher as _};
+
+        let run = self.current();
+        let Some(run) = live::arena_active_draft_run(run.as_ref()) else {
+            return Arc::default();
+        };
+        let options: Vec<_> = offer
+            .into_iter()
+            .flat_map(|offer| &offer.cards)
+            .map(|card| card.card_id.as_str())
+            .collect::<indexmap::IndexSet<_>>()
+            .into_iter()
+            .collect();
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        hash_serialized(&mut hasher, run);
+        options.hash(&mut hasher);
+        cards_revision.hash(&mut hasher);
+        rules.map(std::ptr::from_ref).hash(&mut hasher);
+        ready_stats.map(|(revision, _)| revision).hash(&mut hasher);
+        let key = hasher.finish();
+        if let Some((_, rows)) = lock(&self.cache).drafted.as_ref().filter(|(k, _)| *k == key) {
+            return Arc::clone(rows);
+        }
+        let mut rows = draft_view::drafted_cards(run, &options, cards, rules);
+        if let Some((_, builder)) = ready_stats {
+            builder.attach_ready_deck_stats(run, &mut rows);
+        }
+        let rows = Arc::new(rows);
+        lock(&self.cache).drafted = Some((key, Arc::clone(&rows)));
+        rows
+    }
+
     pub fn begin_runs_view(
         &self,
         cards_revision: u64,
@@ -150,14 +192,24 @@ impl ArenaService {
         builder: &ArenaViewBuilder<'_>,
     ) -> Option<hm_contract::types::ArenaOfferVM> {
         use std::hash::Hasher as _;
-        let has_memory_draft = input.choices.as_ref().is_some_and(|c| !c.is_empty())
+        let choices = input.choices.as_deref().unwrap_or_default();
+        let signature = ArenaOfferSignature::new(
+            choices, input.packages.as_deref().unwrap_or_default(),
+        );
+        let has_memory_draft = !choices.is_empty()
             || input.package_popup.as_ref().is_some_and(|p| !p.is_empty());
-        let (live, draft_mode, run) = {
+        let (live, draft_mode, run, offer_epoch) = {
             let state = lock(&self.state);
+            if state.store.is_stale_offer(&signature) {
+                return crate::arena_pick_score::resolve_arena_live_offer(
+                    None, state.store.live_offer(), false, input.scene.as_deref(), state.store.draft_mode(),
+                );
+            }
             (
                 state.store.live_offer().cloned(),
                 state.store.draft_mode().map(str::to_owned),
                 state.store.current().cloned(),
+                state.store.live_offer_epoch(),
             )
         };
         if !has_memory_draft && live.is_none() {
@@ -192,7 +244,12 @@ impl ArenaService {
             input.scene.as_deref(),
             draft_mode.as_deref(),
         );
-        lock(&self.state).store.set_live_offer(offer.clone());
+        let mut state = lock(&self.state);
+        // A pick or phase change can arrive while the score is being calculated.
+        if state.store.live_offer_epoch() != offer_epoch {
+            return None;
+        }
+        state.store.set_live_offer(signature, offer.clone());
         offer
     }
 

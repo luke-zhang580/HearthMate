@@ -49,7 +49,8 @@ fn settings_with(patch: Value) -> Map<String, Value> {
 }
 
 /// 迁移之后新增的设置行，不参与旧版行结构对拍。
-const NON_TS_ROWS: [&str; 6] = [
+const NON_TS_ROWS: [&str; 7] = [
+    "set-pool-scroll-binding",
     "set-detail-level",
     "set-expert-active",
     "set-ui-mode",
@@ -100,7 +101,7 @@ fn every_schema_key_has_exactly_one_row_or_is_registered_hidden() {
     assert_eq!(with_key + hidden.len(), SETTING_SCHEMA.len());
     assert_eq!(
         SETTING_SCHEMA.len(),
-        106,
+        113,
         "SETTING_SCHEMA 键数变了：先给新键行或隐藏登记"
     );
 }
@@ -392,7 +393,8 @@ fn hotkey_and_secret_rows_cover_the_host_key_sets() {
         .filter(|r| matches!(r.control, SettingControl::Hotkey { .. }))
         .filter_map(|r| r.key.as_deref())
         .collect();
-    assert_eq!(hotkeys, SETTINGS_HOTKEY_KEYS.to_vec());
+    assert_eq!(hotkeys.iter().filter(|&&key| key != hm_contract::hotkey::POOL_HOLD_SETTING).copied().collect::<Vec<_>>(), SETTINGS_HOTKEY_KEYS.to_vec());
+    assert!(hotkeys.contains(&hm_contract::hotkey::POOL_HOLD_SETTING));
     let secrets: Vec<&str> = schema
         .rows
         .iter()
@@ -651,6 +653,7 @@ fn normal_mode_layout_ports_normal_rows() {
             "set-scale",
             "set-detail-level",
             "set-hotkey",
+            "set-pool-scroll-binding",
             "set-skin-base",
             "set-cloud-stats",
             "set-memory-reader",

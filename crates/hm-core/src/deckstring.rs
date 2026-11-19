@@ -17,7 +17,7 @@ const MAX_DECKSTRING_BYTES: usize = 8192;
 /// 在 base64 解码前限制文本长度，避免先分配超大缓冲区再检查。
 ///
 /// 上限按完整三字节组换算为 base64 文本长度。
-const MAX_DECKSTRING_CHARS: usize = MAX_DECKSTRING_BYTES.div_ceil(3) * 4;
+pub(crate) const MAX_DECKSTRING_CHARS: usize = MAX_DECKSTRING_BYTES.div_ceil(3) * 4;
 /// 分享文本在按行切分前限制总长。
 const MAX_SHARE_TEXT_CHARS: usize = 256 * 1024;
 /// 英雄条目数上限（正常为 1）。
@@ -693,32 +693,7 @@ pub fn clipboard_deck_if_changed(
 
 /* ─────────────────────────── 英雄与战绩辅助 ─────────────────────────── */
 
-/// 基础英雄 cardId（职业 → `HERO_NN`），供战绩导入对手卡组等编码路径使用；反方向（`HERO_NN` → 职业）也只查这一张，
-/// 如竞技场英雄卡在卡库未就绪时的职业兜底（hm-data `arena_hero_card_class`）。
-///
-/// 按基础英雄编号登记各职业。
-pub const BASIC_HERO_CARD_ID: [(&str, &str); 11] = [
-    ("WARRIOR", "HERO_01"),
-    ("SHAMAN", "HERO_02"),
-    ("ROGUE", "HERO_03"),
-    ("PALADIN", "HERO_04"),
-    ("HUNTER", "HERO_05"),
-    ("DRUID", "HERO_06"),
-    ("WARLOCK", "HERO_07"),
-    ("MAGE", "HERO_08"),
-    ("PRIEST", "HERO_09"),
-    ("DEMONHUNTER", "HERO_10"),
-    ("DEATHKNIGHT", "HERO_11"),
-];
-
-/// 按职业名（大写）查基础英雄 cardId。
-#[must_use]
-pub fn basic_hero_card_id(klass: &str) -> Option<&'static str> {
-    BASIC_HERO_CARD_ID
-        .iter()
-        .find(|(k, _)| *k == klass)
-        .map(|(_, v)| *v)
-}
+pub use hm_contract::deck_rules::{basic_hero_card_id, BASIC_HERO_CARD_ID};
 
 /// 根据职业查询基础英雄 dbfId，lookup 由卡库提供。
 ///

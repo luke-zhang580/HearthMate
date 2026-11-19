@@ -8,6 +8,7 @@
 //! 事件流本身由 [`crate::log::power`] 产出；本模块只定义形状。
 
 use std::num::{NonZeroI64, NonZeroU64};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 use indexmap::IndexMap;
@@ -24,6 +25,71 @@ pub enum LiveDeckReveal {
     Confirmed,
 }
 
+/// Effect directly enclosing a hidden transformation of this hand entity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum HandTransformCause {
+    HandTrigger {
+        source: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mirror: Option<HandMirrorRoll>,
+    },
+    Alarashi { source: i64, play_seq: NonZeroI64 },
+    RelativeCost(HandCostTransform),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HandMirror {
+    Chameleos,
+    DisguisedKthir,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandMirrorRoll {
+    pub effect: HandMirror,
+    pub seq: i64,
+}
+
+impl HandMirror {
+    pub fn from_card(id: &str) -> Option<Self> {
+        match crate::card_id::strip_set_prefix(id) {
+            "GIL_142" => Some(Self::Chameleos),
+            "TTN_741" => Some(Self::DisguisedKthir),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn card_id(self) -> &'static str {
+        match self { Self::Chameleos => "GIL_142", Self::DisguisedKthir => "TTN_741" }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HandCostTransform {
+    pub source: i64,
+    pub play_seq: NonZeroI64,
+    pub effect: HandCostEffect,
+    pub previous_cost: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HandCostEffect {
+    EnergyShaper,
+    TheStarsAlign,
+}
+
+impl HandCostEffect {
+    pub(crate) fn card_id(self) -> &'static str {
+        match self {
+            Self::EnergyShaper => "RLK_545",
+            Self::TheStarsAlign => "TTN_485",
+        }
+    }
+}
+
 /// Power.log 解析出的一条事件。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
@@ -32,6 +98,12 @@ pub enum LiveDeckReveal {
     rename_all_fields = "camelCase"
 )]
 pub enum PowerEvent {
+    /// A hand spell's published target check for a friendly minion that reacts to spells cast on itself.
+    SpellTargetOption { spell: i64, target: i64, allowed: bool },
+    /// Public Choose One face in the current packet. Its target rows use the child entity.
+    SpellTargetBranch { spell: i64, child: i64, card_id: String },
+    /// The next options packet or game-state change invalidated the previous target checks.
+    SpellTargetOptionsExpired,
     /// CREATE_GAME。
     GameStart {
         /// 由重连/追赶合成，而非日志里真有一行 CREATE_GAME
@@ -64,6 +136,59 @@ pub enum PowerEvent {
 
     /// 回合切换。
     Turn { turn: i64, current_player_id: i64 },
+
+    /// Deck entries at the end of Hogger's opening trigger. Hidden entries have no face.
+    HoggerDeckCopies { source: i64, controller: i64, copies: Vec<(i64, Option<String>)> },
+
+    /// A face shown with an explicit physical Hogger as CREATOR.
+    HoggerCopyRevealed { source: i64, controller: i64, entity: i64, card_id: String },
+
+    /// Physical sideboard entries witnessed in the Commander's own setup trigger.
+    BeatrixDeckCopies { source: i64, controller: i64, copies: Vec<(i64, Option<String>)> },
+    BeatrixCopyRevealed { source: i64, controller: i64, entity: i64, card_id: String },
+    /// A hero power publicly created in this physical Mug'Zee's own opening trigger.
+    MugZeeOpeningPower { source: i64, controller: i64, entity: i64, card_id: String },
+
+    /// Raith's own battlecry is about to resolve; subsequent attacks can add more Reborn minions.
+    RaithBattlecry { source: i64, controller: i64, play_seq: NonZeroI64 },
+    /// A completed Dark Gift effect and its parent both identified this hand or deck entity.
+    DarkGiftGranted { target: i64, effect: i64, card_id: String, controller: i64 },
+    /// Public face of one of the two Trust Fall discoveries. When both hand stats
+    /// were exposed together, the partner's printed stats can also be inferred.
+    TrustFallPartner { hand: i64, source: i64, controller: i64, revealed: String, combined: Option<[i64; 2]> },
+    /// The same Titan ability created this public minion and a copy in hand.
+    TitanSpawnCopy { hand: i64, source: i64, controller: i64, card_id: String },
+    /// Mana cost inferred from one Ivory Knight or Ivory Rook battlecry and its hand entity.
+    IvoryDiscoveryCost { hand: i64, source: i64, source_card: String, controller: i64, amount: i64, at_least: bool },
+    /// Public faces of other options from the choice that put this entity in hand.
+    UnchosenHandOptions {
+        target: i64, source: i64, source_card: String, cards: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cost_delta: Option<i64>,
+    },
+    /// An option chosen for this hidden assembled hand card later disclosed its half.
+    AssemblyOptionRevealed {
+        target: i64, source: i64, controller: i64, option: i64,
+        donor: AssemblyDonor,
+    },
+    /// A printed Icebelt drew these two hand entities and directly summoned a Water Elemental.
+    IcebeltDrawPair { source: i64, controller: i64, cards: [i64; 2], card_types: [Option<String>; 2] },
+    /// CHANGE_ENTITY replaced a hand identity without disclosing the new face.
+    HiddenHandTransform {
+        entity_id: i64,
+        controller: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cause: Option<HandTransformCause>,
+    },
+    TransmogrifierResult { entity_id: i64, controller: i64, source: i64, block_seq: NonZeroI64, displayed_in_trigger: bool },
+
+    /// The Atlas's explicit queue size and identities linked to exact pending tokens.
+    GodfreyQueue {
+        atlas_entity_id: i64,
+        controller: i64,
+        count: i64,
+        known_cards: Vec<(i64, String)>,
+    },
 
     /// 明确 TRIGGER / TriggerKeyword=SECRET。与奥秘离区、施放事件独立。
     SecretTriggered {
@@ -147,6 +272,8 @@ pub enum PowerEvent {
         entity_id: i64,
         controller: i64,
         zone: String,
+        #[serde(skip)]
+        creator_entity_id: Option<i64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         creator_card_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -186,6 +313,41 @@ pub enum PowerEvent {
 
     /// 日志明确洗牌：只作废顺序，保留已经公开的牌库成员身份。
     DeckShuffled { player_id: i64 },
+    /// A deck-transforming effect explicitly marked this existing deck slot.
+    DeckTransformTarget {
+        entity_id: i64,
+        controller: i64,
+        source: i64,
+        source_card_id: String,
+        play_seq: NonZeroI64,
+        #[serde(default)]
+        face_revealed: bool,
+    },
+
+    /// Both hand cards are public as a multiset. Their positions are not paired with their faces.
+    WorldPillarHand { controller: i64, source: i64, play_seq: NonZeroI64, hand: [i64; 2], cards: [String; 2] },
+
+    /// The revealed choice proxies and their destinations agree for one discovery.
+    DiscoverShuffleResult {
+        controller: i64,
+        source_entity_id: i64,
+        source_card_id: String,
+        play_seq: NonZeroI64,
+        hand_entity_id: i64,
+        selected: String,
+        shuffled: Vec<String>,
+    },
+
+    /// A public target of this specific enemy-deck effect, recorded at resolution.
+    EnemyDeckEffectResult {
+        source_card_id: String,
+        controller: i64,
+        source_entity_id: i64,
+        play_seq: NonZeroI64,
+        entity_id: i64,
+        card_id: String,
+        moved_to_top: bool,
+    },
 
     /// 卡牌效果公开的置顶 / 置底；不把普通 SHOW_ENTITY 推断成牌库顶。
     DeckEdge {
@@ -193,6 +355,33 @@ pub enum PowerEvent {
         controller: i64,
         card_id: String,
         edge: hm_contract::types::DeckPositionNamed,
+    },
+
+    /// Cast-when-drawn copies tied to a specific shuffle resolution.
+    #[serde(alias = "runicAdornmentCopies")]
+    DrawnSpellCopies {
+        controller: i64,
+        source_entity_id: i64,
+        source_card_id: String,
+        play_seq: NonZeroI64,
+        card_id: String,
+        entities: Vec<i64>,
+    },
+
+    /// A public spell finished its own CASTS_WHEN_DRAWN trigger.
+    DrawnSpellCast {
+        entity_id: i64,
+        controller: i64,
+        card_id: String,
+        creator_entity_id: Option<i64>,
+    },
+
+    /// A Noxious Bribe hand identity confirmed by its visible counterpart.
+    NoxiousBribeCopy {
+        entity_id: i64,
+        controller: i64,
+        source_entity_id: i64,
+        card_id: String,
     },
 
     /// 手牌 / 牌库计数。
@@ -218,6 +407,16 @@ pub enum PowerEvent {
         card_class: Option<String>,
     },
 
+    /// The active hero changed after the starting hero was published.
+    CurrentHero {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        keep_prior_class: bool,
+        player_id: i64,
+        hero_card_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card_class: Option<String>,
+    },
+
     /// 攻击。
     Attack {
         attacker_controller: i64,
@@ -227,6 +426,13 @@ pub enum PowerEvent {
         /// 目标当前带圣盾（自动防御矩阵不触发）；目标信息不足时缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target_has_divine_shield: Option<bool>,
+        /// A third character was publicly eligible for a redirected attack.
+        #[serde(skip)]
+        has_redirect_target: Option<bool>,
+        #[serde(skip)]
+        attack_resolution: Option<SecretAction>,
+        #[serde(skip)]
+        secret_action: Option<SecretAction>,
     },
 
     /// 实体受到伤害：`Meta=DAMAGE` 元数据包列出的受击者。
@@ -256,6 +462,8 @@ pub enum PowerEvent {
         /// 攻击者 CARDTYPE 已确认为 MINION 才为 true；CARDTYPE 未知时缺省（不下结论）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         attacker_is_minion: Option<bool>,
+        #[serde(skip)]
+        secret_action: Option<SecretAction>,
     },
 
     /// 疲劳。
@@ -270,6 +478,11 @@ pub enum PowerEvent {
         source_card_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source_entity_id: Option<i64>,
+        /// The card that created the visible choice effect, when its controller and entity agree.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        originating_card_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        originating_entity_id: Option<i64>,
         cards: Vec<DiscoverChoice>,
     },
 
@@ -277,6 +490,27 @@ pub enum PowerEvent {
     DiscoverEnd {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         choice_id: Option<i64>,
+    },
+
+    /// A local choice of one of Aya's three upgrade options, tied to its source.
+    AyaCoinChoice {
+        source_entity_id: i64,
+        controller: i64,
+        card_id: String,
+    },
+    /// The public start of an Aya battlecry, including a choice with no visible transform targets.
+    AyaCoinResolution {
+        source_entity_id: i64,
+        controller: i64,
+        block_seq: i64,
+    },
+    /// A public effect replaced the contents of an existing hidden hand slot.
+    HandSpellReplaced {
+        entity_id: i64,
+        controller: i64,
+        effect_card_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_entity_id: Option<i64>,
     },
 
     /// 玩家实体计数器标签（尸体/挖掘/最大法力/过载/英雄技能/克苏恩/青玉/祈求/碎片）。
@@ -341,6 +575,46 @@ pub enum PowerEvent {
     /// GAME_RESET 来源与最近动作、回合都匹配，恢复该动作开始前的状态。
     ActionRollback { block_seq: i64 },
 
+    /// A real payment exhausted the active player's mana during this PLAY.
+    ManaExhausted {
+        player_id: i64,
+        block_seq: i64,
+        #[serde(skip)]
+        resolution: Option<PlayTargetObservation>,
+        #[serde(skip)]
+        secret_action: Option<SecretAction>,
+    },
+
+    /// Remaining mana was exactly zero at the live MAIN_END step.
+    TurnEndedWithoutMana { player_id: i64, turn: i64 },
+
+    /// The active player's public play counter advanced inside a hand play.
+    CardPlayCount {
+        player_id: i64,
+        turn: i64,
+        count: i64,
+        block_seq: i64,
+        #[serde(skip)]
+        resolution: Option<PlayTargetObservation>,
+        #[serde(skip)]
+        secret_action: Option<SecretAction>,
+    },
+
+    /// The active player reached the second draw of the turn.
+    SecondCardDrawn {
+        player_id: i64,
+        turn: i64,
+        #[serde(skip)]
+        secret_action: Option<SecretAction>,
+    },
+
+    /// A public hero power resolution and its player's usage counter agree.
+    HeroPowerUsed {
+        player_id: i64,
+        #[serde(skip)]
+        secret_action: Option<SecretAction>,
+    },
+
     /// 白名单卡牌（`power.rs` 的 `POWER_BLOCK_END_CARD_IDS`）的 POWER 块结束
     /// （只发关、不发开——消费侧只要关时的 `Target=` 与手牌站位）。
     ///
@@ -357,7 +631,7 @@ pub enum PowerEvent {
         hand_positions: Vec<(i64, i64)>,
     },
 
-    /// 白名单特效（`power.rs` 的 `SUB_SPELL_PREFABS`）的 `SUB_SPELL_END`
+    /// 已登记的特效或可确认邦桑迪恩泽目标的 `SUB_SPELL_END`
     /// （只发关、不发开）。
     ///
     /// `prefab` 是 `SpellPrefabGUID=` 冒号前的名字；`source_entity_id` 是 `SUB_SPELL_START` 的
@@ -370,15 +644,35 @@ pub enum PowerEvent {
         source_card_id: String,
         controller: i64,
         targets: Vec<i64>,
+        /// Entity identified by this resolution, in hand or on the board.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result_entity_id: Option<i64>,
+        /// Exact POWER / TRIGGER block of an observed Aya transformation.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        aya_coin_batch: Option<i64>,
     },
 }
 
+/// The Shatter animation observed at this entity's entry into hand.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShatterMove {
+    Split {
+        parent_card_id: Option<String>,
+        parent_creator_card_id: Option<String>,
+    },
+    Recombined {
+        pieces: Option<[i64; 2]>,
+    },
+}
+
+/// The source's own discover resolved even if its payment was not visible.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RemainingManaDiscover {
+    pub mana_after_payment: Option<i64>,
+}
+
 /// 解析器给 [`PowerEvent::Zone`] 附带的块上下文（`block_ctx`）。
-///
-/// 「同一次效果」在日志里就是同一个块：一次「洗入 3 张」是一个块里的 3 次 CREATED→DECK，
-/// 游戏按「次」计；谁的效果把牌洗进了谁的牌库，看块的发起方。
-/// 回溯（Rewind）撤销最近一个动作时，逆向区移动发生在 GAME_RESET 块内；撤销本身以
-/// [`PowerEvent::ActionRollback`] 为准。
+/// 同一次洗入效果按块计，回溯由 [`PowerEvent::ActionRollback`] 确认。
 ///
 /// 战棋局只填块序号、发起方、CREATOR 控制者、抽牌来源与块发起实体：`play_target` 恒为已封口的
 /// 未知目标，`play_target_entity`、`play_payment` 与 `origin` 恒为 `None`（tracker 在战棋里不消费这几项）。
@@ -388,16 +682,109 @@ pub enum PowerEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ZoneBlockCtx {
+    /// Generating effect, player, and tier observed inside this treasure-to-hand animation.
+    pub(crate) excavate_hand_birth: Option<(i64, i64, i64)>,
+    /// Public play-zone position at the time the zone event was observed in Battlegrounds.
+    pub bg_play_position: Option<NonZeroI64>,
+    /// Exact public generator and ATK read when the generated entity changes zone.
+    pub attack_pool_pick: Option<AttackPoolPick>,
+    /// Hero-power source and available mana after its payment, frozen at hand entry.
+    pub moon_blessing: Option<MoonBlessingPick>,
+    /// Remaining-mana Discover that created this hand entity.
+    pub(crate) mana_discover: Option<RemainingManaDiscover>,
+    /// Public evidence of a delayed return from SETASIDE into hand.
+    pub hand_recovery: Option<Box<HandRecovery>>,
+    /// The current POWER block sent this card to Irida's Void.
+    pub irida_void_entry: bool,
+    /// PLAY sequence of the source of an observed dynamic pool, when the
+    /// generating effect belongs to that same play.
+    pub related_pool_play_seq: Option<NonZeroI64>,
+    /// Own PLAY of the public shuffle effect that created this deck entity.
+    pub(crate) deck_generation_play_seq: Option<NonZeroI64>,
+    /// Public target of the same play that created a copy in hand or deck.
+    pub(crate) board_copy: Option<Box<BoardCopyBirth>>,
+    /// PLAY that created this temporary starting-hand copy.
+    pub(crate) fins_copy_seq: Option<NonZeroI64>,
+    /// Original minion behind the same owner's end-of-turn hand swap.
+    pub(crate) fins_cleanup_creator: Option<NonZeroI64>,
+    /// Explicit script value published during this cheese's own PLAY.
+    pub(crate) cheese_play_cost: Option<i64>,
+    /// Public target identity at the start of this Amalgam POWER.
+    pub(crate) amalgam_target: Option<Box<str>>,
+    /// Component identity publicly revealed in the choice for this assembled hand entity.
+    pub(crate) assembly_donor: Option<Box<AssemblyDonor>>,
+    pub(crate) assembly_option: Option<NonZeroI64>,
+    /// Targets of the Amalgam effects that resolved during this source PLAY.
+    pub(crate) amalgam_play_targets: Option<Box<[String]>>,
+    /// Public option effects belonging to this Dreamplanner Zephrys play.
+    pub(crate) zephrys_play_tours: Option<Box<[&'static str]>>,
+    /// Result for this recipient of a Gallywix trigger on a public spell cast.
+    pub(crate) gallywix_result: Option<Box<GallywixBirth>>,
+    /// The visible source's own TRIGGER created this hand card or a Merch Seller deck card.
+    pub related_pool_trigger_seq: Option<NonZeroI64>,
+    /// Orion's trigger sequence and the revealed Secret replaced during that trigger.
+    pub(crate) orion_secret_trigger: Option<(NonZeroI64, String)>,
+    /// A hidden hand birth inside the source location's POWER block. The
+    /// parser confirms the activation at block close if it saw its cooldown.
+    pub location_activation: Option<LocationActivation>,
+    /// Own PLAY block of the public creator of a card that entered PLAY or HAND directly.
+    pub(crate) direct_created_play_seq: Option<NonZeroI64>,
+    /// Opposing play whose own POWER created this entity and put it into our hand or onto our board.
+    pub(crate) received_from_opponent_play: Option<NonZeroI64>,
+    /// Parent PLAY of a minion entering the board in the source's own POWER.
+    /// Recruitment also requires a deck exit. A created copy needs a matching parent from this play.
+    pub(crate) direct_minion_effect_play_seq: Option<NonZeroI64>,
+    /// Attack and health observed when a directly created minion entered the board.
+    pub(crate) direct_summon_stats: (Option<i64>, Option<i64>),
+    /// Public attachment of a supported generation effect to an exact hand entity.
+    pub(crate) generated_hand_cost_enchant: Option<(i64, i64)>,
+    /// A spell cast from its own deck during the source's play or trigger.
+    pub(crate) deck_cast_action: Option<DeckCastAction>,
+    /// A direct summon by a public effect outside the creator's own play.
+    pub(crate) later_summon: Option<SummonEffect>,
+    /// The active Reinforcement Aura and its own end-of-turn trigger.
+    pub(crate) aura_recruit: Option<(i64, NonZeroI64)>,
+    /// The exact Slime 'em! resolution that gave this hand entity Ectoplasm.
+    pub(crate) ectoplasm_birth: Option<Box<EctoplasmBirth>>,
+    /// Public options from the effect that moved the selected spell into hand.
+    pub(crate) informant_outcome: Option<Box<InformantOutcome>>,
+    /// The entity publicly had SECRET=1 when it entered the shared secret zone.
+    pub(crate) entering_secret: bool,
+    /// The entity is explicitly attributed to Soul Eater's Scythe.
+    pub scythe_consumed: bool,
+    /// A public Shatter animation tied to this exact hand-entry entity.
+    pub shatter: Option<ShatterMove>,
     /// 最内层块的序号：解析器进程内单调递增，跨局不归零（客户端内重连时 tracker 的去重表不清）。
     /// `None` = 这次移动不在任何块里（开局发牌、调度等顶层行）。
     pub block_seq: Option<i64>,
+    pub(crate) secret_action: Option<SecretAction>,
+    /// The graveyard move occurred in a public DEATHS resolution.
+    pub(crate) in_death_resolution: bool,
+    /// The dying minion's public NUM_TURNS_IN_PLAY tag was exactly 1.
+    pub(crate) died_in_first_turn_in_play: bool,
     /// 最内层块发起者在块开始时的控制者；发起者是 GameEntity / 无法解析时为 0。
     pub block_controller: i64,
     /// CREATOR 实体的控制者；没有 CREATOR 或查不到时为 0。
     pub creator_controller: i64,
+    pub(crate) creator_entity_id: Option<NonZeroI64>,
+    /// Public source entity and controller sampled when a hidden hand card enters.
+    /// Without DISPLAYED_CREATOR this is only a block candidate; the tracker must
+    /// match it to the displayed source before using it.
+    pub hidden_hand_pool_source: Option<(i64, i64)>,
+    /// Public identity of that source at birth, before it can change zones or transform.
+    pub hidden_hand_pool_source_card_id: Option<String>,
+    /// Physical creator of the Astrobiologist enchantment attached to its player.
+    pub(crate) astrobiologist_parent: Option<i64>,
+    /// Whether this exact Sands of Time hand entry follows its Rewind.
+    pub(crate) sands_of_time_rewound: Option<bool>,
+    pub(crate) public_hand_effect: Option<crate::card_id::PublicHandEffect>,
+    /// Public card behind the Dark Gift token that created this entity.
+    pub dark_gift_creator: Option<OriginCreator>,
+    /// The active Dark Gift proxy, bound to the parent PLAY and this hand birth.
+    pub dark_gift_hand_proxy: Option<NonZeroI64>,
     /// 这次移动发生在 GAME_RESET 块内（回溯的整局重置）。
     pub in_game_reset: bool,
-    /// 当前公开 POWER / TRIGGER 效果的卡牌；用于 DECK→HAND 的抽牌来源，区别于 CREATOR。
+    /// 公开效果的卡牌；用于 DECK→HAND 的抽牌来源，含通过黑暗之赐代理确认的来源，区别于 CREATOR。
     pub draw_source_card_id: Option<String>,
     /// 最内层 POWER / TRIGGER 块的发起实体 id：弃牌 / 牌库移除
     /// 「发生在哪个实体的块里」，两个同名实体靠它分开（[`Self::draw_source_card_id`] 只有卡号；
@@ -427,6 +814,10 @@ pub struct ZoneBlockCtx {
     /// This entity's own PLAY sequence, present only on its first observed Zone.
     /// The first observation consumes this identity even when payment is absent or not two.
     pub first_play_zone_seq: Option<NonZeroI64>,
+    /// A nonnegative SubOption from this entity's own PLAY block.
+    pub(crate) play_choose_one_index: Option<u8>,
+    /// The selected child identified by this entity's published options packet.
+    pub(crate) play_choose_one_face: Option<Box<str>>,
     /// The positive player entity observed on the payment tag, never inferred from PlayerID.
     /// Zero remains unknown; compact nonzero facts keep the event allocation-free.
     pub play_payer_entity: Option<NonZeroI64>,
@@ -437,6 +828,179 @@ pub struct ZoneBlockCtx {
     /// 本次移动时的来源事实；只在原始日志路径流转，不写入事件 JSON。
     /// 装箱：内联会让每个 `PowerEvent` 都按它的尺寸复制（clippy `large_enum_variant`）。
     pub origin: Option<Box<EntityOriginObservation>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeckCastAction {
+    Play(NonZeroI64),
+    Trigger(NonZeroI64),
+}
+
+impl DeckCastAction {
+    pub(crate) fn seq(self) -> NonZeroI64 {
+        match self {
+            Self::Play(seq) | Self::Trigger(seq) => seq,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssemblyDonor {
+    pub half: u8,
+    pub card_id: String,
+    pub override_dbf: Option<NonZeroI64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BoardCopyBirth {
+    pub source: i64,
+    pub play_seq: NonZeroI64,
+    pub card_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GallywixBirth {
+    pub(crate) card_id: String,
+    pub(crate) copied_from: Option<NonZeroI64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SummonEffect {
+    pub seq: NonZeroI64,
+    pub location: Option<LocationActivation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct EctoplasmBirth {
+    pub source_entity: i64,
+    pub cards: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InformantOutcome {
+    pub source_entity: i64,
+    pub play_seq: Option<NonZeroI64>,
+    pub offered: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct LocationActivation {
+    pub seq: NonZeroI64,
+    confirmed: Arc<AtomicBool>,
+}
+
+/// The root block shared by the observations in one secret response window.
+#[derive(Debug, Clone)]
+pub struct SecretAction {
+    pub(crate) seq: i64,
+    state: Arc<AtomicU8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum SecretActionState {
+    Open,
+    Closed,
+    Abandoned,
+}
+
+impl SecretAction {
+    pub(crate) fn open(seq: i64) -> Self {
+        Self {
+            seq,
+            state: Arc::new(AtomicU8::new(SecretActionState::Open as u8)),
+        }
+    }
+
+    pub(crate) fn state(&self) -> SecretActionState {
+        match self.state.load(Ordering::Acquire) {
+            0 => SecretActionState::Open,
+            1 => SecretActionState::Closed,
+            _ => SecretActionState::Abandoned,
+        }
+    }
+
+    pub(crate) fn finish(&self, state: SecretActionState) {
+        let _ = self.state.compare_exchange(
+            SecretActionState::Open as u8,
+            state as u8,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+    }
+
+    pub(crate) fn detached(&self) -> Self {
+        let copy = Self::open(self.seq);
+        copy.finish(match self.state() {
+            SecretActionState::Open => SecretActionState::Abandoned,
+            state => state,
+        });
+        copy
+    }
+}
+
+impl PartialEq for SecretAction {
+    fn eq(&self, other: &Self) -> bool {
+        self.seq == other.seq && Arc::ptr_eq(&self.state, &other.state)
+    }
+}
+
+impl Eq for SecretAction {}
+
+impl LocationActivation {
+    pub(crate) fn pending(seq: NonZeroI64) -> Self {
+        Self { seq, confirmed: Arc::new(AtomicBool::new(false)) }
+    }
+
+    pub(crate) fn confirm(&self) {
+        self.confirmed.store(true, Ordering::Release);
+    }
+
+    pub fn is_confirmed(&self) -> bool {
+        self.confirmed.load(Ordering::Acquire)
+    }
+}
+
+impl PartialEq for LocationActivation {
+    fn eq(&self, other: &Self) -> bool {
+        self.seq == other.seq
+            && (Arc::ptr_eq(&self.confirmed, &other.confirmed)
+                || self.is_confirmed() == other.is_confirmed())
+    }
+}
+
+impl Eq for LocationActivation {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AttackPoolPick {
+    pub creator: &'static str,
+    pub source_entity: i64,
+    pub attack: Option<i64>,
+    /// A public animation identified the effect. The hand entity must still
+    /// name this exact source in DISPLAYED_CREATOR.
+    pub needs_displayed_creator: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MoonBlessingPick {
+    pub source_entity: i64,
+    pub remaining_mana: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HandRecovery {
+    Godfrey { mirrored_id: Option<String> },
+    Irida,
+}
+
+impl HandRecovery {
+    pub const fn source_card_id(&self) -> &'static str {
+        match self {
+            Self::Godfrey { .. } => crate::card_id::GODFREY_ATLAS,
+            Self::Irida => crate::card_id::IRIDA_VOID,
+        }
+    }
 }
 
 /// Birth observations are evidence, not a verdict about starting-deck eligibility.
@@ -463,12 +1027,16 @@ pub struct OriginCreator {
 pub struct EntityOriginObservation {
     pub definition: OriginDefinition,
     pub initial_controller: Option<i64>,
+    /// Captured once at creation, while the original card is still on the other side.
+    pub copied_from_opponent_at_birth: bool,
     pub creator: Option<OriginCreator>,
     pub displayed_creator: Option<OriginCreator>,
     /// Sticky since the entity's first observed definition; revealing a hidden
     /// identity alone does not set this flag.
     pub identity_changed: bool,
     pub transformed_from_card: Option<i64>,
+    pub transform_count: Option<i64>,
+    pub shifting: Option<bool>,
     pub forged: Option<bool>,
 }
 
@@ -632,12 +1200,52 @@ pub const MINION_MANA_SPENT_TAG: &str = "HM_MINION_MANA_SPENT";
 ///   升级酒馆按钮），不是牌。
 pub const PLAY_MANA_SPENT_TAG: &str = "HM_PLAY_MANA_SPENT";
 
+/// A card left HAND for PLAY, whose full zone event is held until play resolution.
+/// This observation only changes the visible hand while the resolution is pending.
+pub(crate) const DEFERRED_HAND_EXIT_TAG: &str = "HM_DEFERRED_HAND_EXIT";
+
+/// A live increase between two known player healing totals, excluding entity definitions.
+pub(crate) const HEALING_INCREASE_TAG: &str = "HM_HEALING_INCREASE";
+
 /// `PowerEvent::Discover` 的一个候选（实体 id + 卡号）。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiscoverChoice {
     pub entity_id: i64,
     pub card_id: String,
+    /// The revealed minion explicitly linked to this local Dark Gift option.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dark_gift_minion: Option<DiscoverMinion>,
+    /// Newer options list the minion itself and link it to the offered gift.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dark_gift: Option<DiscoverLinkedCard>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoverLinkedCard {
+    pub entity_id: i64,
+    pub card_id: String,
+}
+
+/// The companion in logs that list the gift as the option.
+pub type DiscoverMinion = DiscoverLinkedCard;
+
+impl DiscoverChoice {
+    /// The minion shown with a Dark Gift, or the original option when no pair was revealed.
+    pub(crate) fn displayed_card(&self) -> (i64, &str) {
+        self.dark_gift_minion.as_ref().map_or((self.entity_id, self.card_id.as_str()), |minion| {
+            (minion.entity_id, minion.card_id.as_str())
+        })
+    }
+
+    pub(crate) fn offered_gift(&self) -> Option<(i64, &str)> {
+        if self.dark_gift_minion.is_some() {
+            Some((self.entity_id, &self.card_id))
+        } else {
+            self.dark_gift.as_ref().map(|gift| (gift.entity_id, gift.card_id.as_str()))
+        }
+    }
 }
 
 impl PowerEvent {
@@ -654,6 +1262,9 @@ impl PowerEvent {
     fn kind(&self) -> &'static str {
         match self {
             PowerEvent::GameStart { .. } => "gameStart",
+            PowerEvent::SpellTargetOption { .. } => "spellTargetOption",
+            PowerEvent::SpellTargetBranch { .. } => "spellTargetBranch",
+            PowerEvent::SpellTargetOptionsExpired => "spellTargetOptionsExpired",
             PowerEvent::GameMeta { .. } => "gameMeta",
             PowerEvent::LocalPlayer { .. } => "localPlayer",
             PowerEvent::Turn { .. } => "turn",
@@ -664,14 +1275,25 @@ impl PowerEvent {
             PowerEvent::Reveal { .. } => "reveal",
             PowerEvent::Joust { .. } => "joust",
             PowerEvent::DeckShuffled { .. } => "deckShuffled",
+            PowerEvent::DeckTransformTarget { .. } => "deckTransformTarget",
             PowerEvent::DeckEdge { .. } => "deckEdge",
+            PowerEvent::WorldPillarHand { .. } => "worldPillarHand",
+            PowerEvent::DiscoverShuffleResult { .. } => "discoverShuffleResult",
+            PowerEvent::EnemyDeckEffectResult { .. } => "enemyDeckEffectResult",
+            PowerEvent::DrawnSpellCopies { .. } => "drawnSpellCopies",
+            PowerEvent::NoxiousBribeCopy { .. } => "noxiousBribeCopy",
+            PowerEvent::DrawnSpellCast { .. } => "drawnSpellCast",
             PowerEvent::Counts { .. } => "counts",
             PowerEvent::Hero { .. } => "hero",
+            PowerEvent::CurrentHero { .. } => "currentHero",
             PowerEvent::Attack { .. } => "attack",
             PowerEvent::Damage { .. } => "damage",
             PowerEvent::Fatigue { .. } => "fatigue",
             PowerEvent::Discover { .. } => "discover",
             PowerEvent::DiscoverEnd { .. } => "discoverEnd",
+            PowerEvent::AyaCoinChoice { .. } => "ayaCoinChoice",
+            PowerEvent::AyaCoinResolution { .. } => "ayaCoinResolution",
+            PowerEvent::HandSpellReplaced { .. } => "handSpellReplaced",
             PowerEvent::PlayerTag { .. } => "playerTag",
             PowerEvent::EntityTag { .. } => "entityTag",
             PowerEvent::PlayerTeam { .. } => "playerTeam",
@@ -680,9 +1302,30 @@ impl PowerEvent {
             PowerEvent::Rewind { .. } => "rewind",
             PowerEvent::ActionCheckpoint { .. } => "actionCheckpoint",
             PowerEvent::ActionRollback { .. } => "actionRollback",
+            PowerEvent::ManaExhausted { .. } => "manaExhausted",
+            PowerEvent::TurnEndedWithoutMana { .. } => "turnEndedWithoutMana",
+            PowerEvent::CardPlayCount { .. } => "cardPlayCount",
+            PowerEvent::SecondCardDrawn { .. } => "secondCardDrawn",
+            PowerEvent::HeroPowerUsed { .. } => "heroPowerUsed",
             PowerEvent::SecretTriggered { .. } => "secretTriggered",
             PowerEvent::PowerBlockEnd { .. } => "powerBlockEnd",
             PowerEvent::SubSpellEnd { .. } => "subSpellEnd",
+            PowerEvent::BeatrixDeckCopies { .. } => "beatrixDeckCopies",
+            PowerEvent::RaithBattlecry { .. } => "raithBattlecry",
+            PowerEvent::DarkGiftGranted { .. } => "darkGiftGranted",
+            PowerEvent::TrustFallPartner { .. } => "trustFallPartner",
+            PowerEvent::TitanSpawnCopy { .. } => "titanSpawnCopy",
+            PowerEvent::IvoryDiscoveryCost { .. } => "ivoryDiscoveryCost",
+            PowerEvent::UnchosenHandOptions { .. } => "unchosenHandOptions",
+            PowerEvent::AssemblyOptionRevealed { .. } => "assemblyOptionRevealed",
+            PowerEvent::IcebeltDrawPair { .. } => "icebeltDrawPair",
+            PowerEvent::HiddenHandTransform { .. } => "hiddenHandTransform",
+            PowerEvent::TransmogrifierResult { .. } => "transmogrifierResult",
+            PowerEvent::BeatrixCopyRevealed { .. } => "beatrixCopyRevealed",
+            PowerEvent::MugZeeOpeningPower { .. } => "mugZeeOpeningPower",
+            PowerEvent::HoggerCopyRevealed { .. } => "hoggerCopyRevealed",
+            PowerEvent::HoggerDeckCopies { .. } => "hoggerDeckCopies",
+            PowerEvent::GodfreyQueue { .. } => "godfreyQueue",
         }
     }
 }
@@ -705,14 +1348,21 @@ mod tests {
         "reveal",
         "joust",
         "deckShuffled",
+        "deckTransformTarget",
         "deckEdge",
+        "drawnSpellCopies",
+        "drawnSpellCast",
         "counts",
         "hero",
+        "currentHero",
         "attack",
         "damage",
         "fatigue",
         "discover",
         "discoverEnd",
+        "ayaCoinChoice",
+        "ayaCoinResolution",
+        "handSpellReplaced",
         "playerTag",
         "entityTag",
         "playerTeam",
@@ -909,9 +1559,12 @@ mod tests {
             player_id: Some(1),
             source_card_id: Some("EX1_050".into()),
             source_entity_id: None,
+            originating_card_id: None,
+            originating_entity_id: None,
             cards: vec![DiscoverChoice {
                 entity_id: 90,
                 card_id: "CS2_029".into(),
+                ..Default::default()
             }],
         };
         let s = serde_json::to_string(&ev).expect("序列化失败");
@@ -957,6 +1610,8 @@ mod tests {
             source_card_id: "MEND_304".into(),
             controller: 1,
             targets: vec![41, 42],
+            result_entity_id: None,
+            aya_coin_batch: None,
         };
         let s = serde_json::to_string(&sub_spell).expect("序列化失败");
         assert_eq!(
@@ -1005,6 +1660,7 @@ mod tests {
                 entity_id: 1,
                 controller: 1,
                 zone: String::new(),
+                creator_entity_id: None,
                 creator_card_id: None,
                 creator_dbf_id: None,
             },
@@ -1026,11 +1682,29 @@ mod tests {
                 zone: String::new(),
             },
             PowerEvent::DeckShuffled { player_id: 1 },
+            PowerEvent::DeckTransformTarget {
+                entity_id: 24, controller: 1, source: 15, source_card_id: "DRG_062".into(),
+                play_seq: std::num::NonZeroI64::new(1).unwrap(), face_revealed: false,
+            },
             PowerEvent::DeckEdge {
                 entity_id: 1,
                 controller: 1,
                 card_id: String::new(),
                 edge: hm_contract::types::DeckPositionNamed::Bottom,
+            },
+            PowerEvent::DrawnSpellCopies {
+                controller: 1,
+                source_entity_id: 10,
+                source_card_id: "TTN_845".into(),
+                play_seq: std::num::NonZeroI64::new(1).unwrap(),
+                card_id: "CS2_024".into(),
+                entities: vec![11, 12],
+            },
+            PowerEvent::DrawnSpellCast {
+                entity_id: 11,
+                controller: 1,
+                card_id: "CS2_024".into(),
+                creator_entity_id: Some(10),
             },
             PowerEvent::Counts {
                 hand: IndexMap::new(),
@@ -1041,12 +1715,21 @@ mod tests {
                 hero_card_id: String::new(),
                 card_class: None,
             },
+            PowerEvent::CurrentHero {
+                keep_prior_class: false,
+                player_id: 1,
+                hero_card_id: String::new(),
+                card_class: None,
+            },
             PowerEvent::Attack {
                 attacker_controller: 1,
                 attacker_is_hero: false,
                 target_controller: 2,
                 target_is_hero: true,
                 target_has_divine_shield: None,
+                has_redirect_target: None,
+                attack_resolution: None,
+                secret_action: None,
             },
             PowerEvent::Damage {
                 entity_id: 1,
@@ -1058,6 +1741,7 @@ mod tests {
                 attacker_entity_id: None,
                 attacker_controller: None,
                 attacker_is_minion: None,
+                secret_action: None,
             },
             PowerEvent::Fatigue {
                 player_id: 1,
@@ -1068,9 +1752,27 @@ mod tests {
                 player_id: None,
                 source_card_id: None,
                 source_entity_id: None,
+                originating_card_id: None,
+                originating_entity_id: None,
                 cards: Vec::new(),
             },
             PowerEvent::DiscoverEnd { choice_id: None },
+            PowerEvent::AyaCoinChoice {
+                source_entity_id: 10,
+                controller: 1,
+                card_id: "JAIL_504t".into(),
+            },
+            PowerEvent::AyaCoinResolution {
+                source_entity_id: 10,
+                controller: 2,
+                block_seq: 1,
+            },
+            PowerEvent::HandSpellReplaced {
+                entity_id: 11,
+                controller: 2,
+                effect_card_id: "BE_009t3".into(),
+                source_entity_id: None,
+            },
             PowerEvent::PlayerTag {
                 player_id: 1,
                 tag: String::new(),
@@ -1131,6 +1833,8 @@ mod tests {
                 source_card_id: String::new(),
                 controller: 1,
                 targets: Vec::new(),
+                result_entity_id: None,
+                aya_coin_batch: None,
             },
         ];
         assert_eq!(

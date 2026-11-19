@@ -358,8 +358,7 @@ mod tests {
                 card_id: card_id.into(),
                 count,
                 kind: GraveKind::Died,
-                died_turns: None,
-                last_seq: None,
+                deaths: Vec::new(),
             },
         )
     }
@@ -371,8 +370,7 @@ mod tests {
                 card_id: card_id.into(),
                 count: 1,
                 kind: GraveKind::Discarded,
-                died_turns: None,
-                last_seq: None,
+                deaths: Vec::new(),
             },
         )
     }
@@ -568,6 +566,7 @@ mod tests {
                     controller: 1,
                     card_id: card_id.to_owned(),
                     seq: eid,
+                    ..Default::default()
                 },
             );
         }

@@ -21,6 +21,8 @@ impl PowerLogParser {
             live_deck_reveal,
             revealed,
             identity_changed,
+            rewind_hidden_option,
+            powered_up,
             zone,
             ctrl,
             combat_tags,
@@ -34,6 +36,33 @@ impl PowerLogParser {
         };
         if !self.entities.contains_key(&id) {
             return;
+        }
+        if is_create && origin_fresh && !synthesized_snapshot && self.play_stack.last().is_some_and(|f| f.trust_fall_hands.is_some())
+            && self.tag_of(id, "ZONE") == Some("HAND") {
+            self.note_trust_fall_hand(id);
+        }
+        if self.entities.get(&id).is_some_and(|e| e.trust_fall.is_some()) {
+            if identity_changed || synthesized_snapshot {
+                self.detach_trust_fall(id);
+            } else if revealed {
+                let stats = combat_tags.contains("ATK") && combat_tags.contains("HEALTH");
+                self.observe_trust_fall_face(id, stats);
+            }
+        }
+        if is_create && origin_fresh && !synthesized_snapshot && self.play_stack.last().is_some_and(|f| f.titan_spawn.is_some()) {
+            self.note_titan_spawn_birth(id);
+        }
+        if is_create && origin_fresh && !synthesized_snapshot && self.tag_of(id, "ZONE") == Some("HAND") {
+            if let Some(pick) = self.play_stack.last_mut().and_then(|f| f.ivory_discovery.as_mut()) {
+                pick.ambiguous |= pick.hand.replace(id).is_some_and(|other| other != id);
+            }
+        }
+        // Rewind can reuse an option entity whose bracket still names a card
+        // from the discarded branch. Its new SETASIDE definition is hidden.
+        if rewind_hidden_option && self.tag_of(id, "ZONE") == Some("SETASIDE") {
+            if let Some(entity) = self.entity_mut(id).filter(|entity| !entity.card_id.is_empty()) {
+                entity.rewind_discarded_card_id = Some(std::mem::take(&mut entity.card_id).into_boxed_str());
+            }
         }
         if origin_fresh
             && !synthesized_snapshot
@@ -53,8 +82,28 @@ impl PowerLogParser {
                 OriginDefinition::Unknown
             };
             let controller = self.controller_of(id);
+            if is_create && definition == OriginDefinition::LiveCreationObserved && !self.is_bg()
+                && controller == self.local_player_id && controller > 0
+                && matches!(self.tag_of(id, "ZONE"), Some("HAND" | "SETASIDE" | "PLAY"))
+            {
+                if let [.., play, effect] = self.play_stack.as_mut_slice() {
+                    if effect.block_type == "POWER" && play.block_type == "PLAY" && effect.entity_id == play.entity_id
+                        && effect.actor_controller == play.actor_controller && effect.actor_controller > 0
+                        && effect.actor_controller != controller {
+                        effect.received_entities.push(id);
+                    }
+                }
+            }
+            let original = self.tag_int(id, "COPIED_FROM_ENTITY_ID");
+            let copied_from_opponent = definition == OriginDefinition::LiveCreationObserved
+                && controller > 0 && original > 0 && original != id
+                && self.controller_of(original) > 0 && self.controller_of(original) != controller
+                && !self.card_id_str(id).is_empty() && self.card_id_str(id) == self.card_id_str(original)
+                && matches!(self.tag_of(original, "CARDTYPE"),
+                    Some("MINION" | "SPELL" | "WEAPON" | "LOCATION" | "HERO"));
             if let Some(entity) = self.entity_mut(id) {
                 entity.origin.definition = definition;
+                entity.origin.copied_from_opponent_at_birth = copied_from_opponent;
                 entity.origin.initial_controller = (definition != OriginDefinition::Unknown
                     && controller > 0)
                     .then_some(controller);
@@ -69,6 +118,23 @@ impl PowerLogParser {
         let not_secret =
             self.tag_of(id, "CARDTYPE") == Some("ENCHANTMENT") || self.is_quest_entity(id);
         let card_id = self.card_id_of(id);
+        // Mug'Zee can grant its power after BEGIN_MULLIGAN. The marked opening
+        // trigger, fresh power and its physical creator establish the grant.
+        if is_create && origin_fresh && !synthesized_snapshot && !identity_changed
+            && matches!(card_id.as_str(), "JAIL_800hp1" | "JAIL_800hp2")
+            && self.tag_of(id, "ZONE") == Some("PLAY") && self.tag_of(id, "CARDTYPE") == Some("HERO_POWER")
+        {
+            let source = self.tag_int(id, "CREATOR");
+            let displayed = self.tag_int(id, "DISPLAYED_CREATOR");
+            let controller = self.controller_of(id);
+            if source > 0 && controller > 0 && self.controller_of(source) == controller
+                && (displayed == 0 || displayed == source)
+                && self.card_id_str(source) == crate::card_id::MUG_ZEE
+                && self.play_stack.last().is_some_and(|frame| frame.opening_trigger && frame.entity_id == source)
+            {
+                self.emit(PowerEvent::MugZeeOpeningPower { source, controller, entity: id, card_id: card_id.clone() });
+            }
+        }
         for frame in self.play_stack.iter_mut().filter(|f| f.entity_id == id) {
             // 变形后的一切 SHOW 都只描述新身份，不能再回填原未知触发。
             frame.secret_identity_changed |= identity_changed;
@@ -124,13 +190,27 @@ impl PowerLogParser {
                     zone: None,
                 };
                 self.emit(ev);
+                if is_create && !synthesized_snapshot {
+                    self.note_constable_attachment(id, int_or_zero(&attached));
+                }
             }
         }
 
         let mut entered_play = false;
         let mut counts_published = false;
+        let burned = zone.as_ref().is_some_and(|z| z.from == "DECK" && z.to == "GRAVEYARD");
         if is_create {
             let zone = self.tag_str(id, "ZONE");
+            if origin_fresh && !synthesized_snapshot {
+                if let Some(choice) = self.play_stack.last_mut().and_then(|frame| frame.discover_products.as_mut()) {
+                    match zone.as_str() {
+                        "HAND" => choice.hand.push(id),
+                        "DECK" => choice.deck.push(id),
+                        "PLAY" => choice.board.push(id),
+                        _ => {}
+                    }
+                }
+            }
             self.emit_zone_change(id, "CREATED", &zone, None, false, synthesized_snapshot);
             counts_published = true;
             entered_play = zone == "PLAY";
@@ -201,9 +281,20 @@ impl PowerLogParser {
         }
         if self.tag_of(id, "ZONE") == Some("HAND") {
             self.emit_cached_hand_state(id);
+            if !self.is_bg() && crate::card_id::has_hand_power_flag(&card_id) {
+                if let Some(active) = powered_up {
+                    self.emit_named_entity_tag(id, "POWERED_UP", if active { "1" } else { "0" });
+                }
+            }
         }
         if self.tag_of(id, "ZONE") == Some("DECK") && !self.is_bg() {
             self.emit_cached_cost(id);
+        }
+        // Publish after the Zone/Reveal that may invalidate a former identity.
+        if !self.is_bg() && card_id == crate::card_id::NAGALING {
+            if let Some(value) = self.tag_of(id, "ADDITIONAL_PLAY_REQS_1").map(str::to_owned) {
+                self.emit_named_entity_tag(id, "ADDITIONAL_PLAY_REQS_1", &value);
+            }
         }
         // Identity/zone publication clears old assembly. Publish the new halves afterwards,
         // including SETASIDE choice entities and Rajh's HERO_POWER.
@@ -214,6 +305,26 @@ impl PowerLogParser {
         }
         if count_dirty && !counts_published {
             self.emit_counts();
+        }
+        if burned {
+            self.refresh_godfrey_queue_for_burn(id);
+        }
+        if synthesized_snapshot || identity_changed {
+            if self.entities.get(&id).is_some_and(|e| e.pending_assembly.is_some()) {
+                self.entity_mut(id).unwrap().pending_assembly = None;
+            }
+        } else {
+            self.publish_pending_assembly(id);
+        }
+        if synthesized_snapshot {
+            let atlas = if self.card_id_str(id) == crate::card_id::GODFREY_ATLAS {
+                id
+            } else {
+                self.tag_int(id, "CREATOR")
+            };
+            if atlas > 0 {
+                self.emit_godfrey_queue(atlas);
+            }
         }
     }
 
@@ -374,6 +485,11 @@ impl PowerLogParser {
     }
 
     pub(super) fn reset_game(&mut self) {
+        self.option_spell = None;
+        self.published_spell_targets = false;
+        self.hand_options.clear();
+        self.option_parent = None;
+        self.assembly_refs_to_publish.clear();
         self.action_checkpoint = None;
         self.entities.clear();
         self.origin_entity_high_water = 0;
@@ -388,6 +504,7 @@ impl PowerLogParser {
         self.zero_tag_definitions.clear();
         self.live_definitions = false;
         self.pending_play_zones.clear();
+        self.pending_bribe_copies.clear();
         self.two_mana_payment_order = 0;
         self.last_two_mana_payment.clear();
         self.suppressed_play_ctrl.clear();
@@ -396,12 +513,13 @@ impl PowerLogParser {
         self.hero_emitted.clear();
         self.local_player_id = 0;
         self.mulligan_phase = false;
+        self.mulligan_choice_by_player.clear();
         self.setup_phase = true;
         self.last_turn = 0;
         self.current_player_id = 0;
         // 没等到 BLOCK_END 的 PLAY 再也封不了口：结果按未知封口，tracker 不再等它
         for frame in self.play_stack.drain(..) {
-            frame.play_target.abandon();
+            frame.abandon();
         }
         self.sub_spells.clear();
         self.results_by_pid.clear();
@@ -423,7 +541,8 @@ impl PowerLogParser {
         self.armor_damage = None;
         self.pending_discover = None;
         self.bg_next_opp_by_pid.clear();
-        self.chosen_deck_top = false;
+        self.chosen_deck_effect = None;
+        self.chosen_aya = None;
         self.bg_seat_alias_owner.clear();
         self.bg_seat_named_turn = 0;
         self.terminal_since.clear();

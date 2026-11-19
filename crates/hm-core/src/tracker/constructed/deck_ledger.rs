@@ -3,6 +3,13 @@
 use super::*;
 
 impl Tracker {
+    pub(in crate::tracker) fn deck_ends_mut(&mut self, controller: i64) -> &mut crate::tracker::session::DeckEnds {
+        if controller == self.cs.my_player_id {
+            &mut self.cs.history.deck_ends.mine
+        } else {
+            &mut self.cs.history.deck_ends.opp
+        }
+    }
     /// 这次进牌库的移动是否算一次「洗入」。
     ///
     /// 游戏的「洗入次数」按**次**计（Knockback / Underbrush Tracker / Lie in Wait 都写 each time；
@@ -34,7 +41,7 @@ impl Tracker {
         &mut self,
         entity_id: i64,
         card_id: &str,
-        creator_dbf_id: Option<i64>,
+        setup_copy: bool,
     ) {
         let generated = self.cs.my_deck_generated.contains(&entity_id);
         let origin = self.cs.my_deck_origin.get(&entity_id).cloned();
@@ -58,7 +65,13 @@ impl Tracker {
                     .insert(entity_id, card_id.to_string());
             }
             _ => {
-                if self.is_azalina_copy(None, creator_dbf_id) || self.dbf_of(card_id).is_none() {
+                if setup_copy {
+                    self.inc_created(card_id);
+                    self.cs.my_deck_origin.insert(entity_id, card_id.to_owned());
+                    self.cs.my_deck_generated.insert(entity_id);
+                } else if self.has_imported_deck() && self.dbf_of(card_id).is_none()
+                    && !self.cs.history.deck_known.mine.get(&entity_id).is_some_and(|known| known.card_id == card_id)
+                {
                     self.inc_created(card_id);
                 }
             }
@@ -108,8 +121,11 @@ impl Tracker {
         source: DeckKnownSource,
         position: Option<DeckPosition>,
     ) {
-        if entity_id == 0 || card_id.is_empty() || self.bg.bg_mode {
+        if entity_id <= 0 || controller <= 0 || card_id.is_empty() || self.bg.bg_mode {
             return;
+        }
+        if let Some(DeckPosition::Named(edge)) = position {
+            self.deck_ends_mut(controller).placed(entity_id, edge);
         }
         let position = position.or_else(|| {
             self.cs
@@ -126,6 +142,9 @@ impl Tracker {
             &mut self.cs.history.deck_known.opp
         };
         if let Some(prev) = known.get_mut(&entity_id) {
+            if prev.card_id != card_id {
+                prev.observed_cost = None;
+            }
             prev.card_id = card_id.to_string();
             if position.is_some() {
                 prev.position = position;
@@ -136,6 +155,7 @@ impl Tracker {
             entity_id,
             DeckKnownEntry {
                 card_id: card_id.to_string(),
+                observed_cost: None,
                 position,
                 source,
             },
@@ -157,10 +177,16 @@ impl Tracker {
         position: i64,
         card_id: &str,
     ) {
-        if self.bg.bg_mode {
+        if self.bg.bg_mode || entity_id <= 0 || controller <= 0 {
             return;
         }
         let mine = controller == self.cs.my_player_id;
+        let count = if mine {
+            self.cs.counts.deck_known.mine.then_some(self.cs.counts.deck.mine)
+        } else {
+            self.cs.counts.deck_known.opp.then_some(self.cs.counts.deck.opp)
+        };
+        self.deck_ends_mut(controller).positioned(entity_id, position, count);
         if position > 0 {
             self.cs
                 .history
@@ -186,6 +212,7 @@ impl Tracker {
                 entity_id,
                 DeckKnownEntry {
                     card_id: card_id.to_string(),
+                    observed_cost: None,
                     position: None,
                     source: DeckKnownSource::Reveal,
                 },
@@ -201,6 +228,7 @@ impl Tracker {
 
     /// 作废 `controller` 牌库的全部位置情报，身份保留（洗牌；越时因果战吼次数拿不准时也走这里，`deck_reverse.rs`）。
     pub(in crate::tracker) fn clear_deck_order(&mut self, controller: i64) {
+        *self.deck_ends_mut(controller) = Default::default();
         self.cs
             .history
             .deck_positions
@@ -217,6 +245,18 @@ impl Tracker {
 
     /// pipeline 1：牌库侧结算。
     pub(super) fn apply_deck_zone(&mut self, ev: &ZoneEv<'_>, from_mine: bool, az_copy: bool) {
+        let previous = ev.from_controller.unwrap_or(ev.controller);
+        if ev.from == "DECK" && ev.to == "DECK" && previous != ev.controller {
+            self.transfer_deck_entity(ev.entity_id, previous, ev.controller, ev.card_id);
+            self.note_my_deck_creator(ev.entity_id, ev.controller, ev.creator_card_id, ev.creator_dbf_id);
+            return;
+        }
+        if previous > 0 && ev.from == "DECK" && (ev.to != "DECK" || ev.from_controller.is_some()) {
+            self.deck_ends_mut(previous).leave(ev.entity_id);
+        }
+        if ev.controller > 0 && ev.to == "DECK" && (ev.from != "DECK" || ev.from_controller.is_some()) {
+            self.deck_ends_mut(ev.controller).enter(ev.entity_id);
+        }
         if ev.from == "DECK" && ev.to != "DECK" {
             self.drop_deck_known(ev.entity_id);
             // 隐藏洗入的生成牌 origin 记的是空串：离库时身份可见就补上
@@ -258,19 +298,19 @@ impl Tracker {
             ev.creator_card_id,
             ev.creator_dbf_id,
         );
-        // 我方把牌洗进对手牌库
+        // A face shown entering either deck is usable by later pool queries.
         if !ev.card_id.is_empty()
-            && !ev.setup_phase
+            && (!ev.setup_phase || (ev.from == "HAND" && ev.controller == self.cs.my_player_id))
             && !ev.synthesized_snapshot
             && self.cs.my_player_id > 0
-            && ev.controller != self.cs.my_player_id
+            && ev.controller > 0
         {
-            let mine = self.moved_into_deck_by_me(ev);
+            let shuffled_by_me = ev.controller != self.cs.my_player_id && self.moved_into_deck_by_me(ev);
             self.note_deck_known(
                 ev.entity_id,
                 ev.controller,
                 ev.card_id,
-                if mine {
+                if shuffled_by_me {
                     DeckKnownSource::ShuffledByMe
                 } else {
                     DeckKnownSource::Reveal
@@ -326,6 +366,29 @@ impl Tracker {
         }
         let snapshot_create = ev.from == "CREATED" && ev.synthesized_snapshot;
         self.record_deck_entry(ev.entity_id, ev.card_id, snapshot_create, to_mine);
+    }
+
+    pub(super) fn transfer_deck_entity(&mut self, entity: i64, from: i64, to: i64, card_id: &str) {
+        let from_mine = from == self.cs.my_player_id;
+        let to_mine = to == self.cs.my_player_id;
+        if from <= 0 || to <= 0 || from_mine == to_mine {
+            return;
+        }
+        let known = if from_mine { &self.cs.history.deck_known.mine } else { &self.cs.history.deck_known.opp };
+        let face = if card_id.is_empty() {
+            known.get(&entity).map(|c| c.card_id.clone()).unwrap_or_default()
+        } else {
+            card_id.to_owned()
+        };
+        self.deck_ends_mut(from).leave(entity);
+        self.deck_ends_mut(to).enter(entity);
+        self.drop_deck_known(entity);
+        self.settle_deck_exit(entity, from_mine, &face);
+        if !self.original_deck_entity(entity, to_mine) {
+            self.deck_generated_mut(to_mine).insert(entity);
+        }
+        self.record_deck_entry(entity, &face, false, to_mine);
+        self.note_deck_known(entity, to, &face, DeckKnownSource::Reveal, None);
     }
 
     /// 同实体回到牌库恢复自己的原始条目；新来源只计生成桶。隐藏快照保留已有身份。
@@ -404,7 +467,7 @@ impl Tracker {
         ctx.block_controller == me
     }
 
-    pub(super) fn original_deck_entity(&self, entity_id: i64, mine: bool) -> bool {
+    pub(in crate::tracker) fn original_deck_entity(&self, entity_id: i64, mine: bool) -> bool {
         self.deck_origins(mine).contains_key(&entity_id)
             && !self.deck_generated(mine).contains(&entity_id)
     }
@@ -498,14 +561,20 @@ impl Tracker {
     pub(super) fn debit_my_deck_card(&mut self, entity_id: i64, card_id: &str) {
         if self.cs.my_deck_generated.contains(&entity_id) {
             self.dec_created_only(card_id);
-        } else if self.cards.get_by_alias(card_id).is_none() && self.deck_has_unresolved_entries() {
-            self.cs
-                .history
-                .my_unresolved_draws
-                .insert(entity_id, card_id.to_string());
-        } else {
-            self.dec_remaining(card_id);
+        } else if self.has_imported_deck() {
+            if self.cards.get_by_alias(card_id).is_none() && self.deck_has_unresolved_entries() {
+                self.cs.history.my_unresolved_draws.insert(entity_id, card_id.to_string());
+            } else {
+                self.dec_remaining(card_id);
+            }
         }
+    }
+
+    /// Without a starting list, an ordinary draw supplies no evidence of an outside card.
+    pub(super) fn drawn_face_outside_list(&mut self, entity_id: i64, card_id: &str) -> bool {
+        self.has_imported_deck()
+            && !self.cs.history.my_unresolved_draws.contains_key(&entity_id)
+            && self.dbf_of(card_id).is_none()
     }
 
     /// 卡组条目里有卡库解析不出的 dbf（补丁日卡库落后）。
@@ -531,7 +600,7 @@ impl Tracker {
             }
             if known && self.dbf_of(&card_id).is_some() {
                 self.dec_remaining(&card_id);
-            } else if self.cs.my_hand.contains_key(&entity_id) {
+            } else if self.has_imported_deck() && self.cs.my_hand.contains_key(&entity_id) {
                 self.cs.my_hand_gained.insert(
                     entity_id,
                     HandGained {
@@ -582,6 +651,9 @@ impl Tracker {
 
     /// 增加我方卡组剩余张数。
     pub(super) fn inc_remaining(&mut self, card_id: &str) {
+        if !self.has_imported_deck() {
+            return;
+        }
         if let Some(e) = self.deck.entry_of_mut(&*self.cards, card_id) {
             if e.remaining < e.initial {
                 e.remaining += 1;

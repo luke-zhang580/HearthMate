@@ -20,7 +20,7 @@
 
 use crate::card_id::strip_set_prefix;
 use crate::cards_db::CardData;
-use crate::rules::pools::HandCondition;
+use crate::rules::pools::{BoardAlly, HandCondition};
 use hm_contract::presentation::UiText;
 use hm_contract::types::{DynamicRelatedKind, DynamicRelatedVM, MatchSide};
 
@@ -47,11 +47,19 @@ impl ConditionVerdict {
 /// 条件已满足的原因文案：`cond.*` 键，学派与数值走变量，不拼串。
 fn condition_reason(rule: &HandCondition) -> UiText {
     match rule {
+        HandCondition::ExcavatedTwice => UiText::key("pop.excavatedTwice"),
+        HandCondition::FiveCorpses => UiText::key("pop.keepThreeUndead"),
+        HandCondition::TenManaCrystals => UiText::key("pop.hasTenManaCrystals"),
+        HandCondition::EquippedWeapon => UiText::key("cond.weaponEquipped"),
+        HandCondition::FriendlyMinion(BoardAlly::Murloc) => UiText::key("cond.friendlyMurloc"),
+        HandCondition::FriendlyMinion(BoardAlly::Mech) => UiText::key("cond.friendlyMech"),
+        HandCondition::FriendlyMinion(BoardAlly::Treant) => UiText::key("cond.friendlyTreant"),
         HandCondition::PlayedThisGame => UiText::key("cond.playedThisGame"),
         HandCondition::SchoolThisTurn { school } => UiText::with_vars(
             "cond.schoolThisTurn",
             [("school", UiText::key(format!("school.{school}")))],
         ),
+        HandCondition::LastTurnSpell => UiText::key("cond.lastTurnSpell"),
         HandCondition::LastTurnNoMinion => UiText::key("cond.lastTurnNoMinion"),
         HandCondition::DeckAtLeast { min } => {
             UiText::with_vars("cond.deckAtLeast", [("n", UiText::raw(min.to_string()))])
@@ -60,10 +68,56 @@ fn condition_reason(rule: &HandCondition) -> UiText {
             "cond.startMinionCost",
             [("n", UiText::raw(total.to_string()))],
         ),
+        HandCondition::StartDistinctCosts { min } => UiText::with_vars(
+            "cond.startDistinctCosts",
+            [("n", UiText::raw(min.to_string()))],
+        ),
     }
 }
 
 impl Tracker {
+    pub(super) fn missing_for_resource_condition(&self, rule: &HandCondition, side: MatchSide) -> Option<i64> {
+        let owner = self.related_player_id(side);
+        if owner <= 0 || !self.cs.game.in_game || self.bg.bg_mode {
+            return None;
+        }
+        match rule {
+            HandCondition::TenManaCrystals => self.cs.mana.get(&owner)
+                .map(|crystals| (10 - crystals).max(0)),
+            HandCondition::FiveCorpses => self.cs.corpses.get(&owner)
+                .filter(|count| **count >= 0).map(|count| (5 - count).max(0)),
+            HandCondition::ExcavatedTwice if self.cs.history.excavated_twice.contains(&owner) => Some(0),
+            HandCondition::ExcavatedTwice if !self.cs.play_timeline.has_gap() && !self.cs.pending_overflowed
+                && self.cs.unobserved_turn.is_none() && self.cs.reconnect_board_replay.is_idle() => {
+                match self.cs.excavate_tier.get(&owner) {
+                    None | Some(0) => Some(2),
+                    Some(1) => Some(1),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn played_excavation_cards(&self, source: &str, side: MatchSide) -> Option<DynamicRelatedVM> {
+        use crate::rules::highlights::{highlight_filter_matches, HighlightZone};
+        let rule = self.rules.highlight_of(source)?;
+        let played = match side {
+            MatchSide::Me => &self.cs.played.mine,
+            MatchSide::Opp => &self.cs.played.opp,
+        };
+        let cards = sort_gen_pool(played.iter().filter(|(_, n)| **n > 0)
+            .filter_map(|(id, _)| self.cards.get_by_alias(id))
+            .filter(|card| rule.filters_in(HighlightZone::Hand).any(|(filter, _)|
+                highlight_filter_matches(&*self.cards, card, filter) == Some(true)))
+            .cloned().collect());
+        (!cards.is_empty()).then(|| DynamicRelatedVM {
+            kind: DynamicRelatedKind::Drawpool,
+            title_key: Some("pop.playedExcavationCards".to_owned()),
+            cards: cards.iter().map(CardData::to_lite).collect(), ..Default::default()
+        })
+    }
+
     /// 手牌条件卡的条件区块（[`Tracker::deck_condition_for`] 的手牌条件分支）。只看我方；拿不准不出。
     pub(super) fn condition_hint_for(
         &self,
@@ -104,12 +158,58 @@ impl Tracker {
             return None;
         }
         match rule {
+            HandCondition::ExcavatedTwice | HandCondition::FiveCorpses | HandCondition::TenManaCrystals => self
+                .missing_for_resource_condition(rule, MatchSide::Me)
+                .map(|missing| ConditionVerdict::of(missing == 0)),
+            HandCondition::EquippedWeapon => Some(ConditionVerdict::of(
+                self.weapon_slot(self.cs.my_player_id)?.is_some(),
+            )),
             HandCondition::PlayedThisGame => self.played_copy_this_game(card_id),
+            HandCondition::FriendlyMinion(ally) => self.board_allies(*ally)
+                .map(|cards| ConditionVerdict::of(!cards.is_empty())),
             HandCondition::SchoolThisTurn { school } => self.school_cast_this_turn(school),
+            HandCondition::LastTurnSpell => self.spell_cast_last_turn(),
             HandCondition::LastTurnNoMinion => self.no_minion_last_turn(),
             HandCondition::DeckAtLeast { min } => self.deck_at_least(*min),
             HandCondition::StartMinionCost { total } => self.start_minion_cost_is(*total),
+            HandCondition::StartDistinctCosts { min } => self.start_distinct_costs(*min),
         }
+    }
+
+    /// Return the living friendly entities that enable this battlecry. An unidentified slot
+    /// can hide an enabler, but cannot invalidate one already observed.
+    pub(super) fn board_allies(&self, ally: BoardAlly) -> Option<Vec<(i64, &str)>> {
+        let player = self.cs.my_player_id;
+        if player <= 0 || !self.cs.game.in_game || self.bg.bg_mode {
+            return None;
+        }
+        let mut found = Vec::new();
+        let mut uncertain = self.cs.unknown_type_in_play.values().any(|&owner| owner <= 0 || owner == player)
+            || !self.cs.reconnect_board_replay.is_idle() || self.cs.play_timeline.has_gap();
+        for (&id, minion) in &self.cs.minions_in_play {
+            if minion.controller > 0 && minion.controller != player {
+                continue;
+            }
+            let Some(card) = self.cards.get_by_alias(&minion.card_id) else {
+                uncertain = true;
+                continue;
+            };
+            let matches = match ally {
+                BoardAlly::Murloc => card.has_race("MURLOC"),
+                BoardAlly::Mech => card.has_race("MECHANICAL"),
+                BoardAlly::Treant => self.rules.counter_table_contains(
+                    super::rules_api::CounterTable::TreantTokenIds, strip_set_prefix(&minion.card_id),
+                ),
+            };
+            if matches {
+                match self.board_minion_is_dying_or_dormant(id) {
+                    Some(false) if minion.controller == player => found.push((id, minion.card_id.as_str())),
+                    Some(true) => {}
+                    _ => uncertain = true,
+                }
+            }
+        }
+        (!found.is_empty() || !uncertain).then_some(found)
     }
 
     /// 本局打出过另一张同名（剥前缀后同一身份；被反制的也算打出过，Firestone `cardsPlayedThisMatch` 同口径）。
@@ -155,6 +255,37 @@ impl Tracker {
             }
         }
         (!unknown && timeline.turn_complete(false, turn)).then(|| ConditionVerdict::of(false))
+    }
+
+    fn spell_cast_last_turn(&self) -> Option<ConditionVerdict> {
+        // The game can update the hand before it announces the next TURN.
+        let mut observed = self.cs.marshspawn_powered.iter().filter_map(|(entity, active)| {
+            self.cs.my_hand.get(entity).filter(|id| strip_set_prefix(id) == "BT_115"
+                && !self.cs.pending_hand_exits.contains(entity)).map(|_| *active)
+        });
+        if let Some(active) = observed.next() {
+            return observed.all(|other| other == active).then(|| ConditionVerdict::of(active));
+        }
+        let timeline = &self.cs.play_timeline;
+        let last = self.turn_history.my_completed.or_else(|| {
+            last_played_turn_of(true, self.cs.game.turn, self.cs.game.my_turn)
+        });
+        let Some(last) = last else {
+            return timeline.complete(true).then(|| ConditionVerdict::of(false));
+        };
+        let mine = |play: &hm_contract::types::MatchTimelinePlay| play.side == MatchSide::Me && play.turn == last;
+        let mut uncertain = false;
+        for (_, result) in timeline.records(true).filter(|(play, _)| mine(play)) {
+            if result.is_some() {
+                return Some(ConditionVerdict::of(true));
+            }
+            uncertain = true;
+        }
+        let unknown_type = timeline.records(false).any(|(play, _)| {
+            mine(play) && self.cards.get_by_alias(&play.card_id).and_then(|c| c.card_type.as_ref()).is_none()
+        });
+        (!uncertain && !unknown_type && timeline.turn_complete(true, last) && timeline.turn_complete(false, last))
+            .then(|| ConditionVerdict::of(false))
     }
 
     /// 上回合（我方上一个完整回合）没有打出随从；不满足时列出那回合打出的随从（同名只列一次）。
@@ -218,6 +349,21 @@ impl Tracker {
         Some(ConditionVerdict {
             met: sum == total,
             cards: minions,
+        })
+    }
+
+    /// Firestone's Elise check reads the printed costs in the original deck list.
+    fn start_distinct_costs(&self, min: i64) -> Option<ConditionVerdict> {
+        let mut by_cost = std::collections::BTreeMap::new();
+        for (card, _) in self.my_start_deck_copies()? {
+            if card.cost < 0 {
+                return None;
+            }
+            by_cost.entry(card.cost).or_insert(card);
+        }
+        Some(ConditionVerdict {
+            met: by_cost.len() as i64 >= min,
+            cards: by_cost.into_values().collect(),
         })
     }
 }

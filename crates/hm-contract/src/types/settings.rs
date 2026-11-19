@@ -229,6 +229,8 @@ contract_custom_default! {
         /// 悬浮层根字号缩放（相对 13px，范围约 0.85–1.3）
         pub overlay_font_scale: f64,
         pub click_through_locked: bool,
+        #[serde(default = "crate::hotkey::default_pool_hold")]
+        pub pool_scroll_binding: String,
         pub show_opponent_panel: bool,
         /// 悬浮层模块：奥秘助手
         pub show_secrets: bool,
@@ -266,6 +268,9 @@ contract_custom_default! {
         pub overlay_pos_bg: OverlayPixelPos,
         /// 竞技场逐 pick 评分面板位置
         pub overlay_pos_arena: OverlayPixelPos,
+        /// Position of the ready-up deck list.
+        #[serde(default)]
+        pub overlay_pos_arena_deck: OverlayPixelPos,
         /// 留牌助手贴牌舞台位置；{-1,-1} 表示用默认居中
         pub overlay_pos_mulligan: OverlayPixelPos,
         /// 对手手牌标记层舞台位置；{-1,-1} 表示用缺省几何（居中方形舞台）
@@ -438,8 +443,18 @@ contract_custom_default! {
         pub bg_pinned_minions: Vec<String>,
         /// 跨局记住的置顶种族（`MURLOC` / `MECH` …）；同上
         pub bg_pinned_races: Vec<String>,
+        #[serde(default)]
+        pub bg_pinned_tiers: Vec<String>,
+        #[serde(default)]
+        pub bg_pinned_mechanics: Vec<String>,
         /// 置顶跨局记住（缺省 false = 只在本局有效）
         pub bg_pins_remember: bool,
+        #[serde(default)]
+        pub bg_shop_highlight_golden: bool,
+        #[serde(default)]
+        pub bg_shop_suggest_cards: bool,
+        #[serde(default)]
+        pub bg_shop_suggest_tribes: bool,
 
         /// 磁盘 settings.json 版本。读盘只认 [`CURRENT_SETTINGS_VERSION`]：缺键或别的版本整份按坏档
         /// 重置为出厂值。由宿主读写盘维护，界面不可写。
@@ -471,6 +486,7 @@ impl Default for AppSettings {
             overlay_font_scale: 1.0,
             // 新用户首局不被面板挡住操作：锁定穿透，要看说明时按住 Alt 临时交互
             click_through_locked: true,
+            pool_scroll_binding: crate::hotkey::default_pool_hold(),
             // 模块开关按 uiMode='normal' 落，口径单源 shared/uiMode.uiModeShowPatch
             show_opponent_panel: true,
             show_secrets: true,
@@ -505,6 +521,11 @@ impl Default for AppSettings {
                 anchor: None,
             },
             overlay_pos_arena: OverlayPixelPos {
+                x: -1.0,
+                y: -1.0,
+                anchor: None,
+            },
+            overlay_pos_arena_deck: OverlayPixelPos {
                 x: -1.0,
                 y: -1.0,
                 anchor: None,
@@ -614,7 +635,12 @@ impl Default for AppSettings {
             last_seen_version: String::new(),
             bg_pinned_minions: Vec::new(),
             bg_pinned_races: Vec::new(),
+            bg_pinned_tiers: Vec::new(),
+            bg_pinned_mechanics: Vec::new(),
             bg_pins_remember: false,
+            bg_shop_highlight_golden: false,
+            bg_shop_suggest_cards: false,
+            bg_shop_suggest_tribes: false,
             settings_version: CURRENT_SETTINGS_VERSION,
             main_win_bounds: ExtraWinBounds {
                 x: -1.0,

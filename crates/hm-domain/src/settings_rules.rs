@@ -86,6 +86,7 @@ pub const SETTING_SCHEMA: &[(&str, SettingKind)] = &[
     ("overlayOpacity", SettingKind::Num),
     ("overlayFontScale", SettingKind::Num),
     ("clickThroughLocked", SettingKind::Bool),
+    (hm_contract::hotkey::POOL_HOLD_SETTING, SettingKind::Str),
     ("showOpponentPanel", SettingKind::Bool),
     ("showSecrets", SettingKind::Bool),
     ("showOppHandMarkers", SettingKind::Bool),
@@ -107,6 +108,7 @@ pub const SETTING_SCHEMA: &[(&str, SettingKind)] = &[
     ("overlayPosOpp", SettingKind::PosPx),
     ("overlayPosBg", SettingKind::PosPx),
     ("overlayPosArena", SettingKind::PosPx),
+    ("overlayPosArenaDeck", SettingKind::PosPx),
     ("overlayPosMulligan", SettingKind::PosPx),
     ("overlayPosOppHandMarkers", SettingKind::PosPx),
     ("overlaySizeDeck", SettingKind::Size),
@@ -181,7 +183,12 @@ pub const SETTING_SCHEMA: &[(&str, SettingKind)] = &[
     // 战棋随从 / 种族置顶
     ("bgPinnedMinions", SettingKind::IdList),
     ("bgPinnedRaces", SettingKind::IdList),
+    ("bgPinnedTiers", SettingKind::IdList),
+    ("bgPinnedMechanics", SettingKind::IdList),
     ("bgPinsRemember", SettingKind::Bool),
+    ("bgShopHighlightGolden", SettingKind::Bool),
+    ("bgShopSuggestCards", SettingKind::Bool),
+    ("bgShopSuggestTribes", SettingKind::Bool),
     ("settingsVersion", SettingKind::Version),
     // 国服官网卡库兜底（缺省关）
     ("cnCardsFallback", SettingKind::Bool),
@@ -582,6 +589,11 @@ fn sanitize_settings(raw: &Value, drop_secret_placeholders: bool) -> Map<String,
                         .as_str()
                         .and_then(|s| list.iter().find(|v| **v == s))
                         .map(|s| Value::from(*s))
+                } else if key == hm_contract::hotkey::POOL_HOLD_SETTING {
+                    value.as_str().filter(|s| s.len() <= MAX_SETTING_STR_LEN)
+                        .map(str::trim)
+                        .filter(|s| s.is_empty() || hm_contract::hotkey::PoolHoldBinding::parse(s).is_some())
+                        .map(Value::from)
                 } else if SETTINGS_HOTKEY_KEYS.contains(&key.as_str()) {
                     // 与注册前同一道归一（去首尾空白）
                     value

@@ -187,14 +187,11 @@ pub(crate) fn hs_board_span(inner_w: f64, inner_h: f64) -> (f64, f64) {
     (mx(0.0, w / 2.0 - half), mn(w, w / 2.0 + half))
 }
 
-/// 避让区：结束回合按钮 / 出牌历史栏 / 双方英雄簇 / 对手手牌扇形。
+/// 用于默认落位的牌桌几何。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AvoidZoneId {
     EndTurn,
     History,
-    HeroMine,
-    HeroOpp,
-    OppHand,
 }
 
 /// 避让区矩形：客户区整数像素。
@@ -207,10 +204,10 @@ pub(crate) struct AvoidZone {
     pub h: f64,
 }
 
-/// 避让区依次为 endTurn、history、heroOpp、heroMine、oppHand。
+/// 默认落位参考：结束回合按钮和出牌历史。
 ///
 /// 系数一律以**客户区高**为单位、相对 4:3 牌桌区取，数值是 1080p 画面的估值——**待真机校准**。
-pub(crate) fn overlay_avoid_zones(inner_w: f64, inner_h: f64) -> Vec<AvoidZone> {
+fn overlay_avoid_zones(inner_w: f64, inner_h: f64) -> [AvoidZone; 2] {
     let w_ = mx(1.0, inner_w);
     let h_ = mx(1.0, inner_h);
     let (board_left, board_right) = hs_board_span(w_, h_);
@@ -225,7 +222,7 @@ pub(crate) fn overlay_avoid_zones(inner_w: f64, inner_h: f64) -> Vec<AvoidZone> 
             h: js_round(h),
         }
     };
-    vec![
+    [
         // 结束回合：牌桌右缘内侧、纵向正中偏上
         bx(
             AvoidZoneId::EndTurn,
@@ -241,29 +238,6 @@ pub(crate) fn overlay_avoid_zones(inner_w: f64, inner_h: f64) -> Vec<AvoidZone> 
             0.12 * h_,
             0.095 * h_,
             0.74 * h_,
-        ),
-        // 英雄簇（英雄 + 技能 + 武器）：水平居中，对手在上、我方在下
-        bx(
-            AvoidZoneId::HeroOpp,
-            w_ / 2.0 - 0.18 * h_,
-            0.07 * h_,
-            0.36 * h_,
-            0.23 * h_,
-        ),
-        bx(
-            AvoidZoneId::HeroMine,
-            w_ / 2.0 - 0.18 * h_,
-            0.64 * h_,
-            0.36 * h_,
-            0.24 * h_,
-        ),
-        // 对手手牌扇形：顶边、略偏左
-        bx(
-            AvoidZoneId::OppHand,
-            w_ / 2.0 - 0.25 * h_,
-            0.0,
-            0.42 * h_,
-            0.12 * h_,
         ),
     ]
 }
@@ -363,8 +337,8 @@ pub(crate) fn mulligan_stats_rects(i: &MulliganRectsInput) -> Vec<Rect> {
     let k = pos_or_one(i.scale);
     let n = if i.count >= 4 { 4 } else { i.count.max(1) };
     let nf = n as f64;
-    let opt_left = (if n == 4 { 6.0 } else { 20.0 }) * vh;
-    let opt_width = (if n == 4 { 128.0 } else { 100.0 }) * vh;
+    let opt_width = 95.0 * vh;
+    let opt_left = (ARENA_DRAFT_STAGE_W_PER_H * 100.0 * vh - opt_width) / 2.0;
     let cell_w = opt_width / nf;
     let stats_w = mn(cell_w - 0.8 * vh, 22.0 * vh * k);
     let top = i.stage_y + 16.0 * vh;
@@ -708,7 +682,7 @@ pub(crate) fn opp_hand_marker_drops(
 }
 
 /// 对手手牌标记舞台的矩形（Firestone `opponent-hand-widget`）：宽 = min(W, H)、高 = 0.1×H、水平居中；
-/// 缺省原点取窗口水平中线 `0.5(W−H)`（与 Firestone 的 0.53W 差额待真机校准，交给拖柄）。
+/// 缺省原点取窗口水平中线 `0.5(W−H)`。
 pub(crate) fn hand_markers_stage_rect(inner_w: f64, inner_h: f64) -> StageRect {
     let h = mx(1.0, inner_h);
     let w = mx(1.0, inner_w);
@@ -795,22 +769,11 @@ pub(crate) fn body_zoom_needs_fix(now: f64, avail: f64, slop: f64) -> bool {
 
 /* ───────────────────────── 穿透白名单与命中矩形选择器 ───────────────────────── */
 
-/// 可交互命中白名单与锁定态的命中矩形选择器（去掉三枚拖柄）：表在契约里，冒烟按同一张表量 DOM 矩形。
+/// 可交互命中白名单与锁定态的命中矩形选择器（去掉两枚拖柄）：表在契约里，冒烟按同一张表量 DOM 矩形。
 pub(crate) use hm_contract::overlay::OVERLAY_IGNORE_CLOSEST_SEL;
 use hm_contract::overlay::OVERLAY_RECT_SEL_LOCKED;
 
-/// 悬浮层的悬停容器与它们的可命中块 `(container, hit)`。`hit` 必须在
-/// OVERLAY_IGNORE_CLOSEST_SEL 中；本表只描述指针悬停容器。
-pub(crate) const OVERLAY_HOVER_CONTAINERS: &[(&str, &str)] = &[
-    ("#deck-body", ".panel"),
-    ("#opp-body", ".panel"),
-    ("#mulligan-options", ".mulligan-card-stats"),
-    ("#bg-body", ".panel"),
-    ("#arena-draft-body", ".panel"),
-    ("#opp-hand-markers", ".ohm-chips .ohm-chip"),
-];
-
-/// 三枚舞台拖柄：只服务「校准落位」，锁定态淡出且**不上报命中矩形**。运行期用的是由它派生的
+/// 两枚舞台拖柄：锁定态淡出且**不上报命中矩形**。运行期用的是由它派生的
 /// [`OVERLAY_RECT_SEL_LOCKED`]，这张表只给用例核对。
 #[cfg(test)]
 pub(crate) use hm_contract::overlay::OVERLAY_DRAG_HANDLE_SELS;
@@ -928,10 +891,10 @@ mod tests {
 
     // 锁定态命中矩形选择器去掉三枚拖柄，其余照报；未锁定原样
     #[test]
-    fn d8_locked_rect_selector_drops_the_three_drag_handles() {
+    fn d8_locked_rect_selector_drops_the_stage_drag_handles() {
         assert_eq!(overlay_rect_selector(false), OVERLAY_IGNORE_CLOSEST_SEL);
         let locked = selectors(overlay_rect_selector(true));
-        assert_eq!(OVERLAY_DRAG_HANDLE_SELS.len(), 3);
+        assert_eq!(OVERLAY_DRAG_HANDLE_SELS, &[".arena-draft-handle", ".mulligan-handle"]);
         for h in OVERLAY_DRAG_HANDLE_SELS {
             assert!(!locked.contains(h), "锁定态仍上报 {h}");
         }
@@ -941,27 +904,6 @@ mod tests {
     }
 
     // 选择器侧验证悬停容器的命中块均在白名单内；不验证实际 DOM 或 CSS。
-    #[test]
-    fn d1_02_hover_containers_hit_blocks_are_in_the_whitelist() {
-        let white = selectors(OVERLAY_IGNORE_CLOSEST_SEL);
-        assert!(OVERLAY_HOVER_CONTAINERS.len() >= 6, "扫描面非空");
-        for (container, hit) in OVERLAY_HOVER_CONTAINERS {
-            let id = container.strip_prefix('#').expect("以 # 开头");
-            assert!(
-                !id.is_empty() && id.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'),
-                "{container}"
-            );
-            assert!(
-                white.contains(hit),
-                "{container} 的可命中块 {hit} 不在命中白名单里：光标压上去照样穿透"
-            );
-        }
-        let mull = OVERLAY_HOVER_CONTAINERS
-            .iter()
-            .find(|(c, _)| *c == "#mulligan-options");
-        assert_eq!(mull, Some(&("#mulligan-options", ".mulligan-card-stats")));
-    }
-
     // 自动基准 = 客户区高 / 1080，夹 0.8–2；实际缩放再乘用户倍率
     #[test]
     fn ui06_base_scale_and_effective_scale() {
@@ -1198,23 +1140,14 @@ mod tests {
         near_xy(clamp_overlay_panel_pos(p, 1000.0, 800.0, 60.0), 0.0, 80.0);
     }
 
-    // 避让区按 4:3 牌桌区与客户区高取，五块、落在客户区内
+    // 默认落位参考按 4:3 牌桌区与客户区高取，落在客户区内。
     #[test]
     fn ux1_avoid_zones() {
         assert_eq!(hs_board_span(1920.0, 1080.0), (240.0, 1680.0));
         assert_eq!(hs_board_span(1440.0, 1080.0), (0.0, 1440.0), "4:3 牌桌铺满");
         let zones = overlay_avoid_zones(1920.0, 1080.0);
         let ids: Vec<AvoidZoneId> = zones.iter().map(|z| z.id).collect();
-        assert_eq!(
-            ids,
-            [
-                AvoidZoneId::EndTurn,
-                AvoidZoneId::History,
-                AvoidZoneId::HeroOpp,
-                AvoidZoneId::HeroMine,
-                AvoidZoneId::OppHand
-            ]
-        );
+        assert_eq!(ids, [AvoidZoneId::EndTurn, AvoidZoneId::History]);
         let e = zone(&zones, AvoidZoneId::EndTurn);
         assert_eq!((e.x, e.y, e.w, e.h), (1496.0, 432.0, 162.0, 151.0));
         let hi = zone(&zones, AvoidZoneId::History);
@@ -1443,16 +1376,14 @@ mod tests {
                 }
             }
         }
-        // 此输入下，对手面板横向覆盖最左格且上缘高于格底，用于验证避让。
-        let r800 = rects_for(1280.0, 800.0, 1.0, 4);
-        let opp = overlay_default_panel_pos(PanelSide::Left, 224.0, 1280.0, 800.0);
-        near(
-            mn(opp.x + 224.0, r800[0].x + r800[0].w) - mx(opp.x, r800[0].x),
-            61.0,
-        );
-        assert!(opp.y < r800[0].y + r800[0].h);
-        // 3 张（先手）时选项区在中间 100vh：1280×800 两侧面板都不压
+        // 2560×1440 后手实盘四张卡的牌面中心，允许艺术轮廓带来的测量误差。
+        let four = rects_for(2560.0, 1440.0, 1.0, 4);
+        for (rect, observed) in four.iter().zip([774.0, 1116.0, 1456.0, 1799.0]) {
+            assert!((rect.x + rect.w / 2.0 - observed).abs() <= 8.0);
+        }
+        // 3 张（先手）时按实盘卡位居中：1280×800 两侧面板都不压。
         let three = rects_for(1280.0, 800.0, 1.0, 3);
+        let opp = overlay_default_panel_pos(PanelSide::Left, 224.0, 1280.0, 800.0);
         near(
             overlay_panel_top_avoiding(
                 Rect {
@@ -1478,7 +1409,7 @@ mod tests {
         };
         let (k14, k10) = (at(1.4), at(1.0));
         assert!(k14[0].w > k10[0].w && k14[0].h > k10[0].h);
-        assert!(k14[0].w <= (128.0 * 10.8) / 4.0);
+        assert!(k14[0].w <= (95.0 * 10.8) / 4.0);
     }
 
     // 16:10 / 4:3 / 1366×768 上我方面板缺省落位让到结束回合下方
@@ -1851,18 +1782,6 @@ mod tests {
         near(turn_progress_scale(140.0), 1.0);
         near(turn_progress_scale(-5.0), 0.0);
         near(turn_progress_scale(f64::NAN), 0.0);
-    }
-
-    /// 固定提示条 pop-pin-hint 与关联卡 pop-rel-card
-    /// 可点击」：两项都在穿透白名单里；它们不是拖柄，锁定态的矩形选择器也照样上报。
-    #[test]
-    fn pinned_pop_hint_and_related_cards_stay_clickable() {
-        let all = selectors(OVERLAY_IGNORE_CLOSEST_SEL);
-        let locked = selectors(overlay_rect_selector(true));
-        for sel in [".pop-pin-hint", ".pop-rel-card"] {
-            assert!(all.contains(&sel), "{sel} 不在穿透白名单里");
-            assert!(locked.contains(&sel), "锁定态不该剔掉 {sel}");
-        }
     }
 
     /// 舞台位置保存再读取后的往返，覆盖给定 overlayPosArena 落点。

@@ -13,9 +13,16 @@ use hm_contract::types::CardBuffVM;
 
 use crate::card_id::strip_set_prefix;
 
+/// Game targeting restrictions use separate entity tags even without a printed keyword.
+pub(crate) const TARGETING_RESTRICTIONS: [&str; 5] = [
+    "CANT_BE_TARGETED", "CANT_BE_TARGETED_BY_OPPONENTS", "CANT_BE_TARGETED_BY_SPELLS",
+    "CANT_BE_TARGETED_BY_HERO_POWERS", "CANT_BE_TARGETED_BY_BATTLECRIES",
+];
+
 #[must_use]
 pub fn is_entity_keyword(tag: &str) -> bool {
     matches!(tag, "SILENCED" | "FROZEN" | "VENOMOUS")
+        || TARGETING_RESTRICTIONS.contains(&tag)
         || TRACKED_MECHANICS.iter().any(|m| m.as_str() == tag)
 }
 

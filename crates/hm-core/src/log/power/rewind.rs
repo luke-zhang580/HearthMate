@@ -1,8 +1,8 @@
 //! One action of rollback state. Rewind restores the pre-PLAY snapshot and then
 //! the log executes a new branch outside GAME_RESET (including hero powers).
 
-use super::{HsEntity, PendingDiscover, PowerEvent, PowerLogParser};
-use indexmap::{IndexMap, IndexSet};
+use super::{HsEntity, PendingDiscover, PowerEvent, PowerLogParser, PublishedHero};
+use indexmap::IndexMap;
 use std::sync::Arc;
 
 #[derive(Debug)]
@@ -18,15 +18,33 @@ pub(super) struct ActionCheckpoint {
     deck_count: IndexMap<i64, i64>,
     hero_wanted: IndexMap<i64, i64>,
     current_hero_by_pid: IndexMap<i64, i64>,
-    hero_emitted: IndexSet<i64>,
+    hero_emitted: IndexMap<i64, PublishedHero>,
     current_player_id: i64,
     terminal_since: IndexMap<i64, i64>,
     last_counts: Option<(IndexMap<i64, i64>, IndexMap<i64, i64>)>,
     pending_discover: Option<PendingDiscover>,
-    chosen_deck_top: bool,
+    chosen_deck_effect: Option<PendingDiscover>,
+    chosen_aya: Option<PendingDiscover>,
 }
 
 impl PowerLogParser {
+    pub(super) fn is_discarded_rewind_identity(&self, id: i64, card_id: &str) -> bool {
+        self.entities.get(&id).and_then(|e| e.rewind_discarded_card_id.as_deref()) == Some(card_id)
+    }
+
+    pub(super) fn rewound_play_power(&self) -> Option<i64> {
+        let effect = self.play_stack.last()?;
+        if effect.block_type != "POWER"
+            || self.tag_int(effect.entity_id, "USED_REWIND") <= 0
+            || self.play_stack.iter().any(|block| block.block_type == "GAME_RESET")
+        {
+            return None;
+        }
+        self.play_stack.iter().rfind(|block| block.block_type == "PLAY")
+            .filter(|play| play.entity_id == effect.entity_id)
+            .map(|play| play.entity_id)
+    }
+
     pub(super) fn checkpoint_action(&mut self, entity_id: i64, seq: i64) {
         // The original card may still be hidden, and hero powers are already in
         // PLAY. Never infer rewindability from cardId, keywords or HAND alone.
@@ -45,7 +63,8 @@ impl PowerLogParser {
             terminal_since: self.terminal_since.clone(),
             last_counts: self.last_counts.clone(),
             pending_discover: self.pending_discover.clone(),
-            chosen_deck_top: self.chosen_deck_top,
+            chosen_deck_effect: self.chosen_deck_effect.clone(),
+            chosen_aya: self.chosen_aya.clone(),
         });
         self.emit(PowerEvent::ActionCheckpoint {
             entity_id,
@@ -75,7 +94,8 @@ impl PowerLogParser {
         self.terminal_since = saved.terminal_since;
         self.last_counts = saved.last_counts;
         self.pending_discover = saved.pending_discover;
-        self.chosen_deck_top = saved.chosen_deck_top;
+        self.chosen_deck_effect = saved.chosen_deck_effect;
+        self.chosen_aya = saved.chosen_aya;
         self.pending_entity = None;
         self.pending_play_zones.clear();
         self.suppressed_play_ctrl.clear();

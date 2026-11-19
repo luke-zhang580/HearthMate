@@ -1,7 +1,7 @@
 //! 仓库规则数据的逐条语义锁。
 //!
 //! * `deckAffect.json` `playerEffects` 的附魔 → 来源卡映射与 `unique` / `mode` / `target` /
-//!   `progress` 逐条固定。锁表 160 行（取值 2026-11-08）的依据分三份：
+//!   `progress` 逐条固定。最初 160 行（取值 2026-11-08）的依据分三份：
 //!   - 156 条（保持上游效果值的条目）与 HDT `2698623` EffectSystem 的 156 个效果类逐条核对过
 //!     （显示卡、UniqueEffect、EffectDuration、EffectTarget 全部一致；HDT 的 5 个 MultipleTurns 效果
 //!     `ETC_335e` / `TTN_851e` / `TTN_854e` / `TTN_908e` / `WW_341e` 本项目记 `temporary`，只在附魔在场时显示）；
@@ -152,6 +152,9 @@ TID_719e TID_719 - temporary enemy -
 TID_744e TID_744 - temporary enemy -
 TIME_005t8e TIME_005t8 - conditional self -
 TIME_446e TIME_446 - conditional self -
+TIME_619e TIME_619t3 - permanent self -
+TIME_619e2 TIME_619t4 - permanent self -
+TIME_619e3 TIME_619t5 - permanent self -
 TIME_716e3 TIME_716 - temporary enemy -
 TLC_232e TLC_232 - temporary self -
 TLC_250e TLC_250 - temporary enemy -
@@ -186,6 +189,7 @@ TTN_854e TTN_854 - temporary self -
 TTN_908e TTN_908 - temporary self -
 UNG_067t1e UNG_067t1 U permanent self -
 UNG_831e UNG_831 U temporary enemy -
+UNG_916e UNG_916 - temporary self -
 VAC_332e VAC_332 - conditional self -
 VAC_409e VAC_409 - conditional self -
 VAC_426e VAC_426 - permanent self -
@@ -284,7 +288,8 @@ fn player_effects_match_the_locked_table() {
             problems.push(format!("{id}：表里 {got:?} ≠ 锁表 {want:?}"));
         }
     }
-    assert_eq!(seen.len(), 160, "锁表行数");
+    // The three stackable Boons use Firestone's player-enchantment to choice mapping.
+    assert_eq!(seen.len(), 164, "锁表行数");
     let (ok, bad) = rules.rule_tables_checked();
     assert!(bad.is_empty(), "{bad:?}");
     let registered = ok

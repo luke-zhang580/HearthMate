@@ -83,6 +83,9 @@ fn attack() -> PowerEvent {
         target_controller: 2,
         target_is_hero: false,
         target_has_divine_shield: None,
+        has_redirect_target: None,
+        attack_resolution: None,
+        secret_action: None,
     }
 }
 

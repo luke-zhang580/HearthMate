@@ -31,12 +31,13 @@
 
 mod guess;
 mod hand;
+pub(super) use hand::{hand_buff_tips, hand_cost_tip, hand_generation_stats_tip, hidden_hand_cost};
 mod header;
 mod lists;
 
 use hm_contract::deck_panel::PanelAlertVM;
 use hm_contract::ipc::CounterSide;
-use hm_contract::opp_panel::{OppPanelSectionsVM, OppPanelVM};
+use hm_contract::opp_panel::{OppHandSource, OppPanelSectionsVM, OppPanelVM};
 use hm_contract::types::{OppHandCardVM, PossibleCardVM, UiText};
 use leptos::prelude::*;
 
@@ -58,12 +59,70 @@ use crate::components::card_row::card_id_opt;
 use crate::i18n::Tr;
 use crate::overlay::frame::OvlOpp as OppVM;
 
-/// 公开抽牌效果的来源，和生成者、手牌本体身份分开。
-pub(super) fn hand_drawer(card: &OppHandCardVM) -> Option<&str> {
-    card.drawer_name
+/// 公开的抽牌或取回效果。
+pub(super) fn hand_drawer_tip(tr: Tr, card: &OppHandCardVM) -> Option<(String, String)> {
+    let name = card.drawer_name
         .as_deref()
         .filter(|name| !name.is_empty())
-        .or_else(|| card.drawer_card_id.as_deref().filter(|id| !id.is_empty()))
+        .or_else(|| card.drawer_card_id.as_deref().filter(|id| !id.is_empty()))?;
+    let (label, template) = if card.source_kind == OppHandSource::Recovered {
+        ("overlay.oppHandRecovered", "overlay.recoveredFrom")
+    } else {
+        ("overlay.oppHandDrawn", "overlay.drawnBy")
+    };
+    Some((tr.get(label), tr.fmt(template, &[("name", name)])))
+}
+
+pub(super) fn unknown_hand_card_name(tr: Tr, card: &OppHandCardVM) -> Option<String> {
+    if let Some(rarity) = hand_rarity_label(tr, card) {
+        let key = match card.known_card_type.as_deref() {
+            Some("MINION") => "overlay.rarityMinion",
+            None => "overlay.rarityCard",
+            _ => "",
+        };
+        if !key.is_empty() {
+            return Some(tr.fmt(key, &[("rarity", &rarity)]));
+        }
+    }
+    let key = match card.known_card_type.as_deref() {
+        Some("SPELL") => "overlay.oppHandUnknownSpell",
+        Some("MINION") => "overlay.oppHandUnknownMinion",
+        Some("WEAPON") => "overlay.oppHandUnknownWeapon",
+        Some("LOCATION") => "overlay.oppHandUnknownLocation",
+        Some("HERO") => "overlay.oppHandUnknownHero",
+        _ => match card.icebelt_draw? {
+            hm_contract::types::IcebeltDrawHint::NonMinion => "overlay.icebeltNonMinion",
+            hm_contract::types::IcebeltDrawHint::PairContainsNonMinion => "overlay.icebeltPair",
+        },
+    };
+    Some(tr.get(key))
+}
+
+pub(super) fn hand_creator_tip(tr: Tr, card: &OppHandCardVM, name: &str) -> (String, String) {
+    let (label, description) = match card.creator_card_id.as_deref() {
+        Some("DRG_092") => ("overlay.transformation", "overlay.transformedBy"),
+        _ => ("legend.mark.created", "overlay.createdBy"),
+    };
+    (tr.get(label), tr.fmt(description, &[("name", name)]))
+}
+
+pub(super) fn hand_rarity_label(tr: Tr, card: &OppHandCardVM) -> Option<String> {
+    let key = match card.known_rarity.as_deref()? {
+        "COMMON" => "analysis.rarity.common",
+        "RARE" => "analysis.rarity.rare",
+        "EPIC" => "analysis.rarity.epic",
+        "LEGENDARY" => "analysis.rarity.legendary",
+        _ => return None,
+    };
+    Some(tr.get(key))
+}
+
+pub(super) fn icebelt_draw_tip(tr: Tr, card: &OppHandCardVM) -> Option<(String, String)> {
+    let key = match card.icebelt_draw? {
+        hm_contract::types::IcebeltDrawHint::NonMinion => "overlay.icebeltConfirmedTip",
+        hm_contract::types::IcebeltDrawHint::PairContainsNonMinion => "overlay.icebeltPairTip",
+    };
+    Some((tr.get("overlay.icebeltMagi"), tr.get(key)))
 }
 
 /// 对手面板各区块的 flex `order`：与 `overlay.css` 的类级 order 同一坐标系，同档内按
@@ -162,7 +221,7 @@ pub(crate) fn OppPanel() -> AnyView {
             <OppHeader live=live klass=klass />
             <PanelToolPops panel=PanelName::Opp />
             <AlertLine id="opp-alert" alerts=alerts />
-            <div class="panel-body" id="opp-body">
+            <div class="panel-body" id="opp-body" on:scroll=move |_| super::hit::opponent_body_scrolled()>
                 {body}
             </div>
             <CounterBadges side=CounterSide::Opp />
@@ -209,6 +268,8 @@ fn OppBody() -> impl IntoView {
         {secrets}
         <HandSection />
         <SectionHost kind=SecKind::Effects side=Side::Opp order=order::BOARD live=effects_on />
+        <SectionHost kind=SecKind::Void side=Side::Opp order=order::BOARD live=effects_on />
+        <SectionHost kind=SecKind::Godfrey side=Side::Opp order=order::BOARD live=effects_on />
         {play_order}
         <KnownSection />
         {guess}
@@ -340,8 +401,8 @@ fn ui(tr: Tr, text: &UiText) -> String {
     crate::ui_text::render(tr, text, "")
 }
 
-/// 生成牌候选池通过 `data-possible-pool` 标识交给卡牌详情展开；空池不写锚点，候选本身不进入 DOM，
-/// 卡牌大图与协同高亮按行身份回查当前帧（[`anchor_pool`]）。
+/// 生成牌候选池通过 `data-possible-pool` 标识供联动描边使用；空池不写锚点，候选本身不进入 DOM，
+/// 联动描边按行身份回查当前帧（[`anchor_pool`]）。
 fn pool_flag(cards: Option<&Vec<PossibleCardVM>>) -> Option<&'static str> {
     cards.is_some_and(|c| !c.is_empty()).then_some("1")
 }
@@ -586,6 +647,7 @@ mod tests {
                 cost: 1,
                 count: 1,
                 premium: None,
+                rarity: None,
             }],
             hand_size: 3,
             ..OppVM::default()

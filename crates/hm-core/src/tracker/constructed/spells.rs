@@ -101,6 +101,11 @@ impl Tracker {
         let mana = ev
             .being_played
             .then(|| self.spell_mana_spent(ev.entity_id, card.map(|c| c.cost)));
+        if ev.being_played {
+            if let Some(school) = card.and_then(|spell| spell.spell_school.as_deref()) {
+                self.record_held_school(ev.entity_id, mine, school, ev.card_id);
+            }
+        }
         let unconfirmed = if mine {
             &mut self.cs.history.unconfirmed_spells.mine
         } else {
@@ -173,6 +178,9 @@ impl Tracker {
                 MatchSide::Opp
             };
             self.note_once_per_game_cast(side, &play.card_id);
+            if self.rules.deck_taint_on_play(&play.card_id) {
+                self.note_deck_replacement_spell(side, &play.card_id);
+            }
             if let Some(spent) = play.mana {
                 let total = if play.mine {
                     &mut self.cs.history.spell_mana.mine

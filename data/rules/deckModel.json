@@ -28,6 +28,7 @@
     }
   },
   "taintOnPlay": {
+    "VAC_941": "弃明投暗：法术结算后，牌库中原有的非术士牌被替换",
     "EDR_873": "Envoy of the Glade：把牌库里的中立牌全部变成随机德鲁伊牌",
     "JAIL_719": "Irida Sinseeker：把牌库送进虚空，只留 1 张",
     "DRG_062": "Wyrmrest Purifier（狂野）：把牌库里的中立牌全部变成随机本职业牌",
@@ -94,6 +95,7 @@
     "WW_399": "Firestone 19.3.2 effective creator/tutor entry: drawn card is not a live creation"
   },
   "creatorDisplayParents": {
+    "UNG_916e": "UNG_916",
     "CATA_570e": "CATA_570",
     "CATA_591e": "CATA_591",
     "TLC_515e": "TLC_515",
@@ -108,6 +110,7 @@
     "ETC_367e": "ETC_367",
     "GDB_138e2": "GDB_138",
     "GDB_846hp": "GDB_846",
+    "GDB_874e": "GDB_874",
     "LOE_105e": "LOE_105",
     "LOE_115a": "LOE_115",
     "LOE_115b": "LOE_115",

@@ -28,8 +28,7 @@ pub(crate) fn ArenaStage() -> AnyView {
     stage::stage_root().into_any()
 }
 
-/// 竞技场列表面板 `#arena-draft-panel`：只在独立竞技场窗（`?panel=arena`）里出现；全屏层与其余独立窗里
-/// 照骨架留着、恒带 `hidden`（显隐由壳的 `panel_root_class` 判）。
+/// 竞技场列表面板 `#arena-draft-panel`。独立竞技场窗可显示选秀与待战列表，全屏层可显示待战牌表。
 #[component]
 pub(crate) fn ArenaDraftPanel() -> AnyView {
     list::list_root().into_any()

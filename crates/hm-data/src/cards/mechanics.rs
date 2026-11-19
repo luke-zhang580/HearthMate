@@ -30,8 +30,12 @@ struct Supplement {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct BuildFacts {
     cards: BTreeMap<String, CardFacts>,
+    /// Card text and the matching CardDefs reference confirm these printed keywords.
+    #[serde(default)]
+    reviewed_printed_keywords: BTreeMap<String, CardFacts>,
 }
 
 #[derive(Deserialize)]
@@ -93,17 +97,14 @@ pub fn supplement(cards: &mut [CardDataWire], build: Option<i64>) {
 
 /// Only an exact (id, dbfId) match takes the facts.
 fn layer(card: &mut CardDataWire, facts: &BuildFacts) {
-    let Some(fact) = facts
-        .cards
-        .get(&card.id)
-        .filter(|f| f.dbf_id == card.dbf_id)
-    else {
-        return;
-    };
-    // 事实一律排在卡面自带的机制之后、按事实表的顺序：早先烤进快照的事实挪到这里，结果与纯 HearthstoneJSON 相同
-    let mechanics = card.mechanics.get_or_insert_with(Vec::new);
-    mechanics.retain(|m| !fact.mechanics.contains(m));
-    mechanics.extend(fact.mechanics.iter().cloned());
+    for table in [&facts.cards, &facts.reviewed_printed_keywords] {
+        if let Some(fact) = table.get(&card.id).filter(|f| f.dbf_id == card.dbf_id) {
+            // Preserve source order and keep repeated layering idempotent.
+            let mechanics = card.mechanics.get_or_insert_with(Vec::new);
+            mechanics.retain(|m| !fact.mechanics.contains(m));
+            mechanics.extend(fact.mechanics.iter().cloned());
+        }
+    }
 }
 
 /// Where a card table's supplementary facts come from.
@@ -285,6 +286,13 @@ mod tests {
                     "{build}/{id}: {:?}",
                     fact.mechanics
                 );
+            }
+            for (id, fact) in &facts.reviewed_printed_keywords {
+                assert!(!id.is_empty() && fact.dbf_id > 0, "{build}/{id}");
+                assert!(!fact.mechanics.is_empty(), "{build}/{id}");
+                assert!(fact.mechanics.iter().all(|tag| {
+                    matches!(tag.as_str(), "DEATHRATTLE" | "OVERLOAD" | "SPELLPOWER" | "TAUNT" | "PREPARE")
+                }), "{build}/{id}: {:?}", fact.mechanics);
             }
         }
         let bundled = bundled_snapshot_build("enUS");

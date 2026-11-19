@@ -16,13 +16,27 @@ use hm_contract::types::{
 use super::ui_text;
 
 pub(super) fn deck() -> DeckVM {
-    DeckVM {
+    let mut deck = DeckVM {
         name: "奥秘法".into(),
         source: DeckSource::Auto,
         code: Some("AAECAf0E".into()),
         hero_dbf: None,
         total_remaining: 26,
         hand_size: 4,
+        hand: Some(vec![hm_contract::types::OwnHandCardVM {
+            condition_met: Some(ui_text("pop.conditionMet")),
+            entity_id: 42,
+            card_id: "CS2_029".into(),
+            name: "火球术".into(),
+            cost: Some(3),
+            base_cost: Some(4),
+            rarity: Some("FREE".into()),
+            pos: Some(1),
+            creator_name: Some("呓语魔典".into()),
+            acquired: Some(true),
+            forged: Some(false),
+            temporary: Some(false),
+        }]),
         cards: vec![CardVM {
             card_id: "CS2_029".into(),
             dbf_id: 315,
@@ -87,6 +101,7 @@ pub(super) fn deck() -> DeckVM {
             rate_tone: WrTone::High,
         }),
         top_known: vec![DeckKnownCardVM {
+            entity_id: Some(81),
             card_id: "CS2_032".into(),
             name: "暴风雪".into(),
             cost: 6,
@@ -101,7 +116,9 @@ pub(super) fn deck() -> DeckVM {
             source_text: Some(ui_text("status.health.errors")),
             position_text: Some(ui_text("status.health.errors")),
         }],
+        other_known: None,
         bottom_known: vec![DeckKnownCardVM {
+            entity_id: Some(82),
             card_id: "EX1_050".into(),
             name: "狡诈的盗贼".into(),
             cost: 2,
@@ -125,7 +142,12 @@ pub(super) fn deck() -> DeckVM {
             cloud_unsliced: Some(ui_text("status.health.errors")),
         }),
         lib_deck_id: Some("18f0a1b2c3d000000000001".into()),
-    }
+    };
+    let mut other = deck.top_known[0].clone();
+    other.entity_id = Some(83);
+    other.position = Some(DeckPosition::Index(5));
+    deck.other_known = Some(vec![other]);
+    deck
 }
 
 pub(super) fn opp() -> OppVM {
@@ -140,12 +162,15 @@ pub(super) fn opp() -> OppVM {
             cost: 4,
             count: 2,
             premium: Some(3),
+            rarity: Some("FREE".into()),
         }],
         summoned: vec![OppSummonedVM {
             card_id: "CS2_boar".into(),
             name: "野猪".into(),
             cost: 1,
             count: 3,
+            transformed_count: Some(1),
+            rarity: Some("FREE".into()),
             creator_card_id: Some("EX1_050".into()),
             creator_name: Some("兽群呼唤".into()),
             possible_cards: Some(vec![PossibleCardVM {
@@ -157,11 +182,28 @@ pub(super) fn opp() -> OppVM {
             markers: Some(vec![TrackedMechanic::Taunt]),
         }],
         hand: vec![OppHandCardVM {
+            generation_cost: Some(4),
+            discovered_printed_cost: Some(3),
+            minimum_discovered_cost: Some(2),
+            previous_printed_cost: Some(5),
+            generation_stats: Some([2, 2]),
+            generation_stat_bonus: Some([1, 2]),
             assemble: Some(assemble()),
             entity_id: 42,
             turn: 3,
             origin: OppHandOrigin::Drawn,
             opening_coin: Some(false),
+            coin: Some(false),
+            live_creator_pool: Some(false),
+            shifting_source_card_id: Some("TIME_448".into()),
+            transform_class: Some("ROGUE".into()),
+            transform_faction_hero: Some("SC_004".into()),
+            mirror_roll: Some(52),
+            known_card_type: Some("SPELL".into()),
+            known_rarity: Some("RARE".into()),
+            icebelt_draw: Some(hm_contract::types::IcebeltDrawHint::PairContainsNonMinion),
+            health_payment: Some(true),
+            temporary: Some(true),
             pos: Some(2),
             card_id: Some("CS2_029".into()),
             name: Some("火球术".into()),
@@ -184,8 +226,23 @@ pub(super) fn opp() -> OppVM {
                 card_id: "ENCH_1".into(),
                 name: "增益".into(),
             }]),
+            selected_dark_gifts: Some(vec![CardLiteVM {
+                retained_cost: None,
+                card_id: "EDR_100t2".into(),
+                name: "短小利爪".into(),
+                ..card_lite()
+            }]),
+            unchosen_options: Some(vec![CardLiteVM {
+                retained_cost: None,
+                card_id: "CS2_023".into(),
+                name: "奥术智慧".into(),
+                cost: 3,
+                ..card_lite()
+            }]),
+            choice_source_name: Some("命源".into()),
             pool_key: Some("CONCOCTIONS".into()),
             prepared: Some(true),
+            prepare_discount: Some(2),
             cost_delta: Some(-3),
             source_kind: OppHandSource::Drawn,
             known: Some(true),
@@ -243,6 +300,7 @@ pub(super) fn opp() -> OppVM {
         }]),
         history: Some(OppHistoryVM { wins: 2, losses: 1 }),
         deck_known: vec![DeckKnownCardVM {
+            entity_id: Some(84),
             card_id: "CS2_032".into(),
             name: "暴风雪".into(),
             cost: 6,
@@ -259,6 +317,9 @@ pub(super) fn opp() -> OppVM {
         }],
         arena_package_hints: Some(vec![ArenaPackageHintVM {
             face: CardLiteVM {
+                retained_cost: None,
+                generation_cost: None,
+                generation_discount: None,
                 card_id: "EX1_050".into(),
                 name: "狡诈的盗贼".into(),
                 cost: 2,
@@ -271,6 +332,9 @@ pub(super) fn opp() -> OppVM {
             },
             played: vec![card_lite()],
             rest: vec![CardLiteVM {
+                retained_cost: None,
+                generation_cost: None,
+                generation_discount: None,
                 card_id: "CS2_032".into(),
                 name: "暴风雪".into(),
                 cost: 6,
@@ -300,6 +364,7 @@ pub(super) fn game() -> GameVM {
         opp_think_sec: 9.25,
         coin_play: Some(CoinPlay::Coin),
         during_mulligan: Some(false),
+        mulligan_submitted: Some(true),
         pending_overflow: Some(false),
         local_unresolved: Some(false),
         unsupported_mode: Some(UnsupportedMode::Mercenaries),
@@ -342,6 +407,9 @@ pub(super) fn secrets() -> SecretVM {
             manual: Some(false),
         }],
         known: Some(vec![CardLiteVM {
+            retained_cost: None,
+            generation_cost: None,
+            generation_discount: None,
             card_id: "EX1_287".into(),
             name: "法术反制".into(),
             cost: 3,
@@ -536,7 +604,21 @@ pub(super) fn board() -> BoardVM {
 }
 
 pub(super) fn effects() -> EffectsVM {
+    let zone = hm_contract::types::SpecialZoneVM {
+        cards: vec![hm_contract::types::SpecialZoneCardVM {
+            card_id: "EX1_066".into(),
+            name: "酸性沼泽软泥怪".into(),
+            cost: 2,
+            count: 1,
+        }],
+        hidden_count: 1,
+        partial: true,
+    };
     EffectsVM {
+        void_mine: Some(zone.clone()),
+        void_opp: Some(zone.clone()),
+        godfrey_mine: Some(zone.clone()),
+        godfrey_opp: Some(zone),
         mine: vec![EffectVM {
             entity_id: Some(90),
             assemble: Some(assemble()),
@@ -596,6 +678,7 @@ pub(super) fn effects() -> EffectsVM {
                 keywords: Some(vec![ui_text("overlay.oppHandAged")]),
             },
         ],
+        ..EffectsVM::default()
     }
 }
 
@@ -604,6 +687,9 @@ pub(super) fn discover() -> DiscoverVM {
         source_name: Some("发现源".into()),
         cards: vec![DiscoverCardVM {
             entity_id: 90,
+            dark_gift: Some(hm_contract::types::DiscoverGiftVM {
+                entity_id: 91, card_id: "EDR_100t2".into(), name: "短小利爪".into(), cost: 0,
+            }),
             assemble_half: Some(1),
             assemble_selected: Some(true),
             assemble_hovered: Some(true),
@@ -617,12 +703,19 @@ pub(super) fn discover() -> DiscoverVM {
             in_arena_pool: Some(true),
             wr: Some(55.5),
             wr_n: Some(900),
+            arena_discover_sample_patch: Some(32),
+            arena_drawn_delta: Some(1.5),
+            arena_drawn_global: Some(true),
+            ..DiscoverCardVM::default()
         }],
     }
 }
 
 fn card_lite() -> CardLiteVM {
     CardLiteVM {
+        retained_cost: None,
+        generation_cost: None,
+        generation_discount: None,
         card_id: "CS2_029".into(),
         name: "火球术".into(),
         cost: 4,

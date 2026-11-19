@@ -55,6 +55,15 @@ impl Tracker {
         if !self.cs.game.in_game {
             return None;
         }
+        self.retained_match_started_at()
+    }
+
+    pub(super) fn retained_match_started_at(&self) -> Option<i64> {
+        if !self.cs.game.in_game
+            && (self.cs.game.result.is_none() || self.scene.as_deref() != Some("GAMEPLAY"))
+        {
+            return None;
+        }
         match self.game_start_log_ts {
             Some(ts) if ts <= self.now_ms() + 5000 => Some(ts),
             _ => (self.game_start_wall > 0).then_some(self.game_start_wall),
@@ -312,6 +321,8 @@ mod tests {
             hovered: None,
         };
         let discover = E::Discover {
+            originating_card_id: None,
+            originating_entity_id: None,
             choice_id: 7,
             player_id: Some(1),
             source_card_id: Some("TIME_037".into()),
@@ -322,6 +333,7 @@ mod tests {
                 .map(|c| DiscoverChoice {
                     entity_id: c.entity_id,
                     card_id: c.card_id.clone(),
+                    ..Default::default()
                 })
                 .collect(),
         };

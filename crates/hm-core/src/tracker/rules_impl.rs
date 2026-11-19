@@ -110,6 +110,10 @@ impl RulesProvider for RuleSet {
         RuleSet::normalize_secret_id(self, card_id)
     }
 
+    fn fixed_creator_secrets(&self, card_id: &str) -> Option<&[String]> {
+        RuleSet::fixed_creator_secrets(self, card_id)
+    }
+
     fn secret_ids_from_related_cards(&self, related: &[CardData]) -> Option<Vec<String>> {
         let lite: Vec<RelatedCardLite> = related.iter().map(related_lite).collect();
         self.secrets().secret_ids_from_related_cards(&lite)
@@ -321,8 +325,8 @@ mod tests {
             "镜像实体（EX1_294）在触发表内"
         );
         assert!(
-            p.secret_trigger_info("FP1_020").manual_only,
-            "复活术（FP1_020）在 manualOnly 表内"
+            p.secret_trigger_info("CFM_026").manual_only,
+            "CFM_026 仍使用手动排除"
         );
         assert!(
             !p.secrets_eliminated_by(SecretTrigger::MinionPlayed, &SecretTriggerCtx::default())

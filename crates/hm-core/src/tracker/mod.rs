@@ -46,12 +46,18 @@
 //! 缓存，先调用的一路决定缓存结果）；另由宿主负责定时器调度。
 
 mod assemble;
+mod amalgam;
 mod assemble_related;
+mod elise;
+mod shatter;
 pub mod bg_api;
 mod bg_impl;
 mod block_source;
+mod beatrix;
+mod carress;
 pub mod card_details;
 mod condition_hints;
+mod excavate;
 pub mod constructed;
 pub mod counters;
 pub mod deck;
@@ -79,7 +85,7 @@ pub mod views;
 
 use indexmap::{IndexMap, IndexSet};
 
-use crate::card_id::{card_id_lookup_keys, is_the_coin};
+use crate::card_id::is_the_coin;
 use crate::cards_db::CardsDb;
 use crate::collate::compare_card_name;
 use crate::events::PowerEvent;
@@ -89,7 +95,7 @@ use crate::log::time::LogDayCursor;
 use hm_contract::bg::BgPoolVM;
 use hm_contract::types::{
     AppSettings, BgVM, BoardVM, CoinPlay, DeckSource, DiscoverCardVM, DiscoverVM, EffectVM,
-    EffectsVM, GameVM, MatchRecord,
+    EffectsVM, GameVM, MatchRecord, SpecialZoneCardVM, SpecialZoneVM,
 };
 
 use bg_api::{BgCtx, BgOps, BgReadCtx, NoBg};
@@ -253,7 +259,8 @@ struct TurnHistory {
 
 /// 将日志观测聚合为视图状态；子模块通过 `impl Tracker` 操作同一会话。
 pub struct Tracker {
-    action_checkpoint: Option<rewind::ActionCheckpoint>,
+    // A checkpoint owns a second game session. Keep its storage off the startup thread stack.
+    action_checkpoint: Option<Box<rewind::ActionCheckpoint>>,
     /// 最近一个顶层 PLAY 的块序号（`ActionCheckpoint.block_seq`）。回溯恢复不回退它：
     /// 恢复出的挂起推断序号更小，比较落空，只会等到下一个动作边界再结算。
     root_play_seq: Option<i64>,
@@ -346,8 +353,8 @@ pub struct Tracker {
     pub used_queue_seq: i64,
     /// 本轮追赶开始时的 `used_queue_seq`（[`Tracker::restart_power_catchup`] 回滚用）。
     catchup_used_queue_seq_base: i64,
-    /// Firestone 竞技场 discover/latest 池；非竞技场对局不用。
-    arena_discover_ids: Option<IndexSet<String>>,
+    /// Firestone 竞技场发现样本的卡号和补丁号。
+    arena_discover_samples: Option<(IndexSet<String>, Option<i64>)>,
     /// 备牌区「并入牌库」的主牌条目 dbf（Commander Beatrix 的 10 张复制）：条目完全由备牌区
     /// 复制组成时才登记。抽到按游戏口径记「不在初始卡组」（Techysaurus）。
     sideboard_joined: IndexSet<i64>,
@@ -426,7 +433,7 @@ impl Tracker {
             unrecorded_notes: Vec::new(),
             used_queue_seq: 0,
             catchup_used_queue_seq_base: 0,
-            arena_discover_ids: None,
+            arena_discover_samples: None,
             sideboard_joined: IndexSet::new(),
         }
     }
@@ -796,8 +803,22 @@ impl Tracker {
                 current_player_id,
             } => self.on_turn(*turn, *current_player_id),
             PowerEvent::Mulligan { active } => {
-                self.cs.game.during_mulligan = Some(*active);
+                let previous = self.cs.game.during_mulligan.replace(*active);
+                if previous != Some(*active) && !self.bg.bg_mode {
+                    if *active {
+                        // CURRENT_PLAYER and TURN can arrive before BEGIN_MULLIGAN.
+                        self.cs.turn_start_wall = 0;
+                    } else if previous == Some(true)
+                        && !self.catchup
+                        && self.cs.game.in_game
+                        && self.cs.game.turn > 0
+                        && self.cs.current_player_at_turn > 0
+                    {
+                        self.cs.turn_start_wall = self.now_ms();
+                    }
+                }
                 if !*active {
+                    self.cs.game.mulligan_submitted = None;
                     // 过了调度：开局把自己拆掉的牌（Dragon Soul, Shattered）不再在牌库
                     self.consume_start_split_cards();
                 }
@@ -823,6 +844,26 @@ impl Tracker {
             | PowerEvent::PlayerTag { .. }
             | PowerEvent::Discover { .. }
             | PowerEvent::DiscoverEnd { .. }
+            | PowerEvent::AyaCoinChoice { .. }
+            | PowerEvent::AyaCoinResolution { .. }
+            | PowerEvent::HandSpellReplaced { .. }
+            | PowerEvent::DeckTransformTarget { .. }
+            | PowerEvent::HiddenHandTransform { .. }
+            | PowerEvent::TransmogrifierResult { .. }
+            | PowerEvent::BeatrixCopyRevealed { .. }
+            | PowerEvent::MugZeeOpeningPower { .. }
+            | PowerEvent::RaithBattlecry { .. }
+            | PowerEvent::DarkGiftGranted { .. }
+            | PowerEvent::TrustFallPartner { .. }
+            | PowerEvent::TitanSpawnCopy { .. }
+            | PowerEvent::IvoryDiscoveryCost { .. }
+            | PowerEvent::UnchosenHandOptions { .. }
+            | PowerEvent::AssemblyOptionRevealed { .. }
+            | PowerEvent::IcebeltDrawPair { .. }
+            | PowerEvent::BeatrixDeckCopies { .. }
+            | PowerEvent::HoggerCopyRevealed { .. }
+            | PowerEvent::HoggerDeckCopies { .. }
+            | PowerEvent::GodfreyQueue { .. }
             | PowerEvent::Zone { .. }
             | PowerEvent::ControlChange { .. }
             | PowerEvent::CreatorUpdate { .. }
@@ -831,12 +872,27 @@ impl Tracker {
             | PowerEvent::Joust { .. }
             | PowerEvent::DeckShuffled { .. }
             | PowerEvent::DeckEdge { .. }
+            | PowerEvent::DrawnSpellCopies { .. }
+            | PowerEvent::DrawnSpellCast { .. }
+            | PowerEvent::NoxiousBribeCopy { .. }
+            | PowerEvent::WorldPillarHand { .. }
+            | PowerEvent::DiscoverShuffleResult { .. }
+            | PowerEvent::EnemyDeckEffectResult { .. }
             | PowerEvent::Hero { .. }
+            | PowerEvent::CurrentHero { .. }
             | PowerEvent::Attack { .. }
             | PowerEvent::Damage { .. }
+            | PowerEvent::SpellTargetOption { .. }
+            | PowerEvent::SpellTargetBranch { .. }
+            | PowerEvent::SpellTargetOptionsExpired
             | PowerEvent::EntityTag { .. }
             | PowerEvent::ActionCheckpoint { .. }
             | PowerEvent::ActionRollback { .. }
+            | PowerEvent::ManaExhausted { .. }
+            | PowerEvent::TurnEndedWithoutMana { .. }
+            | PowerEvent::CardPlayCount { .. }
+            | PowerEvent::SecondCardDrawn { .. }
+            | PowerEvent::HeroPowerUsed { .. }
             | PowerEvent::Rewind { .. }
             // POWER 块结束（圣母按对手 / 我方分边，得等 localPlayer 已知）
             // 与 `SUB_SPELL_END`（黑角的烧牌账，`block_source.rs`）都进构筑会话，与其它对局事件一样先过缓冲
@@ -918,6 +974,12 @@ impl Tracker {
     ) {
         // 客户端内断线重连：同一局重打 CREATE_GAME + 全量实体快照。
         if reconnect == Some(true) && self.cs.game.in_game {
+            self.cs.pending_board_copies.clear();
+            self.cs.fins_copies.clear();
+            self.cs.cheese_upgrades.clear();
+            self.cs.murozond_members.clear();
+            self.cs.shuffled_hand_products.clear();
+            self.cs.history.my_amalgam_plays.clear();
             self.cs.play_timeline.mark_history_gap();
             self.cs.history.origin_history.mark_incomplete();
             // 会话留在内存里，断线前的牌库顶 / 底 / 序号也原样在：同样是缺口前的推断，作废
@@ -1005,6 +1067,7 @@ impl Tracker {
                 &snapshot,
                 active_code.as_deref(),
             );
+            self.apply_game_mode_flags();
             if let Some((entries, my_deck_count)) = deck_restore {
                 for (dbf, remaining) in &entries {
                     if let Some(entry) = self.deck.get_mut(*dbf) {
@@ -1049,6 +1112,7 @@ impl Tracker {
     /// 走到这里时 `reset_after_game` 刚把会话换新、`LocalPlayer` 还没到，两方 id 都还是 0，按 id 点名挑不到对手
     /// 的表；而陷害置顶 / 亡语置底这类显式标记只在已知牌表里、不进序号表，所以两张表都要抹。
     fn forget_deck_order_after_gap(&mut self) {
+        self.cs.history.deck_ends = Default::default();
         self.cs.history.deck_positions.clear();
         for entry in self
             .cs
@@ -1070,21 +1134,28 @@ impl Tracker {
         format_type: Option<&str>,
         scenario_id: Option<i64>,
     ) {
-        self.cs.meta = session::GameMeta {
-            build_number,
-            game_type: game_type.map(str::to_owned),
-            format_type: format_type.map(str::to_owned),
-            scenario_id,
-        };
-        if let Some(unsupported) = unsupported_game_mode(game_type) {
-            self.cs.game.unsupported_mode = Some(unsupported);
+        let meta = &mut self.cs.meta;
+        // DebugPrintGame rebuilds its snapshot one field at a time after reconnect.
+        meta.build_number = build_number.or(meta.build_number);
+        if let Some(game_type) = game_type {
+            meta.game_type = Some(game_type.to_owned());
         }
-        if is_battlegrounds_type(game_type) {
-            self.bg.bg_mode = true;
+        if let Some(format_type) = format_type {
+            meta.format_type = Some(format_type.to_owned());
         }
+        meta.scenario_id = scenario_id.or(meta.scenario_id);
+        self.apply_game_mode_flags();
         // 乱斗常为随机/预设卡组：本局没有新的排队事件时不得沿用上一局的 lastQueued。
         if hm_contract::game_type::GameType::TavernBrawl.is(game_type) && !self.synthesized_bind {
             self.drop_stale_brawl_deck();
+        }
+    }
+
+    fn apply_game_mode_flags(&mut self) {
+        let game_type = self.cs.meta.game_type.as_deref();
+        self.cs.game.unsupported_mode = unsupported_game_mode(game_type);
+        if is_battlegrounds_type(game_type) {
+            self.bg.bg_mode = true;
         }
     }
 
@@ -1164,7 +1235,7 @@ impl Tracker {
         }
         // 思考计时
         if !self.catchup
-            && current_player_id > 0
+            && (self.bg.bg_mode || self.cs.game.during_mulligan != Some(true))
             && (flipped || extra_turn || self.cs.turn_start_wall == 0)
         {
             if self.cs.turn_start_wall > 0 {
@@ -1183,6 +1254,7 @@ impl Tracker {
             self.cs.opp_hero_damaged_on_my_turn = None;
         }
         if was_my_turn && (!self.cs.game.my_turn || extra_turn) {
+            self.finish_end_mana_secret(turn);
             self.fire_secret_trigger(crate::rules::secrets::SecretTrigger::EndMyTurn, None, None);
         }
         // 奥秘方（对手）的回合开始：正常交给对手，或对手的额外回合；我方额外回合时它没有开始
@@ -1448,6 +1520,29 @@ impl Tracker {
             .or_else(|| self.cs.hero_classes.get(&pid).cloned())
     }
 
+    fn generation_hero(&self, player: i64) -> session::GenerationHero {
+        session::GenerationHero {
+            class: self.current_pool_hero_class(player),
+            faction_hero: self.cs.active_faction_heroes.get(&player).copied(),
+        }
+    }
+
+    fn note_faction_hero(&mut self, player: i64, id: &str) {
+        if let Some(hero) = crate::card_id::starcraft_hero(id) {
+            self.cs.active_faction_heroes.insert(player, hero);
+        } else {
+            self.cs.active_faction_heroes.shift_remove(&player);
+        }
+    }
+
+    fn current_pool_hero_class(&self, player: i64) -> Option<String> {
+        if let Some((card, class)) = self.cs.current_pool_heroes.get(&player) {
+            class.clone().or_else(|| self.cards.class_of(card))
+        } else {
+            self.class_of_player(player)
+        }
+    }
+
     /// 先后手只在调度窗口判定。
     pub(crate) fn note_opening_coin_play(&mut self) {
         if self.bg.bg_mode || !self.cs.game.in_game || self.cs.game.turn > 1 {
@@ -1485,37 +1580,17 @@ impl Tracker {
         self.cs.name.mine.as_deref()
     }
 
-    /// 更新竞技场发现候选 id。
-    pub fn set_arena_discover_ids(&mut self, ids: Option<&[String]>) {
-        let Some(ids) = ids else {
-            self.arena_discover_ids = None;
-            return;
-        };
-        let mut next: IndexSet<String> = IndexSet::new();
-        for id in ids {
-            if id.is_empty() {
-                continue;
-            }
-            for key in card_id_lookup_keys(id) {
-                next.insert(key);
-            }
-        }
-        self.arena_discover_ids = if next.is_empty() { None } else { Some(next) };
+    /// A sample identifies a specific card print. Core and expansion versions may differ.
+    pub fn set_arena_discover_samples(&mut self, ids: &[String], patch: Option<i64>) {
+        let ids: IndexSet<_> = ids.iter().filter(|id| !id.is_empty()).cloned().collect();
+        self.arena_discover_samples = (!ids.is_empty()).then_some((ids, patch));
     }
 
-    /// 当前生效的竞技场发现池键数（含去前缀后的别名键；0 = 未挂池、过滤关闭；测试用）。
+    /// 已装载的竞技场发现样本卡号数。
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn arena_discover_pool_size(&self) -> usize {
-        self.arena_discover_ids.as_ref().map_or(0, IndexSet::len)
-    }
-
-    /// 是否为当前竞技场发现候选。
-    fn arena_discover_has(&self, card_id: &str) -> bool {
-        let Some(ids) = &self.arena_discover_ids else {
-            return false;
-        };
-        card_id_lookup_keys(card_id).iter().any(|k| ids.contains(k))
+        self.arena_discover_samples.as_ref().map_or(0, |(ids, _)| ids.len())
     }
 
     /* ═══════════════════ 战棋接缝 ═══════════════════ */
@@ -1577,7 +1652,7 @@ impl Tracker {
         vm.local_unresolved = local_unresolved.then_some(true);
         vm.play_timeline_truncated = self.cs.history.play_timeline_truncated.then_some(true);
         // unsupported_mode 已在 cs.game 里，clone 时带过来
-        vm.match_started_at = self.match_started_at();
+        vm.match_started_at = self.retained_match_started_at();
         // 英雄血甲 / 法力 / 关键词 / 攻击 / 法强只在构筑局填：`cs.game` 自己从不写这些字段，战棋局保持缺省
         if !self.bg.bg_mode {
             let mine =
@@ -1667,16 +1742,21 @@ impl Tracker {
         if d.cards.is_empty() {
             return None;
         }
+        if d.source_card_id.as_deref() == Some(crate::card_id::DARK_GIFT_PROXY)
+            && (self.cs.my_player_id <= 0 || d.player_id != Some(self.cs.my_player_id))
+        {
+            return None;
+        }
         let mine = d.player_id.is_none() || d.player_id == Some(self.cs.my_player_id);
         if !mine {
             return None;
         }
-        let source = d
-            .source_card_id
-            .as_deref()
-            .and_then(|id| self.cards.get_by_alias(id));
-        let arena_gate = self.arena_discover_ids.is_some()
-            && hm_contract::game_type::is_arena_type(self.cs.meta.game_type.as_deref());
+        let source = d.originating_card_id.as_deref()
+            .and_then(|id| self.cards.get_by_alias(id))
+            .or_else(|| d.source_card_id.as_deref().and_then(|id| self.cards.get_by_alias(id)));
+        let arena_samples = self.arena_discover_samples.as_ref().filter(|_| {
+            hm_contract::game_type::is_arena_type(self.cs.meta.game_type.as_deref())
+        });
         Some(DiscoverVM {
             source_name: d
                 .source_card_id
@@ -1686,16 +1766,28 @@ impl Tracker {
                 .cards
                 .iter()
                 .map(|c| {
-                    let card = self.cards.get_by_alias(&c.card_id);
-                    let in_arena_pool = arena_gate && self.arena_discover_has(&c.card_id);
+                    let (entity_id, face) = c.displayed_card();
+                    let dark_gift = c.offered_gift().map(|(gift_entity, gift_id)| {
+                        let gift = self.cards.get_by_alias(gift_id);
+                        hm_contract::types::DiscoverGiftVM {
+                            entity_id: gift_entity,
+                            card_id: gift_id.to_owned(),
+                            name: gift.map_or_else(|| gift_id.to_owned(), |g| g.name.clone()),
+                            cost: gift.map_or(0, |g| g.cost),
+                        }
+                    });
+                    let card = self.cards.get_by_alias(face);
+                    let sample = arena_samples.filter(|(ids, _)| ids.contains(face));
                     DiscoverCardVM {
-                        entity_id: c.entity_id,
+                        entity_id,
+                        dark_gift,
                         assemble_half: self.assemble_choice_half(c.entity_id),
                         assemble: self.assemble_choice_text(c.entity_id, &c.card_id),
-                        card_id: c.card_id.clone(),
-                        name: card.map_or_else(|| c.card_id.clone(), |x| x.name.clone()),
+                        card_id: face.to_owned(),
+                        name: card.map_or_else(|| face.to_owned(), |x| x.name.clone()),
                         cost: card.map_or(0, |x| x.cost),
-                        in_arena_pool: in_arena_pool.then_some(true),
+                        in_arena_pool: sample.map(|_| true),
+                        arena_discover_sample_patch: sample.and_then(|(_, patch)| *patch),
                         ..DiscoverCardVM::default()
                     }
                 })
@@ -1707,7 +1799,10 @@ impl Tracker {
     #[must_use]
     pub fn effects_vm(&self) -> Option<EffectsVM> {
         use crate::rules::deck_affect::{PlayerEffectMode, PlayerEffectTarget};
-        if self.cs.effects.is_empty() {
+        if self.cs.effects.is_empty()
+            && self.cs.history.void_cards.is_empty()
+            && self.cs.godfrey_queues.is_empty()
+        {
             return None;
         }
         let mut mine: Vec<EffectVM> = Vec::new();
@@ -1744,7 +1839,12 @@ impl Tracker {
             }
             let card = self.cards.get(display_id);
             let mut vm = EffectVM {
-                entity_id: player_effect.is_none().then_some(e.entity_id),
+                // A controller's effect with a reviewed hover rule can be inspected
+                // using the printed card even after the spell itself left play.
+                entity_id: player_effect.is_none_or(|rule| {
+                    rule.target == PlayerEffectTarget::Controller
+                        && self.rules.highlight_of(&e.card_id).is_some()
+                }).then_some(e.entity_id),
                 card_id: display_id.to_owned(),
                 name: card.map_or_else(
                     || display_id.to_owned(),
@@ -1821,10 +1921,92 @@ impl Tracker {
         };
         sort(&mut mine);
         sort(&mut opp);
-        if mine.is_empty() && opp.is_empty() {
+        let void_mine = self.void_zone_vm(true);
+        let void_opp = self.void_zone_vm(false);
+        let godfrey_mine = self.godfrey_zone_vm(true);
+        let godfrey_opp = self.godfrey_zone_vm(false);
+        if mine.is_empty() && opp.is_empty()
+            && [&void_mine, &void_opp, &godfrey_mine, &godfrey_opp].iter().all(|zone| zone.is_none())
+        {
             return None;
         }
-        Some(EffectsVM { mine, opp })
+        Some(EffectsVM {
+            mine,
+            opp,
+            void_mine,
+            void_opp,
+            godfrey_mine,
+            godfrey_opp,
+        })
+    }
+
+    fn void_zone_vm(&self, mine: bool) -> Option<SpecialZoneVM> {
+        if self.cs.my_player_id <= 0 || self.cs.history.void_cards.is_empty() {
+            return None;
+        }
+        let cards = self
+            .cs
+            .history
+            .void_cards
+            .values()
+            .filter(|card| card.controller > 0 && (card.controller == self.cs.my_player_id) == mine)
+            .map(|card| card.card_id.as_str());
+        self.special_zone_vm(cards, 0, self.cs.play_timeline.has_gap() || self.cs.pending_overflowed)
+    }
+
+    fn godfrey_zone_vm(&self, mine: bool) -> Option<SpecialZoneVM> {
+        if self.cs.my_player_id <= 0 || self.cs.godfrey_queues.is_empty() {
+            return None;
+        }
+        let queues = self.cs.godfrey_queues.values().filter(|queue| {
+            queue.controller > 0 && (queue.controller == self.cs.my_player_id) == mine
+        });
+        let hidden = queues.clone().fold(0_i64, |total, queue| {
+            total.saturating_add(queue.count - queue.known_cards.len() as i64)
+        });
+        let cards = queues.flat_map(|queue| queue.known_cards.iter().map(|(_, id)| id.as_str()));
+        self.special_zone_vm(cards, hidden, false)
+    }
+
+    fn special_zone_vm<'a>(
+        &self,
+        ids: impl Iterator<Item = &'a str>,
+        mut hidden_count: i64,
+        partial: bool,
+    ) -> Option<SpecialZoneVM> {
+        let mut counts: IndexMap<&str, i64> = IndexMap::new();
+        for id in ids {
+            if id.is_empty() {
+                hidden_count += 1;
+            } else {
+                *counts.entry(id).or_default() += 1;
+            }
+        }
+        if counts.is_empty() && hidden_count == 0 {
+            return None;
+        }
+        let mut cards = counts
+            .into_iter()
+            .map(|(id, count)| {
+                let card = self.cards.get_by_alias(id);
+                SpecialZoneCardVM {
+                    card_id: id.to_owned(),
+                    name: card.map_or_else(|| id.to_owned(), |card| card.name.clone()),
+                    cost: card.map_or(0, |card| card.cost),
+                    count,
+                }
+            })
+            .collect::<Vec<_>>();
+        cards.sort_by(|a, b| {
+            a.cost
+                .cmp(&b.cost)
+                .then_with(|| compare_card_name(&a.name, &b.name))
+        });
+        Some(SpecialZoneVM {
+            cards,
+            hidden_count,
+            partial,
+        })
     }
 
     /// Reprints such as Legacy `LEG_` cards get their own id and dbf but keep the
@@ -1904,20 +2086,43 @@ impl Tracker {
         controller: i64,
         card_id: &str,
     ) -> Option<Vec<hm_contract::presentation::UiText>> {
-        use crate::rules::deck_affect::PlayerEffectMode;
         use hm_contract::presentation::UiText;
+        Some(
+            self.school_charge_counts(controller, card_id)?
+                .into_iter()
+                .map(|(school, n)| {
+                    UiText::with_vars(
+                        "overlay.schoolCharges",
+                        [
+                            ("school", UiText::key(format!("school.{school}"))),
+                            ("n", UiText::raw(n.to_string())),
+                        ],
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    fn remaining_spell_schools(&self, controller: i64, card_id: &str) -> Option<Vec<&'static str>> {
+        (controller > 0).then_some(())?;
+        Some(
+            self.school_charge_counts(controller, card_id)?
+                .into_iter()
+                .map(|(school, _)| school)
+                .collect(),
+        )
+    }
+
+    fn school_charge_counts(
+        &self,
+        controller: i64,
+        card_id: &str,
+    ) -> Option<impl Iterator<Item = (&'static str, i64)>> {
+        use crate::rules::deck_affect::PlayerEffectMode;
         use hm_contract::types::EffectKind;
         // HearthDb SpellSchool 1..7; missing/unrecognized tags remain unknown.
-        const KEYS: [&str; 7] = [
-            "school.ARCANE",
-            "school.FIRE",
-            "school.FROST",
-            "school.NATURE",
-            "school.HOLY",
-            "school.SHADOW",
-            "school.FEL",
-        ];
-        let mut counts = [0_i64; 7];
+        const SCHOOLS: [&str; 7] = ["ARCANE", "FIRE", "FROST", "NATURE", "HOLY", "SHADOW", "FEL"];
+        let mut counts = [0_i64; SCHOOLS.len()];
         for effect in self.cs.effects.values().filter(|effect| {
             effect.controller == controller
                 && effect.kind == EffectKind::Conditional
@@ -1936,20 +2141,7 @@ impl Tracker {
                 .filter(|n| (1..=7).contains(n))?;
             counts[school - 1] += 1;
         }
-        Some(
-            (0..7)
-                .filter(|school| counts[*school] > 0)
-                .map(|school| {
-                    UiText::with_vars(
-                        "overlay.schoolCharges",
-                        [
-                            ("school", UiText::key(KEYS[school])),
-                            ("n", UiText::raw(counts[school].to_string())),
-                        ],
-                    )
-                })
-                .collect(),
-        )
+        Some(SCHOOLS.into_iter().zip(counts).filter(|&(_, n)| n > 0))
     }
 
     /// 组装场面视图。
@@ -2047,6 +2239,62 @@ mod tests {
     use crate::log::power::PowerLogParser;
     use crate::test_support::scenario::{self, card, effect_parser, empty, header, power, ready};
     use hm_contract::types::EffectKind;
+
+    #[test]
+    fn first_turn_clock_excludes_mulligan_for_either_starting_player() {
+        for first_player in [1, 2] {
+            let mut tracker = empty(Vec::new());
+            tracker.set_now(Box::new(|| 1_000));
+            let mut parser = PowerLogParser::new();
+            tracker.feed_power_events(&header(&mut parser), false, true);
+            tracker.on_power(&PowerEvent::LocalPlayer {
+                player_id: 1,
+                name: Some("Alice#111".into()),
+            });
+            // The real 00:42 practice log reports CURRENT_PLAYER and TURN=1
+            // before entering the mulligan step.
+            let start = format!(
+                "@{} CURRENT_PLAYER=1\n@1 TURN=1\n@1 STEP=BEGIN_MULLIGAN",
+                first_player + 1
+            );
+            power(&mut parser, &mut tracker, &start, 1);
+            let opening = tracker.game_vm();
+            assert_eq!(opening.during_mulligan, Some(true));
+            assert_eq!(opening.turn_started_at, None);
+            assert!(opening.match_started_at.is_some());
+
+            tracker.set_now(Box::new(|| 142_000));
+            power(
+                &mut parser,
+                &mut tracker,
+                "@1 STEP=MAIN_READY\n@1 STEP=MAIN_START_TRIGGERS\n@1 STEP=MAIN_ACTION",
+                1,
+            );
+            let first_turn = tracker.game_vm();
+            assert_eq!(first_turn.during_mulligan, Some(false));
+            assert_eq!(first_turn.match_started_at, opening.match_started_at);
+            assert_eq!(first_turn.turn_started_at, Some(142_000));
+            assert_eq!(first_turn.my_turn, first_player == 1);
+
+            tracker.set_now(Box::new(|| 146_000));
+            tracker.on_power(&PowerEvent::Mulligan { active: false });
+            assert_eq!(tracker.game_vm().turn_started_at, Some(142_000));
+            tracker.on_power(&PowerEvent::Turn {
+                turn: 2,
+                current_player_id: 3 - first_player,
+            });
+            let next_turn = tracker.game_vm();
+            assert_eq!(next_turn.turn_started_at, Some(146_000));
+            assert_eq!(
+                next_turn.my_think_sec,
+                if first_player == 1 { 4.0 } else { 0.0 }
+            );
+            assert_eq!(
+                next_turn.opp_think_sec,
+                if first_player == 2 { 4.0 } else { 0.0 }
+            );
+        }
+    }
 
     fn effect_rules() -> crate::rules::RuleSet {
         fn temporary(card_id: &str) -> serde_json::Value {

@@ -6,6 +6,7 @@ use crate::engine::{CheckpointGame, Engine, EngineDrain, SessionRow, TruncationR
 use crate::lock_order::{LockRank, OrderedRwLock};
 use hm_contract::ipc::IpcErrorCode;
 use hm_contract::types::{AppSettings, ArenaMode, CatchupVM, DeckVM, IngestIssue, MemReaderVM};
+use hm_data::cloud::service::ArenaDiscoverSamples;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
@@ -72,6 +73,7 @@ pub struct EngineFacts {
     pub game_has_result: bool,
     /// Capture identity for read-only assembly input; rewind changes generation.
     pub assembly_match_started_at: Option<i64>,
+    pub local_player_id: Option<i64>,
     pub assembly_generation: u64,
     /// 内存侧车读到三选一候选（悬浮层显隐的 `arena_drafting`）
     pub arena_has_draft_choices: bool,
@@ -103,6 +105,7 @@ impl EngineFacts {
             my_turn: engine.my_turn(),
             game_has_result: engine.game_has_result(),
             assembly_match_started_at: engine.tracker().match_started_at(),
+            local_player_id: engine.tracker().local_player_id(),
             assembly_generation: engine.tracker().assembly_generation(),
             arena_has_draft_choices: engine.arena_has_draft_choices(),
             bg_mode,
@@ -217,7 +220,8 @@ enum Command {
     Import(String, bool),
     Clear(bool),
     Secret(String),
-    CardRelated(String, Option<hm_contract::types::CardQueryContext>),
+    ExcavatePreview(hm_contract::types::CardQueryContext),
+    CardRelated(String, Option<hm_contract::types::CardQueryContext>, bool),
     SessionPins(hm_core::bg::panel::BgPins),
     Tick(i64),
     Drain(Option<crate::engine_persist::DrainPersister>),
@@ -262,7 +266,7 @@ struct PendingInputs {
     settings: Option<(u64, AppSettings)>,
     rows: Option<(i64, Arc<Vec<SessionRow>>)>,
     cards: Option<(u64, Arc<hm_data::cards::CardsDb>, String)>,
-    discover: Option<Vec<String>>,
+    discover: Option<Arc<ArenaDiscoverSamples>>,
 }
 
 pub struct EngineHost {
@@ -438,12 +442,12 @@ impl EngineHost {
         drop(pending);
         self.wake();
     }
-    pub fn set_discover(&self, ids: Option<Vec<String>>) {
-        if let Some(ids) = ids.filter(|ids| !ids.is_empty()) {
+    pub fn set_discover(&self, samples: Option<Arc<ArenaDiscoverSamples>>) {
+        if let Some(samples) = samples {
             self.pending
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .discover = Some(ids);
+                .discover = Some(samples);
             self.wake();
         }
     }
@@ -460,17 +464,27 @@ impl EngineHost {
         &self,
         id: String,
         query: Option<hm_contract::types::CardQueryContext>,
+        opponent_row: bool,
     ) -> hm_core::tracker::card_details::CardRelatedContext {
         // 引擎不可用时没有对局上下文可用，但本卡的静态母卡 / 衍生物照样成立
         let fallback = hm_core::tracker::card_details::CardRelatedContext {
             effect_id: Some(id.clone()),
             ..Default::default()
         };
-        match self.request(Command::CardRelated(id, query)).await {
+        match self.request(Command::CardRelated(id, query, opponent_row)).await {
             Some(Reply::CardRelated(related)) => *related,
             _ => fallback,
         }
     }
+    pub async fn excavate_preview_async(
+        &self, query: hm_contract::types::CardQueryContext,
+    ) -> hm_core::tracker::card_details::CardRelatedContext {
+        match self.request(Command::ExcavatePreview(query)).await {
+            Some(Reply::CardRelated(detail)) => *detail,
+            _ => Default::default(),
+        }
+    }
+
     pub async fn import_deck_async(&self, text: String, opponent: bool) -> Option<IpcErrorCode> {
         match self.request(Command::Import(text, opponent)).await {
             Some(Reply::Error(error)) => error,
@@ -722,8 +736,8 @@ impl Actor {
             }
             self.cards_revision = revision;
         }
-        if let Some(ids) = pending.discover {
-            engine.tracker_mut().set_arena_discover_ids(Some(&ids));
+        if let Some(samples) = pending.discover {
+            engine.tracker_mut().set_arena_discover_samples(&samples.card_ids, samples.patch);
             changed = true;
         }
         if changed {
@@ -943,9 +957,16 @@ impl Actor {
                 engine.toggle_secret(&id);
                 Reply::Unit
             }
-            Command::CardRelated(id, query) => {
+            Command::ExcavatePreview(query) => {
+                return Reply::CardRelated(Box::new(engine.tracker().excavate_preview(&query)));
+            }
+            Command::CardRelated(id, query, opponent_row) => {
                 return Reply::CardRelated(Box::new(
-                    engine.tracker().card_related_context(&id, query.as_ref()),
+                    if opponent_row {
+                        engine.tracker().opponent_row_details(&id, query.as_ref())
+                    } else {
+                        engine.tracker().card_related_context(&id, query.as_ref())
+                    },
                 ))
             }
             Command::SessionPins(pins) => {
@@ -1030,7 +1051,7 @@ fn apply_log(engine: &mut Engine, input: LogInput) -> Reply {
             if !arena.is_empty() {
                 engine.feed_arena(&arena, false, now);
             }
-            engine.feed_batches(&batches, false);
+            engine.feed_batches(&batches, true);
             return Reply::Changed(engine.take_changed_at(now));
         }
         LogInput::IngestStatus { error, issues, now } => {
@@ -1333,7 +1354,7 @@ mod tests {
     fn card_related_falls_back_to_the_card_itself_without_an_engine() {
         let host = EngineHost::new();
         let related =
-            tauri::async_runtime::block_on(host.card_related_async("CS2_029".into(), None));
+            tauri::async_runtime::block_on(host.card_related_async("CS2_029".into(), None, false));
         assert_eq!(related.effect_id.as_deref(), Some("CS2_029"));
         assert!(related.dynamic.is_none() && related.assemble.is_none());
     }

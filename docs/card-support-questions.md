@@ -83,7 +83,8 @@
 - 取统计的顺序同 `getAssembleCardPool`：本模式的职业切片 → `all` 的职业切片 → 本模式合并池 → `all` 合并池，主体与组件都空的不算有数据；模式按对局类型，普通竞技场（`GT_ARENA`）与乱斗（`GT_TAVERNBRAWL`）用各自统计，其余走构筑分支。地下竞技场（`GT_UNDERGROUND_ARENA`）也走构筑，沿用当时核对的 Firestone 19.3.2 映射，实际样本仍待核对。
 - 有统计时：主体是统计里见过的可拼装随从（不限职业）、组件是见过的组件再过卡面上的组件条件（Mismatcher 的“法力值消耗不少于 5”）；都按出现局数从多到少（同数按卡名），占比四舍五入到 0.1% 为 0 的不列。没有统计时：主体按卡面条件（Firestone `BODY_RULES`），组件取全部可拼装随从。格式合法与同名 Core 去重沿用收藏池。
 - Firestone 没有组件配对排除表，原先按主体费用 +2 的窗口配组件的做法已去掉。
-- 两处不同：拉夏没有统计时 Firestone 列全部可拼装随从，这里按 U-7 不出（随包快照里四份都有拉夏，实际走不到）；Firestone 还把本局选项里见过的组件并进来，日志里拼装选项是否以选择事件出现还没有样本，暂不做（拼装进行中界面已按内存读到的实际候选显示）。
+- 11 月 13 日补齐普通及地下竞技场的赛季过滤。13 张拼装牌的主体和组件均通过本局版本检查，再按可确认的竞技场轮换取候选。轮换未知时收起主体与组件的统计候选，修补的固定超负荷运转仍可查询。观测统计取法见上方，逐模式比对见 [拼装主体与组件的竞技场轮换](firestone-parity-checklist.md#拼装主体与组件的竞技场轮换)。
+- 11 月 13 日接入日志里本局已公开的拼装组件。按选择所属玩家和来源牌保留可确认半边的组件，统计缺样本或显示占比太低时仍显示这张已观察到的卡。拉夏缺统计时可显示本局有证据的组件，主体继续按 U-7 保留未知。证据见 [本局出现过的拼装组件](firestone-parity-checklist.md#本局出现过的拼装组件)。
 - 界面只列候选，不显示占比与选中率（C 09:40）。
 
 **问题**：组件表只给出普通费用范围和已知特例。拉夏的独立精选池、部分组件互斥组合仍缺准确事实，组件范围不能当成每个组合都可实际出现。
@@ -112,7 +113,7 @@
 
 **当前口径**：拼装候选按上面的“实施”给出；观测数据只含出现过的组件，罕见组件可能缺（Firestone 同此）。以下为实施前的口径与事实，留作记录：组件表已更新至 CardDefs build 256589 的 314 个身份，普通费用范围和已知特例已建模。区分实际选项与成品，按两半还原文案与效果关联，优先展示游戏当次提供的候选；普通组件池不冒充拉夏的精选池，不编造完整精选表。已按本机 Assembly-CSharp 元数据接入对局拼装只读内存状态，并打通实体详情 IPC 与对手上下文；集中合成回归覆盖候选筛选后列索引、重复身份、选中 / 悬停、读中变化、关闭 / 重开与迟到帧，但不等于实际 build 256589 游戏进程验收。[HDT 的卡牌详情](https://github.com/HearthSim/Hearthstone-Deck-Tracker/blob/2698623dc0e91491671a614ae176f9db68831aa7/Hearthstone%20Deck%20Tracker/Hearthstone/Card.cs#L112) 把控制方传给效果半的动态池；本项目也按查询阵营和实体读取对应历史，对手实体不借用我方手牌、墓地或已施放历史。
 
-**内存读取与日志路径的差异**（实现与验收分开看）：HDT / HSTracker 的拼装选择状态（目标、实际候选、选中与悬停的半边）来自内存读取（见上表）。本项目两条路并存，共用一套半边哨兵解码（`crates/hm-core/src/tracker/assemble.rs`）。内存读取（`crates/hm-memory/src/hs/assemble.rs`，只读 `AssembleUIManager`，不注入）给的是可见、己方、未遮蔽界面的目标实体、按原顺序的实际候选实体（含重复身份）、选中的实体与悬停的半边；一次读取只在 1.5 s 内有效，要对上当前对局与己方控制者，日志里有正在进行的选择时，读到的必须与它是同一个（选择编号与候选实体逐项一致，来源实体、玩家有就比）才用，对不上就不用；日志里没有选择时，要求目标实体在可见的牌区里（`crates/hm-core/src/tracker/live_assemble.rs`）。日志路径只有实体标签里的两半 dbf（`CRAFTABLE_FIRST_HALF_DBID` / `CRAFTABLE_SECOND_HALF_DBID`，随实体定义 / `SHOW_ENTITY` 揭示 / 标签变更到达，说明哪个实体提供哪一半）与选择事件里的候选名单，没有选中 / 悬停；拼装选项是否以选择事件出现也还没有样本（见「实施」）。读到界面已关闭或被遮蔽时收起日志侧的同一选择；读取器自己不可靠（关掉、脱离、偏移存疑）时回落到日志侧、不收起；一帧读失败不发任何东西。验收时两条路分开核：内存侧核候选顺序、重复身份、选中 / 悬停与关闭 / 重选时序；日志侧只核两半标签解出的半边与成品名。
+**内存读取与日志路径的差异**（实现与验收分开看）：HDT / HSTracker 的拼装选择状态（目标、实际候选、选中与悬停的半边）来自内存读取（见上表）。本项目两条路并存，共用一套半边哨兵解码（`crates/hm-core/src/tracker/assemble.rs`）。内存读取（`crates/hm-memory/src/hs/assemble.rs`，只读 `AssembleUIManager`，不注入）给的是可见、己方、未遮蔽界面的目标实体、按原顺序的实际候选实体（含重复身份）、选中的实体与悬停的半边；一次读取只在 1.5 s 内有效，要对上当前对局与己方控制者，日志里有正在进行的选择时，读到的必须与它是同一个（选择编号与候选实体逐项一致，来源实体、玩家有就比）才用，对不上就不用；日志里没有选择时，要求目标实体在可见的牌区里（`crates/hm-core/src/tracker/live_assemble.rs`）。日志路径只有实体标签里的两半 dbf（`CRAFTABLE_FIRST_HALF_DBID` / `CRAFTABLE_SECOND_HALF_DBID`，随实体定义 / `SHOW_ENTITY` 揭示 / 标签变更到达，说明哪个实体提供哪一半）与选择事件里的候选名单，没有选中 / 悬停；四份原始标准日志中已核实 8 组由 `GENERAL` 选择事件公开的拼装选项（见「实施」）。读到界面已关闭或被遮蔽时收起日志侧的同一选择；读取器自己不可靠（关掉、脱离、偏移存疑）时回落到日志侧、不收起；一帧读失败不发任何东西。验收时两条路分开核：内存侧核候选顺序、重复身份、选中 / 悬停与关闭 / 重选时序；日志侧只核两半标签解出的半边与成品名。
 
 **未决及所需证据**：拉夏在 build 256589 的完整精选成员与组件配对排除条件（“别的项目未找到禁表”不能推出“所有组合都合法”）；炉石运行中的拼装内存读取验收，包括字段晚加载和实战关闭 / 重选时序的正样本；英雄关键词与被动英雄技能的 UI 验证。HDT / HSTracker 的内存选择状态接入与本项目日志选择路径的差异已说明（见上方「内存读取与日志路径的差异」一段），验收时两条路分开核。
 
@@ -209,7 +210,7 @@
 
 - HDT 源码库存覆盖 1,089 个文件中的 1,252 个 GetCardId 类，限定 7,156 个构筑收藏身份及静态 token 闭包，并扣除现有 genPool / poolRules / oracles / deckAffect 登记；登记缺口只是审阅入口，不等于同数量的功能缺陷。
 - 审阅与决策资料（只在维护者本机）：简单池审阅 122 项、49 个基类（含逐卡 build 256589 卡文、实际类体、基类过滤谓词、固定提交链接 / 行号 / SHA），自定义池审阅 51 项，另有简单池实施决定、语义样例（52 个形状分组、36 张样例卡附 HSJSON / CardDefs 属性及源摘要）与官方更正清单。
-- 按当前卡文纠正上游：BOT_087 / ICC_811 仅取对手职业；CAP_405t6 在同 build HSJSON 与 CardDefs 均为召唤三只 2 费随从；END_036 / TIME_035 按当前卡文及 CardDefs 的 REWIND 身份允许中立候选；TOY_830 的无依据巨型排除已移除。
+- BOT_087 和 ICC_811 仅取对手职业。CAP_405t6 在同 build HSJSON 与 CardDefs 均为召唤三只 2 费随从。END_036 米罗克的战吼只发现各职业的回溯牌，TIME_035 时间机器的亡语可以获得中立回溯牌。TOY_830 已移除无依据的巨型排除。[米罗克和时间机器的规则与候选](firestone-parity-checklist.md#米罗克的战吼和时间机器的亡语)
 - 官方依据：[28.0.2 补丁原帖](https://us.forums.blizzard.com/en/hearthstone/t/2802-patch-notes/116446/1)明确净化龙巢不再发现 Rheastrasza，许愿井可以生成巨型随从，而 Glaciate / Azerite Ox 不得直接召唤巨型；[37.0 官方补丁](https://hearthstone.blizzard.com/en-gb/news/24301454/37-0-patch-notes)给出 Beast Speaker Taka 的单卡巨型禁配依据；AT_018 / WON_063、AV_107、TTN_429t3 分别按 28.2、28.0.2、27.0.2 官方补丁补全普通召唤的巨型禁配；[ClayByte 的官方答疑](https://www.reddit.com/r/hearthstone/comments/1whw4cv/comment/pa8rflm/)确认新版古神沿用泰坦的生成限制，build 256589 的 BE_009 / BE_013 / BE_017 / BE_784 各有 OLD_GOD=1（4754）却没有 TITAN 标签。
 - 发现职业回退：固定 HDT `DiscoverPoolCard.cs` 的 FallbackClass / GetBasePool 在当前职业合法基础池为空时，尝试来源卡的唯一非中立职业。
 - 小朋友 `JAIL_458t4`（英雄攻击后随机获取一张战吼随从，其费用减 2）的职业范围：本机 `11_05` 日志里，牧师（`HERO_09aa`）从萨满对手处复制来这把武器，触发后拿到猎人 / 圣骑士双职业随从 `END_013`（第 442239 行触发，第 442242 行创建，第 442298 行费用 3 → 1）。它既不是玩家职业，也不是中立，否定 HDT 的“玩家职业加中立”，与卡文一致；按“实战优先”登记为任意职业的战吼随从池，泰坦 / Fabled 等通用随机生成限制照常。一个样本不能证明池里含所有职业的全部战吼随从，所以不放宽通用限制。
@@ -217,6 +218,8 @@
 **当前口径**：共补 172 个来源（117 个简单池 / 分支 / 回溯池、51 个自定义 / 符文池、4 个官方召唤禁配来源），当时手工登记 341 条（现值以 `crates/hm-core/src/rules/mod.rs` 里 `repo_rules_load_clean` 的断言为准）；机制补充含 16 个 PALADIN_AURA、4 个 OLD_GOD；32 个分支标签双语，条件标签只说明适用条件、不代表已满足。WW_824t 单独排除 WW_824 及其复刻身份，WW_415 保留巨型获得池；明确泰坦来源 WW_001t24 绕过普通禁泰坦条件，但不放开普通池或三符文牌；TLC_830 任务奖励及 DRG_270 升级法术保留固定关联数据。职业回退只在空池时借唯一来源职业（例如法师持有 CFM_313 时获得萨满过载候选），多职业 / 中立来源、明确指定职业、对手职业、随机生成和未知当前职业都不借此改池。本批验收的原生候选 SHA-256 为 `27de6f69ef55168204382222e2b91baff83a8c689d41ed1162b42ac78f7168c0`，主收据只在维护者本机（摘要见证据索引 CS-R15）。
 
 **巨型（Colossal）禁配口径**（2026-11-07 复审 H-132 收口，原先只记在简单池实施决定的 33 条 “Creates a new generated minion directly on the battlefield” 里，没进本文件）：随机 / 发现结果**直接上场**的随从池一律不取巨型，写 `excludeMechanic: COLOSSAL`——召唤随机随从、召唤 N 费随从、填满战场、发现后召唤 / 孵化（`DRG_086` 多彩龙卵的孵化、`AV_107` 冰川急冻、`UNG_854` 琥口脱险等）、场上变形成随机或相邻费用的随从（进化 / 退化、`ULD_172` 鱼人之灾祸、`MIS_701` 恋旧风潮）都算，收藏源与过去源同口径（`TIME_052` 琥珀守卫、`ETC_349` 过气明星、`TIME_711` 闪回、`MIS_701` 这 4 条过去池的 13 张巨型传说随之不列）。生成到手牌 / 牌库、在手牌 / 牌库里变形的不受限（`WW_415` 许愿井、`DRG_092`、`EDR_493`、`OG_123`、`SW_078`、`WON_026` / `WON_039` / `WON_077`、`TTN_485`），牌库 / 手牌 / 墓地等对局内来源召唤的就是那张牌、也不裁。依据：[28.0.2 补丁](https://us.forums.blizzard.com/en/hearthstone/t/2802-patch-notes/116446/1)同一批修了两条——“Fixed a bug where Colossal minions couldn't be created by Wishing Well”（进手可以）与 “Fixed a bug where Glaciate and Azerite Ox could summon Colossal minions directly into play”（直接上场不行），27.0.2 / 28.2 又分别给 `TTN_429t3`、`AT_018` / `WON_063` 补同样的修正，说明“直接上场不出巨型”是设计意图、个别卡出巨型是 bug；HDT 的 `FilterGenerationPool` 对所有生成（含进手）排除巨型，与许愿井那条官方修正相悖，不照抄；Firestone 公开源码 16.12.8（`0a30f066`）的 `doesSummonInPlay` 名单只是手工枚举（漏了 `MIS_701`，却把进手的 `FIR_900` / `DINO_434` / `MIS_705` 也列进去）；本机 19.3.2 安装包已改为按卡实现声明 `summonInPlay`（`fetid-devourer-t*`、`mister-clocksworth`、`twilight-influence`、`conflux-future` 等 10 张声明 true）——两版都不作依据，按官方补丁说明定。`TOY_830` 玩具医生斯缔修只召唤发现到的 5 费那只，维持上文“无依据巨型排除已移除”的裁定不动（守卫的卡文判据不把它算作上场类）。守卫：`hm-golden tests/rule_tables.rs::summon_into_play_pools_exclude_colossal` 按卡文认出上场类随从池、缺禁配即红，不上场的例外要附理由登进 `COLOSSAL_GUARD_EXCEPTIONS`；`cargo xtask build-genpool` 对 “Summon … random” 与 “Discover …. Summon it” 子句自动写禁配。生成段原有 93 条上场类规则（`SCH_711` 魔药始祖龙、`DAL_553` 恶狼大法师、`WW_427` 夕阳漫射等）此前都漏了禁配，这次一并补上。
+
+**逐卡例外（2026-11-11）**：扎罗格的王冠 `VAC_702t` 先发现，再召唤两份复制。Firestone 256589 的发现归档有 10 张满足其牌面的可收藏巨型传说，共 194 次。由此允许王冠的巨型候选，并在 `COLOSSAL_GUARD_EXCEPTIONS` 单列。原有单卡和普通直接召唤的禁配继续生效。狂野候选与 Firestone 仍差乐队经理精英牛头人酋长 `ETC_080`、克罗斯·龙蹄 `DRG_099`。两张都带 `DONT_PICK_FROM_SUBSETS`。前者在同一归档里有 11 次观测，仍缺可按实体确认的原始日志，按 Q25 保持禁配。[逐卡候选记录](firestone-parity-checklist.md#跨职业发现与巨型候选)
 
 **卡牌类型口径**（2026-11-08 复审 H-168 收口）：卡文只写“牌”（card）的生成 / 发现池**不限卡牌类型**——地标、英雄牌只要满足同样的职业 / 费用 / 机制条件就是候选。此前生成器对只写“牌”的子句缺省补 `types: [MINION, SPELL, WEAPON]`，`genPool.json` 里 68 条池因此把地标 / 英雄牌排在候选外（U-7 方向的错：候选少列比多列更糟）：生成段 46 条“随机 / 发现一张 X 牌”（子弹上膛 `AT_061` / `WON_023`、十字军统领 `AT_118`、黑市摊贩 `LOE_023` / `WON_096`、污手街情报员 `CFM_321` / `WON_331` 等三职业牌、窃取 `EX1_182` / 吹嘘海盗 `KAR_069` 的其他职业牌、闪狐 `GIL_827` / 幽暗城商贩 `OG_330` 的对手职业牌、矮人考古学家 `ULD_309` 的“发现一张牌”等）与手写段 22 条牌库来源（`source: deck` / `oppDeck`：追踪术 `DS1_184`、思维窃取 `EX1_339`、达卡莱幻术师 `TRL_527`、波涛形塑 `TIME_701` 等），这次全部去掉 `types`，其余字段不动；秘制配料 `JAIL_201` / `JAIL_201b` 此前已按同一口径放开。依据：
 
@@ -838,7 +841,11 @@
 
 **实施**（2026-11-07，照 Firestone 19.3.2 安装包 `libs/game-state/src/lib/related-cards/dynamic-pools.ts` 的 `canIncludeStarcraftFaction` / `canIncludeCthun` / `canIncludeGalakrond` / `canIncludeImbue` / `canIncludeHerald`，线程 G 解包）：普通随机生成池（收藏、过去系列、对手职业池，含发现池为空时改用来源卡职业的那一次）按生成方的起始牌库过五道闸，候选牌所在的每一道闸都要放行才列出。生成方起始牌库：我方取绑定卡组码的初始牌表（含并进主牌的备牌区）；对手侧只在用户导入了对手卡组码时知道，此时按导入的牌表判、不再按职业猜（复审时 H 的建议）。名单在 `data/rules/startDeckGroups.json`，由 CardDefs 256589 按标签生成，各组可收藏成员与 Firestone 19.3.2 参考数据逐张相同。
 
+**后续补证**。没有完整牌表时，已公开出牌且日志确认原属该方起始牌库的实体，可以证明其所属组存在。其他组仍按下方第 3 条的职业规则。生成牌、来源不明的牌和变形后不能确认初始身份的牌不作补证。完整牌表继续优先。[对照和定向回放](firestone-parity-checklist.md#起始牌库条件与固定减费)
+
 **全局排除**（同样照 19.3.2 的 `getBaseCards`）：泰坦、`OLD_GOD_CARD_IDS` 四张古神、奇闻、任务与任务线、三符文、`BAN_LIST` 十张，任何普通随机生成都不出。本项目原有的机制排除与 Q25 的标志 676 已覆盖 `BAN_LIST` 里的八张，新增玛瑟里顿 `BT_850`、黑暗之主 `LOOT_526`（Firestone 的依据是 wiki 的禁池查询页）；竞技场与地下竞技场另按 `BAN_LIST_ARENA` 不出 14 张（`FIR_907`、`FIR_959`、`GDB_145`、`TLC_463`、`EDR_846`、`TLC_EVENT_400`、`DINO_415`、`DINO_401`、`EDR_471`、`CATA_465`、`CAP_106`、`END_001`、`END_003`、`END_000`）。本项目比 Firestone 多排除的 `BE_014`、`DRG_099`、`ETC_080` 三张来自 Q25 的标志裁定。点名具体卡牌的池不受这些排除影响。
+
+**具名机制池补正（2026-11-12）**。标志 676 在具名机制池可豁免。下水道之王 `JAIL_831` 因此混入了标准和狂野的战吼、发现候选。根据 Firestone 的全局禁表，将下水道之王、奇利亚斯豪华版3000型 `TOY_330` 和破碎的巨龙之魂 `CATA_EVENT_110` 纳入按 ID 的排除。只有普通生成与按机制筛选应用该排除，指定牌号的池仍按原规则查询。[四个来源的对照](firestone-parity-checklist.md#具名机制池的全局禁配)
 
 **需要特别关注**（用户要求额外注明；用户看过这几点仍选 Firestone，若改口再调）：
 
@@ -1030,7 +1037,7 @@ D28 的 721 张是 Firestone 19.3.2 的协同高亮提取范围，按当次标�
 | 狂野 | `SC_764` Sentry | `db-missing:races:PROTOSS` · 我方卡库没有 ZERG / PROTOSS / TERRAN 种族值（Firestone 走 classGroup 机制，白名单外） |
 | 狂野 | `SW_411` SI:7 Informant | `isSi7` · Firestone 实现是 `input => false` |
 | 狂野 | `SW_417` SI:7 Assassin | `isSi7` · Firestone 实现是 `input => false` |
-| 狂野 | `TID_098` Myrmidon | `canTargetFriendlyMinion` · Firestone `otherTags`（hsjson 没有，白名单外） |
+| 狂野 | `TID_098` 纳迦侍从 | 当时缺少“能指定友方随从”的卡库标签。现已接入。在狂野录像里，光铸远征军同时给了纳迦侍从和智慧圣契。重建这手牌后，悬停侍从会高亮智慧圣契。[卡文、五张手牌与实测](firestone-parity-checklist.md#光铸远征军与同批入手的纳迦侍从) |
 | 狂野 | `TOY_386` Giftwrapped Whelp | `not` · `not(...)` 的内容无键可表达（含 `not(side(...))` = 对手侧） |
 | 狂野 | `WW_430` Tae'thelan Bloodwatcher | `notInInitialDeck` · 我方 `notInInitialDeck` 键表示「成功打出的来历」，区域匹配里恒不中（H 09:58）；不可表达 |
 

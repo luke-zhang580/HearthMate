@@ -120,7 +120,7 @@ fn env_block(ctx: OverlayCtx) -> impl IntoView {
     }
 }
 
-/// 饰品、三连等名字 chip：`data-card-id` 支持卡牌大图，非空名字同时写入提示属性。
+/// 饰品、三连等名字 chip：`data-card-id` 支持联动描边，非空名字同时写入提示属性。
 fn ref_chips(list: Vec<BgCardRefVM>) -> impl IntoView {
     list.into_iter()
         .map(|c| {
@@ -176,7 +176,8 @@ fn shop_row(ctx: OverlayCtx, list: Vec<BgShopChipVM>) -> impl IntoView {
             let tip = c.tip.as_ref().and_then(|t| opt(ui(ctx, t)));
             view! {
                 <span
-                    class=shop_chip_class(c.want, c.pin.is_some())
+                    class=shop_chip_class(c.want, c.pin.is_some() || c.golden == Some(true))
+                    class:suggested=c.suggested == Some(true)
                     data-card-id=c.card_id
                     data-tip=tip.clone()
                     title=tip

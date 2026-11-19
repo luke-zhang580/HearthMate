@@ -31,6 +31,7 @@ use tauri::{
 
 use crate::context::AppContext;
 use hm_domain::policy::{self, EXTRA_PANELS};
+use hm_contract::hotkey::{PoolHoldBinding, POOL_HOLD_SETTING};
 
 /// 跟窗目标矩形：跟窗成功就贴炉石客户区，否则回落主显示器工作区。
 #[must_use]
@@ -55,6 +56,7 @@ pub fn overlay_should_show<R: tauri::Runtime>(app: &AppHandle<R>) -> bool {
 #[derive(Debug, Clone, Copy, Default)]
 struct OverlayShowFacts {
     show: bool,
+    trackers_in_background: bool,
     battlegrounds: bool,
     arena_drafting: bool,
 }
@@ -74,6 +76,9 @@ fn overlay_show_facts<R: tauri::Runtime>(app: &AppHandle<R>) -> OverlayShowFacts
             // 内存侧车读到的三选一候选
             facts.arena_has_draft_choices,
             draft_mode.as_deref(),
+        );
+        let arena_drafting = arena_drafting || hm_core::log::arena::arena_ready_deck(
+            facts.scene.as_deref(), draft_mode.as_deref(), facts.in_game,
         );
         // 战棋判定读发布事实里的本局 `game_type`，不在 Ctx 锁内取引擎
         let battlegrounds =
@@ -96,10 +101,21 @@ fn overlay_show_facts<R: tauri::Runtime>(app: &AppHandle<R>) -> OverlayShowFacts
         });
         OverlayShowFacts {
             show,
+            trackers_in_background: trackers_in_background(c),
             battlegrounds,
             arena_drafting,
         }
     })
+}
+
+/// Keep detached trackers interactive when one of HearthMate's own overlay windows has focus.
+pub(crate) fn trackers_in_background(c: &crate::context::ShellState) -> bool {
+    let foreground = c
+        .hs_window
+        .as_ref()
+        .and_then(|w| w.foreground)
+        .or_else(|| c.hs_window_vm.as_ref().and_then(|w| w.foreground));
+    foreground == Some(false) && !c.own_overlay_foreground
 }
 
 /// 跟窗目标怎么下发：跟窗成功就是炉石客户区的物理像素，否则回落主显示器工作区（逻辑）。
@@ -268,7 +284,12 @@ fn extra_panel_visibility(facts: OverlayShowFacts) -> [(policy::ExtraPanel, bool
         battlegrounds: facts.battlegrounds,
         arena_drafting: facts.arena_drafting,
     };
-    EXTRA_PANELS.map(|panel| (panel, policy::extra_panel_should_show(panel, &panels)))
+    EXTRA_PANELS.map(|panel| {
+        let is_tracker = matches!(panel, policy::ExtraPanel::Deck | policy::ExtraPanel::Opp);
+        let show = !(is_tracker && facts.trackers_in_background)
+            && policy::extra_panel_should_show(panel, &panels);
+        (panel, show)
+    })
 }
 
 fn is_quitting(app: &AppHandle) -> bool {
@@ -349,6 +370,10 @@ pub fn apply_overlay_ignore<R: tauri::Runtime>(app: &AppHandle<R>, ignore: bool)
     let peek = ctx.overlay_peek();
     let locked = ctx.read_settings(|c| c.settings.click_through_locked());
     ctx.with(|c| {
+        // With direct click targets, only the native cursor sample can decide whether to pass through.
+        if locked && !c.overlay_direct_rects.is_empty() {
+            return;
+        }
         c.overlay_ignoring =
             policy::overlay_ignore_from_request(locked, peek, ignore, c.overlay_ignoring);
     });
@@ -428,9 +453,13 @@ pub fn spawn_click_through_loop(app: &AppHandle) {
         ));
         // 退避 / 休眠唤醒后不补拍：默认 Burst 会以 0 间隔连打一串命中测试
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut binding = (String::new(), None);
+        let mut dismiss_sample = None;
         loop {
             ticker.tick().await;
-            let Some(beat) = click_through_beat(&handle, || click_through_tick(&handle)) else {
+            let Some(beat) = click_through_beat(&handle, || {
+                click_through_tick(&handle, &mut binding, &mut dismiss_sample)
+            }) else {
                 return;
             };
             if let Some(backoff_ms) = beat.backoff_ms {
@@ -510,8 +539,43 @@ pub(crate) fn click_through_step(
 ///
 /// **只读几何缓存**：旧实现每拍 `is_visible` / `scale_factor` / `outer_position` /
 /// `inner_size` 四次跨线程往返主线程，主线程一卡穿透就跟着停。
-fn click_through_tick<R: tauri::Runtime>(handle: &AppHandle<R>) {
-    click_through_tick_with(handle, alt_key_down, cursor_position);
+fn click_through_tick<R: tauri::Runtime>(
+    handle: &AppHandle<R>,
+    binding: &mut (String, Option<PoolHoldBinding>),
+    dismiss_sample: &mut Option<(u64, [i16; 2])>,
+) {
+    let (played_pool, outside) = click_through_tick_with(handle, alt_key_down, cursor_position, |raw, alt| {
+        if binding.0 != raw {
+            raw.clone_into(&mut binding.0);
+            binding.1 = PoolHoldBinding::parse(raw);
+        }
+        binding.1.is_some_and(|binding| binding.held(alt, physical_key_down))
+    });
+    let Some(request) = played_pool else {
+        *dismiss_sample = None;
+        return;
+    };
+    const ESCAPE: i32 = 0x1b;
+    let sample = [physical_key_state(primary_mouse_button()), physical_key_state(ESCAPE)];
+    let Some((previous_request, previous)) = dismiss_sample.replace((request, sample)) else {
+        return;
+    };
+    if previous_request != request {
+        return;
+    }
+    // A short press may finish between polls. The recent-press bit can help
+    // in that case, but Windows lets another process consume it first.
+    let just_pressed = |key: usize| previous[key] >= 0 && (sample[key] < 0 || sample[key] & 1 != 0);
+    // Poll only while a played-card grid is open. A game click reaches the
+    // game normally. Clicks delivered to the overlay already have a DOM handler.
+    if (outside && just_pressed(0)) || just_pressed(1) {
+        let event = hm_contract::ipc::events::OVERLAY_PLAYED_POOL_DISMISS;
+        if let Err(err) = crate::bus::emit_to_window(
+            handle, hm_domain::labels::OVERLAY_LABEL, event, request,
+        ) {
+            tracing::debug!("[overlay] {event} 投递失败：{err}");
+        }
+    }
 }
 
 /// [`click_through_tick`] 的本体，Alt 键态与光标位置经参数读入（测试替身注入）。
@@ -519,43 +583,66 @@ fn click_through_tick_with<R: tauri::Runtime>(
     handle: &AppHandle<R>,
     read_alt: impl FnOnce() -> bool,
     read_cursor: impl FnOnce() -> Option<(f64, f64)>,
-) {
+    read_pool_hold: impl FnOnce(&str, bool) -> bool,
+) -> (Option<u64>, bool) {
     let Some(ctx) = handle.try_state::<AppContext>() else {
-        return;
+        return (None, false);
     };
     let geom = ctx.overlay_geom();
-    if !geom.is_some_and(|g| g.visible) {
-        return;
+    let visible = geom.is_some_and(|g| g.visible);
+    let alt = visible && read_alt();
+    let (locked, held) = ctx.read_settings(|c| (
+        c.settings.click_through_locked(),
+        visible && read_pool_hold(c.settings.text(POOL_HOLD_SETTING), alt),
+    ));
+    if ctx.set_overlay_pool_held(held) {
+        notify_pool_hold(handle, held);
     }
-    let locked = ctx.read_settings(|c| c.settings.click_through_locked());
-    // 锁定态只在按住 Alt 时才需要光标；没按就连 GetCursorPos 都省掉
-    let alt = locked && read_alt();
-    let cursor = if locked && !alt { None } else { read_cursor() };
-    let decision = ctx.with(|c| {
-        policy::click_through_decision(geom.as_ref(), locked, alt, &c.overlay_rects, cursor)
+    if !visible {
+        return (None, false);
+    }
+    let direct_only = locked && !alt;
+    let has_targets = !direct_only || ctx.with(|c| !c.overlay_direct_rects.is_empty());
+    let cursor = if has_targets { read_cursor() } else { None };
+    let (decision, played_pool) = ctx.with(|c| {
+        let rects = if direct_only { &c.overlay_direct_rects } else { &c.overlay_rects };
+        (policy::click_through_decision(geom.as_ref(), false, alt, rects, cursor), c.overlay_played_pool)
     });
     let Some(ignore) = decision else {
-        return;
+        return (None, false);
     };
     // 先切换临时交互态再下发：命令线程据此决定是否理会前端的穿透请求
     let peek = policy::alt_peek_active(locked, alt, ignore);
     if ctx.set_overlay_peek(peek) {
-        notify_overlay_peek(handle, peek);
+        notify_overlay_state(handle, policy::OVERLAY_PEEK_CHANNEL, peek);
     }
     // 下发自带去重，只有状态真变了才真的打到窗口上
     apply_polled_ignore(handle, ignore);
+    (played_pool, ignore && cursor.is_some())
 }
 
-/// 告诉悬浮层 Alt 临时交互的进出。退出时 webview 已收不到鼠标事件，
-/// Alt 唤出的说明 / 卡牌大图只能靠这条事件收起。
-fn notify_overlay_peek<R: tauri::Runtime>(app: &AppHandle<R>, peek: bool) {
+/// The click-through window cannot reliably receive its own key-up or mouse-out events.
+fn notify_overlay_state<R: tauri::Runtime>(app: &AppHandle<R>, event: &str, active: bool) {
     if let Err(e) = crate::bus::emit_to_window(
         app,
         hm_domain::labels::OVERLAY_LABEL,
-        policy::OVERLAY_PEEK_CHANNEL,
-        peek,
+        event,
+        active,
     ) {
-        tracing::debug!("[overlay] overlay-peek 投递失败：{e}");
+        tracing::debug!("[overlay] {event} 投递失败：{e}");
+    }
+}
+
+fn notify_pool_hold<R: tauri::Runtime>(app: &AppHandle<R>, active: bool) {
+    let event = hm_contract::ipc::events::OVERLAY_POOL_HOLD;
+    notify_overlay_state(app, event, active);
+    for panel in EXTRA_PANELS {
+        let label = panel.label();
+        if app.get_webview_window(label).is_some() {
+            if let Err(err) = crate::bus::emit_to_window(app, label, event, active) {
+                tracing::debug!("[overlay] {event} 投递失败：{err}");
+            }
+        }
     }
 }
 
@@ -572,7 +659,10 @@ pub fn force_click_through<R: tauri::Runtime>(app: &AppHandle<R>) {
     });
     // 兜底回到穿透即退出 Alt 临时交互态（前端据此收起 Alt 唤出的说明）
     if ctx.set_overlay_peek(false) {
-        notify_overlay_peek(app, false);
+        notify_overlay_state(app, policy::OVERLAY_PEEK_CHANNEL, false);
+    }
+    if ctx.set_overlay_pool_held(false) {
+        notify_pool_hold(app, false);
     }
     sync_overlay_ignore_after_show(app);
 }
@@ -612,12 +702,28 @@ pub fn cursor_position() -> Option<(f64, f64)> {
 #[cfg(windows)]
 #[must_use]
 pub fn alt_key_down() -> bool {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MENU};
+    physical_key_down(PoolHoldBinding::ALT)
+}
+
+#[cfg(windows)]
+fn physical_key_down(key: i32) -> bool {
+    physical_key_state(key) < 0
+}
+
+#[cfg(windows)]
+fn physical_key_state(key: i32) -> i16 {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 
     // SAFETY: GetAsyncKeyState 只读一个虚拟键码的全局键态，不接收指针、
     // 不保存状态，任何线程调用都安全；返回值为 i16，最高位（负数）表示此刻按下。
-    let state = unsafe { GetAsyncKeyState(i32::from(VK_MENU)) };
-    state < 0
+    unsafe { GetAsyncKeyState(key) }
+}
+
+#[cfg(windows)]
+fn primary_mouse_button() -> i32 {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
+    // SAFETY: SM_SWAPBUTTON only reads the current mouse button mapping.
+    if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 { 0x02 } else { 0x01 }
 }
 
 /// Linux 占位：恒「没按」——Linux 上锁定态本来就恒穿透（读不到光标），Alt 没有意义。
@@ -625,6 +731,21 @@ pub fn alt_key_down() -> bool {
 #[must_use]
 pub fn alt_key_down() -> bool {
     false
+}
+
+#[cfg(not(windows))]
+fn physical_key_down(_key: i32) -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+fn physical_key_state(_key: i32) -> i16 {
+    0
+}
+
+#[cfg(not(windows))]
+fn primary_mouse_button() -> i32 {
+    0x01
 }
 
 #[cfg(test)]
@@ -789,6 +910,7 @@ mod tests {
                 show,
                 battlegrounds,
                 arena_drafting,
+                trackers_in_background: false,
             })
             .into_iter()
             .find(|(p, _)| *p == panel)
@@ -803,6 +925,12 @@ mod tests {
             "构筑局里战棋窗又跟着全屏层显示"
         );
         assert!(!vis(true, false, false, ExtraPanel::Arena));
+        let background = extra_panel_visibility(OverlayShowFacts {
+            show: true,
+            trackers_in_background: true,
+            ..OverlayShowFacts::default()
+        });
+        assert!(background.iter().all(|(_, show)| !show));
         // 战棋局：只出战棋窗
         assert!(vis(true, true, false, ExtraPanel::Bg));
         assert!(!vis(true, true, false, ExtraPanel::Deck));
@@ -816,7 +944,7 @@ mod tests {
     }
 
     /// 轮询结论直接作期望值（锁定 + Alt + 光标压在面板上即临时解除穿透，不被「锁定即穿透」压回），
-    /// 进出临时交互态先于下发切换；锁定没按 Alt 时连光标都不读，未锁定时不读 Alt。前端请求走
+    /// 进出临时交互态先于下发切换；锁定没按 Alt 时只看已使用牌及其候选面板。前端请求走
     /// `overlay_ignore_from_request`：锁定时压回穿透，Alt 临时交互期间不理会。
     #[test]
     fn polled_decision_bypasses_lock_and_tracks_peek() {
@@ -839,11 +967,12 @@ mod tests {
             app.handle(),
             || false,
             || panic!("锁定且没按 Alt 不该读光标"),
+            |_, alt| alt,
         );
         assert_eq!(ignoring(&ctx), (true, Some(true)));
         assert!(!ctx.overlay_peek());
         // 锁定 + Alt + 光标压在面板上：临时解除穿透
-        super::click_through_tick_with(app.handle(), || true, on_panel);
+        super::click_through_tick_with(app.handle(), || true, on_panel, |_, alt| alt);
         assert_eq!(
             ignoring(&ctx),
             (false, Some(false)),
@@ -858,15 +987,30 @@ mod tests {
             "Alt 期间前端请求盖回了穿透"
         );
         // 松开 Alt：回到穿透、退出临时态
-        super::click_through_tick_with(app.handle(), || false, || None);
+        super::click_through_tick_with(app.handle(), || false, || None, |_, alt| alt);
         assert_eq!(ignoring(&ctx), (true, Some(true)));
         assert!(!ctx.overlay_peek(), "退出 Alt 临时交互态");
         // 锁定时前端请求「不穿透」被压回
         super::apply_overlay_ignore(app.handle(), false);
         assert_eq!(ignoring(&ctx), (true, Some(true)));
-        // 未锁定：不读 Alt，照光标命中；前端请求照收
+        ctx.with(|c| {
+            c.overlay_direct_rects = vec![OverlayRectVM {
+                x: 20.0,
+                y: 20.0,
+                w: 10.0,
+                h: 10.0,
+            }];
+        });
+        super::click_through_tick_with(app.handle(), || false, on_panel, |_, _| true);
+        assert_eq!(ignoring(&ctx), (true, Some(true)));
+        super::click_through_tick_with(app.handle(), || false, || Some((25.0, 25.0)), |_, _| true);
+        assert_eq!(ignoring(&ctx), (false, Some(false)));
+        assert!(!ctx.overlay_peek());
+        super::apply_overlay_ignore(app.handle(), true);
+        assert_eq!(ignoring(&ctx), (false, Some(false)));
+        // 未锁定：Alt 不影响穿透判定，前端请求照收
         set_locked(&ctx, false);
-        super::click_through_tick_with(app.handle(), || panic!("未锁定不该读 Alt"), on_panel);
+        super::click_through_tick_with(app.handle(), || true, on_panel, |_, alt| alt);
         assert_eq!(ignoring(&ctx), (false, Some(false)));
         assert!(!ctx.overlay_peek(), "未锁定没有临时交互态");
         super::apply_overlay_ignore(app.handle(), true);

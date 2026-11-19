@@ -129,6 +129,7 @@ pub struct ShellFrameInput {
     client_config_error: Option<hm_contract::types::HostErrorVM>,
     /// 悬浮层阶段机要读的设置开关（`AppState.overlay`）
     overlay_flags: hm_core::overlay_vm::OverlayFlags,
+    trackers_in_background: bool,
 }
 
 /// 测试使用的悬浮层设置投影入口；规则由 `settings_state::overlay_flags_of` 提供。
@@ -160,6 +161,11 @@ pub struct DataPlane {
     pub meta_sources: crate::state::ShardValue,
     /// `AppState.metaStatsSample`
     pub meta_sample: bool,
+    pub cloud_stats_enabled: Option<bool>,
+    pub constructed_mulligan_pending: bool,
+    pub constructed_mulligan: Option<std::sync::Arc<indexmap::IndexMap<String, hm_core::overlay_stage::ConstructedMulliganStageStat>>>,
+    pub arena_mulligan: Option<indexmap::IndexMap<String, hm_core::overlay_stage::ArenaMulliganStageStat>>,
+    pub arena_discover: Option<hm_contract::types::DiscoverVM>,
     pub matches_revision: i64,
     pub arena_revision: i64,
     /// `hs.arenaSeason`
@@ -174,6 +180,7 @@ pub struct DataPlane {
     pub arena_draft_mode: Option<String>,
     /// `hs.arenaOffer`（内存三选一候选 + `arena_pick_score` 评分）
     pub arena_offer: Option<hm_contract::types::ArenaOfferVM>,
+    pub arena_drafted: std::sync::Arc<Vec<hm_contract::arena_draft::ArenaDraftedCardVM>>,
     /// `hs.cloudStatsUpdatedAt` / `FetchedAt` / `StaleAt`
     pub cloud_stats_updated_at: Option<i64>,
     pub cloud_stats_fetched_at: Option<i64>,

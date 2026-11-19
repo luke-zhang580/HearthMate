@@ -387,12 +387,52 @@ impl DeckLibrary {
     /// # Errors
     /// 拒写模式、已达上限、或记录非法 / 落盘失败。
     pub fn save(&mut self, patch: &DeckPatch) -> Result<SavedDeck, DeckLibraryError> {
+        self.save_with_id(patch, None)
+    }
+
+    /// 同一个炉石卡组 ID 对应一个稳定的本地条目。游戏同步只写名称、卡组码和职业。
+    ///
+    /// # Errors
+    /// 拒写模式、已达上限、或记录非法 / 落盘失败。
+    pub fn sync_collection_deck(
+        &mut self,
+        game_id: u64,
+        name: &str,
+        code: &str,
+        klass: Option<String>,
+    ) -> Result<bool, DeckLibraryError> {
+        // 手动保存的条目使用十六进制 ID，不占用这个命名空间。
+        let id = format!("hs-{game_id}");
+        let name = clip_utf16(name, 500);
+        let patch = DeckPatch {
+            name: Some(name),
+            code: Some(code.to_owned()),
+            klass,
+            ..DeckPatch::default()
+        };
+        if let Some(deck) = self.decks.iter().find(|d| d.id == id) {
+            if patch.name.as_ref() == Some(&deck.name)
+                && patch.code.as_ref() == Some(&deck.code)
+                && (patch.klass.is_none() || patch.klass == deck.klass)
+            {
+                return Ok(false);
+            }
+            return self.update(&id, &patch).map(|deck| deck.is_some());
+        }
+        self.save_with_id(&patch, Some(id)).map(|_| true)
+    }
+
+    fn save_with_id(
+        &mut self,
+        patch: &DeckPatch,
+        id: Option<String>,
+    ) -> Result<SavedDeck, DeckLibraryError> {
         self.assert_writable()?;
         if self.decks.len() >= MAX_SAVED_DECKS {
             return Err(DeckLibraryError::LimitReached);
         }
         let now = self.clock.now_ms();
-        let id = self.new_id();
+        let id = id.unwrap_or_else(|| self.new_id());
         let deck = sanitize_saved_deck(
             &json!({
                 "id": id,

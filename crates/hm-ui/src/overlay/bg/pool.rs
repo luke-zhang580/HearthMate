@@ -13,12 +13,13 @@
 use hm_contract::bg_panel::{
     bg_pool_effective_race, bg_pool_race_matches, BgPoolPanelVM, BgPoolPinnedVM, BgRaceChipVM,
 };
-use hm_contract::types::BgPoolVM;
+use hm_contract::bg::BG_POOL_MECHANICS;
+use hm_contract::types::{BgPoolMinionVM, BgPoolVM};
 use leptos::prelude::*;
 
 use super::{opt, pins, pressed, tiles, toggle_head, ui, BgView};
 use crate::i18n::Tr;
-use crate::overlay::ctx::{use_overlay, OverlayCtx};
+use crate::overlay::ctx::{use_overlay, OverlayCtx, PanelName};
 
 /// 本帧同时有 `bgPool` 与宿主池派生数据时才建随从池区块，否则卸下。
 #[component]
@@ -55,8 +56,27 @@ fn race_is_stale(selected: Option<&str>, races: &[BgRaceChipVM]) -> bool {
         && bg_pool_effective_race(selected, races).is_none()
 }
 
+#[derive(Default, PartialEq, Eq)]
+struct PoolFilter {
+    race: Option<String>,
+    mechanic: Option<&'static str>,
+    query: String,
+}
+
+impl PoolFilter {
+    fn matches(&self, card: &BgPoolMinionVM) -> bool {
+        bg_pool_race_matches(card, self.race.as_deref())
+            && self
+                .mechanic
+                .is_none_or(|key| card.mechanics.iter().any(|tag| tag == key))
+            && (self.query.is_empty()
+                || card.name.to_lowercase().contains(&self.query)
+                || card.card_id.to_ascii_lowercase().contains(&self.query))
+    }
+}
+
 /// 筛选后仍有随从的等级档，返回池下标、等级与留下的只数；空档省略。
-fn visible_tiers(pool: &BgPoolVM, race: Option<&str>) -> Vec<(usize, i64, usize)> {
+fn visible_tiers(pool: &BgPoolVM, filter: &PoolFilter) -> Vec<(usize, i64, usize)> {
     pool.tiers
         .iter()
         .enumerate()
@@ -64,7 +84,7 @@ fn visible_tiers(pool: &BgPoolVM, race: Option<&str>) -> Vec<(usize, i64, usize)
             let n = t
                 .minions
                 .iter()
-                .filter(|m| bg_pool_race_matches(m, race))
+                .filter(|m| filter.matches(m))
                 .count();
             (n > 0).then_some((i, t.tier, n))
         })
@@ -72,12 +92,12 @@ fn visible_tiers(pool: &BgPoolVM, race: Option<&str>) -> Vec<(usize, i64, usize)
 }
 
 /// 某一档筛选后的随从 cardId（池序）。
-fn tier_card_ids(pool: Option<&BgPoolVM>, index: usize, race: Option<&str>) -> Vec<String> {
+fn tier_card_ids(pool: Option<&BgPoolVM>, index: usize, filter: &PoolFilter) -> Vec<String> {
     pool.and_then(|p| p.tiers.get(index))
         .map(|t| {
             t.minions
                 .iter()
-                .filter(|m| bg_pool_race_matches(m, race))
+                .filter(|m| filter.matches(m))
                 .map(|m| m.card_id.clone())
                 .collect()
         })
@@ -134,15 +154,47 @@ fn pool_body(ctx: OverlayCtx, st: BgView, races: Memo<Vec<BgRaceChipVM>>) -> imp
                 .with(|sel| bg_pool_effective_race(sel.as_deref(), r).map(str::to_owned))
         })
     });
+    let mechanics = Memo::new(move |_| {
+        ctx.frame.bg_pool.with(|p| {
+            let available: std::collections::HashSet<_> = p
+                .iter()
+                .flat_map(|pool| &pool.tiers)
+                .flat_map(|tier| &tier.minions)
+                .flat_map(|card| card.mechanics.iter().map(String::as_str))
+                .collect();
+            BG_POOL_MECHANICS
+                .iter()
+                .copied()
+                .filter(|(key, _)| available.contains(key))
+                .collect::<Vec<_>>()
+        })
+    });
+    Effect::new(move |_| {
+        if st.pool_mechanic.get().is_some_and(|key| {
+            mechanics.with(|options| !options.iter().any(|(tag, _)| *tag == key))
+        }) {
+            st.pool_mechanic.set(None);
+        }
+    });
+    let filter = Memo::new(move |_| PoolFilter {
+        race: effective.get(),
+        mechanic: st.pool_mechanic.get(),
+        query: st.pool_query.with(|query| query.trim().to_lowercase()),
+    });
     let pinned = pool_memo(ctx, |p| p.pinned.clone());
     let tiers = Memo::new(move |_| {
-        effective.with(|race| {
+        filter.with(|filter| {
             ctx.frame.bg_pool.with(|p| {
                 p.as_ref()
-                    .map(|p| visible_tiers(p, race.as_deref()))
+                    .map(|p| visible_tiers(p, filter))
                     .unwrap_or_default()
             })
         })
+    });
+    Effect::new(move |_| {
+        if filter.with(|f| f.mechanic.is_some() || !f.query.is_empty()) {
+            st.open_tiers.set(tiers.with(|tiers| tiers.iter().map(|(_, tier, _)| *tier).collect()));
+        }
     });
     view! {
         <div class="bg-pool-chips">
@@ -160,7 +212,22 @@ fn pool_body(ctx: OverlayCtx, st: BgView, races: Memo<Vec<BgRaceChipVM>>) -> imp
                 races.get().into_iter().map(|chip| race_chip(ctx, st, effective, chip)).collect_view()
             }}
         </div>
-        {pins::pin_bar(ctx, races, effective)}
+        {mechanic_picker(tr, st, mechanics)}
+        {if ctx.solo == Some(PanelName::Bg) {
+            Some(view! {
+                <input
+                    class="bg-pool-search"
+                    type="search"
+                    placeholder=tr.t("bg.pool.search")
+                    aria-label=tr.t("bg.pool.search")
+                    prop:value=move || st.pool_query.get()
+                    on:input=move |event| st.pool_query.set(event_target_value(&event))
+                />
+            })
+        } else {
+            None
+        }}
+        {pins::pin_bar(ctx, races, effective, st.pool_mechanic)}
         {move || {
             let list = pinned.get();
             (!list.is_empty()).then(|| pinned_group(tr, list))
@@ -169,10 +236,58 @@ fn pool_body(ctx: OverlayCtx, st: BgView, races: Memo<Vec<BgRaceChipVM>>) -> imp
             tiers
                 .get()
                 .into_iter()
-                .map(|(index, tier, n)| tier_group(ctx, st, effective, index, tier, n))
+                .map(|(index, tier, n)| tier_group(ctx, st, filter, index, tier, n))
                 .collect_view()
         }}
+        {move || tiers.with(Vec::is_empty).then(|| view! {
+            <div class="bg-pool-empty" role="status">{tr.t("bg.pool.noMatches")}</div>
+        })}
     }
+}
+
+fn mechanic_picker(
+    tr: Tr,
+    st: BgView,
+    options: Memo<Vec<(&'static str, &'static str)>>,
+) -> impl IntoView {
+    let expanded = RwSignal::new(false);
+    let selected_label = move || {
+        let label = st.pool_mechanic.get().and_then(|selected| {
+            options.with(|options| {
+                options.iter().find(|(key, _)| *key == selected).map(|(_, label)| *label)
+            })
+        });
+        tr.get(label.unwrap_or("bg.pool.mechanics"))
+    };
+    move || (!options.with(Vec::is_empty)).then(|| view! {
+        <button
+            type="button"
+            class=move || chip_class(st.pool_mechanic.with(Option::is_some), false)
+            aria-expanded=move || pressed(expanded.get())
+            on:click=move |_| expanded.update(|open| *open = !*open)
+        >
+            {selected_label}
+        </button>
+        {move || expanded.get().then(|| {
+            let chips = std::iter::once((None, "race.ALL"))
+                .chain(options.get().into_iter().map(|(key, label)| (Some(key), label)))
+                .map(|(key, label)| view! {
+                    <button
+                        type="button"
+                        class=move || chip_class(st.pool_mechanic.get() == key, false)
+                        aria-pressed=move || pressed(st.pool_mechanic.get() == key)
+                        on:click=move |_| {
+                            st.pool_mechanic.set(key);
+                            expanded.set(false);
+                        }
+                    >
+                        {tr.t(label)}
+                    </button>
+                })
+                .collect_view();
+            view! { <div class="bg-pool-chips">{chips}</div> }
+        })}
+    })
 }
 
 /// 一枚种族筛选 chip（文字是宿主取好的种族名，置顶的挂 `.pinned`）。
@@ -223,7 +338,7 @@ fn pinned_group(tr: Tr, list: Vec<BgPoolPinnedVM>) -> impl IntoView {
 fn tier_group(
     ctx: OverlayCtx,
     st: BgView,
-    effective: Memo<Option<String>>,
+    filter: Memo<PoolFilter>,
     index: usize,
     tier: i64,
     n: usize,
@@ -231,10 +346,10 @@ fn tier_group(
     let tr = ctx.tr;
     let open = Memo::new(move |_| st.open_tiers.with(|t| t.contains(&tier)));
     let ids = Memo::new(move |_| {
-        effective.with(|race| {
+        filter.with(|filter| {
             ctx.frame
                 .bg_pool
-                .with(|p| tier_card_ids(p.as_ref(), index, race.as_deref()))
+                .with(|p| tier_card_ids(p.as_ref(), index, filter))
         })
     });
     let label = view! {
@@ -253,12 +368,16 @@ fn tier_group(
             });
     });
     view! {
-        {toggle_head(
-            "sep bg-pool-tier tier-head",
-            Signal::derive(move || !open.get()),
-            toggle,
-            label,
-        )}
+        <div class="bg-pool-tier-controls">
+            {toggle_head(
+                "sep bg-pool-tier tier-head",
+                Signal::derive(move || !open.get()),
+                toggle,
+                label,
+            )}
+            {pins::shop_pin_button(ctx, hm_contract::bg_panel::BgPinKind::Tier,
+                tier.to_string(), "bg.tier", true)}
+        </div>
         {move || {
             open.get()
                 .then(|| {
@@ -424,6 +543,7 @@ mod tests {
             card_id: id.to_owned(),
             name: format!("名{id}"),
             races: races.iter().map(|r| (*r).to_owned()).collect(),
+            mechanics: Vec::new(),
             seen: None,
             remaining,
         }
@@ -470,17 +590,22 @@ mod tests {
     #[test]
     fn tiers_follow_the_race_filter() {
         let p = pool();
-        assert_eq!(visible_tiers(&p, None), vec![(0, 1, 2), (1, 3, 1)]);
-        assert_eq!(visible_tiers(&p, Some("BEAST")), vec![(1, 3, 1)]);
+        let all = PoolFilter::default();
+        let for_race = |race: &str| PoolFilter {
+            race: Some(race.to_owned()),
+            ..PoolFilter::default()
+        };
+        assert_eq!(visible_tiers(&p, &all), vec![(0, 1, 2), (1, 3, 1)]);
+        assert_eq!(visible_tiers(&p, &for_race("BEAST")), vec![(1, 3, 1)]);
         assert_eq!(
-            visible_tiers(&p, Some("MECH")),
+            visible_tiers(&p, &for_race("MECH")),
             Vec::<(usize, i64, usize)>::new(),
             "按原名比对，不做部落归一"
         );
-        assert_eq!(tier_card_ids(Some(&p), 0, None), ["BG_MURLOC", "BG_MECH"]);
-        assert_eq!(tier_card_ids(Some(&p), 0, Some("MURLOC")), ["BG_MURLOC"]);
-        assert!(tier_card_ids(Some(&p), 9, None).is_empty());
-        assert!(tier_card_ids(None, 0, None).is_empty());
+        assert_eq!(tier_card_ids(Some(&p), 0, &all), ["BG_MURLOC", "BG_MECH"]);
+        assert_eq!(tier_card_ids(Some(&p), 0, &for_race("MURLOC")), ["BG_MURLOC"]);
+        assert!(tier_card_ids(Some(&p), 9, &all).is_empty());
+        assert!(tier_card_ids(None, 0, &all).is_empty());
     }
 
     /// 置顶行挂 `.pinned`，图钉按下态只看随从本身；余量已知时才显示「余 n」。

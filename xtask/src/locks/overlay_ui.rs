@@ -42,7 +42,8 @@ fn ui_18_forced_colors_use_outline_and_system_colors() {
     // 要改的几类：焦点环、协同高亮三档、关联 / 已知左缘线、推荐格、留牌徽章
     for sel in [
         "button:focus-visible",
-        "[data-card-id].synergy {",
+        ":is([data-card-id], [data-opp-hand][data-entity-id]).synergy:not(.synergy-secondary):not(.synergy-src) {",
+        ".synergy-secondary {",
         "[data-card-id].synergy-src {",
         "[data-card-id].synergy-locked {",
         ".row.linked::before",

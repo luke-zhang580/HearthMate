@@ -77,6 +77,8 @@ dsl_names! {
         MinionPlayed = "MINION_PLAYED",
         /// 我方使用法术。
         SpellPlayed = "SPELL_PLAYED",
+        /// 我方打出武器。
+        WeaponPlayed = "WEAPON_PLAYED",
         /// 我方攻击对方英雄（任意单位）。
         AttackHero = "ATTACK_HERO",
         /// 我方随从攻击对方英雄。
@@ -91,15 +93,23 @@ dsl_names! {
         OppMinionDied = "OPP_MINION_DIED",
         /// 我方回合结束。
         EndMyTurn = "END_MY_TURN",
+        /// 我方结束回合时已确认没有剩余法力。
+        EndMyTurnWithoutMana = "END_MY_TURN_WITHOUT_MANA",
+        /// 我方用一次实际支付花完剩余法力。
+        ManaExhausted = "MANA_EXHAUSTED",
         /// 我方从牌库抽牌（Shenanigans 第二张）。
         CardDrawn = "CARD_DRAWN",
         /// 我方打出任意牌（Azerite Vein：本回合入手）。
         CardPlayed = "CARD_PLAYED",
+        /// 我方实际打出的牌推进本回合的成功出牌数。
+        CardPlayCount = "CARD_PLAY_COUNT",
         /// 我方随从单次造成伤害（powerLog damage 事件；清算 CS3_016 用）。
         MinionDealtDamage = "MINION_DEALT_DAMAGE",
+        /// 我方回合对手当前英雄实际受到伤害。
+        OwnerHeroDamaged = "OWNER_HERO_DAMAGED",
         /// 奥秘方回合开始：正常交接到对手、对手的额外回合开始；我方额外回合不算（「当你的回合开始时」类）。
         OwnerTurnStart = "OWNER_TURN_START",
-        /// 我方使用英雄技能（英雄技能使用次数标签上涨；毒镖陷阱用）。
+        /// 我方使用英雄技能（同实体效果和玩家次数对应；毒镖陷阱用）。
         HeroPowerUsed = "HERO_POWER_USED",
         /// 我方法术以随从为目标（PLAY 封口、未被反制才落账；扰咒术用）。
         SpellTargetsMinion = "SPELL_TARGETS_MINION",
@@ -114,14 +124,18 @@ dsl_names! {
     pub enum SecretConditionOp {
         BoardFree = "boardFree",
         HandLt = "handLt",
+        HandFree = "handFree",
         MinionsAtLeast = "minionsAtLeast",
         MinionsExactly = "minionsExactly",
         BoardFullyKnown = "boardFullyKnown",
         ActorPlayedAtLeast = "actorPlayedAtLeast",
         ActorDrawnAtLeast = "actorDrawnAtLeast",
         AttackerIsMinion = "attackerIsMinion",
+        HasRedirectTarget = "hasRedirectTarget",
         TargetNoDivineShield = "targetNoDivineShield",
         DiedNoDeathrattle = "diedNoDeathrattle",
+        OwnerDeathSurvivor = "ownerDeathSurvivor",
+        DiedTurnAfterHandPlay = "diedTurnAfterHandPlay",
         ActorTurn = "actorTurn",
         PlayedEnteredHandThisTurn = "playedEnteredHandThisTurn",
         MinionDamageAtLeast = "minionDamageAtLeast",
@@ -149,6 +163,9 @@ pub struct SecretTriggerCtx {
     /// 奥秘所有者手牌数。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner_hand_size: Option<i64>,
+    /// 奥秘所有者公开的当前手牌上限。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_hand_limit: Option<i64>,
     /// 动作方本回合已打出的牌数（抄袭用）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub actor_cards_played_this_turn: Option<i64>,
@@ -161,12 +178,20 @@ pub struct SecretTriggerCtx {
     /// 攻击事件：目标当前带圣盾（自动防御矩阵不触发）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_has_divine_shield: Option<bool>,
-    /// 攻击事件：攻击者是英雄（误导需要第三方可选目标）。
+    /// 攻击事件：攻击者是英雄。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attacker_is_hero: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_redirect_target: Option<bool>,
     /// `OPP_MINION_DIED`：死亡随从带亡语（救赎 / 轮回可能被亡语召唤抢占场位）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub died_has_deathrattle: Option<bool>,
+    /// Entity observed alive on the secret owner's board when its other minion died.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_death_survivor: Option<i64>,
+    /// The minion was played from hand and died on the immediately following player-turn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub died_turn_after_hand_play: Option<bool>,
     /// 当前是动作方回合（绿洲盟军等排除 Hysteria 式敌回合攻击）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_actor_turn: Option<bool>,
@@ -197,6 +222,7 @@ impl SecretTriggerCtx {
             owner_board_occupancy: extra.owner_board_occupancy.or(self.owner_board_occupancy),
             actor_minions_in_play: extra.actor_minions_in_play.or(self.actor_minions_in_play),
             owner_hand_size: extra.owner_hand_size.or(self.owner_hand_size),
+            owner_hand_limit: extra.owner_hand_limit.or(self.owner_hand_limit),
             actor_cards_played_this_turn: extra
                 .actor_cards_played_this_turn
                 .or(self.actor_cards_played_this_turn),
@@ -210,7 +236,10 @@ impl SecretTriggerCtx {
                 .target_has_divine_shield
                 .or(self.target_has_divine_shield),
             attacker_is_hero: extra.attacker_is_hero.or(self.attacker_is_hero),
+            has_redirect_target: extra.has_redirect_target.or(self.has_redirect_target),
             died_has_deathrattle: extra.died_has_deathrattle.or(self.died_has_deathrattle),
+            owner_death_survivor: extra.owner_death_survivor.or(self.owner_death_survivor),
+            died_turn_after_hand_play: extra.died_turn_after_hand_play.or(self.died_turn_after_hand_play),
             is_actor_turn: extra.is_actor_turn.or(self.is_actor_turn),
             owner_has_unknown_in_play: extra
                 .owner_has_unknown_in_play
@@ -286,6 +315,7 @@ pub struct SecretTables {
     by_trigger: IndexMap<SecretTrigger, Vec<String>>,
     /// 无面谜团一类「选一个给自己、另一个给对手」的牌（基础 id → dbfId）。
     faceless_enigma: IndexMap<String, i64>,
+    fixed_creator_secrets: IndexMap<String, Vec<String>>,
     /// 过去来源奥秘的附魔（基础 id）→ 来源卡（基础 id）。
     past_secret_enchantments: IndexMap<String, String>,
     /// 登记头；文件没装上时为 `None`：表不登记。
@@ -326,6 +356,11 @@ impl SecretTables {
         let manual_only = loader.string_set_noted(FILE, "manualOnly", manual_section);
         let aliases =
             loader.string_record_noted(FILE, "aliases", raw.and_then(|v| v.get("aliases")));
+        let fixed_creator_secrets = loader
+            .string_list_record_noted(FILE, "fixedCreatorSecrets", raw.and_then(|v| v.get("fixedCreatorSecrets")))
+            .into_iter()
+            .filter(|(_, secrets)| !secrets.is_empty())
+            .collect();
         // dbfId 须为正整数（与 oracles 的 `heldCap` 同口径）；非法条目丢弃并留痕
         let mut faceless_enigma: IndexMap<String, i64> = IndexMap::new();
         if let Some(map) = loader.object_section(
@@ -389,10 +424,16 @@ impl SecretTables {
             aliases,
             by_trigger,
             faceless_enigma,
+            fixed_creator_secrets,
             past_secret_enchantments,
             #[cfg(any(test, feature = "test-support"))]
             source: raw.map(|doc| TableSource::of(doc, Some(doc))),
         }
+    }
+
+    /// Fixed secret subset of an effect that also produces other kinds of cards.
+    pub(super) fn fixed_creator_secrets(&self, card_id: &str) -> Option<&[String]> {
+        self.fixed_creator_secrets.get(strip_set_prefix(card_id)).map(Vec::as_slice)
     }
 
     /// 无面谜团一类的牌（基础 id → dbfId）。
@@ -726,6 +767,8 @@ pub fn eval_secret_clause(clause: &SecretConditionClause, c: &SecretTriggerCtx) 
             let size = if owner { c.owner_hand_size } else { None };
             matches!((value, size), (Some(v), Some(s)) if s < v)
         }
+        Op::HandFree => owner
+            && matches!((c.owner_hand_size, c.owner_hand_limit), (Some(n), Some(limit)) if n < limit),
         Op::MinionsAtLeast => {
             let n = minions_of(c, side);
             matches!((value, n), (Some(v), Some(n)) if n >= v)
@@ -742,8 +785,11 @@ pub fn eval_secret_clause(clause: &SecretConditionClause, c: &SecretTriggerCtx) 
             matches!((value, c.actor_cards_drawn_this_turn), (Some(v), Some(n)) if n >= v)
         }
         Op::AttackerIsMinion => c.attacker_is_hero == Some(false),
+        Op::HasRedirectTarget => c.has_redirect_target == Some(true),
         Op::TargetNoDivineShield => c.target_has_divine_shield == Some(false),
         Op::DiedNoDeathrattle => c.died_has_deathrattle == Some(false),
+        Op::OwnerDeathSurvivor => owner && c.owner_death_survivor.is_some_and(|id| id > 0),
+        Op::DiedTurnAfterHandPlay => c.died_turn_after_hand_play == Some(true),
         Op::ActorTurn => c.is_actor_turn == Some(true),
         Op::PlayedEnteredHandThisTurn => c.played_entered_hand_this_turn == Some(true),
         Op::MinionDamageAtLeast => {

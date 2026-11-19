@@ -74,6 +74,8 @@ pub struct CardDataWire {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mechanics: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub bg_referenced_tags: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub spell_school: Option<String>,
     /// 死亡骑士符文消耗（HearthstoneJSON `runeCost`）。
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -137,6 +139,7 @@ impl From<CardDataWire> for CardData {
             set: wire.set,
             collectible: wire.collectible.unwrap_or(false),
             mechanics: wire.mechanics,
+            bg_referenced_tags: wire.bg_referenced_tags,
             spell_school: wire.spell_school,
             rune_cost: wire.rune_cost.map(|rc| RuneCost {
                 blood: rc.blood.unwrap_or(0.0) as i64,
@@ -202,6 +205,7 @@ impl From<&CardData> for CardDataWire {
             set: core.set.clone(),
             collectible: Some(core.collectible),
             mechanics: core.mechanics.clone(),
+            bg_referenced_tags: core.bg_referenced_tags.clone(),
             spell_school: core.spell_school.clone(),
             rune_cost: core.rune_cost.map(|rc| RuneCostWire {
                 blood: Some(rc.blood as f64),

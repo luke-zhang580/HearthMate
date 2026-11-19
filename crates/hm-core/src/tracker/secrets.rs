@@ -15,8 +15,9 @@
 //!   已解析的池组成，「可能 x/y」不给（未解析不能伪装成「已解析、没有候选」的空池）。
 //! * **创建者池只排除能断定的**：按当时状态定费的来源（`MIS_303` / `YOP_029` / `EDR_520` / `RLK_545` …）
 //!   光看卡面判不了，判不了就不排除（三值形态匹配）。
-//! * **格式**：竞技场 / 地下竞技场的卡组奥秘用本赛季竞技场池，有来源的生成奥秘放宽到狂野
-//!   （生成池是否也受竞技场池限制未证）；经典只取 `VANILLA`；乱斗与幻变按狂野。
+//! * **格式**：竞技场 / 地下竞技场的卡组奥秘和普通收藏池生成的奥秘按当季系列过滤。
+//!   明确指定格式、确切 ID 或过去系列的来源走各自的池。来源未归类的生成奥秘放宽到狂野。
+//!   经典只取 `VANILLA`；乱斗与幻变按狂野。
 //! * **无面谜团（TIME_860）**：我方打出时，对手那个奥秘就是我看到的两张里「没选的那张」；
 //!   对手打出时，分给我的那张不会是对手自己的（HDT `SecretsManager` 同口径）。
 
@@ -27,10 +28,12 @@ use crate::rules::gen_pool::{
     card_matches_gen_pool_shape_known, gen_pool_card_of, GenPoolFilter, GenPoolSource,
 };
 use crate::rules::pools::DrawPoolFilter;
-use hm_contract::types::{CardLiteVM, SecretCardVM, SecretVM};
+use hm_contract::types::{CardLiteVM, MatchSide, SecretCardVM, SecretVM};
 
 use super::constructed::{TagEv, ZoneEv};
-use super::session::FacelessEnigmaRec;
+use super::session::{
+    CreatorPoolAction, CreatorPoolActor, FacelessEnigmaRec, PlayedPoolEvidence, SecretHandOrigin,
+};
 use super::Tracker;
 
 /// 一个未知奥秘在候选推断里的全部约束。
@@ -55,6 +58,275 @@ fn drawn_school_matches(card: &CardData, filter: &DrawPoolFilter) -> bool {
 }
 
 impl Tracker {
+    /// Transfer the generation evidence before the hand slot is removed.
+    pub(super) fn note_secret_from_hand(&mut self, ev: &ZoneEv<'_>) {
+        if ev.from != "HAND" || ev.to != "SECRET" || !ev.block_ctx.entering_secret
+            || !ev.card_id.is_empty()
+            || ev.controller <= 0 || ev.controller == self.cs.my_player_id
+            || ev.from_controller.is_some() || ev.synthesized_snapshot
+            || ev.identity_changed || ev.block_ctx.in_game_reset
+        {
+            return;
+        }
+        let Some(saved) = self.secret_from_hand(ev) else { return };
+        self.cs.secret_creators.insert(ev.entity_id, saved.source.clone());
+        self.cs.secret_hand_origins.insert(ev.entity_id, saved);
+    }
+
+    fn secret_from_hand(&self, ev: &ZoneEv<'_>) -> Option<SecretHandOrigin> {
+        let hand = self.cs.opp_hand.get(&ev.entity_id)?;
+        if let Some(pool) = self.confirmed_hand_copy_pool(hand) {
+            if hand.forged_in_hand || !super::constructed::is_play_move(ev) {
+                return None;
+            }
+            let mut saved = SecretHandOrigin {
+                source: crate::card_id::DEJA_VU.to_owned(),
+                entity: pool.source_entity,
+                controller: ev.controller,
+                proxy: None,
+                action: Some(pool.play_seq?),
+                candidates: Box::default(),
+                creator_conflicted: false,
+                deck_cast: false,
+                pending_direct_actor: None,
+            };
+            if !saved.matches_origin(ev.block_ctx.origin.as_deref()?) {
+                return None;
+            }
+            if pool.unknown_count == 0 {
+                saved.candidates = pool.cards.values().filter(|id| self.is_secret_card(Some(id)))
+                    .cloned().collect();
+            }
+            return Some(saved);
+        }
+        if let Some((seq, pick)) = hand.attack_pool_play_seq.zip(self.confirmed_attack_pool_pick(hand)) {
+            if hand.forged_in_hand || !super::constructed::is_play_move(ev) {
+                return None;
+            }
+            let mut saved = SecretHandOrigin {
+                source: pick.creator.to_owned(),
+                entity: pick.source_entity,
+                controller: ev.controller,
+                proxy: None,
+                action: Some(seq),
+                candidates: Box::default(),
+                creator_conflicted: false,
+                deck_cast: false,
+                pending_direct_actor: None,
+            };
+            if !saved.matches_origin(ev.block_ctx.origin.as_deref()?) {
+                return None;
+            }
+            if let Some(pool) = pick.attack.and_then(|attack| {
+                self.attack_generated_pool(pick.creator, attack, MatchSide::Opp, &hand.generation_hero)
+            }) {
+                saved.candidates = pool.cards.into_iter()
+                    .filter(|card| self.is_secret_card(Some(&card.card_id)))
+                    .map(|card| card.card_id)
+                    .collect();
+            }
+            return Some(saved);
+        }
+        let source = hand.creator_pool_actor.as_ref()?.displayed_source_card_id.as_deref()
+            .or(hand.creator_card_id.as_deref())?;
+        let actor = self.confirmed_creator_pool_actor(hand, source)?;
+        if actor.side != MatchSide::Opp || hand.forged_in_hand {
+            return None;
+        }
+        let mut saved = SecretHandOrigin {
+            source: source.to_owned(),
+            entity: actor.displayed_source.or_else(|| ev.block_ctx.creator_entity_id.map(|id| id.get()))?,
+            controller: ev.controller,
+            proxy: actor.dark_gift_proxy,
+            action: actor.action.as_ref().map(|action| action.seq()),
+            candidates: Box::default(),
+            creator_conflicted: false,
+            deck_cast: false,
+            pending_direct_actor: None,
+        };
+        if !saved.matches_origin(ev.block_ctx.origin.as_deref()?) {
+            return None;
+        }
+        saved.candidates = self.secret_candidates_at_birth(
+            source, self.shared_creator_filter(source, ev.entity_id), actor,
+        );
+        Some(saved)
+    }
+
+    fn secret_candidates_at_birth(
+        &self,
+        source: &str,
+        filter: Option<&GenPoolFilter>,
+        actor: &CreatorPoolActor,
+    ) -> Box<[String]> {
+        let Some(pool) = filter
+            .and_then(|filter| self.related_filter_for_birth(source, filter, Some(actor)))
+            .filter(|pool| {
+                pool.unknown_count.unwrap_or_default() == 0
+                    && pool.branches.iter().flatten().all(|branch| {
+                        branch.unknown_count.unwrap_or_default() == 0
+                    })
+            })
+        else {
+            return Box::default();
+        };
+        pool.cards.into_iter()
+            .chain(pool.branches.into_iter().flatten().flat_map(|branch| branch.cards))
+            .filter(|card| self.is_secret_card(Some(&card.card_id)))
+            .map(|card| card.card_id)
+            .collect::<IndexSet<_>>().into_iter().collect()
+    }
+
+    /// A battlecry or spell can create the secret directly, with no hand slot to preserve.
+    pub(super) fn note_direct_secret_birth(&mut self, ev: &ZoneEv<'_>) {
+        if !matches!(ev.from, "CREATED" | "SETASIDE") || ev.to != "SECRET"
+            || !ev.block_ctx.entering_secret || ev.controller <= 0 || self.cs.my_player_id <= 0
+            || ev.controller == self.cs.my_player_id || ev.from_controller.is_some()
+            || ev.synthesized_snapshot || ev.setup_phase || ev.identity_changed
+            || ev.block_ctx.in_game_reset || !self.cs.active_secrets.contains_key(&ev.entity_id)
+        {
+            return;
+        }
+        let (Some(source), Some(entity)) = (
+            ev.block_ctx.draw_source_card_id.as_deref(),
+            ev.block_ctx.block_source_entity,
+        ) else { return };
+        let wisdomball = source == crate::card_id::MAGIC_WISDOMBALL;
+        if !wisdomball && !self.direct_collectible_spell_source(source) {
+            return;
+        }
+        let action = if wisdomball {
+            // End-of-turn weapon casts have their own source and no hand PLAY.
+            None
+        } else if let Some((seq, replaced)) = &ev.block_ctx.orion_secret_trigger {
+            Some(CreatorPoolAction::SecretTrigger { seq: *seq, replaced: replaced.clone() })
+        } else if let Some(seq) = ev.block_ctx.related_pool_play_seq {
+            Some(CreatorPoolAction::Play(seq))
+        } else {
+            return;
+        };
+        let seq = action.as_ref().map(CreatorPoolAction::seq);
+        let actor = self.direct_pool_actor(ev.controller, entity, source, action);
+        let candidates = self.secret_candidates_at_birth(source, self.rules.gen_pool_of(source), &actor);
+        let mut saved = SecretHandOrigin {
+            source: source.to_owned(),
+            entity,
+            controller: ev.controller,
+            proxy: None,
+            action: seq,
+            candidates,
+            creator_conflicted: false,
+            deck_cast: false,
+            pending_direct_actor: Some(Box::new(actor)),
+        };
+        let mut confirmed = false;
+        if let Some(origin) = ev.block_ctx.origin.as_deref() {
+            let has_creator = origin.creator.iter().chain(origin.displayed_creator.iter())
+                .any(|creator| creator.entity_id > 0);
+            confirmed = saved.matches_origin(origin);
+            if origin.identity_changed || origin.forged == Some(true)
+                || origin.transformed_from_card.is_some_and(|dbf| dbf > 0)
+            {
+                return;
+            }
+            if has_creator && !confirmed {
+                saved.creator_conflicted = true;
+                saved.pending_direct_actor = None;
+                self.cs.secret_creators.shift_remove(&ev.entity_id);
+            }
+        }
+        self.cs.secret_hand_origins.insert(ev.entity_id, saved);
+        if confirmed {
+            self.note_secret_origin_creator(ev.entity_id, ev.controller, entity, source);
+        }
+    }
+
+    pub(super) fn note_secret_origin_creator(
+        &mut self, entity: i64, controller: i64, source: i64, source_id: &str,
+    ) {
+        let Some(saved) = self.cs.secret_hand_origins.get_mut(&entity) else { return };
+        if saved.deck_cast || saved.creator_conflicted {
+            return;
+        }
+        if !saved.matches_creator(source, source_id)
+            || (controller > 0 && controller != saved.controller)
+        {
+            saved.creator_conflicted = true;
+            saved.pending_direct_actor = None;
+            self.cs.secret_creators.shift_remove(&entity);
+            // A SHOW can name a secret while it is still active. Retract just
+            // this product if later public tags contradict its attribution.
+            if let Some(
+                PlayedPoolEvidence::Creator { revealed, .. }
+                | PlayedPoolEvidence::Attacks { revealed, .. }
+                | PlayedPoolEvidence::HandCopy { revealed, .. },
+            ) = saved.action.and_then(|seq| self.cs.history.opp_play_pools.get_mut(&(saved.entity, seq)))
+            {
+                revealed.shift_remove(&entity);
+            }
+            return;
+        }
+        if controller != saved.controller {
+            return;
+        }
+        let Some(mut actor) = saved.pending_direct_actor.take() else { return };
+        let source_id = saved.source.clone();
+        actor.confirmed_by_creator = true;
+        self.cs.secret_creators.insert(entity, source_id.clone());
+        self.record_played_creator_pool(*actor, false);
+        if let Some(known) = self.cs.opp_known_secrets.get(&entity).cloned() {
+            self.note_generated_secret_reveal(entity, controller, &known, Some(&source_id));
+        }
+    }
+
+    pub(super) fn forget_secret_hand_origin(&mut self, entity: i64) {
+        if let Some(origin) = self.cs.secret_hand_origins.shift_remove(&entity) {
+            if self.cs.secret_creators.get(&entity) == Some(&origin.source) {
+                self.cs.secret_creators.shift_remove(&entity);
+            }
+        }
+    }
+
+    pub(super) fn note_generated_secret_reveal(
+        &mut self,
+        entity: i64,
+        controller: i64,
+        card_id: &str,
+        creator: Option<&str>,
+    ) {
+        let Some(saved) = self.cs.secret_hand_origins.get(&entity) else { return };
+        if saved.deck_cast {
+            if saved.controller == controller && self.is_secret_card(Some(card_id)) {
+                if let Some(PlayedPoolEvidence::DeckCast { revealed, .. }) =
+                    saved.action.and_then(|seq| self.cs.history.opp_play_pools.get_mut(&(saved.entity, seq)))
+                {
+                    revealed.entry(entity).or_insert_with(|| card_id.to_owned());
+                }
+            }
+            return;
+        }
+        if saved.creator_conflicted || saved.pending_direct_actor.is_some() || saved.controller != controller
+            || creator.is_some_and(|id| id != saved.source
+                && !(saved.proxy.is_some() && id == crate::card_id::DARK_GIFT_PROXY))
+            || !self.is_secret_card(Some(card_id))
+        {
+            return;
+        }
+        let Some(seq) = saved.action else { return };
+        if saved.source == crate::card_id::DEJA_VU {
+            self.note_hand_copy_result(saved.entity, seq, entity, card_id);
+            return;
+        }
+        let revealed = match self.cs.history.opp_play_pools.get_mut(&(saved.entity, seq)) {
+            Some(PlayedPoolEvidence::Creator { actor, revealed })
+                if actor.displayed_source_card_id.as_deref() == Some(saved.source.as_str()) => revealed,
+            Some(PlayedPoolEvidence::Attacks { source, revealed, .. })
+                if *source == saved.source => revealed,
+            _ => return,
+        };
+        revealed.entry(entity).or_insert_with(|| card_id.to_owned());
+    }
+
     /// 手动排除/恢复某个奥秘候选。
     pub fn toggle_secret(&mut self, card_id: &str) {
         let nid = self.rules.normalize_secret_id(card_id);
@@ -66,19 +338,19 @@ impl Tracker {
         self.fire_change();
     }
 
-    /// 奥秘候选池的格式档。
+    /// 奥秘没有可用的来源池规则时采用的格式档。
     ///
-    /// `created`：该奥秘有来源（CREATOR）。竞技场里生成的奥秘不一定出自本赛季竞技场池，放宽到狂野。
+    /// `created`：该奥秘有未归类的来源（CREATOR）。竞技场里这类奥秘可能是复制品，放宽到狂野。
     #[must_use]
     pub fn secret_pool_format(&self, created: bool) -> CardPoolFormat {
         self.card_pool_format(created)
     }
 
-    /// 本局的卡池格式档（奥秘池与生成 / 发现池共用一张分支表）。
+    /// 本局的默认卡池格式档。已知的收藏牌生成来源再由 `collectible_gen_format` 选择实际格式。
     ///
     /// | 局面 | `generated = false`（卡组里带来的） | `generated = true`（本局生成 / 发现的） |
     /// | --- | --- | --- |
-    /// | 竞技场 / 地下竞技场 | 本赛季竞技场池 | 狂野（生成池是否也受竞技场池限制未证，⏳，宁多列不漏列） |
+    /// | 竞技场 / 地下竞技场 | 本赛季竞技场池 | 狂野（来源规则未确定） |
     /// | 乱斗 | 狂野 | 狂野 |
     /// | `FT_STANDARD` | 标准 | 标准 |
     /// | `FT_CLASSIC` | 只取 `VANILLA` | 只取 `VANILLA` |
@@ -143,23 +415,27 @@ impl Tracker {
     ) -> Option<SecretSlot> {
         let creator = self.cs.secret_creators.get(&entity_id).map(String::as_str);
         let entity_class = self.cs.secret_classes.get(&entity_id).map(String::as_str);
-        let format = self.secret_pool_format(creator.is_some());
         // 创建者的声明式生成池（收藏来源）；对局内复制 / 复活池会受当时状态影响，不能用当前状态倒推。
         let creator_pool = creator
             .and_then(|id| self.rules.gen_pool_of(id))
             .filter(|f| matches!(f.source, None | Some(GenPoolSource::Collectible)));
-        let explicit_ids = creator_pool
-            .and_then(|f| f.ids.as_deref())
-            .filter(|ids| !ids.is_empty());
+        let explicit_ids = creator.and_then(|id| self.rules.fixed_creator_secrets(id))
+            .or_else(|| creator_pool.and_then(|f| f.ids.as_deref()).filter(|ids| !ids.is_empty()));
         let pin = self.faceless_pin(entity_id);
-        let mut pool_cards = match self.secret_base_pool(
-            creator,
-            creator_pool,
-            explicit_ids,
-            entity_class,
-            hero_class,
-            format,
-        ) {
+        let origin = self.cs.secret_hand_origins.get(&entity_id);
+        let frozen_ids = origin.filter(|saved| {
+            !saved.creator_conflicted && saved.pending_direct_actor.is_none()
+                && creator == Some(saved.source.as_str()) && !saved.candidates.is_empty()
+        })
+            .map(|saved| saved.candidates.as_ref());
+        let candidate_pool = if let Some(ids) = frozen_ids {
+            self.secret_cards_from_ids(ids, entity_class)
+        } else if origin.is_some_and(|saved| saved.creator_conflicted || saved.pending_direct_actor.is_some()) {
+            None
+        } else {
+            self.secret_base_pool(creator, creator_pool, explicit_ids, entity_class, hero_class)
+        };
+        let mut pool_cards = match candidate_pool {
             Some(cards) => cards,
             // 我方无面谜团钉住了「只能是这几张」：候选就是它们，不需要职业池
             None if pin.as_ref().is_some_and(|(allowed, _)| !allowed.is_empty()) => Vec::new(),
@@ -167,6 +443,15 @@ impl Tracker {
         };
         let mut elim = elim.clone();
         elim.extend(known_ids.iter().cloned());
+        if let Some(PlayedPoolEvidence::Creator { actor, .. }) =
+            self.cs.secret_hand_origins.get(&entity_id).and_then(|saved| {
+                self.cs.history.opp_play_pools.get(&(saved.entity, saved.action?))
+            })
+        {
+            if let Some(CreatorPoolAction::SecretTrigger { replaced, .. }) = &actor.action {
+                elim.insert(self.rules.normalize_secret_id(replaced));
+            }
+        }
         if let Some((allowed, excluded)) = pin {
             for id in &excluded {
                 elim.insert(self.rules.normalize_secret_id(id));
@@ -197,7 +482,7 @@ impl Tracker {
             }
         }
         let pool_ids: Vec<String> = pool_cards.iter().map(|c| c.id.clone()).collect();
-        if let Some(creator) = creator {
+        if let Some(creator) = creator.filter(|_| frozen_ids.is_none()) {
             // 列出的确切 id 以生成池为准（Tavish 的 RELATED 只有 7 张），不再按 RELATED 收窄。
             if explicit_ids.is_none() {
                 let related = self.cards.related_groups_of(creator);
@@ -257,7 +542,6 @@ impl Tracker {
         explicit_ids: Option<&[String]>,
         entity_class: Option<&str>,
         hero_class: Option<&str>,
-        format: CardPoolFormat,
     ) -> Option<Vec<CardData>> {
         if let Some(filter) = self.past_secret_filter(creator) {
             return self.past_secret_pool(filter, entity_class);
@@ -265,12 +549,19 @@ impl Tracker {
         if let Some(ids) = explicit_ids {
             // 来源列出了确切的奥秘（如 Beaststalker Tavish 的 9 张强化奥秘，都不可收藏）：候选就是这几张。
             // 按职业取可收藏奥秘的话，会被形态过滤全部排除。一张都查不到（卡库太旧）就是判不了，不当「已解析 0 张」。
-            let cards: Vec<CardData> = ids
-                .iter()
-                .filter_map(|id| self.cards.get_by_alias(id).cloned())
-                .collect();
-            return (!cards.is_empty()).then_some(cards);
+            return self.secret_cards_from_ids(ids, entity_class);
         }
+        let format = if let Some(filter) = creator_pool.filter(|f| {
+            f.format.is_some() || (f.any.is_none() && f.all.is_none() && f.branches.is_none())
+        }) {
+            self.collectible_gen_format(filter)?
+        } else {
+            let format = self.secret_pool_format(creator.is_some());
+            if format == CardPoolFormat::Arena && !self.has_arena_generation_sets() {
+                return None;
+            }
+            format
+        };
         // 任意职业的来源（`anyClass: true`，如镜像实体）能出任何职业的奥秘：实体没带 CLASS 时退回英雄职业就是猜
         if creator_pool.is_some_and(|f| f.any_class == Some(true)) && entity_class.is_none() {
             return None;
@@ -296,6 +587,18 @@ impl Tracker {
         // 英雄职业与实体 CLASS 都未知：不猜池
         let klass = entity_class.or(hero_class)?;
         Some(self.cards.secrets_of_class(klass, format))
+    }
+
+    fn secret_cards_from_ids(&self, ids: &[String], entity_class: Option<&str>) -> Option<Vec<CardData>> {
+        let cards: Vec<_> = ids.iter()
+            .filter(|id| self.is_secret_card(Some(id)))
+            .filter_map(|id| self.cards.get_by_alias(id))
+            .filter(|card| entity_class.is_none_or(|class| {
+                card.card_class.as_deref() == Some(class)
+                    || card.classes.as_ref().is_some_and(|classes| classes.iter().any(|name| name == class))
+            }))
+            .cloned().collect();
+        (!cards.is_empty()).then_some(cards)
     }
 
     /// 过去来源的生成池：CREATOR 指向来源卡本身，或指向它挂在奥秘上的附魔
@@ -454,12 +757,14 @@ impl Tracker {
                 }
             }
             "PREPARE_REVEALED" => {
-                // 对手把手牌拖进牌库做「预备」时短暂置 1（真实日志 1→0）；标记要留到它离手
+                // 游戏分开上报投入的法力和关键词额外减的 1，末尾的 0 是信号复位。
                 if ev.value > 0
+                    && ev.controller > 0
                     && ev.controller != self.cs.my_player_id
                     && self.cs.opp_hand.contains_key(&ev.entity_id)
                 {
-                    self.cs.history.opp_prepared.insert(ev.entity_id);
+                    let amount = self.cs.history.opp_prepared.entry(ev.entity_id).or_default();
+                    *amount = amount.saturating_add(ev.value);
                 }
             }
             "PREPARE" => {}
@@ -560,6 +865,33 @@ mod tests {
             set: Some("CORE".into()),
             ..card(id, dbf_id, "SPELL")
         }
+    }
+
+    #[test]
+    fn conflicting_creator_retracts_only_its_active_secret_from_the_play() {
+        use super::{CreatorPoolAction, PlayedPoolEvidence, SecretHandOrigin};
+        use std::num::NonZeroI64;
+
+        let db = MapCardsDb::from_cards([secret("JAIL_315", 1, "MAGE"), secret("END_024", 2, "MAGE")]);
+        let mut t = ready(Tracker::new(Box::new(db)));
+        let seq = NonZeroI64::new(7).unwrap();
+        let actor = t.direct_pool_actor(2, 29, "JAIL_321", Some(CreatorPoolAction::Play(seq)));
+        t.record_played_creator_pool(actor, false);
+        for (entity, id) in [(317, "JAIL_315"), (318, "END_024")] {
+            t.cs.secret_hand_origins.insert(entity, SecretHandOrigin {
+                source: "JAIL_321".into(), entity: 29, controller: 2, proxy: None, action: Some(seq),
+                candidates: Box::default(), creator_conflicted: false, deck_cast: false,
+                pending_direct_actor: None,
+            });
+            t.note_generated_secret_reveal(entity, 2, id, Some("JAIL_321"));
+        }
+        t.note_secret_origin_creator(317, 2, 137, "JAIL_321");
+        t.note_generated_secret_reveal(317, 2, "JAIL_315", Some("JAIL_321"));
+        let PlayedPoolEvidence::Creator { revealed, .. } = &t.cs.history.opp_play_pools[&(29, seq)] else {
+            panic!("expected the original play");
+        };
+        assert_eq!(revealed.len(), 1);
+        assert_eq!(revealed.get(&318).map(String::as_str), Some("END_024"));
     }
 
     #[test]

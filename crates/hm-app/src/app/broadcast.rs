@@ -159,6 +159,7 @@ pub(super) fn constructed_cloud_input(
         .unwrap_or_default();
     crate::stores::ConstructedInput {
         preferred_card_ids: cloud_parse::constructed_deck_card_ids(&keys.deck_cards),
+        deck_fingerprint: hm_core::deckstring::deck_list_fingerprint(keys.deck_code.as_deref()),
         mulligan: cloud_parse::constructed_mulligan_slice_from(
             keys.coin_play,
             keys.opp_class.as_deref(),

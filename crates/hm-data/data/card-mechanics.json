@@ -3736,6 +3736,28 @@
     "256589": {
       "source": "https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml",
       "cardDefsSha256": "420224a8c02eeea4ce7d3f1b39f50d5754b2b869118d4d215ef7c5ca1526594c",
+      "reviewedPrintedKeywords": {
+        "AT_006": { "dbfId": 2549, "mechanics": ["SPELLPOWER"] },
+        "BE_171": { "dbfId": 131056, "mechanics": ["TAUNT"] },
+        "BE_302": { "dbfId": 130974, "mechanics": ["OVERLOAD"] },
+        "CATA_EVENT_400": { "dbfId": 130005, "mechanics": ["PREPARE"] },
+        "CATA_EVENT_401": { "dbfId": 124074, "mechanics": ["PREPARE"] },
+        "CORE_REV_319": { "dbfId": 118083, "mechanics": ["DEATHRATTLE"] },
+        "JAIL_395": { "dbfId": 125934, "mechanics": ["PREPARE"] },
+        "JAIL_435": { "dbfId": 126136, "mechanics": ["PREPARE"] },
+        "JAIL_457": { "dbfId": 127688, "mechanics": ["PREPARE"] },
+        "JAIL_718": { "dbfId": 126210, "mechanics": ["PREPARE"] },
+        "JAIL_890": { "dbfId": 127155, "mechanics": ["PREPARE", "TAUNT"] },
+        "JAIL_912": { "dbfId": 124079, "mechanics": ["PREPARE"] },
+        "JAIL_913": { "dbfId": 124080, "mechanics": ["PREPARE"] },
+        "JAIL_998": { "dbfId": 125914, "mechanics": ["PREPARE"] },
+        "MEND_303": { "dbfId": 123491, "mechanics": ["TAUNT"] },
+        "REV_319": { "dbfId": 78383, "mechanics": ["DEATHRATTLE"] },
+        "SCH_615": { "dbfId": 59558, "mechanics": ["OVERLOAD"] },
+        "SW_033": { "dbfId": 64321, "mechanics": ["OVERLOAD"] },
+        "TOY_807": { "dbfId": 104619, "mechanics": ["SPELLPOWER"] },
+        "WON_029": { "dbfId": 102554, "mechanics": ["SPELLPOWER"] }
+      },
       "tags": [
         "ADAPT",
         "ASSEMBLE",
@@ -3763,6 +3785,7 @@
         "RECRUIT",
         "REWIND",
         "SHATTER",
+        "SIGIL",
         "TOURIST"
       ],
       "cards": {
@@ -8480,6 +8503,72 @@
           "dbfId": 63080,
           "mechanics": [
             "CORRUPTED_CARD"
+          ]
+        },
+        "AV_264": {
+          "dbfId": 67892,
+          "mechanics": [
+            "SIGIL"
+          ]
+        },
+        "BAR_306": {
+          "dbfId": 62845,
+          "mechanics": [
+            "SIGIL"
+          ]
+        },
+        "BAR_705": {
+          "dbfId": 63467,
+          "mechanics": [
+            "SIGIL"
+          ]
+        },
+        "BE_873": {
+          "dbfId": 130680,
+          "mechanics": [
+            "SIGIL"
+          ]
+        },
+        "CATA_528": {
+          "dbfId": 122773,
+          "mechanics": [
+            "SIGIL"
+          ]
+        },
+        "DEEP_013t": {
+          "dbfId": 105103,
+          "mechanics": [
+            "SIGIL"
+          ]
+        },
+        "FIR_902": {
+          "dbfId": 115626,
+          "mechanics": [
+            "SIGIL"
+          ]
+        },
+        "SW_041": {
+          "dbfId": 64394,
+          "mechanics": [
+            "SIGIL"
+          ]
+        },
+        "VAC_925": {
+          "dbfId": 106582,
+          "mechanics": [
+            "SIGIL"
+          ]
+        },
+        "WC_003": {
+          "dbfId": 63264,
+          "mechanics": [
+            "SIGIL"
+          ]
+        },
+        "YOG_401": {
+          "dbfId": 101660,
+          "mechanics": [
+            "SIGIL"
           ]
         }
       }

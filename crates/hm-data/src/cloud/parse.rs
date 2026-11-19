@@ -9,7 +9,7 @@
 //! 强行 `i64` 会丢失这一信息。金标比对按 `hm_golden::json_eq_canonical`，
 //! `150` 与 `150.0` 视为相等。
 
-use crate::cards::strip_set_prefix;
+use crate::cards::{card_id_lookup_keys, strip_set_prefix};
 use crate::meta::MetaCardStats;
 use indexmap::IndexMap;
 use regex::Regex;
@@ -280,9 +280,44 @@ pub struct ArenaCardCloudStat {
     pub pick_rate_high_wins: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub offered_high_n: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mulligan: Option<ArenaMulliganRates>,
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub mulligan_matchups: IndexMap<String, ArenaMulliganRates>,
 }
 
-#[derive(Debug, Clone, Default)]
+/// Opening-hand observations from the Arena performance endpoint.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArenaMulliganRates {
+    pub keep_pct: f64,
+    pub offered_n: f64,
+    pub opening_wr: Option<f64>,
+    pub opening_n: Option<f64>,
+}
+
+fn arena_stat_ratio(s: &Value, n_key: &str, w_key: &str) -> (Option<f64>, Option<f64>) {
+    let n = finite_non_negative(s.get(n_key)).filter(|n| *n > 0.0);
+    let wins = finite_non_negative(s.get(w_key));
+    match (n, wins) {
+        (Some(n), Some(w)) if w <= n => (Some(n), Some(100.0 * w / n)),
+        (Some(n), _) => (Some(n), None),
+        _ => (None, None),
+    }
+}
+
+fn arena_mulligan_rates(s: &Value) -> Option<ArenaMulliganRates> {
+    let (offered_n, keep_pct) = arena_stat_ratio(s, "drawnBeforeMulligan", "keptInMulligan");
+    let (opening_n, opening_wr) =
+        arena_stat_ratio(s, "inHandAfterMulligan", "inHandAfterMulliganThenWin");
+    Some(ArenaMulliganRates {
+        keep_pct: keep_pct?,
+        offered_n: offered_n?,
+        opening_wr,
+        opening_n: opening_wr.and(opening_n),
+    })
+}
+
+#[derive(Debug, Default)]
 struct DraftSample {
     offered_n: f64,
     picked_n: Option<f64>,
@@ -291,14 +326,46 @@ struct DraftSample {
     pick_rate_high_wins: Option<f64>,
 }
 
-/// draft 表两端（建键 / 取键）同用 `shared/cardId` 的多键。
-fn lookup_draft_sample<'a>(
-    samples: &'a IndexMap<String, DraftSample>,
-    card_id: &str,
-) -> Option<&'a DraftSample> {
-    crate::cards::card_id_lookup_keys(card_id)
-        .iter()
-        .find_map(|key| samples.get(key))
+impl DraftSample {
+    fn apply_to(&self, stat: &mut ArenaCardCloudStat) {
+        stat.offered_n = Some(self.offered_n);
+        stat.picked_n = self.picked_n;
+        stat.pick_rate = self.pick_rate;
+        stat.offered_high_n = self.offered_high_n;
+        stat.pick_rate_high_wins = self.pick_rate_high_wins;
+    }
+}
+
+/// 竞技场统计优先用精确卡号。额外配对来自 Firestone 19.3.2 的 counterpartCards，
+/// 两边在 256589 卡库的卡文、类型、职业、费用、身材和稀有度相同。
+#[must_use]
+pub fn arena_stat_id_keys(card_id: &str) -> Vec<String> {
+    let id = card_id.trim();
+    if id.is_empty() {
+        return Vec::new();
+    }
+    let counterpart = match strip_set_prefix(id) {
+        "EDR_004_2026" => Some("CORE_EDR_004"),
+        "EDR_004" => Some("CORE_EDR_004_2026"),
+        "WON_096" => Some("LOE_023"),
+        "LOE_023" => Some("CORE_WON_096"),
+        "WON_337" => Some("KAR_091"),
+        "KAR_091" => Some("CORE_WON_337"),
+        "WON_350" => Some("CFM_940"),
+        "CFM_940" => Some("CORE_WON_350"),
+        "WON_351" => Some("CFM_325"),
+        "CFM_325" => Some("CORE_WON_351"),
+        _ => None,
+    };
+    let mut keys = Vec::new();
+    for version in std::iter::once(id).chain(counterpart) {
+        keys.extend(card_id_lookup_keys(version));
+        let mixed_case = format!("Core_{}", strip_set_prefix(version));
+        if !keys.contains(&mixed_case) {
+            keys.push(mixed_case);
+        }
+    }
+    keys
 }
 
 fn bucket<'a>(buckets: Option<&'a Value>, key: &str) -> Option<&'a Value> {
@@ -315,11 +382,13 @@ pub fn parse_arena_card_stats(
     draft_json: Option<&Value>,
 ) -> IndexMap<String, ArenaCardCloudStat> {
     let mut out = IndexMap::new();
-    let Some(stats) = match_json.get("stats").and_then(Value::as_array) else {
-        return out;
-    };
+    let stats = match_json
+        .get("stats")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten();
 
-    let mut draft_samples: IndexMap<String, DraftSample> = IndexMap::new();
+    let mut draft_samples: IndexMap<&str, DraftSample> = IndexMap::new();
     if let Some(dstats) = draft_json
         .and_then(|d| d.get("stats"))
         .and_then(Value::as_array)
@@ -358,9 +427,18 @@ pub fn parse_arena_card_stats(
                     sample.pick_rate_high_wins = Some(100.0 * picked_high / high_n);
                 }
             }
-            for key in crate::cards::card_id_lookup_keys(card_id) {
-                draft_samples.entry(key).or_insert_with(|| sample.clone());
-            }
+            draft_samples.entry(card_id).or_insert(sample);
+        }
+    }
+    // Index exact rows first so an earlier reprint cannot claim a later
+    // exact row's key and its sample counts.
+    let mut draft_lookup: IndexMap<String, &DraftSample> = draft_samples
+        .iter()
+        .map(|(&id, sample)| (id.to_owned(), sample))
+        .collect();
+    for (&id, sample) in &draft_samples {
+        for key in card_id_lookup_keys(id) {
+            draft_lookup.entry(key).or_insert(sample);
         }
     }
 
@@ -376,35 +454,54 @@ pub fn parse_arena_card_stats(
             continue;
         };
         let mut entry = ArenaCardCloudStat::default();
-        let ratio = |n_key: &str, w_key: &str| -> (Option<f64>, Option<f64>) {
-            let n = finite_non_negative(s.get(n_key)).filter(|n| *n > 0.0);
-            let wins = finite_non_negative(s.get(w_key));
-            match (n, wins) {
-                (Some(n), Some(w)) if w <= n => (Some(n), Some(100.0 * w / n)),
-                (Some(n), _) => (Some(n), None),
-                _ => (None, None),
-            }
-        };
+        let ratio = |n_key, w_key| arena_stat_ratio(s, n_key, w_key);
         (entry.drawn_n, entry.drawn_wr) = ratio("drawn", "drawnThenWin");
         (entry.deck_n, entry.deck_wr) = ratio("decksWithCard", "decksWithCardThenWin");
         (entry.played_n, entry.played_wr) = ratio("played", "playedThenWin");
         entry.in_starting_deck = finite_non_negative(s.get("inStartingDeck")).filter(|n| *n > 0.0);
-        if let Some(draft) = lookup_draft_sample(&draft_samples, card_id) {
-            entry.offered_n = Some(draft.offered_n);
-            entry.picked_n = draft.picked_n;
-            entry.pick_rate = draft.pick_rate;
-            entry.offered_high_n = draft.offered_high_n;
-            entry.pick_rate_high_wins = draft.pick_rate_high_wins;
+        entry.mulligan = arena_mulligan_rates(s);
+        if let Some(matchups) = row.get("matchups").and_then(Value::as_array) {
+            entry.mulligan_matchups = matchups
+                .iter()
+                .filter_map(|row| {
+                    let class = row.get("opponentClass")?.as_str()?.to_ascii_lowercase();
+                    let rates = arena_mulligan_rates(row.get("stats")?)?;
+                    Some((class, rates))
+                })
+                .collect();
+        }
+        if let Some(draft) = arena_stat_id_keys(card_id)
+            .iter()
+            .find_map(|key| draft_lookup.get(key))
+        {
+            draft.apply_to(&mut entry);
         }
         if entry.drawn_n.is_none()
             && entry.deck_n.is_none()
             && entry.played_n.is_none()
             && entry.offered_n.is_none()
+            && entry.mulligan.is_none()
+            && entry.mulligan_matchups.is_empty()
         {
             continue;
         }
         out.insert(card_id.to_string(), entry);
     }
+    // Keep draft rows even without a performance row. Preserve any performance
+    // already available through the same verified card-version lookup.
+    let draft_only: Vec<_> = draft_samples
+        .iter()
+        .filter(|(id, _)| !out.contains_key(**id))
+        .filter_map(|(&id, draft)| {
+            let counterpart = arena_stat_id_keys(id)
+                .iter()
+                .find_map(|key| out.get(key));
+            let mut entry = counterpart.cloned().unwrap_or_default();
+            draft.apply_to(&mut entry);
+            (counterpart != Some(&entry)).then(|| (id.to_owned(), entry))
+        })
+        .collect();
+    out.extend(draft_only);
     out
 }
 
@@ -464,6 +561,23 @@ pub struct ArenaClassCloudStat {
     pub games: f64,
     pub wins: f64,
     pub wr: f64,
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub matchups: IndexMap<String, ArenaClassMatchupStat>,
+    /// Exact hero-power samples from the raw class response, keyed by card ID.
+    #[serde(skip)]
+    pub hero_powers: IndexMap<String, ArenaClassMatchupStat>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ArenaClassMatchupStat {
+    pub games: f64,
+    pub wins: f64,
+}
+
+fn arena_class_counts(raw: &Value) -> Option<(f64, f64)> {
+    let games = finite_non_negative(raw.get("totalGames"))?;
+    let wins = finite_non_negative(raw.get("totalsWins"))?;
+    (games > 0.0 && wins <= games).then_some((games, wins))
 }
 
 /// Firestone 职业总表：同一 `playerClass` 可能有多条（不同英雄技能），按场次加权合并。
@@ -481,27 +595,39 @@ pub fn parse_arena_class_stats(json: &Value) -> IndexMap<String, ArenaClassCloud
         else {
             continue;
         };
-        let games = finite_non_negative(raw.get("totalGames"));
-        let wins = finite_non_negative(raw.get("totalsWins"));
-        let (Some(games), Some(wins)) = (games, wins) else {
+        let Some((games, wins)) = arena_class_counts(raw) else {
             continue;
         };
-        if games <= 0.0 || wins > games {
-            continue;
-        }
         let key = class.to_lowercase();
-        let prev = out.get(&key);
-        let next_games = prev.map_or(0.0, |p| p.games) + games;
-        let next_wins = prev.map_or(0.0, |p| p.wins) + wins;
-        out.insert(
-            key.clone(),
-            ArenaClassCloudStat {
-                player_class: key,
-                games: next_games,
-                wins: next_wins,
-                wr: 100.0 * next_wins / next_games,
-            },
-        );
+        let row = out.entry(key.clone()).or_insert_with(|| ArenaClassCloudStat {
+            player_class: key,
+            ..ArenaClassCloudStat::default()
+        });
+        row.games += games;
+        row.wins += wins;
+        row.wr = 100.0 * row.wins / row.games;
+        if let Some(power) = raw.get("playerHeroPower").and_then(Value::as_str)
+            .filter(|power| !power.is_empty() && power.len() <= 81)
+        {
+            let sample = row.hero_powers.entry(power.to_ascii_uppercase()).or_default();
+            sample.games += games;
+            sample.wins += wins;
+        }
+        for matchup in raw.get("matchups").and_then(Value::as_array).into_iter().flatten() {
+            let Some(opponent) = matchup
+                .get("opponentClass")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let Some((games, wins)) = arena_class_counts(matchup) else {
+                continue;
+            };
+            let stats = row.matchups.entry(opponent.to_ascii_lowercase()).or_default();
+            stats.games += games;
+            stats.wins += wins;
+        }
     }
     out
 }
@@ -533,6 +659,8 @@ pub fn arena_class_ladder_of(
             games: r.games,
             wins: r.wins,
             wr: (r.wr * 10.0).round() / 10.0,
+            matchups: IndexMap::new(),
+            hero_powers: IndexMap::new(),
         })
         .collect()
 }
@@ -569,7 +697,7 @@ pub fn arena_endpoint_supports_context(path: &str) -> bool {
 
 /* ═════════════════════════ 竞技场发现池 ═════════════════════════ */
 
-/// Firestone 竞技场发现合法池。
+/// Firestone 竞技场发现样本中出现过的卡号。
 #[must_use]
 pub fn parse_arena_discover_pool(json: &Value) -> Vec<String> {
     let Some(cards) = json.get("cards").and_then(Value::as_array) else {
@@ -978,9 +1106,22 @@ impl Default for ConstructedAcc {
 pub fn parse_constructed_card_stats(
     cards_data_lists: &[Vec<ConstructedCardDataRow>],
 ) -> IndexMap<String, ConstructedCardCloudStat> {
+    parse_constructed_card_rows(cards_data_lists, false)
+}
+
+pub(super) fn parse_constructed_observations(
+    rows: &[ConstructedCardDataRow],
+) -> IndexMap<String, ConstructedCardCloudStat> {
+    parse_constructed_card_rows(&[rows], true)
+}
+
+fn parse_constructed_card_rows(
+    cards_data_lists: &[impl AsRef<[ConstructedCardDataRow]>],
+    show_mulligan_observations: bool,
+) -> IndexMap<String, ConstructedCardCloudStat> {
     let mut acc: IndexMap<String, ConstructedAcc> = IndexMap::new();
     for list in cards_data_lists {
-        for c in list {
+        for c in list.as_ref() {
             let Some(card_id) = c.card_id.as_deref().filter(|s| !s.is_empty()) else {
                 continue;
             };
@@ -1028,7 +1169,7 @@ pub fn parse_constructed_card_stats(
             let reliable =
                 a.mull_keep_complete && a.drawn_before_mulligan >= CONSTRUCTED_MIN_CARD_SAMPLE;
             entry.mull_keep_reliable = Some(reliable);
-            if reliable {
+            if reliable || (show_mulligan_observations && a.mull_keep_complete) {
                 entry.mull_keep = Some(100.0 * a.kept_in_mulligan / a.drawn_before_mulligan);
             }
         }
@@ -1037,7 +1178,7 @@ pub fn parse_constructed_card_stats(
             let reliable =
                 a.mull_win_complete && a.in_hand_after_mulligan >= CONSTRUCTED_MIN_CARD_SAMPLE;
             entry.mull_wr_reliable = Some(reliable);
-            if reliable {
+            if reliable || (show_mulligan_observations && a.mull_win_complete) {
                 entry.mull_wr =
                     Some(100.0 * a.in_hand_after_mulligan_then_win / a.in_hand_after_mulligan);
             }
@@ -1463,16 +1604,19 @@ fn as_constructed_card_rows(value: Option<&Value>) -> Option<Vec<ConstructedCard
     )
 }
 
-fn coin_play_rows(
-    info: Option<&Value>,
-    coin_play: Option<&str>,
-) -> Option<Vec<ConstructedCardDataRow>> {
+fn coin_play_scope<'a>(info: Option<&'a Value>, coin_play: Option<&str>) -> Option<&'a Value> {
     let coin_play = coin_play?;
     let arr = info?.as_array()?;
-    let hit = arr.iter().find(|item| {
-        item.is_object() && item.get("coinPlay").and_then(Value::as_str) == Some(coin_play)
-    })?;
-    as_constructed_card_rows(hit.get("cardsData"))
+    arr.iter().find(|item| {
+        item.get("coinPlay").and_then(Value::as_str) == Some(coin_play) && scope_has_cards(item)
+    })
+}
+
+fn scope_has_cards(scope: &Value) -> bool {
+    scope
+        .get("cardsData")
+        .and_then(Value::as_array)
+        .is_some_and(|rows| !rows.is_empty())
 }
 
 /// [`pick_constructed_slice_rows`] 的结果。
@@ -1480,6 +1624,30 @@ fn coin_play_rows(
 pub struct PickedSliceRows {
     pub rows: Vec<ConstructedCardDataRow>,
     pub applied: ConstructedMulliganSlice,
+    /// Win rate (0–100) and games from the very same sample as `rows`.
+    pub baseline: Option<(f64, i64)>,
+}
+
+pub(super) fn constructed_mulligan_baseline(scope: &Value) -> Option<(f64, i64)> {
+    let games = scope.get("totalGames")?.as_i64()?;
+    if games <= 0 {
+        return None;
+    }
+    let wins = scope
+        .get("wins")
+        .or_else(|| scope.get("totalWins"))
+        .and_then(Value::as_i64)?;
+    (0..=games)
+        .contains(&wins)
+        .then_some((100.0 * wins as f64 / games as f64, games))
+}
+
+fn picked_scope(scope: &Value, applied: ConstructedMulliganSlice) -> PickedSliceRows {
+    PickedSliceRows {
+        rows: as_constructed_card_rows(scope.get("cardsData")).unwrap_or_default(),
+        applied,
+        baseline: constructed_mulligan_baseline(scope),
+    }
 }
 
 /// 从已缓存的原型明细里取切片行。
@@ -1491,13 +1659,9 @@ pub fn pick_constructed_slice_rows(
     detail: &Value,
     slice: Option<&ConstructedMulliganSlice>,
 ) -> PickedSliceRows {
-    let base = as_constructed_card_rows(detail.get("cardsData")).unwrap_or_default();
     let applied = ConstructedMulliganSlice::default();
     let Some(slice) = slice.filter(|s| !s.is_empty()) else {
-        return PickedSliceRows {
-            rows: base,
-            applied,
-        };
+        return picked_scope(detail, applied);
     };
     if let Some(opponent_class) = slice.opponent_class.as_deref() {
         let want = normalize_constructed_class_key(opponent_class);
@@ -1515,43 +1679,41 @@ pub fn pick_constructed_slice_rows(
         });
         if let Some(hit) = hit {
             if let Some(nested) =
-                coin_play_rows(hit.get("coinPlayInfo"), slice.coin_play.as_deref())
+                coin_play_scope(hit.get("coinPlayInfo"), slice.coin_play.as_deref())
             {
-                return PickedSliceRows {
-                    rows: nested,
-                    applied: ConstructedMulliganSlice {
+                return picked_scope(
+                    nested,
+                    ConstructedMulliganSlice {
                         coin_play: slice.coin_play.clone(),
                         opponent_class: Some(want),
                     },
-                };
+                );
             }
-            if let Some(nested) = as_constructed_card_rows(hit.get("cardsData")) {
-                return PickedSliceRows {
-                    rows: nested,
-                    applied: ConstructedMulliganSlice {
+            if scope_has_cards(hit) {
+                return picked_scope(
+                    hit,
+                    ConstructedMulliganSlice {
                         coin_play: None,
                         opponent_class: Some(want),
                     },
-                };
+                );
             }
         }
     }
     if slice.coin_play.is_some() {
-        if let Some(nested) = coin_play_rows(detail.get("coinPlayInfo"), slice.coin_play.as_deref())
+        if let Some(nested) =
+            coin_play_scope(detail.get("coinPlayInfo"), slice.coin_play.as_deref())
         {
-            return PickedSliceRows {
-                rows: nested,
-                applied: ConstructedMulliganSlice {
+            return picked_scope(
+                nested,
+                ConstructedMulliganSlice {
                     coin_play: slice.coin_play.clone(),
                     opponent_class: None,
                 },
-            };
+            );
         }
     }
-    PickedSliceRows {
-        rows: base,
-        applied,
-    }
+    picked_scope(detail, applied)
 }
 
 /// 本轮构筑单卡统计对应的是单一原型还是跨原型聚合。
@@ -1657,6 +1819,54 @@ pub fn cloud_state_should_attach(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn arena_draft_samples_prefer_exact_then_use_reviewed_reprints() {
+        let matches = json!({"stats": [
+            {"cardId": "CORE_EDR_004_2026", "stats": {}},
+            {"cardId": "CORE_CS2_029", "stats": {}}
+        ]});
+        let mut draft = json!({"stats": [
+            {"cardId": "CORE_EDR_004", "statsByWins": {"0": {"offered": 300, "picked": 100}}},
+            {"cardId": "CS2_029", "statsByWins": {"0": {"offered": 500, "picked": 200}}},
+            {"cardId": "CORE_CS2_029", "statsByWins": {"0": {"offered": 60, "picked": 20}}}
+        ]});
+        let merged = parse_arena_card_stats(&matches, Some(&draft));
+        assert_eq!(merged["CORE_EDR_004_2026"].offered_n, Some(300.0));
+        assert_eq!(merged["CORE_CS2_029"].offered_n, Some(60.0));
+
+        draft["stats"].as_array_mut().unwrap().push(json!({
+            "cardId": "CORE_EDR_004_2026", "statsByWins": {"0": {"offered": 90, "picked": 30}}
+        }));
+        let merged = parse_arena_card_stats(&matches, Some(&draft));
+        assert_eq!(merged["CORE_EDR_004_2026"].offered_n, Some(90.0));
+    }
+
+    #[test]
+    fn arena_draft_rows_survive_without_performance() {
+        let matches = json!({"stats": [
+            {"cardId": "CS2_029", "stats": {"decksWithCard": 800, "decksWithCardThenWin": 440}}
+        ]});
+        let draft = json!({"stats": [
+            {"cardId": "CS2_029", "statsByWins": {"0": {"offered": 50, "picked": 10}}},
+            {"cardId": "CORE_CS2_029", "statsByWins": {"0": {"offered": 100, "picked": 25}}},
+            {"cardId": "EX1_507", "statsByWins": {"0": {"offered": 82, "picked": 0}}},
+            {"cardId": "INVALID", "statsByWins": {"0": {"offered": 0, "picked": 0}}}
+        ]});
+        let merged = parse_arena_card_stats(&matches, Some(&draft));
+        assert_eq!(merged["CORE_CS2_029"].deck_wr, Some(55.0));
+        assert_eq!(merged["CORE_CS2_029"].offered_n, Some(100.0));
+        assert_eq!(merged["EX1_507"].pick_rate, Some(0.0));
+        assert_eq!(merged["EX1_507"].offered_n, Some(82.0));
+        assert_eq!(merged["EX1_507"].deck_wr, None);
+        assert!(!merged.contains_key("INVALID"));
+
+        let draft_only = parse_arena_card_stats(&Value::Null, Some(&draft));
+        assert_eq!(draft_only.len(), 3);
+        assert_eq!(draft_only["EX1_507"], merged["EX1_507"]);
+        assert_eq!(draft_only["CORE_CS2_029"].deck_wr, None);
+        assert_eq!(draft_only["CORE_CS2_029"].pick_rate, Some(25.0));
+    }
 
     #[test]
     fn overview_sorts_by_games_and_scales_fraction() {

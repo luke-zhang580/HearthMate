@@ -237,7 +237,7 @@ fn disabled_service_returns_none_everywhere() {
     assert!(svc.constructed_archetypes(&stub).is_none());
     assert!(svc.load_arena_meta_patch(&stub).is_none());
     assert!(svc
-        .get_constructed_card_stats(&stub, &[], None, None)
+        .get_constructed_card_stats(&stub, &[], None, None, None)
         .stats
         .is_none());
     assert_eq!(stub.call_count(""), 0);
@@ -434,7 +434,7 @@ fn future_fetched_at_within_week_counts_as_expired() {
     .expect("write");
     let stub = StubHttpClient::new();
     assert_eq!(
-        svc.arena_discover_pool(&stub).as_deref(),
+        svc.arena_discover_pool(&stub).map(|samples| samples.card_ids).as_deref(),
         Some(["A".to_string()].as_slice()),
         "网络失败时仍可作陈旧数据回落"
     );
@@ -470,7 +470,7 @@ fn clock_skew_beyond_a_week_invalidates_cache() {
     )
     .expect("write");
     assert_eq!(
-        svc.arena_discover_pool(&stub).as_deref(),
+        svc.arena_discover_pool(&stub).map(|samples| samples.card_ids).as_deref(),
         Some(["A".to_string()].as_slice())
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -811,7 +811,7 @@ fn bare_card_map_aggregate_is_ignored_and_refetched() {
         .to_string(),
     )
     .expect("write");
-    let out = svc.get_constructed_card_stats(&stub, &[], None, None);
+    let out = svc.get_constructed_card_stats(&stub, &[], None, None, None);
     assert!(out.stats.is_none(), "这份正文不得被当成聚合返回");
     assert!(out.selection.is_none());
     assert!(
@@ -898,7 +898,7 @@ fn constructed_flow_writes_aggregate_and_picks_archetype() {
         .iter()
         .map(|s| (*s).to_string())
         .collect();
-    let out = svc.get_constructed_card_stats(&stub, &deck, None, None);
+    let out = svc.get_constructed_card_stats(&stub, &deck, None, None, None);
     let stats = out.stats.expect("stats");
     assert_eq!(stats.len(), 6);
     assert_eq!(stats["A"].wr, Some(50.0));
@@ -917,12 +917,245 @@ fn constructed_flow_writes_aggregate_and_picks_archetype() {
     assert_eq!(out.constructed_source_updated_at, Some(1_700_000_000_000.0));
 
     // 无卡组偏好 → 聚合并落盘
-    let agg = svc.get_constructed_card_stats(&stub, &[], None, None);
+    let agg = svc.get_constructed_card_stats(&stub, &[], None, None, None);
     assert_eq!(agg.selection, Some(ConstructedSelection::Aggregate));
     assert!(dir
         .join("constructed-cards-agg-legend-diamond-last-patch.json")
         .exists());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cached_public_deck_selects_its_archetype_without_overview() {
+    let dir = tempfile::tempdir().expect("cache directory");
+    let mut svc = service(dir.path(), fixed(NOW));
+    let stub = StubHttpClient::new();
+    let code = "AAECAa0GAewHAoYIicMCAA==";
+    let fingerprint = hm_core::deckstring::deck_list_fingerprint(Some(code)).unwrap();
+    svc.write_cache(
+        "constructed-decks-legend-diamond-last-patch",
+        &json!({
+            "deckStats": [{"format": "standard", "decklist": code, "archetypeId": 7,
+                "archetypeName": "observed-priest", "playerClass": "priest", "totalGames": 1200}]
+        }),
+        NOW,
+    );
+    let detail = svc.endpoint_url(
+        EndpointField::ConstructedArchetypePath,
+        &[
+            ("format", "standard"),
+            ("rank", "legend-diamond"),
+            ("time", "last-patch"),
+            ("id", "7"),
+        ],
+    );
+    stub.route_json(
+        &detail,
+        &json!({"id": 7, "format": "standard", "cardsData": [
+            {"cardId": "A", "drawnBeforeMulligan": 250, "keptInMulligan": 150}
+        ]}),
+    );
+    let out = svc.get_constructed_card_stats(
+        &stub,
+        &["A".into()],
+        None,
+        Some("PRIEST"),
+        Some(&fingerprint),
+    );
+    assert!(matches!(
+        out.selection,
+        Some(ConstructedSelection::Archetype {
+            archetype_id: 7,
+            ..
+        })
+    ));
+    assert_eq!(out.stats.unwrap()["A"].mull_keep, Some(60.0));
+    assert_eq!(stub.call_count(&detail), 1);
+    assert_eq!(stub.call_count(&svc.constructed_overview_url()), 0);
+}
+
+#[test]
+fn complete_deck_mulligan_shows_verified_cold_archetype_observations() {
+    use hm_contract::presentation::UiText;
+    use hm_contract::types::{CardLiteVM, CloudConstructedVM, CoinPlay};
+    use hm_core::overlay_stage::{mulligan_stage_vm, MulliganStageInput};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut svc = service(dir.path(), fixed(NOW));
+    svc.configure_slice(&CloudSlice {
+        constructed_format: Some("wild".into()),
+        ..CloudSlice::default()
+    });
+    let stub = StubHttpClient::new();
+    let public_archetype = json!({ "id": 42162, "name": "zee-shaman", "format": "wild",
+        "heroCardClass": "shaman", "totalGames": 114, "totalWins": 57, "winrate": 0.5 });
+    let mut overview: Vec<Value> = (1..=24)
+        .map(|id| {
+            json!({
+                "id": id, "name": format!("hot-{id}"), "heroCardClass": "shaman", "format": "wild",
+                "totalGames": 200 - id, "winrate": 0.5,
+            })
+        })
+        .collect();
+    overview.push(public_archetype.clone());
+    let (_, plan) = parse::select_constructed_archetypes_default(&overview, Some("SHAMAN"));
+    assert!(!plan.iter().any(|a| a.id == 42162));
+    stub.route_json(
+        &svc.constructed_overview_url(),
+        &json!({"archetypeStats": overview}),
+    );
+    let detail_url = svc.endpoint_url(
+        EndpointField::ConstructedArchetypePath,
+        &[
+            ("format", "wild"),
+            ("rank", "legend-diamond"),
+            ("time", "last-patch"),
+            ("id", "42162"),
+        ],
+    );
+    let public_row = |id, offered, kept, in_hand, wins| {
+        json!({
+            "cardId": id, "drawnBeforeMulligan": offered, "keptInMulligan": kept,
+            "inHandAfterMulligan": in_hand, "inHandAfterMulliganThenWin": wins,
+        })
+    };
+    let mut detail = public_archetype;
+    detail["cardsData"] = json!([
+        public_row("DINO_411", 2, 1, 1, 0),
+        public_row("JAIL_457", 23, 4, 9, 5),
+        public_row("WC_042", 15, 15, 27, 15),
+        public_row("GIL_531", 2, 1, 2, 1),
+        public_row("CATA_722", 0, 0, 1, 0),
+    ]);
+    detail["matchupInfo"] = json!([{ "opponentClass": "hunter", "coinPlayInfo": [{
+        "coinPlay": "coin", "totalGames": 2, "wins": 1,
+        "cardsData": [public_row("WC_042", 1, 1, 1, 1)],
+    }] }]);
+    stub.route_json(&detail_url, &detail);
+    let mut db = crate::archetypes::ArchetypeDb::new();
+    db.load_from_values(&[
+        serde_json::from_str(include_str!("../../../../data/archetypes.json")).unwrap(),
+    ]);
+    let cards: Vec<String> = [
+        "DINO_411",
+        "JAIL_457",
+        "CORE_WC_042",
+        "CORE_GIL_531",
+        "JAIL_800",
+        "CORE_UNG_809",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    let mut excluded = cards.clone();
+    excluded.push("BE_013".into());
+    assert!(db.match_complete_deck("SHAMAN", &excluded).is_none());
+    assert!(db.match_complete_deck("SHAMAN", &cards[..5]).is_none());
+    let local = db
+        .match_complete_deck("SHAMAN", &cards)
+        .expect("six confirmed core cards");
+    let slice = parse::constructed_mulligan_slice_from(Some("coin"), Some("HUNTER"));
+    let result = svc.get_constructed_card_stats_with_archetype(
+        &stub,
+        &cards,
+        Some(&slice),
+        Some("SHAMAN"),
+        Some("local-fingerprint"),
+        Some(local),
+    );
+    assert!(matches!(
+        result.selection,
+        Some(ConstructedSelection::Archetype {
+            archetype_id: 42162,
+            ..
+        })
+    ));
+    assert_eq!(stub.call_count(&detail_url), 1);
+    assert_eq!(result.stats.as_ref().unwrap()["DINO_411"].mull_keep, None);
+    let hand: Vec<CardLiteVM> = cards[..4]
+        .iter()
+        .enumerate()
+        .map(|(i, id)| CardLiteVM {
+            card_id: id.clone(),
+            pos: Some(i as i64 + 1),
+            ..Default::default()
+        })
+        .collect();
+    let cloud = json!({ "constructed": CloudConstructedVM {
+        format: "wild".into(), rank: "legend-diamond".into(), time: "last-patch".into(),
+        archetype_id: Some(42162), archetype_name: Some("zee-shaman".into()), matched_cards: Some(6),
+        opponent_class: Some("hunter".into()), coin_play: Some(CoinPlay::Coin),
+        ..Default::default()
+    }});
+    let input = MulliganStageInput {
+        hand: &hand,
+        meta: &Value::Null,
+        sources: &Value::Null,
+        sample: false,
+        cloud: Some(&cloud),
+        has_local: false,
+        personal: None,
+        arena: None,
+        constructed_observations: Some(&result.mulligan_observations),
+        miss_key: None,
+    };
+    let overlay = mulligan_stage_vm(&input).unwrap();
+    assert!(overlay.miss.is_none());
+    let expected = [
+        ("50%", "-50.00", 2),
+        ("17.4%", "+5.56", 23),
+        ("100%", "+5.56", 15),
+        ("50%", "0.00", 2),
+    ];
+    for (card, (keep, impact, n)) in overlay.cards.iter().zip(expected) {
+        assert!(card.tone.is_none());
+        assert_eq!(card.keep_text, UiText::raw(keep));
+        assert_eq!(
+            card.wr_impact,
+            Some(UiText::with_vars(
+                "overlay.mullArenaImpactValue",
+                [("value", UiText::raw(impact))]
+            ))
+        );
+        assert_eq!(
+            card.sample,
+            Some(UiText::with_vars(
+                "overlay.mullLowSample",
+                [("n", UiText::raw(n.to_string()))]
+            ))
+        );
+        let stats = &result.mulligan_observations[crate::cards::strip_set_prefix(&card.card_id)];
+        assert_eq!(stats.baseline, Some((50.0, 114)));
+        assert_eq!(stats.entry.mull_keep_sliced, Some(false));
+    }
+    let mixed = ["CATA_722", "DINO_412", "UNKNOWN"].map(|id| CardLiteVM {
+        card_id: id.into(),
+        ..Default::default()
+    });
+    let overlay = mulligan_stage_vm(&MulliganStageInput {
+        hand: &mixed,
+        ..input
+    })
+    .unwrap();
+    assert!(
+        overlay.miss.is_none(),
+        "opening win rate is independently visible"
+    );
+    let opening = overlay
+        .cards
+        .iter()
+        .find(|card| card.card_id == "CATA_722")
+        .unwrap();
+    assert_eq!(opening.keep_pct, None);
+    assert_eq!(opening.keep_wr, Some(0.0));
+    assert_eq!(opening.tone, None);
+    assert_eq!(
+        opening.wr_impact,
+        Some(UiText::with_vars(
+            "overlay.mullArenaImpactValue",
+            [("value", UiText::raw("-50.00"))]
+        ))
+    );
 }
 
 #[test]
@@ -940,7 +1173,7 @@ fn constructed_falls_back_to_stale_aggregate_when_overview_dies() {
         .to_string(),
     )
     .expect("write");
-    let out = svc.get_constructed_card_stats(&stub, &["A".into()], None, None);
+    let out = svc.get_constructed_card_stats(&stub, &["A".into()], None, None, None);
     assert_eq!(out.stats.expect("stats").len(), 1);
     assert_eq!(out.selection, Some(ConstructedSelection::Aggregate));
     assert_eq!(out.constructed_source_updated_at, Some(999.0));

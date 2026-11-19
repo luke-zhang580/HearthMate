@@ -252,6 +252,9 @@ impl PoolData {
 
 /// 分支 / 类型标签：`pop.pool_<label>`，缺译显示原文。
 pub(super) fn branch_label(tr: Tr, label: &str) -> String {
+    if let Some(n) = label.strip_prefix("observedChoice:") {
+        return tr.fmt("pop.observedChoiceNumber", &[("n", n)]);
+    }
     let key = format!("pop.pool_{label}");
     key_or_raw(tr.fmt(&key, &[]), &key, label)
 }
@@ -448,9 +451,11 @@ pub(super) fn pool_list(data: &PoolData, ctl: PoolCtl, tr: Tr, locale: &'static 
     let page = gen_pool_page_clamp(ctl.page.get(), shown.len(), GEN_PAGE);
     // 当前页签的背面牌（有它时这一支不出筛选，`shown` 即全部已知牌）排在最后一页末尾；标题写总数
     let backs = data.backs(branch);
+    let heading_key = data.dynamic().and_then(|pool| pool.title_key.as_deref())
+        .filter(|key| tr.has(key)).unwrap_or_else(|| gen_pool_heading_key(source));
     let heading = format!(
         "{} ×{}",
-        tr.fmt(gen_pool_heading_key(source), &[]),
+        tr.fmt(heading_key, &[]),
         (shown.len() as i64).saturating_add(backs.unwrap_or(0))
     );
     let backs = backs.filter(|_| page + 1 == gen_pool_page_count(shown.len(), GEN_PAGE));
@@ -466,6 +471,7 @@ pub(super) fn pool_list(data: &PoolData, ctl: PoolCtl, tr: Tr, locale: &'static 
         }
         .into_any()
     } else if let Some(assemble) = data.dynamic().and_then(|d| d.assemble.as_ref()) {
+        let selected = data.branches().get(branch).map(|b| b.label.as_str());
         let rows = slice
             .into_iter()
             .filter_map(|card| {
@@ -482,8 +488,12 @@ pub(super) fn pool_list(data: &PoolData, ctl: PoolCtl, tr: Tr, locale: &'static 
                     view! {
                         <details class="pop-assemble-component">
                             <summary>{name}</summary>
-                            <p><strong>{tr.t("pop.assembleTop")}</strong>{" · "}{top}</p>
-                            <p><strong>{tr.t("pop.assembleBottom")}</strong>{" · "}{bottom}</p>
+                            {(selected != Some("assembleSelectedSecond")).then(|| view! {
+                                <p><strong>{tr.t("pop.assembleTop")}</strong>{" · "}{top}</p>
+                            })}
+                            {(selected != Some("assembleSelectedFirst")).then(|| view! {
+                                <p><strong>{tr.t("pop.assembleBottom")}</strong>{" · "}{bottom}</p>
+                            })}
                         </details>
                     }
                     .into_any(),

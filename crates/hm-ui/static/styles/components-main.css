@@ -553,6 +553,7 @@ select option {
     color var(--hm-motion-fast) ease;
 }
 .seg > [aria-checked='true'],
+.seg > [aria-selected='true'],
 .seg > .on {
   background: var(--hm-base-elevated);
   color: var(--hm-text);
@@ -872,6 +873,7 @@ select option {
   padding: 0;
 }
 .toast .close {
+  flex: none;
   margin-left: 4px;
 }
 
@@ -1633,6 +1635,7 @@ tr.match-row:focus-visible > td:last-child {
     outline-offset: -2px;
   }
   .seg > [aria-checked='true'],
+  .seg > [aria-selected='true'],
   .seg > .on {
     outline: 1px solid Highlight;
     outline-offset: -1px;

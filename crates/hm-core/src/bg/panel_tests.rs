@@ -9,6 +9,7 @@ use hm_contract::bg::{
     BgBoardCardVM, BgDuoBoardVM, BgDuoBoardsVM, BgHeroPickVM, BgOppMmrVM, BgPoolMinionVM,
     BgPoolTierVM,
 };
+use hm_contract::types::CardLiteVM;
 use serde_json::json;
 
 /* ───────────────────────── 夹具 ───────────────────────── */
@@ -228,7 +229,7 @@ fn pins_toggle_by_root_id_and_tribe_key() {
 fn pins_effective_follow_remember() {
     let session = BgPins {
         minions: strings(&["BG_S"]),
-        races: Vec::new(),
+        ..Default::default()
     };
     assert_eq!(bg_pins_effective(&factory(), &session), session);
     let off = settings_of(&json!({ "bgPinsRemember": false, "bgPinnedMinions": ["X"] }));
@@ -243,6 +244,7 @@ fn pins_effective_follow_remember() {
         BgPins {
             minions: strings(&["BG_R"]),
             races: strings(&["BEAST"]),
+            ..Default::default()
         }
     );
 }
@@ -253,6 +255,7 @@ fn shop_pin_mark_minion_over_race() {
     let pins = BgPins {
         minions: strings(&["BG_A"]),
         races: strings(&["MURLOC"]),
+        ..Default::default()
     };
     let mark = |id: &str, races: Option<&[&str]>, pins: &BgPins| {
         let races = races.map(strings);
@@ -275,8 +278,8 @@ fn shop_pin_mark_minion_over_race() {
     assert_eq!(mark("BG_E", None, &pins), None, "查不到种族只看随从本身");
     assert_eq!(mark("", Some(&["MURLOC"][..]), &pins), None);
     let mech = BgPins {
-        minions: Vec::new(),
         races: strings(&["MECH"]),
+        ..Default::default()
     };
     assert_eq!(
         mark("BG_M", Some(&["MECHANICAL"][..]), &mech),
@@ -307,16 +310,16 @@ fn pool_race_index_and_pinned_group_order() {
         ..BgVM::default()
     };
     let race_pins = BgPins {
-        minions: Vec::new(),
         races: strings(&["MURLOC"]),
+        ..Default::default()
     };
-    let chips = shop_chips(&bg, Some(&pool), &race_pins);
+    let chips = shop_chips(&bg, &shop_cards(Some(&pool)), &race_pins, &factory());
     assert_eq!(chips[0].pin, None, "池里查不到种族");
     assert_eq!(chips[1].pin, Some(BgPinKind::Race), "商店里的金卡也查得到");
 
     let group = BgPins {
         minions: strings(&["BG_B", "BG_GONE", "BG_A"]),
-        races: Vec::new(),
+        ..Default::default()
     };
     let pinned: Vec<(i64, String)> = pool_vm(&pool, &group)
         .pinned
@@ -430,14 +433,15 @@ fn remember_moves_pins_between_session_and_settings() {
     // 本局先置顶一张，再打开「记住」：当前这份带进设置
     let session = BgPins {
         minions: strings(&["BG_MURLOC"]),
-        races: Vec::new(),
+        ..Default::default()
     };
     let plan = bg_pin_plan(&remember(true), &factory(), &session).expect("入参齐全");
     assert!(plan.session.is_none(), "打开「记住」不动本局置顶");
     assert!(plan.pins.remember);
     assert_eq!(
         Value::Object(plan.patch),
-        json!({ "bgPinsRemember": true, "bgPinnedMinions": ["BG_MURLOC"], "bgPinnedRaces": [] })
+        json!({ "bgPinsRemember": true, "bgPinnedMinions": ["BG_MURLOC"], "bgPinnedRaces": [],
+            "bgPinnedTiers": [], "bgPinnedMechanics": [] })
     );
 
     // 设置回写后生效的是设置里那份；随从 + 种族（MECHANICAL = MECH）都命中
@@ -472,7 +476,8 @@ fn remember_moves_pins_between_session_and_settings() {
     assert_eq!(kept.races, ["MECH"]);
     assert_eq!(
         Value::Object(plan.patch),
-        json!({ "bgPinsRemember": false, "bgPinnedMinions": [], "bgPinnedRaces": [] })
+        json!({ "bgPinsRemember": false, "bgPinnedMinions": [], "bgPinnedRaces": [],
+            "bgPinnedTiers": [], "bgPinnedMechanics": [] })
     );
 
     // 与当前状态相同（连点 / 两扇窗交错）：什么都不做，不拿本局置顶冲掉记住的那份
@@ -872,7 +877,7 @@ fn shop_chip_flags_triples_by_root_id() {
     };
     let pins = BgPins {
         minions: strings(&["BG_X"]),
-        races: Vec::new(),
+        ..Default::default()
     };
     let env = panel(&bg, None, &pins, &factory()).env.expect("环境区");
     assert!(env.shop[0].want);

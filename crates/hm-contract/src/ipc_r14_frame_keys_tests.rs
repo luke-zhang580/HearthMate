@@ -7,6 +7,7 @@ use crate::types::{AppState, StatusVM, STATE_SHARD_KEYS};
 fn main_projection_keys_are_app_state_wire_keys_in_field_order() {
     // `status` / `skin` 缺省不写出：给上值，序列化才列得全
     let full = serde_json::to_value(AppState {
+        deck_lib_revision: Some(1),
         status: Some(StatusVM::default()),
         skin: Some(crate::skin::SkinFrameVM::default()),
         ..AppState::default()
