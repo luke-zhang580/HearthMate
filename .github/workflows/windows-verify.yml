@@ -91,7 +91,7 @@ jobs:
         run: bash scripts/check-candidate.sh
       - uses: ./.github/actions/rust-toolchain
       # 预编译二进制（同 rust.yml 装 cargo-llvm-cov 的方式），不走 cargo install 源码编译
-      - uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2.90.1
+      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
         id: install-deny
         with:
           tool: cargo-deny@0.20.2
