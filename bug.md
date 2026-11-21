@@ -65,13 +65,13 @@
 
 冻结候选的根工作区与金标回放已通过，正式结果和真实环境验收分项见 [路线图 §1](docs/ROADMAP.md#1-当前状态)。下方保留当时的取证、裁定与开工记录。
 
-取证说明：线程 G 的对话本身没有单独写 B001 / B002 结论。下面是用本机取证脚本 `tools/dump_modules.py` 从已美化的 `pretty/main.js` 抽出的卡模块与解析器（安装包 19.3.2，公开 GitHub `0a30f066` 早于这些卡的现行实现，不以公开仓为准）。
+取证说明：线程 G 的对话本身没有单独写 B001 / B002 结论。下面结论取自维护者本机 Firestone 19.3.2 安装包解包核对出的卡模块与解析器（公开 GitHub `0a30f066` 早于这些卡的现行实现，不以公开仓为准）。
 
 ## B004 对手生成候选与 Firestone 19.3.2 的实战差异
 
 星辰排列的八次实际变形已追到实体和结果。能量塑形师仍缺可同时追到原手牌费用与变形结果的自然对局。尤其是 8 费法术按现行卡文应查 11 费法术，当前标准卡库该档为空，无法确认游戏会保留原牌或改取其他费用。缺版本号时也无法区分能量塑形师的旧版加 2 和新版加 3。32.2 以前星辰排列跨越十费的实际行为仍缺旧版证据。这些情况在界面保留未知。[逐次变形及证据范围](docs/firestone-parity-checklist.md#星辰排列能量塑形师与手牌变形前的费用)
 
-11 月 18 日核实了疯狂生物的两次真实发现。它通过中间实体“黑暗之赐”发放卡牌，原记录遗漏了这一层来源。当时有 69 个来源具备直接对局证据。11 月 19 日的逐卡台账已追到 200 / 345，余下 145 个缺直接样本。[逐卡证据及候选差异](docs/firestone-shared-rule-checklist.md)
+11 月 18 日核实了疯狂生物的两次真实发现。它通过中间实体“黑暗之赐”发放卡牌，原记录遗漏了这一层来源。当时有 69 个来源具备直接对局证据。当前逐卡台账已追到 231 / 345，余下 114 个缺直接原局样本（其中 30 个已有同名同规则对照版，其余 84 个待补）。[逐卡证据及候选差异](docs/firestone-shared-rule-checklist.md)
 
 三张卧底的隐藏手牌现可按公开的变形附魔显示对应费用的随从。公开新牌面后，双方均可继续查看当前牌面和下回合变形候选。六种持续变形卡已验收附魔移除后的状态。[逐来源差异和悬停验收](docs/firestone-parity-checklist.md#七个待核来源与手牌下次变形) 仍需各自的原局记录，能在同一手牌实体上看到变形附魔，随后亮牌，才能核实实际产物。单有关键词附魔只能证明剧毒、法术伤害或潜行。[费用、候选数和原局证据](docs/firestone-parity-checklist.md#对手手中的百变泽鲁斯和三张卧底)
 
@@ -88,7 +88,7 @@ Firestone 的 729 个手牌推测卡号与协同高亮的 D63 统计是两套范
 - 已修复施法事件先到、唯一随从随后濒死或离场时错误排除压感陷阱。对局日志证明了打出事件和根结算之间的间隔，候选修正用注入场面核对。真实压感陷阱触发、仅有同次后到召唤与新版同屏仍待验。[施法后目标证据](docs/firestone-parity-checklist.md#压感陷阱的施法后目标)
 - 生成牌作为奥秘打出时会保留入手时的候选和原结算。标准的呓语魔橱样本有真实入区日志，实际揭示、竞技场对局、真实重连和同屏仍待验收。[奥秘入区证据](docs/firestone-parity-checklist.md#生成牌进入奥秘区)
 - 直接生成进奥秘区的牌已支持按公开创建者和出牌序号归属。标准天梯机灵的即兴舞者的两张实际结果均已核对。其他赛制使用同段结算投影，精确竞技场选秀名单仍待取证。[直接生成证据](docs/firestone-parity-checklist.md#直接生成到奥秘区的卡牌)
-- 345 项已有四赛制、11 职业的候选对照。按牌名比较，标准 309 项、狂野 289 项、普通与地下竞技场基线各 319 项的集合一致。合计 56 项在至少一种组合仍有差异，包含已核实的禁配和牌面差异。逐卡矩阵中 66 项已有直接实战样本，279 项仍缺这类样本。[候选集合逐卡对照](docs/firestone-parity-checklist.md#候选集合逐卡对照)
+- 345 项已有四赛制、11 职业的候选对照。按牌名比较，标准 309 项、狂野 289 项、普通与地下竞技场基线各 319 项的集合一致。合计 56 项在至少一种组合仍有差异，包含已核实的禁配和牌面差异。逐卡台账中 231 项已有直接实战样本，114 项仍缺本卡原局样本（与 [firestone-shared-rule-checklist.md](docs/firestone-shared-rule-checklist.md) 同步）。[候选集合逐卡对照](docs/firestone-parity-checklist.md#候选集合逐卡对照)
 - 阿扎达斯战吼的两个对手入手样本原先均显示未知。已按同次结算的创建者识别阿扎达斯之锤，实际装备后从阿扎达斯的已使用详情查看武器，从对应武器详情查看已公开的储存法术。两次实战日志和一份改错创建者的回放均已核对，同屏待验收。[阿扎达斯结算证据](docs/firestone-parity-checklist.md#阿扎达斯之锤的入手与储存法术)
 - 现已在相同输入下直接执行 Firestone 生成筛选和 HearthMate 悬停入口。405 个 Firestone 回退后有结果的组合两端同名候选均一致。奥术锁匠在 34 个 Firestone 回退仍空的组合里有 HearthMate 的法师奥秘候选，当前缺对应实际结算样本。继续按逐职业差集核对生成方与公开来源。[职业回退实算](docs/firestone-parity-checklist.md#firestone-悬停入口和职业回退实算)
 - 下水道之王曾混入炽焰祈咒、烟雾弹、大头目梵妮莎和小朋友的候选。已修正具名机制池绕过全局禁配的问题，标准和狂野各清除 24 个组合中的错误候选。[全局禁配对照](docs/firestone-parity-checklist.md#具名机制池的全局禁配)
@@ -204,12 +204,12 @@ HearthMate 全屏透明层在 `crates/hm-app/src/overlay.rs` 采样光标，按�
 
 ### 已核对、可直接用的事实
 
-- 本机解包取证包含 `pretty/main.js`、`extract/mod-lady-liadrin.js`、`mod-chatty-macaw.js`、`mod-lady-darkvein.js`（不入库）。公开 GitHub `0a30f066` 过时，不以它为准。
+- 规则核对取自维护者本机 Firestone 19.3.2 安装包主包及对应卡模块（女伯爵莉亚德琳、话痨鹦鹉、暗脉女勋爵；不入库）。公开 GitHub `0a30f066` 过时，不以它为准。
 - 真实日志样本（仓库内）：`crates/hm-core/tests/fixtures/power-log/armor-absorb-2026-11-01.log` 第 1301–1304 行，致聋术 `JAM_022` 的 `BLOCK_START … Target=[… id=137 …]` **已经带正目标**，紧接着同一实体 `CARD_TARGET value=137`（同值，不是改写）。说明常见有目标法术在 PLAY 块头就有 `Target=`。
 - HEAD 解析器：`crates/hm-core/src/log/power.rs` `handle_block_start` 读 PLAY 的 `Target=`；`note_play_target`（约 3957 行）keep_fill：已有正目标则忽略随后 `CARD_TARGET` 改写 / 清零。`events.rs` 写明「第一段 Zone 可能早于 CARD_TARGET」，读者在 `BLOCK_END` 封口前看到的是未完成。
 - 消费：`data/rules/genPool.json` — `BT_334` `castTarget: friendly`（`CORE_BT_334` 剥前缀命中）；`VAC_407` `castTarget: enemy` + `lastPlayed`；`REV_373` lastShadow（`CORE_REV_373` 同样剥前缀）。**没有** `REV_373t` / `REV_373e` 行；`gen_pool.rs`：无规则则调用方隐藏。
 - 金标：`crates/hm-golden/tests/card_support.rs` `cast_history` 表（约 488–503 行）和 `S1|REV_373 …`（约 300–302 行）。合成夹具 `stage_cast` 展开为 `BLOCK_START … Target={initial}`，额外标签写在 Zone 之后、`BLOCK_END` 之前。
-- Firestone `CardTargetParser`（`pretty/main.js` ~37676）只给**回放动作条**合并 POWER/TRIGGER 的 target，**不**回写 `spellsPlayedOnFriendlyEntities` / `spellsPlayedOnEnemyEntities`。莉亚德琳 / 鹦鹉走的是 `CARD_PLAYED` 那一次的 `parentAction.Target`。
+- Firestone `CardTargetParser`（19.3.2 主包约第 37676 行）只给**回放动作条**合并 POWER/TRIGGER 的 target，**不**回写 `spellsPlayedOnFriendlyEntities` / `spellsPlayedOnEnemyEntities`。莉亚德琳 / 鹦鹉走的是 `CARD_PLAYED` 那一次的 `parentAction.Target`。
 - 扰咒术改写样本：本机 `Hearthstone_2026_11_09_00_30_57/Power.log`（不入库），见下文「扰咒术真实样本」。`CARD_TARGET` 打在法术实体上，value 从原随从改成扰咒师。
 
 ### B001：HEAD 金标对照（改代码时必须一起改期望）

@@ -2,7 +2,7 @@
 
 > **版本基线说明（v2.0 源码级重构版）**
 > 1. 本文档已彻底替代表述 Electron 旧时代的 `v1.1 (2026-09-12)` 快照，所有 DOM 节点、类名、状态机与数据绑定均 **100% 逆向重构自现行 Rust (`tao + wry + crates/hm-ui`) 源码**：
->    - 局内悬浮层与舞台：[`crates/hm-ui/src/overlay/`](../../crates/hm-ui/src/overlay/mod.rs)（含 `deck/`、`opp/`、`hud/`、`stage/`、`arena/`、`bg/`、`badges.rs`、`tools.rs`、`tools_pop.rs`、`legend.rs`、`zoom.rs`）
+>    - 局内悬浮层与舞台：[`crates/hm-ui/src/overlay/`](../../crates/hm-ui/src/overlay/mod.rs)（含 `deck/`、`opp/`、`hud/`、`stage/`、`arena/`、`bg/`、`synergy.rs`、`synergy/pool_tooltip.rs` 及子模块、`badges.rs`、`tools.rs`、`tools_pop.rs`、`legend.rs`）
 >    - 桌面主窗口：[`crates/hm-ui/src/pages/`](../../crates/hm-ui/src/pages/mod.rs)
 >    - 皮肤契约与注入引擎：[`crates/hm-contract/src/skin.rs`](../../crates/hm-contract/src/skin.rs)、[`crates/hm-ui/src/skin.rs`](../../crates/hm-ui/src/skin.rs)
 >    - 样式与令牌体系：[`crates/hm-ui/static/styles/tokens.css`](../../crates/hm-ui/static/styles/tokens.css)、[`main.css`](../../crates/hm-ui/static/styles/main.css)、[`overlay.css`](../../crates/hm-ui/static/styles/overlay.css)、[`components-overlay.css`](../../crates/hm-ui/static/styles/components-overlay.css)
@@ -22,9 +22,9 @@
 2. **一色制 + 六态 + 五形。**
    全产品每个主题只有一个主强调色 `--hm-accent`（代表可交互 / 当前 / 关联）；四个语义状态（`ok / warn / err / info`）各有固定的「图标 + 色彩 token + 文案模式」，首页「系统状态」的“未知”档沿用 `info` 图标、配 `--hm-unknown` 色；数据语义携带无障碍几何形状 **`▲ ▼ ●`**（形状是第一通道，颜色是第二通道）。按 ROADMAP §4 D15（U-7）与 D18 第 6 项（R4），拿不准的内容不显示、不再用 `?` 标注，样本少照常显示数值、不再加 `○`。职业色只出现在面板顶部色带、职业点 `.klass-dot`、职业方块 `.klass-tile` 三处。
 3. **源码契约零破坏（不改 ID、不破锁、皮肤可变）。**
-   所有 DOM `id`、`data-setting`、`data-i18n`、`.row` / `.ohm-chip` / `.mulligan-card-widget` / `.arena-draft-card-widget` 结构、穿透白名单选择器（`overlay/geometry.rs` 的 `OVERLAY_IGNORE_CLOSEST_SEL`，共 13 项，含 `.panel`、`.arena-draft-handle`、`.mulligan-handle`、`.ohm-handle`、`.pop-pin-hint`；xtask `locks/shell_fixes.rs` 读它断言）以及单元测试锁定的字面 CSS 声明原样保留。当前界面通常将翻译文字与图标分为兄弟节点；`data-i18n` 只标识文案键，不另设「不得有子元素」的源码锁。文案键由现有字典审计检查，修改节点时仍须保持实际消费者与交互契约。
+   所有 DOM `id`、`data-setting`、`data-i18n`、`.row` / `.ohm-chip` / `.mulligan-card-widget` / `.arena-draft-card-widget` 结构、穿透白名单选择器（`crates/hm-contract/src/overlay.rs` 的 `OVERLAY_IGNORE_CLOSEST_SEL`，共 8 项：`.panel`、`.arena-draft-handle`、`.mulligan-handle`、`.secret-cands-list`、`.ohm-chips .ohm-chip`、`.mulligan-card-stats`、`#hm-pool-tooltip[data-scroll='1']`、`#hm-played-pool`；xtask `locks/shell_fixes.rs` 读它断言）以及单元测试锁定的字面 CSS 声明原样保留。当前界面通常将翻译文字与图标分为兄弟节点；`data-i18n` 只标识文案键，不另设「不得有子元素」的源码锁。文案键由现有字典审计检查，修改节点时仍须保持实际消费者与交互契约。
 4. **可见面先有最短表达，Tooltip / 弹层只承接「更多」。**
-   在鼠标穿透锁定态（`clickThroughLocked`）、全屏贴牌舞台或 0.5 秒快速扫视场景下，核心结论必须直接呈现在可见面上（图标 / 数值 / ≤4 字胶囊）；`#card-pop`（含 `.text-mode` 文字模式）与主窗 `#hm-tip` 仅用于补充解释与键值明细。
+   在鼠标穿透锁定态（`clickThroughLocked`）、全屏贴牌舞台或 0.5 秒快速扫视场景下，核心结论必须直接呈现在可见面上（图标 / 数值 / ≤4 字胶囊）；悬浮层的 `#hm-pool-tooltip` / `#hm-played-pool` / `#legend-pop` 与双窗 `#hm-tip` 仅用于补充解释、候选池卡图与键值明细（旧 `#card-pop` 全卡大图弹层已退役）。
 5. **素雅克制禁止清单（设计审阅准则）。**
    严禁厚重木纹 / 皮革 / 石纹贴图；严禁金色花纹角饰与双线框；严禁文字金属渐变与衬线展示字体；严禁大面积高饱和色块（饱和度 >60%）；严禁使用彩色 Emoji 充当 UI 图标；严禁卡片左侧粗色条（仅允许 `.row` 2px 语义关联线）；严禁 hover 放大 >1.02 或弹性果冻动画。此清单用于设计审阅，不声称每一项都有源码锁；现有 `backdrop-filter` 禁用和玻璃底不透明度等专项护栏继续有效。
 
@@ -48,7 +48,7 @@
 | `--hm-glass` | `rgba(var(--hm-surface-rgb) / max(var(--panel-alpha, .86), .4))` | 同左（宿主按 `skin/presets.rs` 的 `clamp_panel_alpha` 钳 `--panel-alpha`：面板面为浅色时 ≥ .55） | 面板背景，字面下限 `.4` 自证（xtask `locks/tokens.rs` 断言不许变量化） |
 | `--hm-row-bg` | `rgb(255 255 255)` | `rgb(34 38 48)` | C / E 取 `vars.rs` `design_surfaces` 写的 `--hm-design-row-bg` 实底，不随面板透明度变；其余预设没有这个令牌，回落 `rgba(var(--hm-row-rgb) / calc(.55 + .45 * var(--panel-alpha, .86)))`，随面板透明度联动（`tokens.css`） |
 | `--hm-stage-bg` | `rgba(250, 249, 245, 0.94)` | `rgba(24, 27, 34, 0.93)` | 起手留牌 `#mulligan-stage` 与竞技场 `#arena-draft-stage` 数据盒底色 |
-| `--hm-pop-bg` | `rgba(252, 251, 248, 0.98)` | `rgba(28, 32, 40, 0.98)` | `#card-pop`、`.tools-pop`、`#hm-tip` 实心高可读弹层底色 |
+| `--hm-pop-bg` | `rgba(252, 251, 248, 0.98)` | `rgba(28, 32, 40, 0.98)` | `#hm-pool-tooltip`、`#hm-played-pool`、`#legend-pop`、`.tools-pop`、`#hm-tip` 实心高可读弹层底色 |
 | `--hm-text` | `#1A1917`（浓墨黑） | `#ECEAE4`（亚麻宣纸白） | 一级主文字、核心数值 |
 | `--hm-text-2` | `#57544E`（淡墨灰） | `#A8A59D`（暖云灰） | 二级标签、副标题、`.cnt` 数量文字 |
 | `--hm-text-3` | `#68645C`（碑拓浅灰，≥4.5:1） | `#9B9891`（松烟暗灰，≥4.7:1） | 三级辅助说明、时间戳、久持回合数。对比度按基底 / 侧栏 / 卡片层 / 输入框底 / 嵌套卡片取最小（两档都卡在嵌套卡片：C 4.56、E 4.70；对 `--hm-base` 本身为 5.30 / 6.04），与 `vars.rs` `texts` 的 AA 护栏同一组承载面 |
@@ -79,7 +79,7 @@
 
 ### 3.1 宿主键控与窗口形态 (`overlay/mod.rs`)
 
-- **全屏透明穿透宿主**：同时承载 `#deck-panel`（我方牌库）、`#opp-panel`（对手记牌）、`#bg-panel`（酒馆战棋，战棋局自动隐藏构筑双面板 `deckPanelHiddenForBg / oppPanelHiddenForBg`）、`#mulligan-stage`（起手留牌舞台）、`#arena-draft-stage`（竞技场三选一舞台）、`#opp-hand-markers`（对手扇形手牌弧线标记）、`#secret-cands`（贴屏奥秘候选浮窗）、`#card-pop`（卡牌大图与文字说明弹层）及 `#streamer-mask`（主播遮罩）。
+- **全屏透明穿透宿主**：同时承载 `#deck-panel`（我方牌库）、`#opp-panel`（对手记牌）、`#bg-panel`（酒馆战棋，战棋局自动隐藏构筑双面板 `deckPanelHiddenForBg / oppPanelHiddenForBg`）、`#mulligan-stage`（起手留牌舞台）、`#arena-draft-stage`（竞技场三选一舞台）、`#opp-hand-markers`（对手扇形手牌弧线标记）、`#secret-cands`（贴屏奥秘候选浮窗）、`#hm-pool-tooltip` / `#hm-played-pool`（协同与候选池卡图浮窗）、`#legend-pop`（图例弹层）、`#hm-tip`（文字提示）及 `#streamer-mask`（主播遮罩）。
 - **4 类独立单面板宿主 (`?panel=deck|opp|bg|arena`)**：挂 `body.solo-panel`，填满独立窗口，支持副屏摆放与 OBS 窗口源捕获。
 - **左侧面板缺省宽**：全屏悬浮层的对手、战棋面板采用自动宽时，客户区 16:9 及更宽用设计宽 262，16:10 / 4:3 用 280（`overlay/geometry.rs` 的 `LEFT_PANEL_W_WIDE`，ROADMAP §4 D12）。竞技场三选一舞台和独立面板窗各自布局。对手面板出厂 / 复位宽为「自动」（`df7a6cd9`）；此前存过 280 宽的，要在设置里点一次「复位布局」才改用自动宽。右侧我方面板默认落位的水平交叠达到「结束回合」估算区宽度的 25% 时，整块移到估算区下方（ROADMAP §4 D16）；左侧出牌历史栏的低分辨率容差见 D20。实际按钮与历史栏位置留真机量测。
 
@@ -104,7 +104,7 @@
        - `调整 (Adjust)`：无原生输入框，采用点击分段胶囊——不透明度 5 档（`.40 / .56 / .70 / .86 / 1.0`）、字号 3 档（`90% / 100% / 115%`）、`📌 固定高度`、`↺ 重置本面板位置`、`更多设置…`。
        - `区块 (Blocks)`：就地切换本面板辅助区块的折叠状态。
        - `切换卡组 (Deck)`：快速切换下一套或已保存卡组。
-       - `图例 (Legend)`：唤起 `#card-pop.text-mode` 渲染 16 项视觉符号图例（五通道色块、八枚标记图标、三种数据形状 `▲ ▼ ●`；`legend.rs`）。
+       - `图例 (Legend)`：唤起 `#legend-pop` 渲染 16 项视觉符号图例（五通道色块、八枚标记图标、三种数据形状 `▲ ▼ ●`；`legend.rs`）。
 
 ### 3.3 26px 卡牌行 `.row` 与五通道语义编码 (`tokens.css`、`overlay.css`)
 
@@ -221,12 +221,15 @@
 7. **上次战斗阵容复盘 `.bg-combat-block` (`combat.rs`)**：可折叠展示上一场战斗我方、队友、对手的随从攻防结算快照。
 8. **随从池与置顶浏览器 `#bg-pool-host` (`pool.rs`)**：顶部种族筛选芯片 + 📌 置顶操作栏 + `已置顶 ×N` 分组 + 按实际池等级生成的折叠手风琴（筛选后为空的等级不出）；每行 `.row[.pinned]` 在份数已知时显示 `共 K · 我方 N`，并带 `.bg-pin` 按钮。
 
-### 3.9 卡牌大图弹层与生成池筛选器 `#card-pop` (`overlay/zoom.rs`, `components/card_zoom.rs`)
+### 3.9 协同与候选池浮窗、图例弹层与文字提示 (`overlay/synergy.rs`, `overlay/synergy/pool_tooltip.rs`, `overlay/legend.rs`)
 
-- **单栏/双栏自适应 `#card-pop[.has-related]`**：
-  - **右栏 `.pop-main`**：高清卡图 `.pop-art` + 固定提示胶囊 `.pop-pin-hint`（`已固定` + `i-pin`，说明 `Ctrl 或点击取消` 放 `.pop-meta`）+ 云端胜率/留牌率 `.pop-meta`。
-  - **左栏 `.pop-side`**：展示父卡/衍生 Token 画廊网格（最多 4 列）、动态关联牌列表，或带 **费用 / 类型 / 攻血 / 机制筛选芯片与分页器** 的交互式生成池浏览器（GenPool Browser）。搜索框仅在独立面板窗启用。
-- **文字说明模式 `#card-pop.text-mode`**：承接回合耗时预算以及 16 项视觉符号图例（`legend.rs`）。计数器说明使用 `#hm-tip`。
+> 原双窗全卡大图弹层 `#card-pop`（`overlay/zoom.rs`、`components/card_zoom.rs`）已退役并删除，悬浮层弹层职责由以下三类组件承接：
+
+- **协同与候选池卡图浮窗 `#hm-pool-tooltip` / `#hm-played-pool` (`overlay/synergy.rs`, `overlay/synergy/pool_tooltip.rs` 及 `pool_tooltip/{anchor,dom,fetch,groups}.rs`)**：
+  - 悬停带生成池 / 关联池 / 协同描边规则的卡牌行，或点击对手已使用行时，按需查询宿主详情并在锚点侧边渲染分组卡图网格（大池按每页最多 9 张分页，带翻页与费用 / 机制信息；按住配置键可锁定滚动进入 `#hm-pool-tooltip[data-scroll='1']` 交互）。
+  - 悬停异步请求走 `HoverState` 单飞防重与指数退避负缓存，不因热帧 `power_revision` 抖动反复重建 DOM 或触发无界并发 IPC。
+- **视觉符号图例弹层 `#legend-pop` (`overlay/legend.rs`)**：承接工具条「图例」按钮唤起的 16 项视觉符号图例（五通道色块、八枚标记图标、三种数据形状 `▲ ▼ ●`）。
+- **文字提示弹层 `#hm-tip`**：承接计数器详细说明、回合耗时预算、手牌胶囊键值明细与辅助状态说明。
 
 ---
 

@@ -1,18 +1,18 @@
 # HearthMate 路线图（滚动维护，只记最新状态）
 
-> 更新于 **2026-11-20**。本文是 docs 下唯一的滚动台账：现在在哪（§1）、下一步做什么（§2）、还有哪些没做完（§3）、已经定过什么（§4）、明确不做什么（§5）、维护时注意什么（§6）。各文档的分工见 [docs/README.md](README.md)。
+> 更新于 **2026-11-21**。本文是 docs 下唯一的滚动台账：现在在哪（§1）、下一步做什么（§2）、还有哪些没做完（§3）、已经定过什么（§4）、明确不做什么（§5）、维护时注意什么（§6）。各文档的分工见 [docs/README.md](README.md)。
 > 一条做完就从 §3 删掉，细节写进提交说明；逐批执行流水不写进本文。已有的历史流水已移出仓库，存于项目外归档 `HearthMate-archive/`（与仓库同级、本机不入库，§4 D26，说明见 [docs/README.md](README.md) 的「归档」）：2026-10 整体审阅执行记录（R25 批次，至 10-29）与 2026-11 全卡支持执行记录（至 CS-R19）。下文写“（项目外归档）”的都指那里。
 > 真机执行清单在 [Windows真机验收计划-2026-10-11.md](Windows真机验收计划-2026-10-11.md)。原 `REVIEW.md`、`改进计划-2026-09-22.md`、`改进计划-2026-09-23.md`、`独立审阅-2026-09-23.md`、`独立审阅IR2-2026-09-24.md` 已于 2026-10-11 整并后删除，原文见 git 历史（删除前最后一版 `0130d221`）。
 
 ## 1. 当前状态
 
-**当前分支与 2026-11-20 审阅整改（`codex/firestone-live-pools-20261119`，基线 `7844607d`）。** `origin/master` 已推进至 `985f1f4c`（含 `2740c803` 及 PR #7 的 CI / 回归修复，不再是「本地未推送」状态）。本分支在 `720d52a7` 之后落地了 Firestone 19.3.2 活牌池、对手手牌推测、协同高亮（D63）扩展、我方手牌显示与 `[Net]` 日志卡组删除检测；2026-11-20 全面审阅与整改已同步完成：清理 9 个已退役 `card_zoom*` / `overlay/zoom.rs` 死文件并对齐 `origin/master` 回归修复；外置 `data/rules/opponentCreatorPools.json`、`data/rules/cardFamilies.json` 与 `crates/hm-data/data/arena-reprints.json`；完成全工作区 / `hm-ui` / `hm-browser` 门禁归零、`ui-size`（消除 W-7 并回到 709,000 B 预算内）、D63 宿主投影重导与 `cargo xtask d63-fixture` 接管。仍待外部条件的项目（Windows 交叉 Clippy / 真实客户端 E2E / 真实对局金标扩样）见 §3.1 与 §3.2。
+**当前分支与 2026-11-21 全面审阅整改（`codex/firestone-live-pools-20261119`，已合入 `origin/master` @ `985f1f4c`）。** 本分支在 `720d52a7` 之后落地了 Firestone 19.3.2 活牌池、对手手牌推测、协同高亮（D63）扩展、我方手牌显示与 `[Net]` 日志卡组删除检测；经 2026-11-20 与 2026-11-21 两轮审阅与全面整改，已完成：合并 `origin/master`（PR #5/#7，消除分叉）；依赖安全审计归零（`hm-data` 将 `chrono` 迁至 `jiff 0.2`，三工作区 `cargo deny` 0 错误 / 0 撤回 crate，同步更新 `THIRD-PARTY-NOTICES.txt`）；修复 `PoolTooltip` DOM 重建、`OvlSettings` 缺省值、`HoverState` 单飞退避、`tree_de` 严格校验及 8 项真实 Chromium 层叠冒烟回归；核心解析器（tag `"313"` 归一、`BlockType` 枚举比对、`DeckTransformTarget` 护栏、`bg` 溢出保护）、`Net.log` 无界流式解析下沉 `hm-data`、`golden-diff` 浅克隆保护与精确节点匹配、`d63-fixture` 全集与时钟指针校验；按职责拆分 6 份超大生产文件（TD-13）；同步全部规则与文档口径。全工作区 / `hm-ui` / `hm-browser` 门禁与严格 `rustdoc`（4 组命令）归零，WASM gzip 实测主窗 **989,867 / 1,023,000 B**、悬浮层 **708,792 / 709,000 B**（W-7 为 0）。仍待外部条件的项目（远端 CI 额度恢复、Windows MSVC 装包 / 交叉 Clippy、真实客户端 E2E 与真实对局金标扩样）见 §3.1 与 §3.2。
 
 **前次本地正式 G1（冻结候选 `720d52a7`）。** 2026-11-10 在全新检出和构建目录完成 55 步，53 通过、2 警告、0 失败、0 跳过，已通过独立复审。根工作区 4,263 通过、16 忽略（110 个测试结果块），hm-ui 964 通过，hm-browser 原生 49 通过，Chrome 95/95。D63 同候选宿主重导仅有四个允许的时钟差异。金标 VM 336/336、逐事件 333/333，历史审计通过（`40ce37fa` 的例外按用户裁定只绑定该提交）。C02 的 Cargo 依赖未来兼容提示和 R02 的 WASM 预算收紧建议均以 0 退出，沿用原体积预算。
 
 第一组独立审阅 IA-01–06 随 `faa3f737` 的冻结候选落地，分别为对手公开牌库计数 `15042eed`、旧重投队列恢复提示 `242f1ec5`、D63 已抽空行排除 `8a46565c`、宿主投影门禁 `61b32db9`、旧明文令牌限长 `6109166a`、拼装云统计正文校验 `faa3f737`。第二组 IA-07–12 随 `65350ba6` 落地，覆盖备份与待重投、云统计、日志续读和恢复提示。首轮 `9cbf8860` 的五项失败、`f0261501` 的 54 步通过记录、`6109166a` 在 G06 停止的回执，以及 `faa3f737` 的前次正式通过记录均已留存。后续候选 `65350ba6` 的 T01 和 B00 失败，3 步未执行，失败报告和独立复审另行保留。T01 由 `6d3ced05` 补齐饱和契约样本与生成夹具，原全路径检查继续生效。完整私有重跑发现恢复备份表的旧源码断言，由 `cec7d2fb` 修正。B00 的宿主导出日期由 `720d52a7` 固定，T01 与 B00 均在该候选复验通过。
 
-**主线与版本。** Rust / Tauri 是唯一主线：主窗、悬浮层和 4 扇独立面板都由 hm-ui（WASM）出货，Electron / TypeScript 运行代码与 npm 构建链已删除，历史在各自删除前的提交里（TS 主进程取 `dab45be`，`git show <提交>:<路径>` 可取）。Rust 重写已于 2026-10-31 合入 `master`（`31739c0d`）并推送，版本 0.10.0；`720d52a7` 及后续改动已陆续合入并推送 `origin/master`（至 `985f1f4c`），当前功能分支为 `codex/firestone-live-pools-20261119`（与 `origin/master` 分叉，待整改合入）。合入后远端 CI 的完整运行结果仍需核实（§3.2 A3-02）。
+**主线与版本。** Rust / Tauri 是唯一主线：主窗、悬浮层和 4 扇独立面板都由 hm-ui（WASM）出货，Electron / TypeScript 运行代码与 npm 构建链已删除，历史在各自删除前的提交里（TS 主进程取 `dab45be`，`git show <提交>:<路径>` 可取）。Rust 重写已于 2026-10-31 合入 `master`（`31739c0d`）并推送，版本 0.10.0；`720d52a7` 及后续改动已陆续合入并推送 `origin/master`（至 `985f1f4c`），当前功能分支 `codex/firestone-live-pools-20261119` 已合入 `origin/master` 消除分叉，待远端 CI 与真机复验后合回 `master`。合入后远端 CI 的完整运行结果仍需核实（§3.2 A3-02）。
 
 **WIP 基线 `7b8156dc` 包含的两组改动**（另含 11-06 的文档整理；用 `git diff 6273a796 7b8156dc` 查看）：
 
@@ -45,7 +45,7 @@
 
 **门禁 G1 的组成**：本轮以最终 G1 判定“门禁全绿”。最终 G1 在同一候选上、用全新检出与全新构建目录跑下面这些项目：
 
-- 完整 `cargo xtask pre-push`（步骤以 `cargo xtask pre-push --list` 为准）：三个工作区的格式检查与 Clippy（`-D warnings`，hm-ui 按 `wasm32-unknown-unknown`）；xtask 静态门禁 `lint-attrs`、`de-npm-check`、`mod-cycles --check`、`dead-pub-fns`、`i18n-audit --check`、`golden-diff --audit --full`、`notices --check`；根工作区与 hm-ui 原生测试（`cargo xtask min-tests --run`，用例数下限见 `xtask/min-tests.json`）；hm-browser 测试。
+- 完整 `cargo xtask pre-push`（共 16 步，以 `cargo xtask pre-push --list` 为准）：三个工作区的格式检查与 Clippy（`-D warnings`，hm-ui 按 `wasm32-unknown-unknown`）；8 项 xtask 静态门禁 `lint-attrs`、`de-npm-check`、`mod-cycles --check`、`dead-pub-fns`、`i18n-audit --check`、`golden-diff --audit --full`、`d63-fixture`（`check-inputs` + `selftest`）、`notices --check`；根工作区与 hm-ui 原生测试（`cargo xtask min-tests --run`，用例数下限见 `xtask/min-tests.json`）；hm-browser 测试。
 - 不带测试特性的 `cargo check --workspace --locked`。
 - hm-core 严格文档：`cargo doc --locked -p hm-core --no-deps`，分别在 default 与 `--features test-support` 下运行；两种 feature 配置均核 `RUSTDOCFLAGS=-D rustdoc::broken_intra_doc_links` 和 `RUSTDOCFLAGS=-D warnings`（四条命令，11-09 纳入冻结条件）。
 - 出货前端的构建链 `cargo xtask build-ui`、`stage-tauri`、`verify-bundle`（即 `verify-production-build`），以及 `ui-size`（不超过 §4 D9 的预算）。
@@ -59,7 +59,7 @@
 真实日志或外部条件暂缺时，继续处理不依赖它们的项目；每批先完成全部功能修改并登记待测，再统一验证。
 
 1. **全卡支持**：按 [card-support-questions.md](card-support-questions.md) 的剩余 Q 推进（CS-R20 已复验通过；偷牌 / 变形 / 归还原控制方的来源资格缺证据时保持未知，见 CS-Q13.1）；[bug.md](../bug.md) 的 B001 / B002 **已修**（§4 D30，原 11-05 择期作废）。
-2. **收口可提交的候选**：最近 G1 的 WASM gzip 实测主窗 1,006,317 B / 悬浮层 698,763 B，预算仍为 1,023,000 / 709,000 B，任何 UI 改动先腾出体积，不提高预算（§4 D9）；功能冻结后的候选按 §3.14「统一回归」取证：完整 `pre-push`、浏览器层叠冒烟与原生冒烟 / 回放（未安装的 release 构建）随最终 G1 在同一候选上跑；装包后的静默安装 / 卸载冒烟留给推送后 CI 的 `package` 作业。
+2. **收口可提交的候选**：`720d52a7` 正式 G1 的 WASM gzip 实测主窗 1,006,317 B / 悬浮层 698,763 B，当前 `codex/firestone-live-pools-20261119` 分支最新实测主窗 989,867 B / 悬浮层 708,792 B（W-7 为 0），预算仍为 1,023,000 / 709,000 B，任何 UI 改动先腾出体积，不提高预算（§4 D9）；功能冻结后的候选按 §3.14「统一回归」取证：完整 `pre-push`、浏览器层叠冒烟与原生冒烟 / 回放（未安装的 release 构建）随最终 G1 在同一候选上跑；装包后的静默安装 / 卸载冒烟留给推送后 CI 的 `package` 作业。
 3. **R25 剩余**（按 §3.13 的依赖顺序）：安装版验收与远端 CI（R25-01 / 02）；慢盘、磁盘满与退出并发（R25-03 / 05）；状态流组合与重复上报（R25-06）；真实日志补全玩法事实（R25-07）；长稳与内存归因（R25-08）；完整交互与混合 DPI（R25-09）；原生系统集成（R25-12）。外部授权类问题已按 §4 D26 关闭（开发者仅自用，不销售、不传播、不以盈利为目的）。
 4. **维护成本**：R25-10（依赖环与公开接口）、R25-11（测试证据与文档）按批推进，不以全仓重写为前提。
 5. **本轮完成之后：v1.0 自用版**——远端 CI（自托管 runner 或恢复付款）、安装 / 升级 / 卸载验收（与第 3 条的 R25-01 / 02 同一批证据），日常使用两周后私有发布。
@@ -156,7 +156,7 @@ REVIEW §4.1～§4.6 的正文（计划 §4）与本次整并发现的计划未�
 | IR2-A-07 | P3 | 展示投影随领域归属（已改 docs/rust/00）：卡组/重逢战绩与发现/战棋统计迁到 hm-data::state_view，接类型化 StoreLookups；竞技场轮次由 hm-data::arena::view 直接产出 ArenaRunRow，删除宿主 JSON 插键后再解析。悬浮层 counters 热帧只传两项法力上限，完整查询保留全部字段。剩系统句柄 HsVM/MemReaderVM 投影、ArenaStore 原始候选存储，以及最终帧验收。 | 部分完成 |
 | C3-13、TD-12、IR2-B-04 | P3 | 错误类型继续按模块收口：`Result<_, String>` 的棘轮上限以 `xtask/src/tasks/dead_pub_fns.rs` 的 `STRING_ERROR_RESULT_MAX` 为准（2026-11-08 随 E-38L 从 41 降至 17，再随 `102bd682` 降至 14，实测 14；统计 hm-core / hm-data / hm-app / hm-domain）。E-38L 已在源头分类宿主错误，以 `HostErrorVM { kind, detail }` 传递，首页「系统状态」的自启等短因按类别取、原文进入提示或日志；IPC 线上错误码已统一 camelCase。剩余字符串结果集中在宿主接缝、集成、IPC、smoke 与规则/关联卡接口，继续逐处收口并保持只减不增的棘轮 | 部分 |
 | C3-20 | P3 | `sha2` / `url` / `flate2` / `tempfile` 的重复版本声明已全部改为工作区继承。剩依赖版本升级与去重按 §6「工具链升级单独立项」处理：需先核上游版本、破坏性改动和实际依赖树，再做 Windows 编译复核，不把历史候选版本号当成已验证可升级结论 | 部分 |
-| TD-13 | P3 | 超大文件 / 超长函数：宿主存储与生命周期已分到 `crates/hm-app/src/stores/`、`crates/hm-app/src/app/`（`b566b90d`、`e8a934e2`）；共享契约类型已按领域拆到 `crates/hm-contract/src/types/`（`71b67c9d`）。剩下继续按职责核查 `crates/hm-core/src/tracker/constructed.rs` 及 `apply_tag` / `handle_power` 等核心路径。领域归属已收口，继续按职责核查核心解析与状态更新，避免仅把长文件切片而保留原有耦合。 | 部分 |
+| TD-13 | P3 | 超大文件 / 超长函数：宿主存储与生命周期已分到 `crates/hm-app/src/stores/`、`crates/hm-app/src/app/`（`b566b90d`、`e8a934e2`）；共享契约类型已按领域拆到 `crates/hm-contract/src/types/`（`71b67c9d`）；2026-11-21 已按职责完成 6 份超大生产文件拆分——`tracker/constructed.rs`（→ `constructed/{zone_flow,combat_reveal,plays_summons,created_results,opp_hand_enter,secrets_effects}.rs`）、`tracker/pools.rs`（→ `pools/{deck,gen_pool,oracles_history}.rs`）、`log/power/blocks.rs`（→ `blocks_{subspell,zone,effects}.rs`）、`tracker/card_details.rs`（→ `card_details/{opp_played,dynamic,highlights}.rs`）、`tracker/opp.rs`（→ `opp/creator_pools.rs`）与 `overlay/synergy/pool_tooltip.rs`（→ `pool_tooltip/{anchor,dom,fetch,groups}.rs`）。后续新增规则继续按外置表与模块边界控制，避免再次膨胀。 | 阶段性完成 |
 | IR-E2-07 | P3 | 卡牌行同时挂两套类：hm-ui `components/card_row.rs` 输出 `class="deck-row hm-cardrow"`，`crates/hm-ui/static/styles/main.css` 的 `.deck-row*` 与 `tokens.css` 的 `.hm-cardrow*` 对同一批元素叠写约 70 个属性，8 处冲突靠加载顺序决定；死类门禁放过了 `.input`、`.bar-stats .text/.track`。并成一套类族或把冲突写成显式覆盖，用 hm-browser 截图矩阵前后对比 | 部分 |
 | IR-E2-12 | P3 | 样式注释随 `fa6f49b3`、`7c67ffaa` 复核并修订，主窗样式现位于 `crates/hm-ui/static/styles/main.css`，旧盘点的 `cardRow.ts` 引用已移除。保留逐条核对剩余位置说明的任务，现存跨表说明可从 `tokens.css` 与 `main.css` 对照 | 部分 |
 | 维护 CLI 缺口 | P3 | 归档前的几件维护工具还没有 Rust 版：官网衍生关系的在线抓取（离线的 `cargo xtask-gen build-related-snapshot` 已有）；原型库刷新与 Firestone 本地安装包提取的独立 CLI（应用内刷新原型库已有，运行期加载与提取在 `crates/hm-data`）；战绩存储的性能基线（原 `npm run perf-baseline`）。2026-11-06 随根 README 的旧对照表删除移到这里 | 未做 |
@@ -231,7 +231,7 @@ RR-01～RR-05 已实现并通过宿主回归与浏览器流程，RR-06 并入 §
 | R25-01 | P1 | 可重复的 Windows 构建与当前候选证据 | 部分 | 正式 G1 已在 `720d52a7` 重出 MSI / NSIS；安装后运行、覆盖升级与卸载仍待实测，记录实际安装包的退出码 | RR-07、A3-02 |
 | R25-02 | P1 | 必需检查可按候选触发，合并状态和发布资格明确 | 部分 | 账户运行条件恢复后的五类远端触发演练；同一 SHA 的必需检查、依赖审计与安装验收 | A3-02、RR-07、D1 |
 | R25-03 | P2 | 持久化队列有界，Flush 只依赖其之前的工作 | 部分 | 慢盘持续追赶、清除与退出并发的原生验收；总内存峰值与回落；退出边界上设置、几何与其它后台写入的结果（队列估算额度不是 RSS 上限） | IR2-H-09 |
-| R25-04 | P1 | 两个正式 WASM 包回到现有体积预算内 | 本地验收通过 | 每次 UI 变更都按 `ui-size` 重测，余量以最近一次实测为准（E-31 2026-11-07：主窗 1,004,245 / 悬浮层 704,036 B，上限 1,023,000 / 709,000 B），再改 UI 需先腾出体积 | D9、D11 |
+| R25-04 | P1 | 两个正式 WASM 包回到现有体积预算内 | 本地验收通过 | 每次 UI 变更都按 `ui-size` 重测，余量以最近一次实测为准（2026-11-21 `codex/firestone-live-pools-20261119`：主窗 989,867 / 悬浮层 708,792 B，上限 1,023,000 / 709,000 B，W-7 为 0），再改 UI 需先腾出体积 | D9、D11 |
 | R25-05 | P1 | 战绩、清除、备份和恢复的组合行为可信 | 部分 | 物理磁盘满后的恢复；慢盘持续追赶 / 清除 / 退出的原生组合 | A01、A03、RR-01、D11 |
 | R25-06 | P1 | 状态流恢复与 UI 异步结果保持一致 | 部分 | 同一次未响应的重复原生上报；早期卡库比较差异的定位；RSS 峰值；切语言 / 详情草稿在途与反复故障的组合；原生详情逆序；其它备牌主人 / 多主人及下载中备牌组合 | A07、A08、IR2-D-01、卡牌详情换代、RR-02–05 |
 | R25-07 | P1 | 关键玩法和新规则有真实输入与独立预期 | 部分（全卡部分见 §3.14） | 首局本地玩家识别与落库、构筑 / 战棋断线重连、普通 / 地下竞技场交替与礼包、观战 / 跨日、Duo 的真实日志；F1-01 拼装界面内存读取的真机验收（未知配对与 Rajh 精选池已按 CS-Q3 结案） | F1-01、IR2-I2-02、§3.2、§3.11 |
@@ -297,14 +297,14 @@ cargo xtask pre-push
 
 | 范围 | 现状 |
 | --- | --- |
-| 清点与数据 | build 256589：7,156 条构筑可收藏记录，沿静态关联闭包补入 2,389 个身份，共 9,545 个身份 / 7,930 条边、缺失引用 0（只覆盖静态关联图）。双语随包卡库各 36,390 条；机制补充表 699 条（只对精确 build + dbfId 生效，含 76 个 OBJECTIVE、16 个 PALADIN_AURA、4 个 OLD_GOD）；拼装组件 314 个（CardDefs 取自 HearthSim hsdata 的提交 `31b034c2`，外部仓库）；手写候选池规则条数以 `crates/hm-core/src/rules/mod.rs` 的断言为准（`f0261501` 为 626）。 |
+| 清点与数据 | build 256589：7,156 条构筑可收藏记录，沿静态关联闭包补入 2,389 个身份，共 9,545 个身份 / 7,930 条边、缺失引用 0（只覆盖静态关联图）。双语随包卡库各 36,390 条；机制补充表 699 条（只对精确 build + dbfId 生效，含 76 个 OBJECTIVE、16 个 PALADIN_AURA、4 个 OLD_GOD）；拼装组件 314 个（CardDefs 取自 HearthSim hsdata 的提交 `31b034c2`，外部仓库）；手写候选池规则条数以 `crates/hm-core/src/rules/mod.rs` 的断言为准（当前 696 条，原 `f0261501` 为 626 条）。 |
 | 解析与结算 | 已修：嵌套 PLAY 提前冲掉外层打出、带空格的发现玩家名、9 张 SIDE_QUEST、备牌按实际取出扣减、护甲吸收的伤害（META_DATA DAMAGE）、回溯（12 处真实样本，36 份原生快照逐字段核对）、奥秘触发历史、SHOW 揭示的实际费用、CANT_PLAY 反制、逐次成功施法历史与迟到反制。 |
-| UI 标记 | 69 种机制标记；玩家效果 160 项（永久 24 / 条件 71 / 临时 64 / 学派份数 1，以 `deckAffect.json` 为准）；持续法术（objective）；拼装两半文案、逐半段多池与关联高亮；候选池分支标签双语。 |
+| UI 标记 | 69 种机制标记；玩家效果 164 项（永久 27 / 条件 71 / 临时 65 / 学派份数 1，以 `deckAffect.json` 为准）；持续法术（objective）；拼装两半文案、逐半段多池与关联高亮；候选池分支标签双语。 |
 | 拼装内存 | 只读 `AssembleUIManager` 候选状态与实体详情 IPC 已接通，合成回归通过；**炉石运行中的实战读取未验收**。 |
 
 **批次。** 编号沿用 2026-11-03 整改清单，加 `CS-` 前缀以区别于 §4 的 R1–R8（同一清单里的 `RM-R01`～`RM-R10`、`RM-U01` 是非 UI 审阅项，见 §1）。首批（11-03～04）、结算（11-05）、实体详情（11-05）以及 CS-R11～CS-R20（CS-R12 与 CS-R13 合并验收）共 12 批已验收：CS-R11 没有实战验收，CS-R16 的 DEEP_003 保持未知，CS-R19 只验收了已确认部分（CS-Q12）；CS-R20（罗曼斯 / 莱登 / 阿克蒙德的非起始套牌来源与成功打出历史）于 2026-11-07 在干净 HEAD `c6e6a49a` 复验通过，首次验收的 8 项缺陷都已修复（D6 由 `a6c8fb01` 在复验后补修），复验报告只在维护者本机（不入库），偷牌 / 变形来源资格缺日志时保持未知（CS-Q13.1）。各批冻结候选与主收据的 SHA-256 见全卡支持证据索引（项目外归档）。
 
-- **D63 协同高亮**：D28 的提取范围为 721 张。D63 冻结版登记 687 张（734 个分支），后续按 Firestone 安装包的固定配药名单补入 `RLK_570`，现表覆盖 688 张（735 个分支）。原差额与补录依据见 [卡牌支持问题文档 D63](card-support-questions.md#d63)。宿主投影回归覆盖已登记的场景，实战悬停按真机计划验收。
+- **D63 协同高亮**：D28 的提取范围为 721 张。D63 冻结版登记 687 张（734 个分支），后续按 Firestone 安装包的固定配药名单补入 `RLK_570` 后为 688 张（735 个分支）；现行 `data/rules/highlights.json` 经活牌池扩展已涵盖 **911 条规则（891 显式 + 20 `sharedWith`，共 1,042 个分支）**。原差额与补录依据见 [卡牌支持问题文档 D63](card-support-questions.md#d63)。宿主投影回归覆盖已登记的场景，实战悬停按真机计划验收。
 - **D64 对手手牌来源**已入库。194 个初筛条目中有 191 个有效项，现行来源键、父卡映射、确定池和保守排除见 [卡牌支持问题文档 D64](card-support-questions.md#d64)。实战创建者与悬停仍按真机计划验收。
 
 **剩余。**
