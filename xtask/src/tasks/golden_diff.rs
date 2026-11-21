@@ -2,8 +2,9 @@
 //! 与逐提交审计。
 //!
 //! 每份变动文件的「之前」与「之后」都解析成 JSON 逐路径求差，再拿允许清单卡一遍。规则写成
-//! `[kinds:]path`：`kinds` 是 `added` / `removed` / `changed` / `reordered` 的 `+` 分隔子集（缺省
-//! `added`），`path` 里 `[*]` 匹配任意数组下标，命中该路径本身及其整棵子树；`reordered`
+//! `[kinds:][=]path`：`kinds` 是 `added` / `removed` / `changed` / `reordered` 的 `+` 分隔子集（缺省
+//! `added`），`path` 里 `[*]` 匹配任意数组下标，默认命中该路径本身及其整棵子树；在 `path` 前加 `=`
+//! （如 `changed:=deck`）表示**精确节点匹配**，只命中路径本身、不放行其任何子键或下标子树；`reordered`
 //! 只放行「`path` 精确指向的数组只换了顺序、元素多重集合不变」（见 [`reordered_paths`]）。审计模式下每个改了
 //! `fixtures/golden/**` 的提交用**该提交自己的** `BLESS.allow` 核对**该提交自己的**改动。
 //!
@@ -11,6 +12,7 @@
 //! ```text
 //!   cargo xtask golden-diff                          # 不带路径：任何变动都不放行
 //!   cargo xtask golden-diff opp.hand deck.cards      # 自定义允许路径（可多个）
+//!   cargo xtask golden-diff 'changed:=deck'          # 只放行 deck 自身，不放行 deck.* 子树
 //!   cargo xtask golden-diff --base <ref>             # 与别的基线比（默认 HEAD）
 //!   cargo xtask golden-diff 'reordered:secrets.candidates'   # 奥秘候选只换序（元素集合不变）
 //!   cargo xtask golden-diff --dir fixtures/golden/deckstring 'changed:vectors[*].reencoded'
@@ -207,43 +209,55 @@ fn is_kind(k: &str) -> bool {
     KINDS.contains(&k)
 }
 
-/// `[kinds:]path` → `(kinds, pattern)`（kinds 缺省 `added`；冒号前不全是合法 kind 时整串当路径）。
-fn split_rule(text: &str) -> (Vec<String>, &str) {
-    if let Some(colon) = text.find(':').filter(|&c| c > 0) {
+/// `[kinds:][=]path` → `(kinds, exact_only, pattern)`
+///（kinds 缺省 `added`；冒号前不全是合法 kind 时整串当路径；`=` 前缀表示仅匹配节点自身、不放行子树）。
+fn split_rule(text: &str) -> (Vec<String>, bool, &str) {
+    let (kinds, raw) = if let Some(colon) = text.find(':').filter(|&c| c > 0) {
         let parts: Vec<&str> = text[..colon].split('+').collect();
         if parts.iter().all(|k| is_kind(k)) {
-            return (
+            (
                 parts.into_iter().map(String::from).collect(),
                 &text[colon + 1..],
-            );
+            )
+        } else {
+            (vec!["added".to_string()], text)
         }
+    } else {
+        (vec!["added".to_string()], text)
+    };
+    match raw.strip_prefix('=') {
+        Some(rest) => (kinds, true, rest),
+        None => (kinds, false, raw),
     }
-    (vec!["added".to_string()], text)
 }
 
 struct Rule {
     kinds: Vec<String>,
     text: String,
-    /// 命中路径本身及其整棵子树。
+    /// 命中路径本身（带 `=` 前缀时）或路径本身及其整棵子树（默认）。
     re: Regex,
-    /// 只命中路径本身（`reordered` 用）。
+    /// 只命中路径本身（`reordered` 与 `=` 规则共用）。
     exact: Regex,
 }
 
-/// 把一条 `[kinds:]path` 规则编译成正则：`[*]` → `\[\d+\]`，其余字符全部转义；`re` 的尾部允许
-/// `.子键` 或 `[下标]…`，即命中整棵子树；`exact` 只认路径本身。
+/// 把一条 `[kinds:][=]path` 规则编译成正则：`[*]` → `\[\d+\]`，其余字符全部转义；默认 `re` 的尾部允许
+/// `.子键` 或 `[下标]…`，即命中整棵子树；带 `=` 前缀时 `re` 退化为只匹配路径本身的精确正则。
 fn compile_rule(text: &str) -> crate::Result<Rule> {
-    let (kinds, pattern) = split_rule(text);
+    let (kinds, exact_only, pattern) = split_rule(text);
     let body = pattern
         .split("[*]")
         .map(regex::escape)
         .collect::<Vec<_>>()
         .join(r"\[[0-9]+\]");
-    let re = Regex::new(&format!(
-        r"^{body}(?:\.{dot}+|\[[0-9]+\]{dot}*)?$",
-        dot = util::JS_DOT
-    ))?;
     let exact = Regex::new(&format!("^{body}$"))?;
+    let re = if exact_only {
+        exact.clone()
+    } else {
+        Regex::new(&format!(
+            r"^{body}(?:\.{dot}+|\[[0-9]+\]{dot}*)?$",
+            dot = util::JS_DOT
+        ))?
+    };
     Ok(Rule {
         kinds,
         text: text.to_string(),
@@ -450,7 +464,7 @@ fn parse_bless_allow(text: &str, strict: bool) -> crate::Result<Allow> {
             allow.errors.push(format!("第 {n} 行：子目录 {dir} 不合法"));
             continue;
         }
-        if strict && split_rule(rule).1.is_empty() {
+        if strict && split_rule(rule).2.is_empty() {
             allow.errors.push(format!(
                 "第 {n} 行：规则 {rule} 的路径为空（会放行整份文件）；写到具体路径——数组长度变化现在逐下标记 added / removed"
             ));
@@ -1198,6 +1212,12 @@ struct AuditResult {
     intro: Option<String>,
 }
 
+/// 当前仓库是否为浅克隆（`git rev-parse --is-shallow-repository`）。
+fn is_shallow_repository(cwd: &Path) -> bool {
+    try_git(cwd, &["rev-parse", "--is-shallow-repository"])
+        .is_some_and(|out| util::js_trim(&out) == "true")
+}
+
 /// 逐提交审计：`HEAD --not <excludes…>` 里改了 fixtures/golden 的提交（旧 → 新、不做历史简化），
 /// 再加工作区。越界提交若在工作区 `AUDIT.waive` 里登记了完整提交号与理由，判豁免、不计入越界数；
 /// 豁免清单写错本身计一次越界。
@@ -1206,6 +1226,12 @@ fn audit_history(cwd: &Path, excludes: &[String]) -> crate::Result<AuditResult> 
     let intro = manifest_intro_commit(cwd, head)?;
     let strict_since = since_with_time(cwd, head, RAW_STRICT_MARKER)?;
     let diff_since = since_with_time(cwd, head, DIFF_STRICT_MARKER)?;
+    if (strict_since.is_none() || diff_since.is_none()) && is_shallow_repository(cwd) {
+        return Err(
+            "浅克隆仓库缺少严格审计分界提交（RAW_STRICT_MARKER / DIFF_STRICT_MARKER），无法安全执行金标审计；请使用完整历史（fetch-depth: 0）或执行 git fetch --unshallow"
+                .into(),
+        );
+    }
     let ctx = Ctx {
         intro,
         strict_since,
@@ -1737,5 +1763,107 @@ mod tests {
             };
             assert_eq!(err.to_string(), want, "{argv:?}");
         }
+    }
+
+    /// `=path` 精确节点规则：只匹配该节点自身，不放行其任何子键或下标子树；
+    /// 严格模式下 `changed:=` / `=` 视为空路径语法错误。
+    #[test]
+    fn exact_path_rule_matches_node_only_and_rejects_empty_exact() {
+        let exact = compile_rule("changed:=deck").expect("编译精确规则");
+        assert_eq!(exact.kinds, ["changed"]);
+        assert!(is_allowed(&[exact], &Entry::new("changed", "deck".into())));
+
+        let rules = [
+            compile_rule("changed:=deck").expect("精确规则"),
+            compile_rule("=meta.version").expect("缺省 added 精确规则"),
+        ];
+        assert!(is_allowed(&rules, &Entry::new("changed", "deck".into())));
+        assert!(!is_allowed(
+            &rules,
+            &Entry::new("changed", "deck.cards[0]".into())
+        ));
+        assert!(!is_allowed(
+            &rules,
+            &Entry::new("changed", "deck.name".into())
+        ));
+        assert!(is_allowed(
+            &rules,
+            &Entry::new("added", "meta.version".into())
+        ));
+        assert!(!is_allowed(
+            &rules,
+            &Entry::new("added", "meta.version.minor".into())
+        ));
+
+        let strict = parse_bless_allow("changed:=\n=\nchanged:=deck\n", true).expect("解析清单");
+        assert_eq!(strict.errors.len(), 2, "{:?}", strict.errors);
+        assert_eq!(
+            strict.rules_for("power"),
+            Some(&["changed:=deck".to_string()][..])
+        );
+    }
+
+    /// 浅克隆缺少分界提交时必须直接报错，不得静默降级为旧口径审计。
+    #[test]
+    fn shallow_clone_missing_markers_errors_instead_of_downgrading() -> crate::Result<()> {
+        let scratch_root = std::env::temp_dir().canonicalize()?;
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos();
+        let base = scratch_root.join(format!(
+            "hm-golden-shallow-{}-{nonce:x}",
+            std::process::id()
+        ));
+        let origin = base.join("origin");
+        let shallow = base.join("shallow");
+        std::fs::create_dir_all(&origin)?;
+        git(&origin, &["init", "--initial-branch=master"])?;
+        git(&origin, &["config", "user.name", "Golden audit test"])?;
+        git(
+            &origin,
+            &["config", "user.email", "golden-audit@example.invalid"],
+        )?;
+        git(&origin, &["config", "commit.gpgsign", "false"])?;
+
+        std::fs::create_dir_all(origin.join("scripts"))?;
+        std::fs::create_dir_all(origin.join("fixtures/golden/power/case-a"))?;
+        std::fs::write(
+            origin.join(MARKER_SCRIPT),
+            format!("// {RAW_STRICT_MARKER}\n// {DIFF_STRICT_MARKER}\n"),
+        )?;
+        std::fs::write(origin.join(ALLOW), "raw power/case-a/**\n")?;
+        std::fs::write(origin.join(VM), r#"{"items":[]}"#)?;
+        git(&origin, &["add", "--", MARKER_SCRIPT, ALLOW, VM])?;
+        git(&origin, &["commit", "-m", "Introduce strict markers"])?;
+
+        // 删除脚本并新增一个后续提交，使 depth=1 浅克隆不再包含分界提交。
+        std::fs::remove_file(origin.join(MARKER_SCRIPT))?;
+        std::fs::write(origin.join(ALLOW), "added:items[*]\n")?;
+        std::fs::write(origin.join(VM), r#"{"items":[1]}"#)?;
+        git(&origin, &["add", "--", MARKER_SCRIPT, ALLOW, VM])?;
+        git(&origin, &["commit", "-m", "Follow-up after marker removal"])?;
+
+        let origin_url = format!("file://{}", origin.display());
+        git(
+            &base,
+            &[
+                "clone",
+                "--depth",
+                "1",
+                origin_url.as_str(),
+                shallow.to_str().expect("UTF-8 路径"),
+            ],
+        )?;
+        assert!(is_shallow_repository(&shallow));
+
+        let err = audit_history(&shallow, &[])
+            .err()
+            .expect("浅克隆缺少分界提交时必须报错")
+            .to_string();
+        assert!(err.contains("浅克隆"), "实际错误：{err}");
+
+        assert!(base.starts_with(&scratch_root));
+        std::fs::remove_dir_all(&base)?;
+        Ok(())
     }
 }

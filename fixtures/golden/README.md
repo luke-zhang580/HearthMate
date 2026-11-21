@@ -106,7 +106,8 @@ cargo xtask golden-diff --audit --pr-base <PR base> --push-before <push before> 
 - 清单语法（每行一条，`#` 之后是注释）：
 
   ```text
-  added:deck.hand                              # 缺省作用于 power/<case>/vm.json
+  added:deck.hand                              # 缺省作用于 power/<case>/vm.json（命中自身及整棵子树）
+  changed:=deck                                # 路径前加 `=` 只匹配节点本身，不放行其子键或数组下标子树
   deckstring changed:vectors[*].reencoded      # <子目录> <规则>
   reordered:secrets.candidates                 # 只放行该数组的纯重排（元素多重集合不变）
   raw power/*/events.jsonl                     # glob 相对 fixtures/golden/，* 不跨目录、** 跨；

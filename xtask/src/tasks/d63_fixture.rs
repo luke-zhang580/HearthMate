@@ -114,6 +114,7 @@ fn load_and_verify_inputs(root: &Path) -> crate::Result<VerifiedInputs> {
         .get("rule_inputs")
         .and_then(Value::as_object)
         .ok_or("provenance 缺少 rule_inputs 对象")?;
+    verify_rule_inputs_set(&root.join("data/rules"), rule_inputs)?;
     for (rel, expected_val) in rule_inputs {
         let expected = expected_val
             .as_str()
@@ -140,20 +141,7 @@ fn load_and_verify_inputs(root: &Path) -> crate::Result<VerifiedInputs> {
         .get("clock_variations")
         .and_then(Value::as_array)
         .ok_or("provenance 缺少 clock_variations 数组")?;
-    let mut got_clocks = BTreeMap::new();
-    for item in variations {
-        let ptr = str_field(item, "pointer", "provenance.clock_variations")?;
-        let phase = str_field(item, "phase", "provenance.clock_variations")?;
-        got_clocks.insert(ptr.to_string(), phase.to_string());
-    }
-    let want_clocks: BTreeMap<String, String> = CLOCKS
-        .iter()
-        .map(|(p, ph)| ((*p).to_string(), (*ph).to_string()))
-        .collect();
-    require(
-        got_clocks == want_clocks,
-        "processing-clock exception set differs",
-    )?;
+    verify_clock_variations(variations)?;
 
     let capture: Value = serde_json::from_slice(&capture_bytes)?;
     let source_json: Value = serde_json::from_slice(&source)?;
@@ -168,6 +156,57 @@ fn load_and_verify_inputs(root: &Path) -> crate::Result<VerifiedInputs> {
         capture_bytes,
         capture,
     })
+}
+
+/// 核对 `provenance.rule_inputs` 的键集合与磁盘 `data/rules/*.json` 完全一致（防新增规则文件漏入夹具校验）。
+fn verify_rule_inputs_set(
+    rules_dir: &Path,
+    rule_inputs: &serde_json::Map<String, Value>,
+) -> crate::Result<()> {
+    let mut disk = BTreeSet::new();
+    for entry in fs::read_dir(rules_dir)
+        .map_err(|err| format!("读取规则目录 {} 失败：{err}", rules_dir.display()))?
+    {
+        let entry = entry?;
+        let path = entry.path();
+        if path.is_file() && path.extension().is_some_and(|ext| ext == "json") {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            disk.insert(format!("data/rules/{name}"));
+        }
+    }
+    let tracked: BTreeSet<String> = rule_inputs.keys().cloned().collect();
+    if tracked != disk {
+        let missing: Vec<&str> = disk.difference(&tracked).map(String::as_str).collect();
+        let extra: Vec<&str> = tracked.difference(&disk).map(String::as_str).collect();
+        return Err(format!(
+            "rule_inputs set differs from data/rules/*.json (missing: {missing:?}, extra: {extra:?})"
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// 核对 `provenance.clock_variations` 无重复项且与 `CLOCKS` 精确一致。
+fn verify_clock_variations(variations: &[Value]) -> crate::Result<()> {
+    let mut got_clocks = BTreeMap::new();
+    for item in variations {
+        let ptr = str_field(item, "pointer", "provenance.clock_variations")?;
+        let phase = str_field(item, "phase", "provenance.clock_variations")?;
+        if got_clocks
+            .insert(ptr.to_string(), phase.to_string())
+            .is_some()
+        {
+            return Err(format!("duplicate processing-clock exception pointer: {ptr}").into());
+        }
+    }
+    let want_clocks: BTreeMap<String, String> = CLOCKS
+        .iter()
+        .map(|(p, ph)| ((*p).to_string(), (*ph).to_string()))
+        .collect();
+    require(
+        variations.len() == CLOCKS.len() && got_clocks == want_clocks,
+        "processing-clock exception set differs",
+    )
 }
 
 fn same_number_kind(a: &serde_json::Number, b: &serde_json::Number) -> bool {
@@ -372,7 +411,21 @@ fn selftest(capture: &Value) -> crate::Result<()> {
     Ok(())
 }
 
+const USAGE: &str = "\
+用法：cargo xtask d63-fixture <模式> [选项]
+
+模式：
+  check-inputs          校验入库输入、投影、卡库与全部 data/rules/*.json 哈希
+  selftest              校验输入 + 比对器正反控制自检
+  prepare --out <目录>   准备新输出目录（input.json + 解压后的 cards-snapshot.json）
+  verify  --out <目录>   对拍现导 host-projection.json 并写出 comparison.json
+
+选项：
+  --out <目录> / --out=<目录>  指定 prepare / verify 输出目录
+  -h, --help                  显示本帮助信息";
+
 enum Mode {
+    Help,
     CheckInputs,
     Selftest,
     Prepare(PathBuf),
@@ -381,29 +434,50 @@ enum Mode {
 
 fn parse_args(args: &[String]) -> Result<Mode, String> {
     let Some(mode) = args.first().map(String::as_str) else {
-        return Err(
-            "用法：cargo xtask d63-fixture <check-inputs|selftest|prepare --out <dir>|verify --out <dir>>"
-                .to_string(),
-        );
+        return Err(USAGE.to_string());
     };
+    if matches!(mode, "-h" | "--help") {
+        return Ok(Mode::Help);
+    }
     let mut out: Option<PathBuf> = None;
     let mut i = 1;
     while i < args.len() {
-        match args[i].as_str() {
+        let arg = args[i].as_str();
+        match arg {
+            "-h" | "--help" => return Ok(Mode::Help),
             "--out" => {
                 i += 1;
-                let Some(path) = args.get(i) else {
+                let Some(path) = args.get(i).filter(|p| !p.is_empty()) else {
                     return Err("--out 缺少目录参数".to_string());
                 };
                 out = Some(PathBuf::from(path));
             }
-            other => return Err(format!("未知参数：{other}")),
+            _ => {
+                if let Some(path) = arg.strip_prefix("--out=") {
+                    if path.is_empty() {
+                        return Err("--out 缺少目录参数".to_string());
+                    }
+                    out = Some(PathBuf::from(path));
+                } else {
+                    return Err(format!("未知参数：{arg}"));
+                }
+            }
         }
         i += 1;
     }
     match mode {
-        "check-inputs" => Ok(Mode::CheckInputs),
-        "selftest" => Ok(Mode::Selftest),
+        "check-inputs" => {
+            if out.is_some() {
+                return Err("check-inputs 不接受 --out 参数".to_string());
+            }
+            Ok(Mode::CheckInputs)
+        }
+        "selftest" => {
+            if out.is_some() {
+                return Err("selftest 不接受 --out 参数".to_string());
+            }
+            Ok(Mode::Selftest)
+        }
         "prepare" => out
             .map(Mode::Prepare)
             .ok_or_else(|| "prepare 需要 --out <目录>".to_string()),
@@ -422,9 +496,14 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
             return Ok(ExitCode::from(2));
         }
     };
+    if matches!(mode, Mode::Help) {
+        println!("{USAGE}");
+        return Ok(ExitCode::SUCCESS);
+    }
     let root = util::repo_root()?;
     let verified = load_and_verify_inputs(&root)?;
     match mode {
+        Mode::Help => unreachable!(),
         Mode::CheckInputs => {
             println!("Tracked host fixture, card build, rule and tag identities match.");
         }
@@ -527,18 +606,70 @@ mod tests {
     #[test]
     fn parse_args_validates_modes_and_flags() {
         assert!(parse_args(&[]).is_err());
+        assert!(matches!(parse_args(&["--help".into()]), Ok(Mode::Help)));
+        assert!(matches!(parse_args(&["-h".into()]), Ok(Mode::Help)));
+        assert!(matches!(
+            parse_args(&["prepare".into(), "--help".into()]),
+            Ok(Mode::Help)
+        ));
         assert!(matches!(
             parse_args(&["check-inputs".into()]),
             Ok(Mode::CheckInputs)
         ));
+        assert!(parse_args(&["check-inputs".into(), "--out=tmp".into()]).is_err());
         assert!(matches!(
             parse_args(&["selftest".into()]),
             Ok(Mode::Selftest)
         ));
         assert!(parse_args(&["prepare".into()]).is_err());
+        assert!(parse_args(&["prepare".into(), "--out=".into()]).is_err());
+        assert!(matches!(
+            parse_args(&["prepare".into(), "--out=tmp".into()]),
+            Ok(Mode::Prepare(ref p)) if p == Path::new("tmp")
+        ));
         assert!(matches!(
             parse_args(&["verify".into(), "--out".into(), "tmp".into()]),
-            Ok(Mode::Verify(_))
+            Ok(Mode::Verify(ref p)) if p == Path::new("tmp")
         ));
+    }
+
+    #[test]
+    fn verify_clock_variations_rejects_duplicates() {
+        let mut items: Vec<Value> = CLOCKS
+            .iter()
+            .map(|(ptr, phase)| json!({ "pointer": ptr, "phase": phase }))
+            .collect();
+        verify_clock_variations(&items).expect("精确 4 项应通过");
+        items.push(json!({ "pointer": CLOCKS[0].0, "phase": CLOCKS[0].1 }));
+        let err = verify_clock_variations(&items)
+            .expect_err("重复时钟指针必须报错")
+            .to_string();
+        assert!(err.contains("duplicate"), "实际错误：{err}");
+    }
+
+    #[test]
+    fn verify_rule_inputs_set_rejects_untracked_rule_files() -> crate::Result<()> {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("hm-d63-rules-{}-{nonce:x}", std::process::id()));
+        fs::create_dir_all(&dir)?;
+        fs::write(dir.join("a.json"), b"{}")?;
+        fs::write(dir.join("b.json"), b"{}")?;
+        fs::write(dir.join("notes.txt"), b"ignore")?;
+
+        let mut map = serde_json::Map::new();
+        map.insert("data/rules/a.json".into(), json!("sha-a"));
+        let err = verify_rule_inputs_set(&dir, &map)
+            .expect_err("漏登磁盘规则文件必须报错")
+            .to_string();
+        assert!(err.contains("data/rules/b.json"), "实际错误：{err}");
+
+        map.insert("data/rules/b.json".into(), json!("sha-b"));
+        verify_rule_inputs_set(&dir, &map).expect("完整集合应通过");
+
+        fs::remove_dir_all(&dir)?;
+        Ok(())
     }
 }

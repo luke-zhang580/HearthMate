@@ -45,12 +45,23 @@ def inputs():
     cards = gzip.decompress(packed)
     require(sha(cards) == metadata["cards"]["json_sha256"], "unpacked card SHA differs")
     require(json.loads(cards)["build"] == metadata["cards"]["build"], "card build differs")
+    disk_rules = sorted(
+        f"data/rules/{p.name}" for p in (ROOT / "data/rules").glob("*.json") if p.is_file()
+    )
+    require(
+        sorted(metadata["rule_inputs"].keys()) == disk_rules,
+        "rule_inputs set differs from data/rules/*.json",
+    )
     for path, expected in metadata["rule_inputs"].items():
         require(sha((ROOT / path).read_bytes()) == expected, "rule input differs: " + path)
     tags = metadata["derived_tags"]
     require(sha((ROOT / tags["path"]).read_bytes()) == tags["sha256"], "derived tags differ")
-    require({x["pointer"]: x["phase"] for x in metadata["clock_variations"]} == CLOCKS,
-            "processing-clock exception set differs")
+    variations = metadata["clock_variations"]
+    require(
+        len(variations) == len(CLOCKS)
+        and {x["pointer"]: x["phase"] for x in variations} == CLOCKS,
+        "processing-clock exception set differs",
+    )
     capture = json.loads(capture_bytes)
     require(capture["input"] == json.loads(source), "capture is not from tracked input")
     return source, cards, capture
