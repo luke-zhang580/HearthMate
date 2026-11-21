@@ -2,7 +2,7 @@
 //! （toast / tooltip / 说明框 / 确认框）。页面组件按当前路由挂载，页内状态在各模块保留。
 //!
 //! 壳层职责：
-//! - 导航：切页收起悬停大图，恢复该页滚动位置，同步 `.active` / `aria-current`，导航点击后
+//! - 导航：切页收起提示，恢复该页滚动位置，同步 `.active` / `aria-current`，导航点击后
 //!   聚焦新页 h1；普通与专家模式控制页签显隐，模式切换隐藏当前页时返回首页；
 //!   竞技场和卡组库被深链点名时就地露出，本会话保留；
 //! - 侧栏：版本号（`hs.appVersion`）、语言快捷切换（`set-lang`）、更新红点；
@@ -94,8 +94,8 @@ thread_local! {
     static TRAY_HINT_SHOWN: Cell<bool> = const { Cell::new(false) };
 }
 
-/// 切页（导航点击 / 深链共用的入口）：先收起悬停大图和提示——原页卸载未必触发 mouseout，
-/// 不能让浮层与提示观察器继续持有旧页面。
+/// 切页（导航点击 / 深链共用的入口）：先收起提示——原页卸载未必触发 mouseout，
+/// 不能让提示观察器继续持有旧页面。
 pub(crate) fn activate(ctx: AppCtx, tab: Tab) {
     delegates::hide_tip();
     if let Some(content) = document().and_then(|d| d.get_element_by_id("content")) {
@@ -109,7 +109,7 @@ pub(crate) fn activate(ctx: AppCtx, tab: Tab) {
     ctx.tab.set(tab);
 }
 
-/// 深链先切页并收起悬停大图，待页签上屏后滚到锚点并高亮
+/// 深链先切页并收起提示，待页签上屏后滚到锚点并高亮
 /// 1.2 s（`sync_active_section` → `highlight_anchor`）。`anchor` 缺省时用该页的默认锚点（组卡器区块）。
 ///
 /// 经 `crate::app::deep_link` 对页面开放：`pages::go_settings`（设置行深链）、「关于」的「反馈」

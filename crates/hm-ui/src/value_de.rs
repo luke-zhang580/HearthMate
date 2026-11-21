@@ -156,6 +156,33 @@ impl<'de> Fields<'de> {
         }
     }
 
+    /// `#[serde(default = "fn")]` 非 `Option` 字段：缺键调 `fallback()`，`null` 交给 serde 报错（同 serde）。
+    #[inline(never)]
+    pub(crate) fn default_or<T: Deserialize<'de>>(
+        &self,
+        key: &'static str,
+        fallback: fn() -> T,
+    ) -> Result<T, Error> {
+        match self.get_key(key) {
+            Some(v) => T::deserialize(ObjDe(v)),
+            None => Ok(fallback()),
+        }
+    }
+
+    /// `#[serde(default = "fn")]` 非 `Option` 手写子树字段：缺键调 `fallback()`，`null` 交给 `f` 报错（同 serde）。
+    #[inline(never)]
+    pub(crate) fn default_or_with<T>(
+        &self,
+        key: &'static str,
+        f: fn(&'de Value) -> Result<T, Error>,
+        fallback: fn() -> T,
+    ) -> Result<T, Error> {
+        match self.get_key(key) {
+            Some(v) => f(v),
+            None => Ok(fallback()),
+        }
+    }
+
     /// 必填字段，值用手写解码 `f`（嵌套的手写结构体）。
     #[inline(never)]
     pub(crate) fn req_with<T>(
@@ -263,6 +290,9 @@ macro_rules! struct_readers {
     (@read $f:ident default $key:expr, $with:expr) => {
         $f.default_with($key, $with)
     };
+    (@read $f:ident default_or $key:expr, $fallback:expr) => {
+        $f.default_or($key, $fallback)
+    };
     // 逐行收：`[$lets]` 已写出的局部变量语句，`[$bound]` 已读进局部变量的字段，`[[字段 值]…]` 待写进字面量的行。
     (@rows $f:ident $ty:ident [$($lets:tt)*] [$($bound:ident)*] [$([$field:ident $($value:tt)*])*]) => {{
         $($lets)*
@@ -286,6 +316,16 @@ macro_rules! struct_readers {
         $field:ident = $value:expr $(, $($rest:tt)*)?) => {
         $crate::value_de::struct_readers!(@rows $f $ty [$($lets)*] [$($bound)*]
             [$($pending)* [$field $value]]
+            $($($rest)*)?)
+    };
+    (@rows $f:ident $ty:ident [$($lets:tt)*] [$($bound:ident)*] [$($pending:tt)*]
+        default_or_with $field:ident $(as $key:literal)? : ($with:expr, $fallback:expr) $(, $($rest:tt)*)?) => {
+        $crate::value_de::struct_readers!(@rows $f $ty [$($lets)*] [$($bound)*]
+            [$($pending)* [$field $f.default_or_with(
+                $crate::value_de::struct_readers!(@key $field $($key)?),
+                $with,
+                $fallback,
+            )?]]
             $($($rest)*)?)
     };
     (@rows $f:ident $ty:ident [$($lets:tt)*] [$($bound:ident)*] [$($pending:tt)*]

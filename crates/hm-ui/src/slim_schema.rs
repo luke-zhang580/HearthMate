@@ -419,7 +419,8 @@ macro_rules! slim_schema {
             {
             /// 锁定态：`ctx`（`frame.locked`）、`hotkey`、`phase`
             pub click_through_locked: bool => [req];
-            pub pool_scroll_binding: Option<String> => [opt];
+            #[serde(default = "hm_contract::hotkey::default_pool_hold")]
+            pub pool_scroll_binding: String => [default_or: hm_contract::hotkey::default_pool_hold];
             /// 独立面板窗开关：`chime`（谁放回合提示音）、`phase`
             pub extra_windows: bool => [req];
             /// 等待卡的热键提示：`deck/waiting`
@@ -434,8 +435,8 @@ macro_rules! slim_schema {
             pub overlay_opacity: f64 => [req];
             /// 落位：`layout`、`arena/stage`
             pub overlay_pos_arena: OverlayPixelPos => [req: overlay_pixel_pos];
-            #[serde(default)]
-            pub overlay_pos_arena_deck: OverlayPixelPos => [default: overlay_pixel_pos];
+            #[serde(default = "hm_contract::types::OverlayPixelPos::unset")]
+            pub overlay_pos_arena_deck: OverlayPixelPos => [default_or_with: (overlay_pixel_pos, hm_contract::types::OverlayPixelPos::unset)];
             /// 落位：`layout`
             pub overlay_pos_bg: OverlayPixelPos => [req: overlay_pixel_pos];
             /// 落位：`layout`

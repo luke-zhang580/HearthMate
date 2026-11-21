@@ -340,11 +340,12 @@ pub(super) fn MainRows(env: DeckEnv, keys: Memo<Vec<usize>>) -> impl IntoView {
             .deck
             .with(|d| d.as_ref().map(RowFlags::of).unwrap_or_default())
     });
-    move || {
-        keys.get()
-            .into_iter()
-            .map(move |src| view! { <MainRow env=env flags=flags src=src/> }.into_any())
-            .collect::<Vec<AnyView>>()
+    view! {
+        <For
+            each=move || keys.get()
+            key=|src| *src
+            children=move |src| view! { <MainRow env=env flags=flags src=src/> }
+        />
     }
 }
 

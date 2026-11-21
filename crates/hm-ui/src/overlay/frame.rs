@@ -211,8 +211,8 @@ mod tests {
             streamer_mode,
             turn_sound,
             turn_sound_volume,
-            ui_mode;
-            pool_scroll_binding => Some,
+            ui_mode,
+            pool_scroll_binding,
         })
     }
 
@@ -481,7 +481,7 @@ mod tests {
     /// 的 `&Value` 后端同成败、同值、同报错原文。
     #[test]
     fn decodes_through_obj_de_like_the_value_backend() {
-        crate::value_de::parity::check_frame_with::<OverlayState>(3, crate::tree_de::overlay_state);
+        crate::value_de::parity::check_frame_with::<OverlayState>(5, crate::tree_de::overlay_state);
         let frame = sample();
         assert_eq!(
             crate::state::decode_frame::<OverlayState>(&frame).expect("生产整帧解码"),
@@ -659,11 +659,19 @@ mod tests {
             let mut cut = sub.clone();
             cut.remove(field);
             let cut = Value::Object(cut);
-            assert_eq!(
-                Full::deserialize(&cut).is_ok(),
-                Slim::deserialize(&cut).is_ok(),
-                "{path}.{field}：缺键时必填 / 取缺省与契约一致"
-            );
+            match (Full::deserialize(&cut), Slim::deserialize(&cut)) {
+                (Ok(f), Ok(s)) => assert_eq!(
+                    s,
+                    copy_fields(f),
+                    "{path}.{field}：缺键时取缺省值必须与契约一致"
+                ),
+                (Err(_), Err(_)) => {}
+                (f, s) => panic!(
+                    "{path}.{field}：缺键时必填 / 取缺省与契约一致（full={}, slim={}）",
+                    f.is_ok(),
+                    s.is_ok()
+                ),
+            }
         }
     }
 

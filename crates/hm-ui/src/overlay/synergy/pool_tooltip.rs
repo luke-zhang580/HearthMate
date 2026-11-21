@@ -1701,11 +1701,7 @@ fn scroll_hint_text(s: &TooltipState) -> Option<String> {
         .ctx
         .frame
         .settings
-        .with_untracked(|settings| {
-            settings
-                .as_ref()
-                .and_then(|v| v.pool_scroll_binding.clone())
-        })
+        .with_untracked(|settings| settings.as_ref().map(|v| v.pool_scroll_binding.clone()))
         .unwrap_or_else(hm_contract::hotkey::default_pool_hold);
     if binding.is_empty() {
         return None;
@@ -1960,32 +1956,34 @@ pub(in crate::overlay) fn PoolTooltip() -> AnyView {
             render_hover_dom(s);
         });
     });
-    Effect::new(move |previous| {
+    Effect::new(move |previous: Option<Option<PoolEffectKey>>| {
         let key = ctx.state.with(|state| {
-            state.as_ref().map(|state| {
-                (
-                    state.game.match_started_at,
-                    state.overlay.as_ref().and_then(|vm| vm.power_revision),
-                    state.cards_db.revision,
-                    state.game.game_type.clone(),
-                    state.game.format_type.clone(),
-                    state.lang.clone(),
-                    state.settings.pool_scroll_binding.clone(),
-                )
+            state.as_ref().map(|state| PoolEffectKey {
+                match_started_at: state.game.match_started_at,
+                power_revision: state.overlay.as_ref().and_then(|vm| vm.power_revision),
+                cards_revision: state.cards_db.revision,
+                game_type: state.game.game_type.clone(),
+                format_type: state.game.format_type.clone(),
+                lang: state.lang.clone(),
+                pool_scroll_binding: state.settings.pool_scroll_binding.clone(),
             })
         });
+        let static_copy_changed = pool_effect_static_copy_changed(previous.as_ref(), &key);
         crate::state::on_key_change(previous, key, || {
             reconcile();
             refresh_played();
-            let _ = with_state(|s| {
-                if s.hover_visible() {
-                    render_hover_dom(s);
-                }
-                if s.played.is_some() {
-                    s.played_shown_request = None;
-                    render_played_dom(s);
-                }
-            });
+            // 仅语言或快捷键文案真变时重绘静态浮窗；对局事件只走增量同步，保留滚轮与分页状态（RV-05）。
+            if static_copy_changed {
+                let _ = with_state(|s| {
+                    if s.hover_visible() {
+                        render_hover_dom(s);
+                    }
+                    if s.played.is_some() {
+                        s.played_shown_request = None;
+                        render_played_dom(s);
+                    }
+                });
+            }
         })
     });
     if ctx.solo.is_some() {
@@ -1997,21 +1995,25 @@ pub(in crate::overlay) fn PoolTooltip() -> AnyView {
     }
     let event = hm_contract::ipc::events::OVERLAY_POOL_HOLD;
     if let Err(err) = crate::bridge::listen_event::<bool>(event, move |active| {
-        let released = with_state(|s| {
-            let prior = s.hold_active;
+        let action = with_state(|s| {
+            let transition = pool_hold_transition(s.hold_active, active);
             s.hold_active = active;
-            if prior && !active {
-                s.hover.clear();
-                s.hover_match = None;
-                s.dismissed = false;
-                true
-            } else {
-                render_hover_dom(s);
-                false
+            match transition {
+                PoolHoldTransition::Unchanged => PoolHoldTransition::Unchanged,
+                PoolHoldTransition::Released => {
+                    s.hover.clear();
+                    s.hover_match = None;
+                    s.dismissed = false;
+                    PoolHoldTransition::Released
+                }
+                PoolHoldTransition::Engaged => {
+                    render_hover_dom(s);
+                    PoolHoldTransition::Engaged
+                }
             }
         })
-        .unwrap_or(false);
-        if released {
+        .unwrap_or(PoolHoldTransition::Unchanged);
+        if action == PoolHoldTransition::Released {
             opponent(None);
             let _ = with_state(render_hover_dom);
             super::invalidate_live_hover(ctx);
@@ -2048,7 +2050,19 @@ pub(in crate::overlay) fn PoolTooltip() -> AnyView {
     on_cleanup(|| {
         let _ = STATE.try_with(|slot| {
             if let Some(mut s) = slot.borrow_mut().take() {
+                if let Some(el) = s.hover_el.take() {
+                    let _ = el.remove_event_listener_with_callback_and_bool(
+                        "error",
+                        s.error_cb.as_ref().unchecked_ref(),
+                        true,
+                    );
+                }
                 if let Some(el) = s.played_el.take() {
+                    let _ = el.remove_event_listener_with_callback_and_bool(
+                        "error",
+                        s.error_cb.as_ref().unchecked_ref(),
+                        true,
+                    );
                     el.remove();
                 }
             }
@@ -2057,4 +2071,95 @@ pub(in crate::overlay) fn PoolTooltip() -> AnyView {
         let _ = QUERY.try_with(|slot| slot.replace(None));
     });
     view! { <div id="hm-pool-tooltip" hidden node_ref=hover_ref></div> }.into_any()
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct PoolEffectKey {
+    match_started_at: Option<i64>,
+    power_revision: Option<u64>,
+    cards_revision: u64,
+    game_type: Option<String>,
+    format_type: Option<String>,
+    lang: String,
+    pool_scroll_binding: String,
+}
+
+fn pool_effect_static_copy_changed(
+    previous: Option<&Option<PoolEffectKey>>,
+    current: &Option<PoolEffectKey>,
+) -> bool {
+    match (previous.and_then(Option::as_ref), current.as_ref()) {
+        (Some(prev), Some(curr)) => {
+            prev.lang != curr.lang || prev.pool_scroll_binding != curr.pool_scroll_binding
+        }
+        _ => false,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PoolHoldTransition {
+    Unchanged,
+    Engaged,
+    Released,
+}
+
+fn pool_hold_transition(prior: bool, active: bool) -> PoolHoldTransition {
+    match (prior, active) {
+        (true, true) | (false, false) => PoolHoldTransition::Unchanged,
+        (false, true) => PoolHoldTransition::Engaged,
+        (true, false) => PoolHoldTransition::Released,
+    }
+}
+
+#[cfg(test)]
+mod effect_guard_tests {
+    use super::*;
+
+    fn key(power_revision: Option<u64>, lang: &str, binding: &str) -> Option<PoolEffectKey> {
+        Some(PoolEffectKey {
+            match_started_at: Some(100),
+            power_revision,
+            cards_revision: 1,
+            game_type: Some("GT_RANKED".to_owned()),
+            format_type: Some("FT_STANDARD".to_owned()),
+            lang: lang.to_owned(),
+            pool_scroll_binding: binding.to_owned(),
+        })
+    }
+
+    #[test]
+    fn power_revision_ticks_do_not_force_static_dom_rebuild() {
+        let prev = key(Some(1), "zh-CN", "Alt");
+        let next = key(Some(2), "zh-CN", "Alt");
+        assert!(!pool_effect_static_copy_changed(Some(&prev), &next));
+        assert!(!pool_effect_static_copy_changed(None, &prev));
+        assert!(pool_effect_static_copy_changed(
+            Some(&prev),
+            &key(Some(2), "en-US", "Alt")
+        ));
+        assert!(pool_effect_static_copy_changed(
+            Some(&prev),
+            &key(Some(1), "zh-CN", "Mouse4")
+        ));
+    }
+
+    #[test]
+    fn duplicate_hold_events_are_no_ops() {
+        assert_eq!(
+            pool_hold_transition(false, false),
+            PoolHoldTransition::Unchanged
+        );
+        assert_eq!(
+            pool_hold_transition(true, true),
+            PoolHoldTransition::Unchanged
+        );
+        assert_eq!(
+            pool_hold_transition(false, true),
+            PoolHoldTransition::Engaged
+        );
+        assert_eq!(
+            pool_hold_transition(true, false),
+            PoolHoldTransition::Released
+        );
+    }
 }

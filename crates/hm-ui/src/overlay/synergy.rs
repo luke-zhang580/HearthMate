@@ -199,37 +199,65 @@ fn deck_target_zone(
         .then_some(HighlightTargetZone::Deck)
 }
 
-fn matching_highlight<'a>(
-    card_id: Option<&str>,
-    side: Option<&str>,
+#[derive(Clone, Copy, Default)]
+struct HighlightCandidate<'a> {
+    card_id: Option<&'a str>,
+    side: Option<&'a str>,
     zone: Option<HighlightTargetZone>,
     hand_position: Option<i64>,
     entity_id: Option<i64>,
     known_deck: bool,
+    mulligan_hand: bool,
+}
+
+fn matching_highlight<'a>(
+    candidate: &HighlightCandidate<'_>,
     keys: &'a [HighlightTargetVM],
 ) -> Option<&'a HighlightTargetVM> {
-    let zone = zone?;
+    let zone = candidate.zone?;
     keys.iter().find(|target| {
         (if target.card_id.is_empty() {
             zone == HighlightTargetZone::Hand && target.entity_id.is_some()
         } else {
-            Some(target.card_id.as_str()) == card_id
+            Some(target.card_id.as_str()) == candidate.card_id
         }) && (target.zone == zone
             || (target.zone == HighlightTargetZone::Deck
                 && zone == HighlightTargetZone::StartingDeck))
-            && side == Some(side_attr(target.side))
-            && (!target.known_deck_only || known_deck)
-            && (target.hand_position.is_none() || target.hand_position == hand_position)
-            && (target.entity_id.is_none() || target.entity_id == entity_id)
+            && candidate.side == Some(side_attr(target.side))
+            && (!target.known_deck_only || candidate.known_deck)
+            && (target.hand_position.is_none() || target.hand_position == candidate.hand_position)
+            && (target.entity_id.is_none()
+                || target.entity_id == candidate.entity_id
+                || (candidate.mulligan_hand
+                    && !target.card_id.is_empty()
+                    && candidate.entity_id.is_none()))
     })
 }
 
-fn source_identity(hover: &MemoryHover, keys: &SynergyKeys) -> Option<(&'static str, i64)> {
-    let query = hover.context.as_ref()?;
-    if keys.excludes_source || keys.query_side != Some(query.side) {
-        return None;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SourceMatch {
+    None,
+    AnyCard,
+    Entity(&'static str, i64),
+}
+
+fn source_identity(hover: &MemoryHover, keys: &SynergyKeys) -> SourceMatch {
+    if keys.excludes_source {
+        return SourceMatch::None;
     }
-    Some((side_attr(query.side), query.entity_id?))
+    match hover.context.as_ref() {
+        // 无上下文的纯 hoverCardId 路径（如内存读卡无实体上下文回退）按同卡号标来源。
+        None => SourceMatch::AnyCard,
+        Some(query) => {
+            if keys.query_side != Some(query.side) {
+                return SourceMatch::None;
+            }
+            match query.entity_id {
+                Some(id) => SourceMatch::Entity(side_attr(query.side), id),
+                None => SourceMatch::None,
+            }
+        }
+    }
 }
 
 fn pool_contains(pool: &[PossibleCardVM], hover_key: &str) -> bool {
@@ -291,8 +319,13 @@ fn apply_synergy_keys(ctx: OverlayCtx, hover: &MemoryHover, keys: &SynergyKeys) 
             .flatten()
             .and_then(|owner| owner.get_attribute(attrs::CARD_SIDE));
         let src = card_key == Some(hover_key)
-            && source
-                .is_some_and(|(owner, id)| side.as_deref() == Some(owner) && entity == Some(id));
+            && match source {
+                SourceMatch::None => false,
+                SourceMatch::AnyCard => true,
+                SourceMatch::Entity(owner, id) => {
+                    side.as_deref() == Some(owner) && entity == Some(id)
+                }
+            };
         let dynamic_linked = card_key.is_some_and(|key| keys.dynamic.contains(key));
         let deck_known = el.get_attribute(attrs::DECK_KNOWN);
         let row_zone = el.get_attribute(attrs::CARD_ZONE);
@@ -319,32 +352,27 @@ fn apply_synergy_keys(ctx: OverlayCtx, hover: &MemoryHover, keys: &SynergyKeys) 
                 el.class_list().contains("depleted"),
             )
         };
+        let mulligan_hand = zone == Some(HighlightTargetZone::Hand)
+            && el.class_list().contains("mulligan-card-widget");
         let hand_position = el
             .get_attribute(attrs::HAND_POSITION)
             .and_then(|pos| pos.parse().ok())
             .or(opponent_pos);
-        let primary_hit = matching_highlight(
-            card_id.as_deref(),
-            side.as_deref(),
+        let candidate = HighlightCandidate {
+            card_id: card_id.as_deref(),
+            side: side.as_deref(),
             zone,
             hand_position,
-            entity,
-            deck_known.is_some(),
-            &keys.highlights,
-        );
+            entity_id: entity,
+            known_deck: deck_known.is_some(),
+            mulligan_hand,
+        };
+        let primary_hit = matching_highlight(&candidate, &keys.highlights);
         let primary = dynamic_linked || primary_hit.is_some();
         let secondary_hit = if primary || src {
             None
         } else {
-            matching_highlight(
-                card_id.as_deref(),
-                side.as_deref(),
-                zone,
-                hand_position,
-                entity,
-                deck_known.is_some(),
-                &keys.secondary_highlights,
-            )
+            matching_highlight(&candidate, &keys.secondary_highlights)
         };
         let secondary = !primary && !src && (pool_match || secondary_hit.is_some());
         let school = primary_hit
@@ -384,7 +412,7 @@ fn clear_synergy() {
     }
 }
 
-/// 本窗口的内存悬停高亮缓存（单飞合并 + 失败指数退避，见 UI-01 / UI-02）。
+/// 本窗口的内存悬停高亮缓存（单飞合并 + 失败指数退避，见 UI-01 / UI-02 / RV-11）。
 #[derive(Default)]
 struct HoverState {
     effect_row: Option<MemoryHover>,
@@ -393,6 +421,9 @@ struct HoverState {
     mem_keys: Option<SynergyKeys>,
     /// 是否真有一条 `fetch_details` IPC 在途（只在 `.await` 返回后复位，绝不提前清空）
     mem_pending: bool,
+    /// 在途请求发起时的悬停目标与纪元，用于区分「同目标无关重绘」和「内容失效需补发」。
+    pending_hover: Option<MemoryHover>,
+    pending_generation: u64,
     /// 在途期间悬停目标或实时状态发生过变化：在途结束时合并补发 1 次
     mem_dirty: bool,
     /// 内容来源失效后，旧的同卡请求也不能恢复缓存。
@@ -430,10 +461,14 @@ impl HoverState {
         }
     }
 
-    /// 决定是否启动一次新的 `fetch_details` IPC；单飞中仅置 `mem_dirty`，退避期内静默跳过。
+    /// 决定是否启动一次新的 `fetch_details` IPC；单飞中仅在需求偏离在途请求时置脏，退避期内静默跳过。
     fn begin_fetch(&mut self, hover: &MemoryHover, now_ms: f64) -> Option<u64> {
         if self.mem_pending {
-            self.mem_dirty = true;
+            if self.pending_generation != self.mem_generation
+                || self.pending_hover.as_ref() != Some(hover)
+            {
+                self.mem_dirty = true;
+            }
             return None;
         }
         if self.failed_hover.as_ref() == Some(hover) && now_ms < self.retry_after_ms {
@@ -441,6 +476,8 @@ impl HoverState {
         }
         self.mem_pending = true;
         self.mem_dirty = false;
+        self.pending_generation = self.mem_generation;
+        self.pending_hover = Some(hover.clone());
         Some(self.mem_generation)
     }
 
@@ -453,31 +490,39 @@ impl HoverState {
         now_ms: f64,
     ) -> (bool, bool) {
         self.mem_pending = false;
+        self.pending_hover = None;
         let dirty = std::mem::take(&mut self.mem_dirty);
-        if self.mem_generation != generation || self.mem_hover.as_ref() != Some(hover) {
+        let same_hover = self.mem_hover.as_ref() == Some(hover);
+        if !succeeded {
+            if same_hover {
+                // 即便在途期间触发过 invalidate_live()，同一悬停目标的真实失败仍须进入指数退避（RV-11）。
+                self.mem_keys = None;
+                if self.failed_hover.as_ref() == Some(hover) {
+                    self.fail_count = self.fail_count.saturating_add(1);
+                } else {
+                    self.failed_hover = Some(hover.clone());
+                    self.fail_count = 1;
+                }
+                let shift = self.fail_count.saturating_sub(1).min(5);
+                let delay = (HOVER_RETRY_BASE_MS * (1u64 << shift) as f64).min(HOVER_RETRY_MAX_MS);
+                self.retry_after_ms = now_ms + delay;
+                return (false, false);
+            }
             let followup = self.mem_hover.is_some()
                 && self.mem_keys.is_none()
                 && (dirty || self.failed_hover.as_ref() != self.mem_hover.as_ref());
             return (false, followup);
         }
-        if succeeded {
-            self.failed_hover = None;
-            self.fail_count = 0;
-            self.retry_after_ms = 0.0;
-            (true, dirty)
-        } else {
-            self.mem_keys = None;
-            if self.failed_hover.as_ref() == Some(hover) {
-                self.fail_count = self.fail_count.saturating_add(1);
-            } else {
-                self.failed_hover = Some(hover.clone());
-                self.fail_count = 1;
-            }
-            let shift = self.fail_count.saturating_sub(1).min(5);
-            let delay = (HOVER_RETRY_BASE_MS * (1u64 << shift) as f64).min(HOVER_RETRY_MAX_MS);
-            self.retry_after_ms = now_ms + delay;
-            (false, false)
+        if self.mem_generation != generation || !same_hover {
+            let followup = self.mem_hover.is_some()
+                && self.mem_keys.is_none()
+                && (dirty || self.failed_hover.as_ref() != self.mem_hover.as_ref());
+            return (false, followup);
         }
+        self.failed_hover = None;
+        self.fail_count = 0;
+        self.retry_after_ms = 0.0;
+        (true, dirty)
     }
 }
 
@@ -695,13 +740,19 @@ mod tests {
             query_side: Some(MatchSide::Me),
             ..SynergyKeys::default()
         };
-        assert_eq!(source_identity(&hover, &keys), Some(("me", 27)));
-        assert_eq!(source_identity(&hover, &SynergyKeys::default()), None);
+        assert_eq!(
+            source_identity(&hover, &keys),
+            SourceMatch::Entity("me", 27)
+        );
+        assert_eq!(
+            source_identity(&hover, &SynergyKeys::default()),
+            SourceMatch::None
+        );
         let excluded = SynergyKeys {
             excludes_source: true,
             ..keys
         };
-        assert_eq!(source_identity(&hover, &excluded), None);
+        assert_eq!(source_identity(&hover, &excluded), SourceMatch::None);
         hover.context = Some(CardQueryContext {
             entity_id: None,
             ..hover.context.unwrap_or_default()
@@ -714,7 +765,7 @@ mod tests {
                     ..excluded
                 }
             ),
-            None
+            SourceMatch::None
         );
     }
 
@@ -803,12 +854,12 @@ mod tests {
         let graveyard = HighlightTargetZone::Graveyard;
         let in_grave = |side, zone| {
             matching_highlight(
-                Some("HISTORY"),
-                Some(side),
-                Some(zone),
-                None,
-                None,
-                false,
+                &HighlightCandidate {
+                    card_id: Some("HISTORY"),
+                    side: Some(side),
+                    zone: Some(zone),
+                    ..HighlightCandidate::default()
+                },
                 &set.highlights,
             )
             .is_some()
@@ -817,14 +868,15 @@ mod tests {
         assert!(!in_grave("opp", graveyard));
         assert!(!in_grave("me", HighlightTargetZone::Hand));
         assert_eq!(set.secondary_highlights.len(), 3);
-        let linked = |id, side, zone, known| {
+        let linked = |id, side, zone, known_deck| {
             matching_highlight(
-                Some(id),
-                Some(side),
-                Some(zone),
-                None,
-                None,
-                known,
+                &HighlightCandidate {
+                    card_id: Some(id),
+                    side: Some(side),
+                    zone: Some(zone),
+                    known_deck,
+                    ..HighlightCandidate::default()
+                },
                 &set.secondary_highlights,
             )
             .is_some()
@@ -839,13 +891,12 @@ mod tests {
         // guess or a contradicted import has no observed zone.
         assert!(linked("EX1_002", "opp", deck, false));
         assert!(!matching_highlight(
-            Some("EX1_002"),
-            Some("opp"),
-            None,
-            None,
-            None,
-            false,
-            &set.secondary_highlights
+            &HighlightCandidate {
+                card_id: Some("EX1_002"),
+                side: Some("opp"),
+                ..HighlightCandidate::default()
+            },
+            &set.secondary_highlights,
         )
         .is_some());
         assert!(!linked("EX1_002", "me", deck, true));
@@ -877,7 +928,7 @@ mod tests {
         };
         let set = synergy_keys("SRC", &det);
         assert!(set.dynamic.is_empty());
-        for (id, side, zone, expected) in [
+        for (card_id, side, zone, expected) in [
             (
                 Some("EX1_259"),
                 Some("me"),
@@ -912,7 +963,16 @@ mod tests {
             (None, Some("me"), Some(HighlightTargetZone::Hand), false),
         ] {
             assert_eq!(
-                matching_highlight(id, side, zone, None, None, false, &set.highlights).is_some(),
+                matching_highlight(
+                    &HighlightCandidate {
+                        card_id,
+                        side,
+                        zone,
+                        ..HighlightCandidate::default()
+                    },
+                    &set.highlights,
+                )
+                .is_some(),
                 expected
             );
         }
@@ -939,12 +999,13 @@ mod tests {
         assert!(set.dynamic.is_empty());
         let linked = |side, entity_id| {
             matching_highlight(
-                Some("ONY_001t"),
-                Some(side),
-                Some(HighlightTargetZone::Board),
-                None,
-                entity_id,
-                false,
+                &HighlightCandidate {
+                    card_id: Some("ONY_001t"),
+                    side: Some(side),
+                    zone: Some(HighlightTargetZone::Board),
+                    entity_id,
+                    ..HighlightCandidate::default()
+                },
                 &set.highlights,
             )
             .is_some()
@@ -993,24 +1054,24 @@ mod tests {
         assert_eq!(set.dynamic, keys(&["ASSEMBLED"]));
         for zone in [HighlightTargetZone::Hand, HighlightTargetZone::Deck] {
             assert!(matching_highlight(
-                Some("EX1_259"),
-                Some("me"),
-                Some(zone),
-                None,
-                None,
-                false,
-                &set.highlights
+                &HighlightCandidate {
+                    card_id: Some("EX1_259"),
+                    side: Some("me"),
+                    zone: Some(zone),
+                    ..HighlightCandidate::default()
+                },
+                &set.highlights,
             )
             .is_some());
         }
         assert!(!matching_highlight(
-            Some("EX1_259"),
-            Some("me"),
-            Some(HighlightTargetZone::Board),
-            None,
-            None,
-            false,
-            &set.highlights
+            &HighlightCandidate {
+                card_id: Some("EX1_259"),
+                side: Some("me"),
+                zone: Some(HighlightTargetZone::Board),
+                ..HighlightCandidate::default()
+            },
+            &set.highlights,
         )
         .is_some());
         assert_eq!(
@@ -1102,5 +1163,85 @@ mod tests {
             .begin_fetch(&a2, 4_050.0)
             .expect("revision change clears backoff");
         assert_eq!(st.finish_fetch(g4, &a2, true, 4_100.0), (true, false));
+    }
+
+    /// RV-11：在途失败叠加 live 失效仍须记退避，且无关重绘调用 begin_fetch 不得误置 mem_dirty。
+    #[test]
+    fn hover_fetch_backoff_survives_in_flight_invalidation_and_unrelated_repaints_stay_clean() {
+        let mut st = HoverState::default();
+        let a = hover_item("A", 1);
+
+        st.set_hover(Some(a.clone()));
+        let g1 = st.begin_fetch(&a, 1_000.0).expect("try 1");
+        // 同目标无关重绘不应误置 dirty，成功返回后无需多余补发
+        assert!(st.begin_fetch(&a, 1_010.0).is_none());
+        assert_eq!(st.finish_fetch(g1, &a, true, 1_050.0), (true, false));
+
+        // 失效后重新拉取，期间再叠加一次 invalidate_live 且在途失败 → 必须进入 1s 退避且不立刻补发
+        st.invalidate_live();
+        let g2 = st.begin_fetch(&a, 2_000.0).expect("try 2");
+        st.invalidate_live();
+        assert_eq!(st.finish_fetch(g2, &a, false, 2_100.0), (false, false));
+        assert!(st.begin_fetch(&a, 3_099.0).is_none());
+        assert!(st.begin_fetch(&a, 3_100.0).is_some());
+    }
+
+    /// D63-HIGHLIGHT-ZONES / A10-W-32：留牌舞台按卡号匹配带 entity_id 的手牌目标；无上下文悬停按卡号标来源。
+    #[test]
+    fn mulligan_hand_fallback_and_contextless_source_match() {
+        use hm_contract::types::{HighlightTargetVM, HighlightVM};
+        let target = HighlightTargetVM {
+            side: MatchSide::Me,
+            card_id: "EX1_572".into(),
+            zone: HighlightTargetZone::Hand,
+            entity_id: Some(20),
+            ..HighlightTargetVM::default()
+        };
+        assert!(matching_highlight(
+            &HighlightCandidate {
+                card_id: Some("EX1_572"),
+                side: Some("me"),
+                zone: Some(HighlightTargetZone::Hand),
+                hand_position: Some(1),
+                mulligan_hand: true,
+                ..HighlightCandidate::default()
+            },
+            std::slice::from_ref(&target),
+        )
+        .is_some());
+        assert!(matching_highlight(
+            &HighlightCandidate {
+                card_id: Some("EX1_572"),
+                side: Some("me"),
+                zone: Some(HighlightTargetZone::Hand),
+                hand_position: Some(1),
+                ..HighlightCandidate::default()
+            },
+            std::slice::from_ref(&target),
+        )
+        .is_none());
+
+        let det = CardDetailVM {
+            query_side: Some(MatchSide::Me),
+            highlight: Some(HighlightVM::default()),
+            ..CardDetailVM::default()
+        };
+        let keys = synergy_keys("CAP_107t", &det);
+        assert_eq!(
+            source_identity(&hover_item("CAP_107t", 1), &keys),
+            SourceMatch::AnyCard
+        );
+        let with_ctx = MemoryHover {
+            context: Some(CardQueryContext {
+                side: MatchSide::Me,
+                entity_id: Some(42),
+                match_started_at: 1,
+            }),
+            ..hover_item("CAP_107t", 1)
+        };
+        assert_eq!(
+            source_identity(&with_ctx, &keys),
+            SourceMatch::Entity("me", 42)
+        );
     }
 }

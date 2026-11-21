@@ -39,17 +39,26 @@ pub(super) fn card_head(f: &Fields<'_>) -> Result<(String, String, i64), Error> 
     Ok((f.req("cardId")?, f.req("name")?, f.req("cost")?))
 }
 
-/// 悬浮层 `DeckKnownCardVM` / `OppGuessCardVM` 开头的九个字段（同 `CardLiteVM`）。
+/// 悬浮层 `DeckKnownCardVM` / `OppGuessCardVM` 共用的 9 个基础字段（不含 `CardLiteVM` 独有的费用字段）。
+struct CommonLiteFields {
+    card_id: String,
+    name: String,
+    cost: i64,
+    card_type: Option<String>,
+    rarity: Option<String>,
+    attack: Option<i64>,
+    health: Option<i64>,
+    mechanics: Option<Vec<String>>,
+    pos: Option<i64>,
+}
+
 #[inline(never)]
-fn lite_fields(f: &Fields<'_>) -> Result<CardLiteVM, Error> {
+fn common_lite_fields(f: &Fields<'_>) -> Result<CommonLiteFields, Error> {
     let (card_id, name, cost) = card_head(f)?;
-    Ok(CardLiteVM {
+    Ok(CommonLiteFields {
         card_id,
         name,
         cost,
-        retained_cost: f.opt("retainedCost")?,
-        generation_cost: f.opt("generationCost")?,
-        generation_discount: f.opt("generationDiscount")?,
         card_type: f.opt("type")?,
         rarity: f.opt("rarity")?,
         attack: f.opt("attack")?,
@@ -83,7 +92,7 @@ pub(super) fn card_lites(v: &Value) -> Result<Vec<CardLiteVM>, Error> {
 
 #[inline(never)]
 fn opt_card_lites(f: &Fields<'_>, key: &'static str) -> Result<Vec<CardLiteVM>, Error> {
-    Ok(f.opt_with(key, card_lites)?.unwrap_or_default())
+    f.default_with(key, card_lites)
 }
 
 #[inline(never)]
@@ -126,7 +135,7 @@ pub(super) fn deck_known_cards(v: &Value) -> Result<Vec<DeckKnownCardVM>, Error>
 
 pub(super) fn deck_known_card(v: &Value) -> Result<DeckKnownCardVM, Error> {
     let f = Fields::of(v, "DeckKnownCardVM")?;
-    let lite = lite_fields(&f)?;
+    let lite = common_lite_fields(&f)?;
     Ok(DeckKnownCardVM {
         entity_id: f.opt("entityId")?,
         card_id: lite.card_id,
@@ -196,9 +205,8 @@ fn fill_card_detail(f: &Fields<'_>, out: &mut CardDetailVM) -> Result<(), Error>
     }
     out.observed_choices = f.opt_with("observedChoices", dynamic_related)?;
     out.played_choice = f.opt_with("playedChoice", card_lite)?;
-    out.followup_discovers = f
-        .opt_with("followupDiscovers", |v| seq_with(v, dynamic_related))?
-        .unwrap_or_default();
+    out.followup_discovers =
+        f.default_with("followupDiscovers", |v| seq_with(v, dynamic_related))?;
     out.next_hand_form = f.opt_with("nextHandForm", dynamic_related)?;
     out.card = f.opt_with("card", card_lite)?;
     out.parents = f.req_with("parents", card_lites)?;
@@ -478,7 +486,7 @@ pub(super) fn played_cards(v: &Value) -> Result<Vec<OppCardVM>, Error> {
 
 pub(super) fn guess(v: &Value) -> Result<OppGuessCardVM, Error> {
     let f = Fields::of(v, "OppGuessCardVM")?;
-    let lite = lite_fields(&f)?;
+    let lite = common_lite_fields(&f)?;
     Ok(OppGuessCardVM {
         card_id: lite.card_id,
         name: lite.name,
@@ -636,6 +644,7 @@ mod tests {
         guess_card["core"] = json!(false);
         check_tree_with(guess_card, guess);
     }
+
     #[test]
     fn entity_identity_missing_and_null_fail_but_zero_is_preserved() {
         {
@@ -648,5 +657,181 @@ mod tests {
             null["entityId"] = serde_json::Value::Null;
             assert!(opp_hand(&null).is_err());
         }
+    }
+
+    /// RV-13：编译期穷举守卫——`CardDetailVM` / `OppHandCardVM` 新增字段时必须同步更新
+    /// `fill_card_detail` / `fill_opp_hand` 与此解构列表，不能静默落空。
+    #[test]
+    fn handwritten_fillers_cover_every_contract_field() {
+        let CardDetailVM {
+            query_side: _,
+            assemble: _,
+            dynamic_parts: _,
+            discover_selected: _,
+            discover_shuffled: _,
+            earlier_discover_selected: _,
+            earlier_discover_shuffled: _,
+            played_summons: _,
+            earlier_play_summons: _,
+            played_equips: _,
+            earlier_play_equips: _,
+            equipped_for_us: _,
+            earlier_equipped_for_us: _,
+            given_to_us: _,
+            earlier_given_to_us: _,
+            later_summons: _,
+            deck_casts: _,
+            earlier_deck_casts: _,
+            triggered_deck_casts: _,
+            played_reveals: _,
+            earlier_play_reveals: _,
+            location_reveals: _,
+            trigger_reveals: _,
+            observed_choices: _,
+            played_choice: _,
+            followup_discovers: _,
+            next_hand_form: _,
+            card: _,
+            parents: _,
+            related: _,
+            gold_image: _,
+            premium_image: _,
+            dynamic: _,
+            condition: _,
+            condition_note: _,
+            highlight: _,
+        } = CardDetailVM::default();
+
+        let OppHandCardVM {
+            assemble: _,
+            entity_id: _,
+            turn: _,
+            origin: _,
+            opening_coin: _,
+            live_creator_pool: _,
+            shifting_source_card_id: _,
+            transform_class: _,
+            transform_faction_hero: _,
+            mirror_roll: _,
+            coin: _,
+            known_card_type: _,
+            known_rarity: _,
+            icebelt_draw: _,
+            health_payment: _,
+            temporary: _,
+            pos: _,
+            card_id: _,
+            name: _,
+            cost: _,
+            generation_cost: _,
+            discovered_printed_cost: _,
+            minimum_discovered_cost: _,
+            previous_printed_cost: _,
+            generation_stats: _,
+            generation_stat_bonus: _,
+            creator_card_id: _,
+            creator_name: _,
+            drawer_card_id: _,
+            drawer_name: _,
+            turns_in_hand: _,
+            forged: _,
+            stolen: _,
+            possible_cards: _,
+            gift: _,
+            markers: _,
+            buffs: _,
+            selected_dark_gifts: _,
+            unchosen_options: _,
+            choice_source_name: _,
+            pool_key: _,
+            prepared: _,
+            prepare_discount: _,
+            cost_delta: _,
+            source_kind: _,
+            known: _,
+            aged: _,
+            turn_label: _,
+        } = OppHandCardVM::default();
+    }
+
+    /// RV-13：`card_detail` 21 个 Vec 字段对 null 与 serde 一样拒收，且 `deck_known_card` / `guess` 不误检无关费用键。
+    #[test]
+    fn card_detail_and_sub_readers_match_serde_parity() {
+        let lite = json!({"cardId":"CS2_029","name":"火球术","cost":4});
+        let detail_json = json!({
+            "querySide": "me",
+            "discoverSelected": [lite],
+            "followupDiscovers": [{"kind": "genpool", "cards": [lite]}],
+            "parents": [lite],
+            "related": [],
+        });
+        check_tree_with::<Option<CardDetailVM>>(detail_json.clone(), card_detail);
+        for key in [
+            "discoverSelected",
+            "discoverShuffled",
+            "earlierDiscoverSelected",
+            "earlierDiscoverShuffled",
+            "playedSummons",
+            "earlierPlaySummons",
+            "playedEquips",
+            "earlierPlayEquips",
+            "equippedForUs",
+            "earlierEquippedForUs",
+            "givenToUs",
+            "earlierGivenToUs",
+            "laterSummons",
+            "deckCasts",
+            "earlierDeckCasts",
+            "triggeredDeckCasts",
+            "playedReveals",
+            "earlierPlayReveals",
+            "locationReveals",
+            "triggerReveals",
+            "followupDiscovers",
+        ] {
+            let mut bad = detail_json.clone();
+            bad[key] = Value::Null;
+            assert!(
+                card_detail(&bad).is_err(),
+                "CardDetailVM.{key}=null 应与 serde 一样报错"
+            );
+            assert!(serde_json::from_value::<CardDetailVM>(bad).is_err());
+        }
+
+        // DeckKnownCardVM / OppGuessCardVM 契约无 retainedCost 等键，含非数值垃圾键时应与 serde 一样忽略
+        let deck_known = json!({
+            "entityId": 12,
+            "cardId": "CS2_029",
+            "name": "火球术",
+            "cost": 4,
+            "source": "reveal",
+            "position": "top",
+            "retainedCost": "ignored-unknown",
+        });
+        check_tree_with::<DeckKnownCardVM>(deck_known, deck_known_card);
+
+        let opp_guess = json!({
+            "cardId": "CS2_029",
+            "name": "火球术",
+            "cost": 4,
+            "seen": true,
+            "generationDiscount": "ignored-unknown",
+        });
+        check_tree_with::<OppGuessCardVM>(opp_guess, guess);
+
+        let hand = serde_json::to_value(OppHandCardVM::default()).unwrap();
+        check_tree_with::<OppHandCardVM>(hand, opp_hand);
+
+        let own = json!({
+            "entityId": 9,
+            "cardId": "CS2_029",
+            "name": "火球术",
+            "cost": 4,
+            "baseCost": 4,
+            "pos": 1,
+            "forged": false,
+            "temporary": true,
+        });
+        check_tree_with::<OwnHandCardVM>(own, own_hand_card);
     }
 }

@@ -256,18 +256,6 @@
   --hm-pool-back-border: #a48759;
   --hm-pool-back-inner: #594965;
   --hm-pool-back-outer: #292337;
-  --hm-tracker-tint-common: 40 49 62;
-  --hm-tracker-tint-rare: 23 61 108;
-  --hm-tracker-tint-epic: 74 39 107;
-  --hm-tracker-tint-legendary: 98 55 22;
-  --hm-tracker-rarity-common: #dee4ee;
-  --hm-tracker-rarity-rare: #79b8ff;
-  --hm-tracker-rarity-epic: #d2a6fb;
-  --hm-tracker-rarity-legendary: #ffca7c;
-  --hm-tracker-gem-ink: #0d1520;
-  --hm-tracker-name: #ffefd9;
-  --hm-tracker-name-muted: #c4c7cf;
-  --hm-tracker-stroke: #080a11;
 }
 
 /* 依赖 --hm-surface-rgb / --panel-alpha 的面积色公式：在这些宿主元素上重算，

@@ -2882,57 +2882,6 @@ html[data-halo='on'] .hud-pill.secret .ic {
   }
 }
 
-/* The tile's left edge is transparent. Fade the rarity background before the
-   portrait, keeping the full-color art visible and the name on a dark base. */
-:is(#deck-panel, #opp-panel) .row[data-card-id] {
-  --hm-tracker-tint: var(--hm-tracker-tint-common);
-  --hm-tracker-rarity: var(--hm-tracker-rarity-common);
-  background-color: rgb(var(--hm-tracker-tint));
-  background-size: max(100%, calc(var(--row-h) * var(--body-zoom, 1) * 5)) auto;
-}
-:is(#deck-panel, #opp-panel) .row[data-card-id]:has(> .gem.r-rare) {
-  --hm-tracker-tint: var(--hm-tracker-tint-rare);
-  --hm-tracker-rarity: var(--hm-tracker-rarity-rare);
-}
-:is(#deck-panel, #opp-panel) .row[data-card-id]:has(> .gem.r-epic) {
-  --hm-tracker-tint: var(--hm-tracker-tint-epic);
-  --hm-tracker-rarity: var(--hm-tracker-rarity-epic);
-}
-:is(#deck-panel, #opp-panel) .row[data-card-id]:has(> .gem.r-legendary) {
-  --hm-tracker-tint: var(--hm-tracker-tint-legendary);
-  --hm-tracker-rarity: var(--hm-tracker-rarity-legendary);
-}
-:is(#deck-panel, #opp-panel) .row[data-card-id]:not(.depleted, .excluded)
-  > .gem:is(.r-free, .r-common, .r-rare, .r-epic, .r-legendary):not(.q-1, .q-2, .q-3) {
-  background: var(--hm-tracker-rarity);
-  color: var(--hm-tracker-gem-ink);
-  font-weight: 700;
-  text-shadow: none;
-}
-:is(#deck-panel, #opp-panel) .row[data-card-id] > .shade {
-  background: linear-gradient(to right,
-    rgb(var(--hm-tracker-tint)) 0 30%,
-    rgb(var(--hm-tracker-tint) / .73) 46%,
-    rgb(var(--hm-tracker-tint) / .22) 63%,
-    transparent 79%);
-}
-:is(#deck-panel, #opp-panel) .row[data-card-id] > .name {
-  font-weight: 600;
-  --fs: calc(var(--hm-fs-16) * var(--hm-type-scale));
-  --fs-min: var(--hm-fs-13);
-  font-size: max(var(--fs), calc(var(--fs-min) / var(--hm-type-transform)));
-  color: var(--hm-tracker-name);
-  text-shadow: 0 1px 2px var(--hm-tracker-stroke), 0 0 4px var(--hm-tracker-stroke);
-}
-html:root :is(#deck-panel, #opp-panel) .row[data-card-id] > .name > span {
-  background: none;
-  padding: 0;
-  -webkit-text-stroke: 2px var(--hm-tracker-stroke);
-  paint-order: stroke fill;
-}
-:is(#deck-panel, #opp-panel) .row[data-card-id]:is(.depleted, .excluded) > .name {
-  color: var(--hm-tracker-name-muted);
-}
 .own-hand-section > summary.sep {
   display: list-item;
   cursor: pointer;
@@ -2957,9 +2906,9 @@ html:root :is(#deck-panel, #opp-panel) .row[data-card-id] > .name > span {
   width: .42em;
   height: .42em;
   margin: 0 .25em 0 .35em;
-  border: solid var(--hm-tracker-name);
+  border: solid currentColor;
   border-width: 0 1.5px 1.5px 0;
-  filter: drop-shadow(0 1px 1px var(--hm-tracker-stroke));
+  opacity: .75;
   transform: rotate(-45deg);
 }
 #opp-panel .row[aria-expanded="true"]::after {
