@@ -168,16 +168,46 @@ pub(crate) fn counted_through_of(raw: &Value) -> Option<&str> {
 /// 检查定宽 UTC 文本和实际日历值。闰秒不属于观测服务的截止时间格式。
 #[must_use]
 pub fn is_counted_through(s: &str) -> bool {
-    s.len() == 19
-        && s.bytes().enumerate().all(|(i, b)| match i {
+    if s.len() != 19
+        || !s.bytes().enumerate().all(|(i, b)| match i {
             4 | 7 => b == b'-',
             10 => b == b' ',
             13 | 16 => b == b':',
             _ => b.is_ascii_digit(),
         })
-        && &s[..4] != "0000"
-        && &s[17..19] != "60"
-        && chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S").is_ok()
+    {
+        return false;
+    }
+    let Ok(year) = s[0..4].parse::<u32>() else {
+        return false;
+    };
+    let Ok(month) = s[5..7].parse::<u32>() else {
+        return false;
+    };
+    let Ok(day) = s[8..10].parse::<u32>() else {
+        return false;
+    };
+    let Ok(hour) = s[11..13].parse::<u32>() else {
+        return false;
+    };
+    let Ok(minute) = s[14..16].parse::<u32>() else {
+        return false;
+    };
+    let Ok(second) = s[17..19].parse::<u32>() else {
+        return false;
+    };
+    if year == 0 || hour > 23 || minute > 59 || second > 59 {
+        return false;
+    }
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=max_day).contains(&day)
 }
 
 fn has_data(pool: &AssembleCardPool) -> bool {
@@ -478,5 +508,33 @@ mod tests {
             &json!({"cards": {"AV_COIN1": {}}})
         ));
         assert!(!super::is_valid_payload(&json!({"nope": true})));
+    }
+
+    #[test]
+    fn counted_through_enforces_gregorian_calendar_bounds() {
+        for ok in [
+            "2000-02-29 23:59:59",
+            "2024-02-29 00:00:00",
+            "2026-04-30 12:34:56",
+            "0001-01-01 00:00:00",
+            "9999-12-31 23:59:59",
+        ] {
+            assert!(super::is_counted_through(ok), "应接受 {ok}");
+        }
+        for bad in [
+            "0000-01-01 00:00:00",
+            "1900-02-29 00:00:00",
+            "2026-02-29 00:00:00",
+            "2026-04-31 00:00:00",
+            "2026-00-10 00:00:00",
+            "2026-13-01 00:00:00",
+            "2026-01-00 00:00:00",
+            "2026-01-32 00:00:00",
+            "2026-01-01 24:00:00",
+            "2026-01-01 00:60:00",
+            "2026-01-01 00:00:60",
+        ] {
+            assert!(!super::is_counted_through(bad), "应拒绝 {bad}");
+        }
     }
 }

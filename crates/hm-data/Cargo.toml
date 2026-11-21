@@ -32,9 +32,9 @@ tracing.workspace = true
 flate2.workspace = true
 reqwest = { workspace = true, optional = true }
 # 本地时区偏移（matchMonthKey / CSV formatLocalIso / 今日战绩都按本地日历算）。
-# std 没有时区；chrono 只用来查「某时刻的本地 UTC 偏移」，日历换算调用
-# civil-from-days（`hm_core::util`），避免把格式化口径也交给第三方。
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# std 没有时区；jiff 只用来查「某时刻的本地 UTC 偏移」（多线程安全，替代已停止维护的 chrono / RUSTSEC-2026-0543），
+# 日历换算仍调用 civil-from-days（`hm_core::util`），避免把格式化口径交给第三方。
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
 # 重定向白名单与代理地址清洗要正经的 URL 解析（同主机判定不能靠字符串前缀）
 url.workspace = true
 
