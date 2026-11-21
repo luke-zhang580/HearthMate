@@ -971,6 +971,7 @@ fn cached_public_deck_selects_its_archetype_without_overview() {
         out.selection,
         Some(ConstructedSelection::Archetype {
             archetype_id: 7,
+            matched_cards: 1,
             ..
         })
     ));
@@ -1078,6 +1079,7 @@ fn complete_deck_mulligan_shows_verified_cold_archetype_observations() {
         result.selection,
         Some(ConstructedSelection::Archetype {
             archetype_id: 42162,
+            matched_cards: 4,
             ..
         })
     ));

@@ -33,8 +33,8 @@
 //! - **快照按稳定键绑定轮次，不借用 `current()`**：延迟到达的旧快照绝不能切走活跃新轮
 //!   （`staging_run_id`）。
 //! - **`mode` 与 `contains` 按日志顺序一一对应**（`mode_run_ids` 队列）：
-//!   连续延迟快照必须逐个消费，不能让后者覆盖前者；仅 `IN_REWARDS` 触发结束，
-//!   `mark_done` 对紧随 `IN_REWARDS` 之后到达的 `NO_ACTIVE_DRAFT` 保持幂等（不重复消费下一轮）。
+//!   连续延迟快照必须逐个消费，不能让后者覆盖前者；仅 `IN_REWARDS` 触发 `mark_done`，
+//!   队列已空时重复到达的同类结束信号保持幂等（不回退误结束新轮）。
 //! - **非重抽的 contains 快照走合并**（张数只升不降、不删未列出的牌）：
 //!   快照往往缺套牌包复份，26 行不得把 30 张权威牌组压短。重抽快照 /
 //!   侧车 slots / 完整开局码一律整表替换（错一帧下一帧即纠正）。
@@ -456,7 +456,7 @@ pub struct ArenaStore {
     undecoded_queued_codes: IndexMap<String, String>,
     /// 已提交快照等待 mode 按日志顺序消费的 run；同一 run 的重复快照只排一次。
     mode_run_ids: Vec<String>,
-    /// 记录最近一次结束边沿信号（用于 `IN_REWARDS` 重复到达及紧随其后的 `NO_ACTIVE_DRAFT` 幂等去重）。
+    /// 记录最近一次结束边沿信号（用于队列已空时同类结束信号如 `IN_REWARDS` 重复到达的幂等去重）。
     last_mode_signal: Option<String>,
     dirty: bool,
     /// 轮次内容修订号：每次标脏递增。锁外落盘写的是哪一版由它认（写盘期间又来的改动
@@ -1028,17 +1028,13 @@ impl ArenaStore {
         id
     }
 
-    /// 当前 run 结束（正常路径仅由 `IN_REWARDS` 触发；若紧随其后收到 `NO_ACTIVE_DRAFT`，视为同一结束边沿不重复消费）。
+    /// 当前 run 结束（仅由 `arena_draft_mode_ends_run` 为真的结束信号如 `IN_REWARDS` 触发；队列已空时重复信号幂等）。
     pub fn mark_done(&mut self, mode: Option<&str>) {
         self.pending_ready_snapshot = None;
         self.commit_legendary_browse();
         // 先提交当前快照，mode_run_ids 才能反映本信号到达时真正可消费的队列。
         self.finish_contains();
         if let Some(mode) = mode {
-            if self.last_mode_signal.as_deref() == Some("IN_REWARDS") && mode == "NO_ACTIVE_DRAFT" {
-                self.last_mode_signal = Some(mode.to_string());
-                return;
-            }
             // 相邻轮的同类信号在队列仍有项时必须继续消费；队列已空则是同轮重复，
             // 不得回退 current() 误结束一个尚无快照的新 run。
             if self.last_mode_signal.as_deref() == Some(mode) && self.mode_run_ids.is_empty() {
@@ -2971,17 +2967,7 @@ mod tests {
             None,
             "第一条结束信号只消费队首那一轮"
         );
-        // 紧随其后的 NO_ACTIVE_DRAFT 属同一结束边沿，不得再消费一轮
-        store.mark_done(Some("NO_ACTIVE_DRAFT"));
-        assert_eq!(
-            store
-                .list()
-                .iter()
-                .find(|r| r.id == run1)
-                .and_then(|r| r.done),
-            None
-        );
-        // 换一个信号（且队列仍有项）才继续消费
+        // 第二条 IN_REWARDS 消费队里的下一轮
         store.mark_done(Some("IN_REWARDS"));
         assert_eq!(
             store
@@ -2990,6 +2976,23 @@ mod tests {
                 .find(|r| r.id == run1)
                 .and_then(|r| r.done),
             Some(true)
+        );
+        // 新轮次尚无快照时，若旧轮次的延迟快照被 IN_REWARDS 消费完，
+        // 紧随其后的重复 IN_REWARDS（队列已空）必须幂等，不得回退误结束新轮次。
+        let run2 = store.begin_run(Some("draft:3"), Some(300), false);
+        store.begin_contains(Some("draft:2"), None, Some(310));
+        store.add_contains("B");
+        store.finish_contains();
+        store.mark_done(Some("IN_REWARDS"));
+        store.mark_done(Some("IN_REWARDS"));
+        assert_eq!(
+            store
+                .list()
+                .iter()
+                .find(|r| r.id == run2)
+                .and_then(|r| r.done),
+            None,
+            "队列已空时重复 IN_REWARDS 不得误结束当前活跃新轮次"
         );
     }
 

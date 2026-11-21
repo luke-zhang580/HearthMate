@@ -709,15 +709,19 @@ fn bench_clear_identity_boundary() {
         time(&format!("clear-{label}-replay-{total}"), || {
             for i in 0..total as i64 {
                 let mut row = make(i);
-                if label == "legacy" {
-                    row["sourceKey"] = json!(format!("upgraded:{i}"));
-                } else {
+                if label != "legacy" {
                     row["ts"] = json!(1_900_000_000_000_i64 + i);
                 }
                 assert_eq!(reopened.on_match(&row, true), MatchLanded::default());
             }
         });
         assert!(reopened.snapshot().matches.is_empty());
+        if label == "legacy" {
+            // 新版本带 sourceKey 的对局拥有独立来源身份，不应被旧 legacy 清除边界误抑制
+            let mut upgraded = make(0);
+            upgraded["sourceKey"] = json!("upgraded:0");
+            assert!(reopened.on_match(&upgraded, true).appended);
+        }
         let mut unseen = heavy_rec(total as i64);
         unseen["ts"] = json!(1_700_000_000_000_i64);
         assert!(reopened.on_match(&unseen, true).appended);

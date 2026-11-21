@@ -24,6 +24,8 @@
 //! [`DeckLibraryError::LoadFailed`]，`compact` 直接跳过。内存里那份是**不完整**的，
 //! 写回去就等于用它覆盖用户真实的 `decks.json`。
 
+pub mod net_deletions;
+
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
