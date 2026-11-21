@@ -10,9 +10,7 @@
 //! 精确 id、剥前缀 id 与其它系列前缀。只描述「哪些牌符合」，哪一侧、哪一区能不能看由 tracker 决定
 //! （`tracker/highlights.rs`：只亮我方；卡组模型不可靠时不亮牌库；只收可确定命中的候选）。
 
-use indexmap::IndexMap;
-#[cfg(any(test, feature = "test-support"))]
-use indexmap::IndexSet;
+use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 
 use crate::card_id::{card_id_lookup_keys, strip_set_prefix};
@@ -111,44 +109,24 @@ pub(crate) fn enemy_target_quickdraw(card_id: &str) -> Option<bool> {
     }
 }
 
-/// Positive evidence from printed targeting effects and successful player
-/// PLAY blocks with a confirmed enemy target in the 256589 log audit.
-pub(crate) fn enemy_target_spell(card: &CardData) -> bool {
-    card.card_type.as_deref() == Some("SPELL") && matches!(
-        strip_set_prefix(&card.id),
-        "AT_004" | "AT_005" | "AT_037" | "AT_064" | "BAR_541" | "BAR_801" | "BE_201" | "BE_284"
-            | "BE_302" | "BE_325" | "BE_559" | "BE_842" | "BE_854" | "BE_877" | "BE_EVENT_102"
-            | "BOT_222" | "BOT_453" | "BRM_013" | "BT_072" | "BT_801" | "CATA_009" | "CATA_203"
-            | "CATA_215" | "CATA_303" | "CATA_485" | "CATA_557" | "CATA_EVENT_402" | "CS1_130"
-            | "CS2_008" | "CS2_022" | "CS2_024" | "CS2_029" | "CS2_072" | "CS2_076" | "CS2_094"
-            | "CS2_108" | "DAL_010" | "DEEP_003" | "DEEP_009" | "DEEP_011" | "DEEP_021"
-            | "DEEP_025" | "DEEP_031" | "DEEP_032" | "DINO_406" | "DINO_429" | "DRG_219"
-            | "DS1_185" | "EDR_252" | "EDR_463" | "EDR_814" | "END_007" | "END_014" | "END_020"
-            | "END_023" | "END_025" | "EX1_154" | "EX1_173" | "EX1_238" | "EX1_246" | "EX1_278"
-            | "EX1_302" | "EX1_309" | "EX1_391" | "FIR_910" | "FIR_939" | "ICC_055" | "JAIL_225"
-            | "JAIL_433" | "JAIL_515" | "JAIL_801" | "JAIL_803" | "JAIL_891" | "JAM_022"
-            | "REV_939" | "RLK_024" | "RLK_025" | "RLK_063" | "SCH_512" | "SW_088" | "SW_108"
-            | "SW_442" | "TIME_216" | "TIME_218" | "TIME_600" | "TIME_611" | "TIME_702"
-            | "TIME_712" | "TIME_750" | "TIME_855" | "TLC_221" | "TLC_230" | "TLC_447" | "TOY_508"
-            | "TTN_454" | "TTN_477" | "TTN_726" | "TTN_753" | "TTN_853" | "VAC_324" | "VAC_404"
-            | "VAC_410" | "VAC_416" | "VAC_417" | "VAC_427" | "VAC_428" | "VAC_460" | "VAC_513"
-            | "VAC_526" | "VAC_915" | "VAC_931" | "VAC_951" | "VAC_952" | "WORK_007" | "WORK_014"
-            | "WORK_030" | "WW_009" | "WW_080" | "WW_325" | "WW_352" | "WW_354" | "WW_365"
-            | "WW_378" | "WW_380" | "WW_393" | "WW_403" | "WW_409" | "WW_410" | "YOG_082"
-            | "YOG_508" | "YOG_526"
-    )
-}
-
 /// 一张查询卡的高亮规则：扫哪些区域 + 一个过滤器或若干分支（恰好写其一）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HighlightRule {
     pub zones: Vec<HighlightZone>,
     /// A card in hand matching this filter can also point back to the source.
-    #[serde(default, rename = "reverseHand", skip_serializing_if = "std::ops::Not::not")]
+    #[serde(
+        default,
+        rename = "reverseHand",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
     pub reverse_hand: bool,
     /// A held card can trigger this supplier's ongoing ability while it is on the board.
-    #[serde(default, rename = "reverseActiveMinion", skip_serializing_if = "std::ops::Not::not")]
+    #[serde(
+        default,
+        rename = "reverseActiveMinion",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
     pub reverse_active_minion: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<HighlightContext>,
@@ -179,9 +157,33 @@ impl HighlightRule {
     /// Targets depend on the current zones and must never leak onto a historical play.
     pub(crate) fn live_zones_only(&self) -> bool {
         use HighlightContext::*;
-        matches!(self.context, Some(BottomThree | OpposingDeck | OpposingZones | StartingDeck
-            | SideboardCopies | OpponentMinionsPlayedLastTurn | FriendlyZones | FriendlyHandPartners | SpellsOnSelf | MinionTargetSpells | EnemyTargetSpells | BeforePlay | FriendlyBoardAbility
-            | HealingPartners | Atiesh | FriendlyPartnersAndSpellTargets | FriendlyReborn | FriendlyRush | ImpFormants | EntireHand | CurrentDeckCost | CopiedHand))
+        matches!(
+            self.context,
+            Some(
+                BottomThree
+                    | OpposingDeck
+                    | OpposingZones
+                    | StartingDeck
+                    | SideboardCopies
+                    | OpponentMinionsPlayedLastTurn
+                    | FriendlyZones
+                    | FriendlyHandPartners
+                    | SpellsOnSelf
+                    | MinionTargetSpells
+                    | EnemyTargetSpells
+                    | BeforePlay
+                    | FriendlyBoardAbility
+                    | HealingPartners
+                    | Atiesh
+                    | FriendlyPartnersAndSpellTargets
+                    | FriendlyReborn
+                    | FriendlyRush
+                    | ImpFormants
+                    | EntireHand
+                    | CurrentDeckCost
+                    | CopiedHand
+            )
+        )
     }
 
     /// 参与判定的过滤器：单过滤器就一个，分支则逐支（任一命中即亮）。
@@ -212,13 +214,37 @@ impl HighlightRule {
     /// 每个过滤器都是非空的静态卡面谓词。
     fn well_formed(&self) -> Result<(), HighlightRuleError> {
         if self.reverse_active_minion && !self.reverse_hand {
-            return Err(HighlightRuleError::Shape("场上随从反查需要可求值的手牌条件"));
+            return Err(HighlightRuleError::Shape(
+                "场上随从反查需要可求值的手牌条件",
+            ));
         }
-        if self.reverse_hand && (!self.scans(HighlightZone::Hand) || !matches!(
-            self.context, None | Some(HighlightContext::FriendlyZones | HighlightContext::FriendlyHandPartners | HighlightContext::SpellsOnSelf | HighlightContext::MinionTargetSpells | HighlightContext::EnemyTargetSpells | HighlightContext::BeforePlay | HighlightContext::FriendlyPartnersAndSpellTargets | HighlightContext::FriendlyBoardAbility | HighlightContext::FriendlyReborn | HighlightContext::FriendlyRush | HighlightContext::ExcludeSourceEntity | HighlightContext::CurrentHandCost
-                | HighlightContext::HealingPartners | HighlightContext::Atiesh | HighlightContext::CopiedHand | HighlightContext::EntireHand)
-        )) {
-            return Err(HighlightRuleError::Shape("反向手牌协同缺少可求值的手牌分支"));
+        if self.reverse_hand
+            && (!self.scans(HighlightZone::Hand)
+                || !matches!(
+                    self.context,
+                    None | Some(
+                        HighlightContext::FriendlyZones
+                            | HighlightContext::FriendlyHandPartners
+                            | HighlightContext::SpellsOnSelf
+                            | HighlightContext::MinionTargetSpells
+                            | HighlightContext::EnemyTargetSpells
+                            | HighlightContext::BeforePlay
+                            | HighlightContext::FriendlyPartnersAndSpellTargets
+                            | HighlightContext::FriendlyBoardAbility
+                            | HighlightContext::FriendlyReborn
+                            | HighlightContext::FriendlyRush
+                            | HighlightContext::ExcludeSourceEntity
+                            | HighlightContext::CurrentHandCost
+                            | HighlightContext::HealingPartners
+                            | HighlightContext::Atiesh
+                            | HighlightContext::CopiedHand
+                            | HighlightContext::EntireHand
+                    )
+                ))
+        {
+            return Err(HighlightRuleError::Shape(
+                "反向手牌协同缺少可求值的手牌分支",
+            ));
         }
         if self.zones.is_empty() {
             return Err(HighlightRuleError::Shape("zones 为空"));
@@ -227,17 +253,27 @@ impl HighlightRule {
             return Err(HighlightRuleError::Shape("zones 有重复"));
         }
         if self.context == Some(HighlightContext::OpposingDeck) {
-            return if self.zones == [HighlightZone::Deck] && self.filter.is_none() && self.branches.is_none() {
+            return if self.zones == [HighlightZone::Deck]
+                && self.filter.is_none()
+                && self.branches.is_none()
+            {
                 Ok(())
             } else {
-                Err(HighlightRuleError::Shape("对方整副牌库只接受 deck 区域，无额外过滤"))
+                Err(HighlightRuleError::Shape(
+                    "对方整副牌库只接受 deck 区域，无额外过滤",
+                ))
             };
         }
         if self.context == Some(HighlightContext::EntireHand) {
-            return if self.zones == [HighlightZone::Hand] && self.filter.is_none() && self.branches.is_none() {
+            return if self.zones == [HighlightZone::Hand]
+                && self.filter.is_none()
+                && self.branches.is_none()
+            {
                 Ok(())
             } else {
-                Err(HighlightRuleError::Shape("整手牌规则只接受 hand 区域，无额外过滤"))
+                Err(HighlightRuleError::Shape(
+                    "整手牌规则只接受 hand 区域，无额外过滤",
+                ))
             };
         }
         match (&self.filter, self.branches.as_deref()) {
@@ -363,6 +399,10 @@ fn named_ids(filter: &GenPoolFilter, out: &mut IndexSet<String>) {
 #[derive(Debug, Clone, Default)]
 pub struct HighlightTables {
     rules: IndexMap<String, HighlightRule>,
+    /// 虚拟协同机制名 → 剥前缀卡号集合（如 `SUPPLIES_FRIENDLY_TREANT`、`GIVES_FRIENDLY_COIN`）。
+    mechanic_sets: IndexMap<String, IndexSet<String>>,
+    /// 经日志与卡面核实可指向敌方目标的法术剥前缀卡号集合（话痨鹦鹉等）。
+    enemy_target_spells: IndexSet<String>,
     /// 文件没装上时为 `None`：表不登记。
     #[cfg(any(test, feature = "test-support"))]
     source: Option<TableSource>,
@@ -387,8 +427,13 @@ impl HighlightTables {
             }
         }
         let explicit = rules.len();
-        for (source, partners) in loader.string_list_record_noted(FILE, "sharedWith", raw.and_then(|v| v.get("sharedWith"))) {
-            let Some((_, _, rule)) = rules.get_full(&source).filter(|(i, _, _)| *i < explicit) else {
+        for (source, partners) in loader.string_list_record_noted(
+            FILE,
+            "sharedWith",
+            raw.and_then(|v| v.get("sharedWith")),
+        ) {
+            let Some((_, _, rule)) = rules.get_full(&source).filter(|(i, _, _)| *i < explicit)
+            else {
                 loader.note(FILE, format!("sharedWith 的来源 {source} 没有独立规则"));
                 continue;
             };
@@ -401,11 +446,26 @@ impl HighlightTables {
                 }
             }
         }
+        let mut mechanic_sets = IndexMap::new();
+        for (name, ids) in loader.string_list_record_noted(
+            FILE,
+            "mechanicSets",
+            raw.and_then(|v| v.get("mechanicSets")),
+        ) {
+            mechanic_sets.insert(name, ids.into_iter().collect());
+        }
+        let enemy_target_spells = loader.string_set_noted(
+            FILE,
+            "enemyTargetSpells",
+            raw.and_then(|v| v.get("enemyTargetSpells")),
+        );
         if let Some(doc) = raw {
             loader.verified_noted(FILE, None, Some(doc));
         }
         Self {
             rules,
+            mechanic_sets,
+            enemy_target_spells,
             #[cfg(any(test, feature = "test-support"))]
             source: raw.map(|doc| TableSource::of(doc, Some(doc))),
         }
@@ -418,6 +478,41 @@ impl HighlightTables {
         &self.rules
     }
 
+    /// 外置虚拟协同机制集合（`mechanicSets`）。
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn mechanic_sets(&self) -> &IndexMap<String, IndexSet<String>> {
+        &self.mechanic_sets
+    }
+
+    /// 卡牌（剥系列前缀）是否属于指定的虚拟协同机制集合。
+    #[must_use]
+    pub fn mechanic_set_contains(&self, mechanic: &str, card_id: &str) -> bool {
+        self.mechanic_sets
+            .get(mechanic)
+            .is_some_and(|set| set.contains(strip_set_prefix(card_id)))
+    }
+
+    /// 卡牌是否为经核实可指向敌方目标的法术（`enemyTargetSpells`）。
+    #[must_use]
+    pub fn is_enemy_target_spell(&self, card: &CardData) -> bool {
+        card.card_type.as_deref() == Some("SPELL")
+            && self
+                .enemy_target_spells
+                .contains(strip_set_prefix(&card.id))
+    }
+
+    /// 带外置 `mechanicSets` 的高亮过滤器三值匹配。
+    #[must_use]
+    pub fn filter_matches(
+        &self,
+        db: &dyn crate::cards_db::CardsDb,
+        card: &CardData,
+        filter: &GenPoolFilter,
+    ) -> Option<bool> {
+        highlight_filter_matches_with(db, card, filter, Some(&self.mechanic_sets))
+    }
+
     /// 查询卡 → 高亮规则：先精确 id，再按 [`card_id_lookup_keys`] 试剥前缀 id 与其它系列前缀。
     #[must_use]
     pub fn highlight_of(&self, card_id: &str) -> Option<&HighlightRule> {
@@ -426,7 +521,8 @@ impl HighlightTables {
             .find_map(|key| self.rules.get(&key))
     }
 
-    /// 规则表登记：来源卡一张表（随从 / 法术 / 武器 / 地标 / 英雄技能 / 附魔都可能带高亮），过滤器点名的卡另一张。
+    /// 规则表登记：来源卡一张表（随从 / 法术 / 武器 / 地标 / 英雄技能 / 附魔都可能带高亮），过滤器点名的卡另一张，
+    /// 以及 `mechanicSets` 与 `enemyTargetSpells` 清单。
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn rule_tables(&self) -> Vec<Result<RuleTable, RuleMetaError>> {
         let Some(source) = &self.source else {
@@ -461,22 +557,55 @@ impl HighlightTables {
                 &source.game_build,
             ));
         }
+        let mechanic_ids: IndexSet<String> = self
+            .mechanic_sets
+            .values()
+            .flat_map(|set| set.iter().cloned())
+            .collect();
+        if !mechanic_ids.is_empty() {
+            tables.push(rule_table(
+                "HIGHLIGHT_MECHANIC_SETS",
+                &source.src,
+                &source.verified,
+                mechanic_ids,
+                None,
+                &source.game_build,
+            ));
+        }
+        if !self.enemy_target_spells.is_empty() {
+            tables.push(rule_table(
+                "HIGHLIGHT_ENEMY_TARGET_SPELLS",
+                &source.src,
+                &source.verified,
+                self.enemy_target_spells.iter().cloned(),
+                Some(RuleExpect::types(&["SPELL"])),
+                &source.game_build,
+            ));
+        }
         tables
     }
 }
 
-/// 高亮专用三值匹配。派生标签与普通生成池的 mechanics 完全分开。
+/// 高亮专用三值匹配（不带外置虚拟机制集合）。有规则表时优先走 [`HighlightTables::filter_matches`]。
 #[must_use]
 pub fn highlight_filter_matches(
     db: &dyn crate::cards_db::CardsDb,
     card: &crate::cards_db::CardData,
     filter: &GenPoolFilter,
 ) -> Option<bool> {
+    highlight_filter_matches_with(db, card, filter, None)
+}
+
+fn highlight_filter_matches_with(
+    db: &dyn crate::cards_db::CardsDb,
+    card: &crate::cards_db::CardData,
+    filter: &GenPoolFilter,
+    mechanic_sets: Option<&IndexMap<String, IndexSet<String>>>,
+) -> Option<bool> {
     if let Some(any) = filter.any.as_deref().filter(|a| !a.is_empty()) {
-        return known_any(
-            any.iter()
-                .map(|sub| highlight_filter_matches(db, card, &filter.merged_with(sub))),
-        );
+        return known_any(any.iter().map(|sub| {
+            highlight_filter_matches_with(db, card, &filter.merged_with(sub), mechanic_sets)
+        }));
     }
     let plain = GenPoolFilter {
         mechanic: None,
@@ -498,20 +627,21 @@ pub fn highlight_filter_matches(
     let own = known_all([
         shape,
         Some(classes),
-        filter
-            .mechanic
-            .as_deref()
-            .map_or(Some(true), |m| highlight_mechanic(db, card, m)),
-        filter
-            .exclude_mechanic
-            .as_deref()
-            .map_or(Some(true), |m| highlight_mechanic(db, card, m).map(|v| !v)),
+        filter.mechanic.as_deref().map_or(Some(true), |m| {
+            highlight_mechanic(db, card, m, mechanic_sets)
+        }),
+        filter.exclude_mechanic.as_deref().map_or(Some(true), |m| {
+            highlight_mechanic(db, card, m, mechanic_sets).map(|v| !v)
+        }),
         filter
             .mechanics
             .as_deref()
             .filter(|m| !m.is_empty())
             .map_or(Some(true), |ms| {
-                known_any(ms.iter().map(|m| highlight_mechanic(db, card, m)))
+                known_any(
+                    ms.iter()
+                        .map(|m| highlight_mechanic(db, card, m, mechanic_sets)),
+                )
             }),
     ]);
     known_all(
@@ -520,7 +650,7 @@ pub fn highlight_filter_matches(
                 .all
                 .iter()
                 .flatten()
-                .map(|sub| highlight_filter_matches(db, card, sub)),
+                .map(|sub| highlight_filter_matches_with(db, card, sub, mechanic_sets)),
         ),
     )
 }
@@ -529,18 +659,10 @@ fn highlight_mechanic(
     db: &dyn crate::cards_db::CardsDb,
     card: &crate::cards_db::CardData,
     mechanic: &str,
+    mechanic_sets: Option<&IndexMap<String, IndexSet<String>>>,
 ) -> Option<bool> {
-    if mechanic == "SUPPLIES_FRIENDLY_TREANT" {
-        return Some(supplies_friendly_treant(&card.id));
-    }
-    if mechanic == "GIVES_FRIENDLY_COIN" {
-        return Some(gives_friendly_coin(&card.id));
-    }
-    if mechanic == "DRAWS_OUTCAST_CARD" {
-        return Some(draws_outcast_card(&card.id));
-    }
-    if mechanic == "GENERATES_OUTCAST_CARD" {
-        return Some(generates_outcast_card(&card.id));
+    if let Some(set) = mechanic_sets.and_then(|sets| sets.get(mechanic)) {
+        return Some(set.contains(strip_set_prefix(&card.id)));
     }
     if crate::cards_db::HIGHLIGHT_TAGS.contains(&mechanic) {
         return db
@@ -553,39 +675,6 @@ fn highlight_mechanic(
         return None;
     }
     Some(card.mechanics.iter().flatten().any(|m| m == mechanic))
-}
-
-/// Includes conditional rewards and Hooktail's chest, summoned for the opponent.
-/// A card that only gives Coins to the opponent does not qualify.
-pub(super) fn gives_friendly_coin(id: &str) -> bool {
-    matches!(strip_set_prefix(id),
-        "AT_031" | "CATA_200" | "CATA_EVENT_402" | "CFM_669" | "DAL_366t3" | "DRG_027"
-        | "GIL_687" | "JAIL_504" | "JAIL_720" | "JAIL_851" | "JAM_000t3" | "LOE_012"
-        | "LOOT_534" | "MIS_706" | "SW_070" | "SW_434" | "TIME_054" | "TIME_713"
-        | "TOY_510" | "TTN_002t20" | "TTN_921" | "VAC_330" | "VAC_460" | "WON_340"
-        | "WORK_019" | "WW_001t18" | "WW_006" | "WW_363" | "WW_901" | "YOD_030")
-}
-
-/// Includes choice, deathrattle, hand generation and the blossom of Forest Seedlings.
-/// A Sapling, an Ancient and the infused Plot of Sin cannot supply a Treant.
-pub(super) fn supplies_friendly_treant(id: &str) -> bool {
-    matches!(strip_set_prefix(id),
-        "BOT_420" | "BOT_422" | "BOT_422b" | "CATA_134" | "CATA_134t" | "CATA_134t2"
-        | "DAL_256" | "DAL_256ts" | "DMF_061" | "DMF_061b" | "DMF_061t" | "DRG_311"
-        | "DRG_311a" | "DRG_312" | "EDR_271" | "END_009" | "ETC_373" | "ETC_373a"
-        | "EX1_158" | "EX1_571" | "EX1_573" | "EX1_573b" | "FP1_019" | "GIL_663"
-        | "MEND_046" | "MIS_301" | "REV_307" | "REV_336" | "SCH_612" | "SCH_612a"
-        | "SCH_612b" | "SW_422" | "SW_422a" | "TLC_230" | "TTN_926" | "TTN_926a"
-        | "TTN_950" | "TTN_950t3" | "ULD_137" | "UNG_111" | "YOG_403" | "YOP_026")
-}
-
-/// Generation independent of the deck and of previously playing an Outcast card.
-pub(super) fn generates_outcast_card(id: &str) -> bool {
-    matches!(strip_set_prefix(id), "BE_264" | "NX2_025" | "RLK_215" | "YOP_001")
-}
-
-pub(crate) fn draws_outcast_card(id: &str) -> bool {
-    matches!(strip_set_prefix(id), "SCH_422" | "WW_408")
 }
 
 fn known_all(values: impl IntoIterator<Item = Option<bool>>) -> Option<bool> {

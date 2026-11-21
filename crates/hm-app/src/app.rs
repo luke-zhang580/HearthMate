@@ -163,8 +163,13 @@ pub struct DataPlane {
     pub meta_sample: bool,
     pub cloud_stats_enabled: Option<bool>,
     pub constructed_mulligan_pending: bool,
-    pub constructed_mulligan: Option<std::sync::Arc<indexmap::IndexMap<String, hm_core::overlay_stage::ConstructedMulliganStageStat>>>,
-    pub arena_mulligan: Option<indexmap::IndexMap<String, hm_core::overlay_stage::ArenaMulliganStageStat>>,
+    pub constructed_mulligan: Option<
+        std::sync::Arc<
+            indexmap::IndexMap<String, hm_core::overlay_stage::ConstructedMulliganStageStat>,
+        >,
+    >,
+    pub arena_mulligan:
+        Option<indexmap::IndexMap<String, hm_core::overlay_stage::ArenaMulliganStageStat>>,
     pub arena_discover: Option<hm_contract::types::DiscoverVM>,
     pub matches_revision: i64,
     pub arena_revision: i64,

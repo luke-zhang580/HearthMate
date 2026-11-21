@@ -487,6 +487,7 @@ fn extra_panels_follow_the_game_mode() {
         overlay_show: true,
         battlegrounds,
         arena_drafting,
+        trackers_in_background: false,
     };
     let visible = |i: ExtraPanelShowInput| -> Vec<&'static str> {
         EXTRA_PANELS
@@ -522,6 +523,22 @@ fn extra_panels_follow_the_game_mode() {
         })
         .is_empty(),
         "全屏层不该显示时一扇都不出"
+    );
+    assert!(
+        visible(ExtraPanelShowInput {
+            trackers_in_background: true,
+            ..input(false, false)
+        })
+        .is_empty(),
+        "炉石后台时收起卡组与对手独立窗"
+    );
+    assert_eq!(
+        visible(ExtraPanelShowInput {
+            trackers_in_background: true,
+            ..input(true, false)
+        }),
+        vec!["panel-bg"],
+        "炉石后台只收起构筑追踪器，不影响战棋独立窗"
     );
 }
 

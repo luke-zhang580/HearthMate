@@ -759,6 +759,44 @@
           "code": "AAEBAf0EBeYE/cQFjtkHht0Hm90HAawIC+UEA/UEA6IJA/cMA9wVA46iBAPRgwYDqZYHA4S9BwObxAcDssUHAwEBogn9xAUAAA==",
           "totalRemaining": 12,
           "handSize": 4,
+          "hand": [
+            {
+              "entityId": 20,
+              "cardId": "EX1_572",
+              "name": "Ysera",
+              "cost": 0,
+              "baseCost": 9,
+              "rarity": "LEGENDARY",
+              "pos": 1
+            },
+            {
+              "entityId": 21,
+              "cardId": "EX1_259",
+              "name": "Lightning Storm",
+              "cost": 0,
+              "baseCost": 3,
+              "rarity": "RARE",
+              "pos": 2
+            },
+            {
+              "entityId": 22,
+              "cardId": "VAN_EX1_259",
+              "name": "Lightning Storm",
+              "cost": 0,
+              "baseCost": 3,
+              "rarity": "RARE",
+              "pos": 3
+            },
+            {
+              "entityId": 23,
+              "cardId": "AT_039",
+              "name": "Savage Combatant",
+              "cost": 0,
+              "baseCost": 4,
+              "rarity": "RARE",
+              "pos": 4
+            }
+          ],
           "cards": [
             {
               "cardId": "TLC_817t",
@@ -1184,6 +1222,185 @@
           ],
           "topKnown": [],
           "bottomKnown": [],
+          "otherKnown": [
+            {
+              "entityId": 24,
+              "cardId": "CATA_111",
+              "name": "Darkscale Broodmother",
+              "cost": 0,
+              "rarity": "RARE",
+              "source": "reveal",
+              "position": 5,
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              },
+              "positionText": {
+                "key": "overlay.deckPosNth",
+                "vars": {
+                  "n": {
+                    "raw": "5"
+                  }
+                }
+              }
+            },
+            {
+              "entityId": 25,
+              "cardId": "CATA_487",
+              "name": "Raincaller",
+              "cost": 0,
+              "rarity": "RARE",
+              "source": "reveal",
+              "position": 6,
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              },
+              "positionText": {
+                "key": "overlay.deckPosNth",
+                "vars": {
+                  "n": {
+                    "raw": "6"
+                  }
+                }
+              }
+            },
+            {
+              "entityId": 26,
+              "cardId": "CATA_308",
+              "name": "Medivh's Triumph",
+              "cost": 0,
+              "rarity": "EPIC",
+              "source": "reveal",
+              "position": 7,
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              },
+              "positionText": {
+                "key": "overlay.deckPosNth",
+                "vars": {
+                  "n": {
+                    "raw": "7"
+                  }
+                }
+              }
+            },
+            {
+              "entityId": 27,
+              "cardId": "WW_003",
+              "name": "Bounty Board",
+              "cost": 0,
+              "rarity": "RARE",
+              "source": "reveal",
+              "position": 8,
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              },
+              "positionText": {
+                "key": "overlay.deckPosNth",
+                "vars": {
+                  "n": {
+                    "raw": "8"
+                  }
+                }
+              }
+            },
+            {
+              "entityId": 28,
+              "cardId": "TLC_817t",
+              "name": "Cleanse the Shadow",
+              "cost": 0,
+              "rarity": "LEGENDARY",
+              "source": "reveal",
+              "position": 9,
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              },
+              "positionText": {
+                "key": "overlay.deckPosNth",
+                "vars": {
+                  "n": {
+                    "raw": "9"
+                  }
+                }
+              }
+            },
+            {
+              "entityId": 43,
+              "cardId": "ETC_080",
+              "name": "E.T.C., Band Manager",
+              "cost": 0,
+              "rarity": "LEGENDARY",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 42,
+              "cardId": "CS2_088",
+              "name": "Guardian of Kings",
+              "cost": 0,
+              "rarity": "FREE",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 44,
+              "cardId": "JAIL_387",
+              "name": "Release the Beasts",
+              "cost": 0,
+              "rarity": "COMMON",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 46,
+              "cardId": "JAIL_029",
+              "name": "Rioter",
+              "cost": 0,
+              "rarity": "RARE",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 41,
+              "cardId": "AT_039",
+              "name": "Savage Combatant",
+              "cost": 0,
+              "rarity": "RARE",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 45,
+              "cardId": "EX1_608",
+              "name": "Sorcerer's Apprentice",
+              "cost": 0,
+              "rarity": "COMMON",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 40,
+              "cardId": "JAIL_329",
+              "name": "Truth Seeker",
+              "cost": 0,
+              "rarity": "COMMON",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            }
+          ],
           "linkKeys": [
             "TLC_817t",
             "EX1_001",
@@ -1810,6 +2027,10 @@
             "secrets",
             "fxMine",
             "fxOpp",
+            "voidMine",
+            "voidOpp",
+            "godfreyMine",
+            "godfreyOpp",
             "poMine",
             "poOpp"
           ],
@@ -1865,7 +2086,8 @@
                 "name": "Lightnin…"
               }
             ]
-          }
+          },
+          "powerRevision": 1
         },
         "counterBadges": [],
         "oppPanel": {
@@ -1915,6 +2137,7 @@
           "overlayOpacity": 0.94,
           "overlayFontScale": 1.0,
           "clickThroughLocked": true,
+          "poolScrollBinding": "Alt",
           "showOpponentPanel": true,
           "showSecrets": true,
           "showOppHandMarkers": true,
@@ -2305,6 +2528,10 @@
             "x": -1.0,
             "y": -1.0
           },
+          "overlayPosArenaDeck": {
+            "x": -1.0,
+            "y": -1.0
+          },
           "overlayPosMulligan": {
             "x": -1.0,
             "y": -1.0
@@ -2417,7 +2644,12 @@
           "lastSeenVersion": "",
           "bgPinnedMinions": [],
           "bgPinnedRaces": [],
+          "bgPinnedTiers": [],
+          "bgPinnedMechanics": [],
           "bgPinsRemember": false,
+          "bgShopHighlightGolden": false,
+          "bgShopSuggestCards": false,
+          "bgShopSuggestTribes": false,
           "settingsVersion": 3,
           "mainWinBounds": {
             "x": -1.0,
@@ -2702,6 +2934,7 @@
             "related": [],
             "dynamic": null,
             "highlight": {
+              "scopedOnly": true,
               "cards": [
                 {
                   "cardId": "CATA_111",
@@ -2731,15 +2964,18 @@
               "targets": [
                 {
                   "cardId": "EX1_572",
-                  "zone": "hand"
+                  "zone": "hand",
+                  "entityId": 20
                 },
                 {
                   "cardId": "CATA_111",
-                  "zone": "deck"
+                  "zone": "deck",
+                  "secondary": true
                 },
                 {
                   "cardId": "EX1_572",
-                  "zone": "deck"
+                  "zone": "deck",
+                  "secondary": true
                 }
               ]
             }
@@ -3048,6 +3284,53 @@
           "code": "AAEBAf0EBeYE/cQFjtkHht0Hm90HAawIC+UEA/UEA6IJA/cMA9wVA46iBAPRgwYDqZYHA4S9BwObxAcDssUHAwEBogn9xAUAAA==",
           "totalRemaining": 12,
           "handSize": 5,
+          "hand": [
+            {
+              "entityId": 20,
+              "cardId": "EX1_572",
+              "name": "Ysera",
+              "cost": 0,
+              "baseCost": 9,
+              "rarity": "LEGENDARY",
+              "pos": 1
+            },
+            {
+              "entityId": 21,
+              "cardId": "EX1_259",
+              "name": "Lightning Storm",
+              "cost": 0,
+              "baseCost": 3,
+              "rarity": "RARE",
+              "pos": 2
+            },
+            {
+              "entityId": 22,
+              "cardId": "VAN_EX1_259",
+              "name": "Lightning Storm",
+              "cost": 0,
+              "baseCost": 3,
+              "rarity": "RARE",
+              "pos": 3
+            },
+            {
+              "entityId": 23,
+              "cardId": "AT_039",
+              "name": "Savage Combatant",
+              "cost": 0,
+              "baseCost": 4,
+              "rarity": "RARE",
+              "pos": 4
+            },
+            {
+              "entityId": 74,
+              "cardId": "CS2_004",
+              "name": "Power Word: Shield",
+              "cost": 0,
+              "baseCost": 1,
+              "rarity": "FREE",
+              "acquired": true
+            }
+          ],
           "cards": [
             {
               "cardId": "TLC_817t",
@@ -3447,6 +3730,185 @@
           ],
           "topKnown": [],
           "bottomKnown": [],
+          "otherKnown": [
+            {
+              "entityId": 24,
+              "cardId": "CATA_111",
+              "name": "Darkscale Broodmother",
+              "cost": 0,
+              "rarity": "RARE",
+              "source": "reveal",
+              "position": 5,
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              },
+              "positionText": {
+                "key": "overlay.deckPosNth",
+                "vars": {
+                  "n": {
+                    "raw": "5"
+                  }
+                }
+              }
+            },
+            {
+              "entityId": 25,
+              "cardId": "CATA_487",
+              "name": "Raincaller",
+              "cost": 0,
+              "rarity": "RARE",
+              "source": "reveal",
+              "position": 6,
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              },
+              "positionText": {
+                "key": "overlay.deckPosNth",
+                "vars": {
+                  "n": {
+                    "raw": "6"
+                  }
+                }
+              }
+            },
+            {
+              "entityId": 26,
+              "cardId": "CATA_308",
+              "name": "Medivh's Triumph",
+              "cost": 0,
+              "rarity": "EPIC",
+              "source": "reveal",
+              "position": 7,
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              },
+              "positionText": {
+                "key": "overlay.deckPosNth",
+                "vars": {
+                  "n": {
+                    "raw": "7"
+                  }
+                }
+              }
+            },
+            {
+              "entityId": 27,
+              "cardId": "WW_003",
+              "name": "Bounty Board",
+              "cost": 0,
+              "rarity": "RARE",
+              "source": "reveal",
+              "position": 8,
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              },
+              "positionText": {
+                "key": "overlay.deckPosNth",
+                "vars": {
+                  "n": {
+                    "raw": "8"
+                  }
+                }
+              }
+            },
+            {
+              "entityId": 28,
+              "cardId": "TLC_817t",
+              "name": "Cleanse the Shadow",
+              "cost": 0,
+              "rarity": "LEGENDARY",
+              "source": "reveal",
+              "position": 9,
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              },
+              "positionText": {
+                "key": "overlay.deckPosNth",
+                "vars": {
+                  "n": {
+                    "raw": "9"
+                  }
+                }
+              }
+            },
+            {
+              "entityId": 43,
+              "cardId": "ETC_080",
+              "name": "E.T.C., Band Manager",
+              "cost": 0,
+              "rarity": "LEGENDARY",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 42,
+              "cardId": "CS2_088",
+              "name": "Guardian of Kings",
+              "cost": 0,
+              "rarity": "FREE",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 44,
+              "cardId": "JAIL_387",
+              "name": "Release the Beasts",
+              "cost": 0,
+              "rarity": "COMMON",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 46,
+              "cardId": "JAIL_029",
+              "name": "Rioter",
+              "cost": 0,
+              "rarity": "RARE",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 41,
+              "cardId": "AT_039",
+              "name": "Savage Combatant",
+              "cost": 0,
+              "rarity": "RARE",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 45,
+              "cardId": "EX1_608",
+              "name": "Sorcerer's Apprentice",
+              "cost": 0,
+              "rarity": "COMMON",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 40,
+              "cardId": "JAIL_329",
+              "name": "Truth Seeker",
+              "cost": 0,
+              "rarity": "COMMON",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            }
+          ],
           "linkKeys": [
             "TLC_817t",
             "EX1_001",
@@ -3503,7 +3965,7 @@
           "myTurn": true,
           "gameType": "GT_RANKED",
           "formatType": "FT_WILD",
-          "turnStartedAt": 1794207523475,
+          "turnStartedAt": 1794189900000,
           "myThinkSec": 0.0,
           "oppThinkSec": 0.0,
           "coinPlay": "play",
@@ -4149,6 +4611,10 @@
             "secrets",
             "fxMine",
             "fxOpp",
+            "voidMine",
+            "voidOpp",
+            "godfreyMine",
+            "godfreyOpp",
             "poMine",
             "poOpp"
           ],
@@ -4164,7 +4630,8 @@
                 "name": "Lightnin…"
               }
             ]
-          }
+          },
+          "powerRevision": 2
         },
         "counterBadges": [],
         "oppPanel": {
@@ -4222,6 +4689,7 @@
           "overlayOpacity": 0.94,
           "overlayFontScale": 1.0,
           "clickThroughLocked": true,
+          "poolScrollBinding": "Alt",
           "showOpponentPanel": true,
           "showSecrets": true,
           "showOppHandMarkers": true,
@@ -4612,6 +5080,10 @@
             "x": -1.0,
             "y": -1.0
           },
+          "overlayPosArenaDeck": {
+            "x": -1.0,
+            "y": -1.0
+          },
           "overlayPosMulligan": {
             "x": -1.0,
             "y": -1.0
@@ -4724,7 +5196,12 @@
           "lastSeenVersion": "",
           "bgPinnedMinions": [],
           "bgPinnedRaces": [],
+          "bgPinnedTiers": [],
+          "bgPinnedMechanics": [],
           "bgPinsRemember": false,
+          "bgShopHighlightGolden": false,
+          "bgShopSuggestCards": false,
+          "bgShopSuggestTribes": false,
           "settingsVersion": 3,
           "mainWinBounds": {
             "x": -1.0,
@@ -5009,6 +5486,7 @@
             "related": [],
             "dynamic": null,
             "highlight": {
+              "scopedOnly": true,
               "cards": [
                 {
                   "cardId": "CATA_111",
@@ -5038,15 +5516,18 @@
               "targets": [
                 {
                   "cardId": "EX1_572",
-                  "zone": "hand"
+                  "zone": "hand",
+                  "entityId": 20
                 },
                 {
                   "cardId": "CATA_111",
-                  "zone": "deck"
+                  "zone": "deck",
+                  "secondary": true
                 },
                 {
                   "cardId": "EX1_572",
-                  "zone": "deck"
+                  "zone": "deck",
+                  "secondary": true
                 }
               ]
             }
@@ -5393,7 +5874,12 @@
             },
             "parents": [],
             "related": [],
-            "dynamic": null
+            "dynamic": null,
+            "highlight": {
+              "scopedOnly": true,
+              "cards": [],
+              "targets": []
+            }
           }
         },
         {
@@ -5766,6 +6252,53 @@
           "code": "AAEBAf0EBeYE/cQFjtkHht0Hm90HAawIC+UEA/UEA6IJA/cMA9wVA46iBAPRgwYDqZYHA4S9BwObxAcDssUHAwEBogn9xAUAAA==",
           "totalRemaining": 13,
           "handSize": 5,
+          "hand": [
+            {
+              "entityId": 20,
+              "cardId": "EX1_572",
+              "name": "Ysera",
+              "cost": 0,
+              "baseCost": 9,
+              "rarity": "LEGENDARY",
+              "pos": 1
+            },
+            {
+              "entityId": 21,
+              "cardId": "EX1_259",
+              "name": "Lightning Storm",
+              "cost": 0,
+              "baseCost": 3,
+              "rarity": "RARE",
+              "pos": 2
+            },
+            {
+              "entityId": 22,
+              "cardId": "VAN_EX1_259",
+              "name": "Lightning Storm",
+              "cost": 0,
+              "baseCost": 3,
+              "rarity": "RARE",
+              "pos": 3
+            },
+            {
+              "entityId": 23,
+              "cardId": "AT_039",
+              "name": "Savage Combatant",
+              "cost": 0,
+              "baseCost": 4,
+              "rarity": "RARE",
+              "pos": 4
+            },
+            {
+              "entityId": 74,
+              "cardId": "CS2_004",
+              "name": "Power Word: Shield",
+              "cost": 0,
+              "baseCost": 1,
+              "rarity": "FREE",
+              "acquired": true
+            }
+          ],
           "cards": [
             {
               "cardId": "TLC_817t",
@@ -6172,9 +6705,10 @@
           ],
           "topKnown": [
             {
+              "entityId": 24,
               "cardId": "CATA_111",
               "name": "Darkscale Broodmother",
-              "cost": 3,
+              "cost": 0,
               "rarity": "RARE",
               "source": "reveal",
               "position": "top",
@@ -6188,9 +6722,10 @@
           ],
           "bottomKnown": [
             {
+              "entityId": 81,
               "cardId": "JAIL_399t1",
               "name": "Grandmother Imp",
-              "cost": 8,
+              "cost": 0,
               "source": "reveal",
               "position": "bottom",
               "sourceText": {
@@ -6198,6 +6733,165 @@
               },
               "positionText": {
                 "key": "overlay.deckPosBottom"
+              }
+            }
+          ],
+          "otherKnown": [
+            {
+              "entityId": 25,
+              "cardId": "CATA_487",
+              "name": "Raincaller",
+              "cost": 0,
+              "rarity": "RARE",
+              "source": "reveal",
+              "position": 6,
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              },
+              "positionText": {
+                "key": "overlay.deckPosNth",
+                "vars": {
+                  "n": {
+                    "raw": "6"
+                  }
+                }
+              }
+            },
+            {
+              "entityId": 26,
+              "cardId": "CATA_308",
+              "name": "Medivh's Triumph",
+              "cost": 0,
+              "rarity": "EPIC",
+              "source": "reveal",
+              "position": 7,
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              },
+              "positionText": {
+                "key": "overlay.deckPosNth",
+                "vars": {
+                  "n": {
+                    "raw": "7"
+                  }
+                }
+              }
+            },
+            {
+              "entityId": 27,
+              "cardId": "WW_003",
+              "name": "Bounty Board",
+              "cost": 0,
+              "rarity": "RARE",
+              "source": "reveal",
+              "position": 8,
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              },
+              "positionText": {
+                "key": "overlay.deckPosNth",
+                "vars": {
+                  "n": {
+                    "raw": "8"
+                  }
+                }
+              }
+            },
+            {
+              "entityId": 28,
+              "cardId": "TLC_817t",
+              "name": "Cleanse the Shadow",
+              "cost": 0,
+              "rarity": "LEGENDARY",
+              "source": "reveal",
+              "position": 9,
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              },
+              "positionText": {
+                "key": "overlay.deckPosNth",
+                "vars": {
+                  "n": {
+                    "raw": "9"
+                  }
+                }
+              }
+            },
+            {
+              "entityId": 43,
+              "cardId": "ETC_080",
+              "name": "E.T.C., Band Manager",
+              "cost": 0,
+              "rarity": "LEGENDARY",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 42,
+              "cardId": "CS2_088",
+              "name": "Guardian of Kings",
+              "cost": 0,
+              "rarity": "FREE",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 44,
+              "cardId": "JAIL_387",
+              "name": "Release the Beasts",
+              "cost": 0,
+              "rarity": "COMMON",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 46,
+              "cardId": "JAIL_029",
+              "name": "Rioter",
+              "cost": 0,
+              "rarity": "RARE",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 41,
+              "cardId": "AT_039",
+              "name": "Savage Combatant",
+              "cost": 0,
+              "rarity": "RARE",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 45,
+              "cardId": "EX1_608",
+              "name": "Sorcerer's Apprentice",
+              "cost": 0,
+              "rarity": "COMMON",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 40,
+              "cardId": "JAIL_329",
+              "name": "Truth Seeker",
+              "cost": 0,
+              "rarity": "COMMON",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
               }
             }
           ],
@@ -6257,7 +6951,7 @@
           "myTurn": true,
           "gameType": "GT_RANKED",
           "formatType": "FT_WILD",
-          "turnStartedAt": 1794207523475,
+          "turnStartedAt": 1794189900000,
           "myThinkSec": 0.0,
           "oppThinkSec": 0.0,
           "coinPlay": "play",
@@ -6919,6 +7613,10 @@
             "secrets",
             "fxMine",
             "fxOpp",
+            "voidMine",
+            "voidOpp",
+            "godfreyMine",
+            "godfreyOpp",
             "poMine",
             "poOpp"
           ],
@@ -6934,7 +7632,8 @@
                 "name": "Lightnin…"
               }
             ]
-          }
+          },
+          "powerRevision": 3
         },
         "counterBadges": [],
         "oppPanel": {
@@ -6992,6 +7691,7 @@
           "overlayOpacity": 0.94,
           "overlayFontScale": 1.0,
           "clickThroughLocked": true,
+          "poolScrollBinding": "Alt",
           "showOpponentPanel": true,
           "showSecrets": true,
           "showOppHandMarkers": true,
@@ -7382,6 +8082,10 @@
             "x": -1.0,
             "y": -1.0
           },
+          "overlayPosArenaDeck": {
+            "x": -1.0,
+            "y": -1.0
+          },
           "overlayPosMulligan": {
             "x": -1.0,
             "y": -1.0
@@ -7494,7 +8198,12 @@
           "lastSeenVersion": "",
           "bgPinnedMinions": [],
           "bgPinnedRaces": [],
+          "bgPinnedTiers": [],
+          "bgPinnedMechanics": [],
           "bgPinsRemember": false,
+          "bgShopHighlightGolden": false,
+          "bgShopSuggestCards": false,
+          "bgShopSuggestTribes": false,
           "settingsVersion": 3,
           "mainWinBounds": {
             "x": -1.0,
@@ -7995,6 +8704,7 @@
             "related": [],
             "dynamic": null,
             "highlight": {
+              "scopedOnly": true,
               "cards": [
                 {
                   "cardId": "CATA_111",
@@ -8024,15 +8734,18 @@
               "targets": [
                 {
                   "cardId": "EX1_572",
-                  "zone": "hand"
+                  "zone": "hand",
+                  "entityId": 20
                 },
                 {
                   "cardId": "CATA_111",
-                  "zone": "deck"
+                  "zone": "deck",
+                  "secondary": true
                 },
                 {
                   "cardId": "EX1_572",
-                  "zone": "deck"
+                  "zone": "deck",
+                  "secondary": true
                 }
               ]
             }
@@ -8073,6 +8786,44 @@
           "code": "AAEBAf0EBeYE/cQFjtkHht0Hm90HAawIC+UEA/UEA6IJA/cMA9wVA46iBAPRgwYDqZYHA4S9BwObxAcDssUHAwEBogn9xAUAAA==",
           "totalRemaining": 13,
           "handSize": 4,
+          "hand": [
+            {
+              "entityId": 21,
+              "cardId": "EX1_259",
+              "name": "Lightning Storm",
+              "cost": 0,
+              "baseCost": 3,
+              "rarity": "RARE",
+              "pos": 2
+            },
+            {
+              "entityId": 22,
+              "cardId": "VAN_EX1_259",
+              "name": "Lightning Storm",
+              "cost": 0,
+              "baseCost": 3,
+              "rarity": "RARE",
+              "pos": 3
+            },
+            {
+              "entityId": 23,
+              "cardId": "AT_039",
+              "name": "Savage Combatant",
+              "cost": 0,
+              "baseCost": 4,
+              "rarity": "RARE",
+              "pos": 4
+            },
+            {
+              "entityId": 74,
+              "cardId": "CS2_004",
+              "name": "Power Word: Shield",
+              "cost": 0,
+              "baseCost": 1,
+              "rarity": "FREE",
+              "acquired": true
+            }
+          ],
           "cards": [
             {
               "cardId": "TLC_817t",
@@ -8479,9 +9230,10 @@
           ],
           "topKnown": [
             {
+              "entityId": 24,
               "cardId": "CATA_111",
               "name": "Darkscale Broodmother",
-              "cost": 3,
+              "cost": 0,
               "rarity": "RARE",
               "source": "reveal",
               "position": "top",
@@ -8495,9 +9247,10 @@
           ],
           "bottomKnown": [
             {
+              "entityId": 81,
               "cardId": "JAIL_399t1",
               "name": "Grandmother Imp",
-              "cost": 8,
+              "cost": 0,
               "source": "reveal",
               "position": "bottom",
               "sourceText": {
@@ -8505,6 +9258,165 @@
               },
               "positionText": {
                 "key": "overlay.deckPosBottom"
+              }
+            }
+          ],
+          "otherKnown": [
+            {
+              "entityId": 25,
+              "cardId": "CATA_487",
+              "name": "Raincaller",
+              "cost": 0,
+              "rarity": "RARE",
+              "source": "reveal",
+              "position": 6,
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              },
+              "positionText": {
+                "key": "overlay.deckPosNth",
+                "vars": {
+                  "n": {
+                    "raw": "6"
+                  }
+                }
+              }
+            },
+            {
+              "entityId": 26,
+              "cardId": "CATA_308",
+              "name": "Medivh's Triumph",
+              "cost": 0,
+              "rarity": "EPIC",
+              "source": "reveal",
+              "position": 7,
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              },
+              "positionText": {
+                "key": "overlay.deckPosNth",
+                "vars": {
+                  "n": {
+                    "raw": "7"
+                  }
+                }
+              }
+            },
+            {
+              "entityId": 27,
+              "cardId": "WW_003",
+              "name": "Bounty Board",
+              "cost": 0,
+              "rarity": "RARE",
+              "source": "reveal",
+              "position": 8,
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              },
+              "positionText": {
+                "key": "overlay.deckPosNth",
+                "vars": {
+                  "n": {
+                    "raw": "8"
+                  }
+                }
+              }
+            },
+            {
+              "entityId": 28,
+              "cardId": "TLC_817t",
+              "name": "Cleanse the Shadow",
+              "cost": 0,
+              "rarity": "LEGENDARY",
+              "source": "reveal",
+              "position": 9,
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              },
+              "positionText": {
+                "key": "overlay.deckPosNth",
+                "vars": {
+                  "n": {
+                    "raw": "9"
+                  }
+                }
+              }
+            },
+            {
+              "entityId": 43,
+              "cardId": "ETC_080",
+              "name": "E.T.C., Band Manager",
+              "cost": 0,
+              "rarity": "LEGENDARY",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 42,
+              "cardId": "CS2_088",
+              "name": "Guardian of Kings",
+              "cost": 0,
+              "rarity": "FREE",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 44,
+              "cardId": "JAIL_387",
+              "name": "Release the Beasts",
+              "cost": 0,
+              "rarity": "COMMON",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 46,
+              "cardId": "JAIL_029",
+              "name": "Rioter",
+              "cost": 0,
+              "rarity": "RARE",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 41,
+              "cardId": "AT_039",
+              "name": "Savage Combatant",
+              "cost": 0,
+              "rarity": "RARE",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 45,
+              "cardId": "EX1_608",
+              "name": "Sorcerer's Apprentice",
+              "cost": 0,
+              "rarity": "COMMON",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 40,
+              "cardId": "JAIL_329",
+              "name": "Truth Seeker",
+              "cost": 0,
+              "rarity": "COMMON",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
               }
             }
           ],
@@ -8564,7 +9476,7 @@
           "myTurn": true,
           "gameType": "GT_RANKED",
           "formatType": "FT_WILD",
-          "turnStartedAt": 1794207523475,
+          "turnStartedAt": 1794189900000,
           "myThinkSec": 0.0,
           "oppThinkSec": 0.0,
           "coinPlay": "play",
@@ -9233,6 +10145,10 @@
             "secrets",
             "fxMine",
             "fxOpp",
+            "voidMine",
+            "voidOpp",
+            "godfreyMine",
+            "godfreyOpp",
             "poMine",
             "poOpp"
           ],
@@ -9248,7 +10164,8 @@
                 "name": "Lightnin…"
               }
             ]
-          }
+          },
+          "powerRevision": 4
         },
         "counterBadges": [],
         "oppPanel": {
@@ -9306,6 +10223,7 @@
           "overlayOpacity": 0.94,
           "overlayFontScale": 1.0,
           "clickThroughLocked": true,
+          "poolScrollBinding": "Alt",
           "showOpponentPanel": true,
           "showSecrets": true,
           "showOppHandMarkers": true,
@@ -9696,6 +10614,10 @@
             "x": -1.0,
             "y": -1.0
           },
+          "overlayPosArenaDeck": {
+            "x": -1.0,
+            "y": -1.0
+          },
           "overlayPosMulligan": {
             "x": -1.0,
             "y": -1.0
@@ -9808,7 +10730,12 @@
           "lastSeenVersion": "",
           "bgPinnedMinions": [],
           "bgPinnedRaces": [],
+          "bgPinnedTiers": [],
+          "bgPinnedMechanics": [],
           "bgPinsRemember": false,
+          "bgShopHighlightGolden": false,
+          "bgShopSuggestCards": false,
+          "bgShopSuggestTribes": false,
           "settingsVersion": 3,
           "mainWinBounds": {
             "x": -1.0,
@@ -10093,6 +11020,7 @@
             "related": [],
             "dynamic": null,
             "highlight": {
+              "scopedOnly": true,
               "cards": [
                 {
                   "cardId": "CATA_111",
@@ -10122,11 +11050,13 @@
               "targets": [
                 {
                   "cardId": "CATA_111",
-                  "zone": "deck"
+                  "zone": "deck",
+                  "secondary": true
                 },
                 {
                   "cardId": "EX1_572",
-                  "zone": "deck"
+                  "zone": "deck",
+                  "secondary": true
                 }
               ]
             }
@@ -10167,6 +11097,44 @@
           "code": "AAEBAf0EBeYE/cQFjtkHht0Hm90HAawIC+UEA/UEA6IJA/cMA9wVA46iBAPRgwYDqZYHA4S9BwObxAcDssUHAwEBogn9xAUAAA==",
           "totalRemaining": 13,
           "handSize": 4,
+          "hand": [
+            {
+              "entityId": 21,
+              "cardId": "EX1_259",
+              "name": "Lightning Storm",
+              "cost": 0,
+              "baseCost": 3,
+              "rarity": "RARE",
+              "pos": 2
+            },
+            {
+              "entityId": 22,
+              "cardId": "VAN_EX1_259",
+              "name": "Lightning Storm",
+              "cost": 0,
+              "baseCost": 3,
+              "rarity": "RARE",
+              "pos": 3
+            },
+            {
+              "entityId": 23,
+              "cardId": "AT_039",
+              "name": "Savage Combatant",
+              "cost": 0,
+              "baseCost": 4,
+              "rarity": "RARE",
+              "pos": 4
+            },
+            {
+              "entityId": 74,
+              "cardId": "CS2_004",
+              "name": "Power Word: Shield",
+              "cost": 0,
+              "baseCost": 1,
+              "rarity": "FREE",
+              "acquired": true
+            }
+          ],
           "cards": [
             {
               "cardId": "TLC_817t",
@@ -10573,9 +11541,10 @@
           ],
           "topKnown": [
             {
+              "entityId": 24,
               "cardId": "CATA_111",
               "name": "Darkscale Broodmother",
-              "cost": 3,
+              "cost": 0,
               "rarity": "RARE",
               "source": "reveal",
               "position": "top",
@@ -10589,9 +11558,10 @@
           ],
           "bottomKnown": [
             {
+              "entityId": 81,
               "cardId": "JAIL_399t1",
               "name": "Grandmother Imp",
-              "cost": 8,
+              "cost": 0,
               "source": "reveal",
               "position": "bottom",
               "sourceText": {
@@ -10599,6 +11569,165 @@
               },
               "positionText": {
                 "key": "overlay.deckPosBottom"
+              }
+            }
+          ],
+          "otherKnown": [
+            {
+              "entityId": 25,
+              "cardId": "CATA_487",
+              "name": "Raincaller",
+              "cost": 0,
+              "rarity": "RARE",
+              "source": "reveal",
+              "position": 6,
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              },
+              "positionText": {
+                "key": "overlay.deckPosNth",
+                "vars": {
+                  "n": {
+                    "raw": "6"
+                  }
+                }
+              }
+            },
+            {
+              "entityId": 26,
+              "cardId": "CATA_308",
+              "name": "Medivh's Triumph",
+              "cost": 0,
+              "rarity": "EPIC",
+              "source": "reveal",
+              "position": 7,
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              },
+              "positionText": {
+                "key": "overlay.deckPosNth",
+                "vars": {
+                  "n": {
+                    "raw": "7"
+                  }
+                }
+              }
+            },
+            {
+              "entityId": 27,
+              "cardId": "WW_003",
+              "name": "Bounty Board",
+              "cost": 0,
+              "rarity": "RARE",
+              "source": "reveal",
+              "position": 8,
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              },
+              "positionText": {
+                "key": "overlay.deckPosNth",
+                "vars": {
+                  "n": {
+                    "raw": "8"
+                  }
+                }
+              }
+            },
+            {
+              "entityId": 28,
+              "cardId": "TLC_817t",
+              "name": "Cleanse the Shadow",
+              "cost": 0,
+              "rarity": "LEGENDARY",
+              "source": "reveal",
+              "position": 9,
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              },
+              "positionText": {
+                "key": "overlay.deckPosNth",
+                "vars": {
+                  "n": {
+                    "raw": "9"
+                  }
+                }
+              }
+            },
+            {
+              "entityId": 43,
+              "cardId": "ETC_080",
+              "name": "E.T.C., Band Manager",
+              "cost": 0,
+              "rarity": "LEGENDARY",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 42,
+              "cardId": "CS2_088",
+              "name": "Guardian of Kings",
+              "cost": 0,
+              "rarity": "FREE",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 44,
+              "cardId": "JAIL_387",
+              "name": "Release the Beasts",
+              "cost": 0,
+              "rarity": "COMMON",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 46,
+              "cardId": "JAIL_029",
+              "name": "Rioter",
+              "cost": 0,
+              "rarity": "RARE",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 41,
+              "cardId": "AT_039",
+              "name": "Savage Combatant",
+              "cost": 0,
+              "rarity": "RARE",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 45,
+              "cardId": "EX1_608",
+              "name": "Sorcerer's Apprentice",
+              "cost": 0,
+              "rarity": "COMMON",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
+              }
+            },
+            {
+              "entityId": 40,
+              "cardId": "JAIL_329",
+              "name": "Truth Seeker",
+              "cost": 0,
+              "rarity": "COMMON",
+              "source": "reveal",
+              "sourceText": {
+                "key": "overlay.deckKnown.reveal"
               }
             }
           ],
@@ -10658,7 +11787,7 @@
           "myTurn": true,
           "gameType": "GT_RANKED",
           "formatType": "FT_WILD",
-          "turnStartedAt": 1794207523475,
+          "turnStartedAt": 1794189900000,
           "myThinkSec": 0.0,
           "oppThinkSec": 0.0,
           "coinPlay": "play",
@@ -11346,6 +12475,10 @@
             "secrets",
             "fxMine",
             "fxOpp",
+            "voidMine",
+            "voidOpp",
+            "godfreyMine",
+            "godfreyOpp",
             "poMine",
             "poOpp"
           ],
@@ -11361,7 +12494,8 @@
                 "name": "Lightnin…"
               }
             ]
-          }
+          },
+          "powerRevision": 5
         },
         "counterBadges": [],
         "oppPanel": {
@@ -11419,6 +12553,7 @@
           "overlayOpacity": 0.94,
           "overlayFontScale": 1.0,
           "clickThroughLocked": true,
+          "poolScrollBinding": "Alt",
           "showOpponentPanel": true,
           "showSecrets": true,
           "showOppHandMarkers": true,
@@ -11809,6 +12944,10 @@
             "x": -1.0,
             "y": -1.0
           },
+          "overlayPosArenaDeck": {
+            "x": -1.0,
+            "y": -1.0
+          },
           "overlayPosMulligan": {
             "x": -1.0,
             "y": -1.0
@@ -11921,7 +13060,12 @@
           "lastSeenVersion": "",
           "bgPinnedMinions": [],
           "bgPinnedRaces": [],
+          "bgPinnedTiers": [],
+          "bgPinnedMechanics": [],
           "bgPinsRemember": false,
+          "bgShopHighlightGolden": false,
+          "bgShopSuggestCards": false,
+          "bgShopSuggestTribes": false,
           "settingsVersion": 3,
           "mainWinBounds": {
             "x": -1.0,

@@ -5,7 +5,7 @@ use super::parse::{
     ArenaCardCloudStat, ArenaClassCloudStat, BgHeroCloudStat, CloudFetchSizes,
     ConstructedArchetypeCloudStat, ConstructedSelection,
 };
-use super::service::{ArenaDiscoverSamples, ArchetypeRefreshInputs, CloudStatsService};
+use super::service::{ArchetypeRefreshInputs, ArenaDiscoverSamples, CloudStatsService};
 use super::slices::CloudSlice;
 use crate::meta::{MetaStatsDb, MetaStatsSource};
 use crate::net::http_client::HttpClient;
@@ -45,7 +45,8 @@ pub struct CloudState {
     pub constructed_fetch_complete: bool,
     pub constructed_format: String,
     pub constructed_selection: Option<ConstructedSelection>,
-    pub constructed_mulligan: Arc<IndexMap<String, hm_core::overlay_stage::ConstructedMulliganStageStat>>,
+    pub constructed_mulligan:
+        Arc<IndexMap<String, hm_core::overlay_stage::ConstructedMulliganStageStat>>,
     /// 构筑云统计的刷新键：牌表 + 切片 + 环境 + 职业的合成键。
     pub constructed_deck_key: String,
     /// 构筑云统计诊断：已记过「构筑云统计本轮无数据」的刷新键（同一键只记一次）。
@@ -558,6 +559,11 @@ impl CloudService {
     }
 }
 
+/// 宿主提供的完整卡组原型匹配回调：`(upstream_patch, hero_class, card_ids) -> Option<CompleteDeckArchetype>`。
+/// 让 `cloud` 领域不反向依赖 `archetypes` 模块（R25-10）。
+pub type CompleteDeckMatcher<'a> = &'a (dyn Fn(Option<&str>, &str, &[String]) -> Option<super::service::CompleteDeckArchetype>
+         + Sync);
+
 impl CloudService {
     pub fn refresh(&self, http: &dyn HttpClient, now: i64) -> CloudRefreshEffects {
         self.refresh_with_archetypes(http, now, None)
@@ -567,7 +573,7 @@ impl CloudService {
         &self,
         http: &dyn HttpClient,
         now: i64,
-        archetype_db: Option<&crate::archetypes::ArchetypeDb>,
+        match_archetype: Option<CompleteDeckMatcher<'_>>,
     ) -> CloudRefreshEffects {
         let mut round = {
             let mut inner = lock(&self.inner);
@@ -619,17 +625,23 @@ impl CloudService {
             })
             .collect::<IndexMap<_, _>>();
         let global_times = (c.updated_at, c.stale_updated_at);
-        let upstream = constructed_patch.as_ref().and_then(|patch| patch.version.as_deref());
-        let complete_deck_match = archetype_db
-            .filter(|db| input.deck_fingerprint.is_some() && !db.is_stale(upstream))
-            .and_then(|db| db.match_complete_deck(&input.hero_class, &input.preferred_card_ids));
+        let upstream = constructed_patch
+            .as_ref()
+            .and_then(|patch| patch.version.as_deref());
+        let complete_deck_match = match_archetype.and_then(|matcher| {
+            input
+                .deck_fingerprint
+                .is_some()
+                .then(|| matcher(upstream, &input.hero_class, &input.preferred_card_ids))
+                .flatten()
+        });
         let mut constructed = c.get_constructed_card_stats_with_archetype(
             http,
             &input.preferred_card_ids,
             (!input.mulligan.is_empty()).then_some(&input.mulligan),
             Some(input.hero_class.as_str()).filter(|k| !k.is_empty()),
             input.deck_fingerprint.as_deref(),
-            complete_deck_match,
+            complete_deck_match.as_ref(),
         );
         let (service_updated, service_stale, degraded) =
             (c.updated_at, c.stale_updated_at, c.cloud_degraded());
@@ -765,7 +777,8 @@ impl CloudService {
         if has_constructed {
             state.constructed_loaded = true;
             state.constructed_selection = constructed.selection.clone();
-            state.constructed_mulligan = Arc::new(std::mem::take(&mut constructed.mulligan_observations));
+            state.constructed_mulligan =
+                Arc::new(std::mem::take(&mut constructed.mulligan_observations));
             state.constructed_meta_input = Some(input.clone());
             merge_meta = constructed.stats.as_ref();
         }

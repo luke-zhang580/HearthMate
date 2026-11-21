@@ -471,13 +471,17 @@ impl EngineHost {
             effect_id: Some(id.clone()),
             ..Default::default()
         };
-        match self.request(Command::CardRelated(id, query, opponent_row)).await {
+        match self
+            .request(Command::CardRelated(id, query, opponent_row))
+            .await
+        {
             Some(Reply::CardRelated(related)) => *related,
             _ => fallback,
         }
     }
     pub async fn excavate_preview_async(
-        &self, query: hm_contract::types::CardQueryContext,
+        &self,
+        query: hm_contract::types::CardQueryContext,
     ) -> hm_core::tracker::card_details::CardRelatedContext {
         match self.request(Command::ExcavatePreview(query)).await {
             Some(Reply::CardRelated(detail)) => *detail,
@@ -737,7 +741,9 @@ impl Actor {
             self.cards_revision = revision;
         }
         if let Some(samples) = pending.discover {
-            engine.tracker_mut().set_arena_discover_samples(&samples.card_ids, samples.patch);
+            engine
+                .tracker_mut()
+                .set_arena_discover_samples(&samples.card_ids, samples.patch);
             changed = true;
         }
         if changed {
@@ -961,13 +967,11 @@ impl Actor {
                 return Reply::CardRelated(Box::new(engine.tracker().excavate_preview(&query)));
             }
             Command::CardRelated(id, query, opponent_row) => {
-                return Reply::CardRelated(Box::new(
-                    if opponent_row {
-                        engine.tracker().opponent_row_details(&id, query.as_ref())
-                    } else {
-                        engine.tracker().card_related_context(&id, query.as_ref())
-                    },
-                ))
+                return Reply::CardRelated(Box::new(if opponent_row {
+                    engine.tracker().opponent_row_details(&id, query.as_ref())
+                } else {
+                    engine.tracker().card_related_context(&id, query.as_ref())
+                }))
             }
             Command::SessionPins(pins) => {
                 force = true;

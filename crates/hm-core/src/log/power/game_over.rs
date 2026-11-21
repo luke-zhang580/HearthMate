@@ -13,154 +13,227 @@ impl PowerLogParser {
 
     pub(super) fn close_pending(&mut self) {
         self.fill_omitted_zero_tags();
-        let Some(PendingEntityDefinition {
-            id,
-            is_create,
-            origin_fresh,
-            synthesized_snapshot,
-            live_deck_reveal,
-            revealed,
-            identity_changed,
-            rewind_hidden_option,
-            powered_up,
-            zone,
-            ctrl,
-            combat_tags,
-            controller_counters,
-            entity_tags,
-            count_dirty,
-            ..
-        }) = self.pending_entity.take()
-        else {
+        let Some(mut def) = self.pending_entity.take() else {
             return;
         };
+        let id = def.id;
         if !self.entities.contains_key(&id) {
             return;
         }
-        if is_create && origin_fresh && !synthesized_snapshot && self.play_stack.last().is_some_and(|f| f.trust_fall_hands.is_some())
-            && self.tag_of(id, "ZONE") == Some("HAND") {
+        self.record_pending_births(&def);
+        for (tag, value) in std::mem::take(&mut def.controller_counters) {
+            self.forward_controller_counter(id, &tag, value);
+        }
+        for (tag, value) in std::mem::take(&mut def.entity_tags) {
+            self.forward_constructed_entity_tag(id, &tag, value);
+        }
+        self.emit_pending_opening_and_secrets(&def);
+        let combat_tags: Vec<String> = std::mem::take(&mut def.combat_tags).into_iter().collect();
+        let deferred_play = !self.is_bg()
+            && !def.identity_changed
+            && !self.in_game_reset()
+            && def.zone.as_ref().is_some_and(|z| {
+                z.from == "HAND" && self.defer_play_zone(id, &z.from, &z.to, def.revealed)
+            });
+        self.emit_pending_combat_and_attach(&def, deferred_play, &combat_tags);
+        let (entered_play, counts_published, burned) =
+            self.emit_pending_zone_and_reveal(&mut def, deferred_play);
+        self.finalize_pending_entity(
+            &def,
+            deferred_play,
+            entered_play,
+            &combat_tags,
+            counts_published,
+            burned,
+        );
+    }
+
+    fn record_pending_births(&mut self, def: &PendingEntityDefinition) {
+        let id = def.id;
+        if def.is_create
+            && def.origin_fresh
+            && !def.synthesized_snapshot
+            && self
+                .play_stack
+                .last()
+                .is_some_and(|f| f.card().trust_fall_hands.is_some())
+            && self.tag_of(id, "ZONE") == Some("HAND")
+        {
             self.note_trust_fall_hand(id);
         }
-        if self.entities.get(&id).is_some_and(|e| e.trust_fall.is_some()) {
-            if identity_changed || synthesized_snapshot {
+        if self
+            .entities
+            .get(&id)
+            .is_some_and(|e| e.trust_fall.is_some())
+        {
+            if def.identity_changed || def.synthesized_snapshot {
                 self.detach_trust_fall(id);
-            } else if revealed {
-                let stats = combat_tags.contains("ATK") && combat_tags.contains("HEALTH");
+            } else if def.revealed {
+                let stats = def.combat_tags.contains("ATK") && def.combat_tags.contains("HEALTH");
                 self.observe_trust_fall_face(id, stats);
             }
         }
-        if is_create && origin_fresh && !synthesized_snapshot && self.play_stack.last().is_some_and(|f| f.titan_spawn.is_some()) {
+        if def.is_create
+            && def.origin_fresh
+            && !def.synthesized_snapshot
+            && self
+                .play_stack
+                .last()
+                .is_some_and(|f| f.card().titan_spawn.is_some())
+        {
             self.note_titan_spawn_birth(id);
         }
-        if is_create && origin_fresh && !synthesized_snapshot && self.tag_of(id, "ZONE") == Some("HAND") {
-            if let Some(pick) = self.play_stack.last_mut().and_then(|f| f.ivory_discovery.as_mut()) {
+        if def.is_create
+            && def.origin_fresh
+            && !def.synthesized_snapshot
+            && self.tag_of(id, "ZONE") == Some("HAND")
+        {
+            if let Some(pick) = self
+                .play_stack
+                .last_mut()
+                .and_then(PlayFrame::card_opt_mut)
+                .and_then(|c| c.ivory_discovery.as_mut())
+            {
                 pick.ambiguous |= pick.hand.replace(id).is_some_and(|other| other != id);
             }
         }
         // Rewind can reuse an option entity whose bracket still names a card
         // from the discarded branch. Its new SETASIDE definition is hidden.
-        if rewind_hidden_option && self.tag_of(id, "ZONE") == Some("SETASIDE") {
-            if let Some(entity) = self.entity_mut(id).filter(|entity| !entity.card_id.is_empty()) {
-                entity.rewind_discarded_card_id = Some(std::mem::take(&mut entity.card_id).into_boxed_str());
+        if def.rewind_hidden_option && self.tag_of(id, "ZONE") == Some("SETASIDE") {
+            if let Some(entity) = self
+                .entity_mut(id)
+                .filter(|entity| !entity.card_id.is_empty())
+            {
+                entity.rewind_discarded_card_id =
+                    Some(std::mem::take(&mut entity.card_id).into_boxed_str());
             }
         }
-        if origin_fresh
-            && !synthesized_snapshot
+        if def.origin_fresh
+            && !def.synthesized_snapshot
             && !self.synthesized_start
             && !self.resumed_from_snapshot
-            && !self.play_stack.iter().any(|b| b.block_type == "GAME_RESET")
+            && !self.in_game_reset()
         {
-            use crate::events::OriginDefinition;
-            let definition = if self.setup_phase
-                && self.tag_of(id, "ZONE") == Some("DECK")
-                && self.play_stack.is_empty()
-            {
-                OriginDefinition::InitialDeckObserved
-            } else if !self.setup_phase && !self.mulligan_phase {
-                OriginDefinition::LiveCreationObserved
-            } else {
-                OriginDefinition::Unknown
-            };
-            let controller = self.controller_of(id);
-            if is_create && definition == OriginDefinition::LiveCreationObserved && !self.is_bg()
-                && controller == self.local_player_id && controller > 0
-                && matches!(self.tag_of(id, "ZONE"), Some("HAND" | "SETASIDE" | "PLAY"))
-            {
-                if let [.., play, effect] = self.play_stack.as_mut_slice() {
-                    if effect.block_type == "POWER" && play.block_type == "PLAY" && effect.entity_id == play.entity_id
-                        && effect.actor_controller == play.actor_controller && effect.actor_controller > 0
-                        && effect.actor_controller != controller {
-                        effect.received_entities.push(id);
-                    }
+            self.record_fresh_origin(id, def.is_create);
+        }
+    }
+
+    fn record_fresh_origin(&mut self, id: i64, is_create: bool) {
+        use crate::events::OriginDefinition;
+        let definition = if self.setup_phase
+            && self.tag_of(id, "ZONE") == Some("DECK")
+            && self.play_stack.is_empty()
+        {
+            OriginDefinition::InitialDeckObserved
+        } else if !self.setup_phase && !self.mulligan_phase {
+            OriginDefinition::LiveCreationObserved
+        } else {
+            OriginDefinition::Unknown
+        };
+        let controller = self.controller_of(id);
+        if is_create
+            && definition == OriginDefinition::LiveCreationObserved
+            && !self.is_bg()
+            && controller == self.local_player_id
+            && controller > 0
+            && matches!(self.tag_of(id, "ZONE"), Some("HAND" | "SETASIDE" | "PLAY"))
+        {
+            if let [.., play, effect] = self.play_stack.as_mut_slice() {
+                if effect.block_type == BlockType::Power
+                    && play.block_type == BlockType::Play
+                    && effect.entity_id == play.entity_id
+                    && effect.actor_controller == play.actor_controller
+                    && effect.actor_controller > 0
+                    && effect.actor_controller != controller
+                {
+                    effect.card_mut().received_entities.push(id);
                 }
             }
-            let original = self.tag_int(id, "COPIED_FROM_ENTITY_ID");
-            let copied_from_opponent = definition == OriginDefinition::LiveCreationObserved
-                && controller > 0 && original > 0 && original != id
-                && self.controller_of(original) > 0 && self.controller_of(original) != controller
-                && !self.card_id_str(id).is_empty() && self.card_id_str(id) == self.card_id_str(original)
-                && matches!(self.tag_of(original, "CARDTYPE"),
-                    Some("MINION" | "SPELL" | "WEAPON" | "LOCATION" | "HERO"));
-            if let Some(entity) = self.entity_mut(id) {
-                entity.origin.definition = definition;
-                entity.origin.copied_from_opponent_at_birth = copied_from_opponent;
-                entity.origin.initial_controller = (definition != OriginDefinition::Unknown
-                    && controller > 0)
-                    .then_some(controller);
-            }
         }
-        for (tag, value) in controller_counters {
-            self.forward_controller_counter(id, &tag, value);
+        let original = self.tag_int(id, "COPIED_FROM_ENTITY_ID");
+        let copied_from_opponent = definition == OriginDefinition::LiveCreationObserved
+            && controller > 0
+            && original > 0
+            && original != id
+            && self.controller_of(original) > 0
+            && self.controller_of(original) != controller
+            && !self.card_id_str(id).is_empty()
+            && self.card_id_str(id) == self.card_id_str(original)
+            && matches!(
+                self.tag_of(original, "CARDTYPE"),
+                Some("MINION" | "SPELL" | "WEAPON" | "LOCATION" | "HERO")
+            );
+        if let Some(entity) = self.entity_mut(id) {
+            entity.origin.definition = definition;
+            entity.origin.copied_from_opponent_at_birth = copied_from_opponent;
+            entity.origin.initial_controller =
+                (definition != OriginDefinition::Unknown && controller > 0).then_some(controller);
         }
-        for (tag, value) in entity_tags {
-            self.forward_constructed_entity_tag(id, &tag, value);
-        }
+    }
+
+    fn emit_pending_opening_and_secrets(&mut self, def: &PendingEntityDefinition) {
+        let id = def.id;
         let not_secret =
             self.tag_of(id, "CARDTYPE") == Some("ENCHANTMENT") || self.is_quest_entity(id);
         let card_id = self.card_id_of(id);
         // Mug'Zee can grant its power after BEGIN_MULLIGAN. The marked opening
         // trigger, fresh power and its physical creator establish the grant.
-        if is_create && origin_fresh && !synthesized_snapshot && !identity_changed
+        if def.is_create
+            && def.origin_fresh
+            && !def.synthesized_snapshot
+            && !def.identity_changed
             && matches!(card_id.as_str(), "JAIL_800hp1" | "JAIL_800hp2")
-            && self.tag_of(id, "ZONE") == Some("PLAY") && self.tag_of(id, "CARDTYPE") == Some("HERO_POWER")
+            && self.tag_of(id, "ZONE") == Some("PLAY")
+            && self.tag_of(id, "CARDTYPE") == Some("HERO_POWER")
         {
             let source = self.tag_int(id, "CREATOR");
             let displayed = self.tag_int(id, "DISPLAYED_CREATOR");
             let controller = self.controller_of(id);
-            if source > 0 && controller > 0 && self.controller_of(source) == controller
+            if source > 0
+                && controller > 0
+                && self.controller_of(source) == controller
                 && (displayed == 0 || displayed == source)
                 && self.card_id_str(source) == crate::card_id::MUG_ZEE
-                && self.play_stack.last().is_some_and(|frame| frame.opening_trigger && frame.entity_id == source)
+                && self
+                    .play_stack
+                    .last()
+                    .is_some_and(|frame| frame.card().opening_trigger && frame.entity_id == source)
             {
-                self.emit(PowerEvent::MugZeeOpeningPower { source, controller, entity: id, card_id: card_id.clone() });
+                self.emit(PowerEvent::MugZeeOpeningPower {
+                    source,
+                    controller,
+                    entity: id,
+                    card_id: card_id.clone(),
+                });
             }
         }
         for frame in self.play_stack.iter_mut().filter(|f| f.entity_id == id) {
             // 变形后的一切 SHOW 都只描述新身份，不能再回填原未知触发。
-            frame.secret_identity_changed |= identity_changed;
+            frame.secret_identity_changed |= def.identity_changed;
             if frame.secret_identity_changed {
                 continue;
             }
             if not_secret {
                 frame.secret_trigger = None;
-            } else if revealed {
+            } else if def.revealed {
                 if let Some(card) = frame.secret_trigger.as_mut().filter(|c| c.is_empty()) {
                     card.clone_from(&card_id);
                 }
             }
         }
         self.emit_secret_trigger(false);
-        let combat_tags: Vec<String> = combat_tags.into_iter().collect();
-        let deferred_play = !self.is_bg()
-            && !identity_changed
-            && !self.play_stack.iter().any(|b| b.block_type == "GAME_RESET")
-            && zone.as_ref().is_some_and(|z| {
-                z.from == "HAND" && self.defer_play_zone(id, &z.from, &z.to, revealed)
-            });
+    }
 
+    fn emit_pending_combat_and_attach(
+        &mut self,
+        def: &PendingEntityDefinition,
+        deferred_play: bool,
+        combat_tags: &[String],
+    ) {
+        let id = def.id;
         // CARDTYPE/ZONE/CONTROLLER 已齐。战斗 tag 必须在 zone 之前发出：
         // 战棋阵容快照在 CREATED→PLAY 时拷贝战斗缓存，后发会变成白板随从。
-        for tag in &combat_tags {
+        for tag in combat_tags {
             // 挂起的构筑入场在 Zone 后统一初始化，避免此处与收尾重复发标签。
             if deferred_play {
                 continue;
@@ -190,19 +263,34 @@ impl PowerLogParser {
                     zone: None,
                 };
                 self.emit(ev);
-                if is_create && !synthesized_snapshot {
+                if def.is_create && !def.synthesized_snapshot {
                     self.note_constable_attachment(id, int_or_zero(&attached));
                 }
             }
         }
+    }
 
+    fn emit_pending_zone_and_reveal(
+        &mut self,
+        def: &mut PendingEntityDefinition,
+        deferred_play: bool,
+    ) -> (bool, bool, bool) {
+        let id = def.id;
         let mut entered_play = false;
         let mut counts_published = false;
-        let burned = zone.as_ref().is_some_and(|z| z.from == "DECK" && z.to == "GRAVEYARD");
-        if is_create {
+        let burned = def
+            .zone
+            .as_ref()
+            .is_some_and(|z| z.from == "DECK" && z.to == "GRAVEYARD");
+        if def.is_create {
             let zone = self.tag_str(id, "ZONE");
-            if origin_fresh && !synthesized_snapshot {
-                if let Some(choice) = self.play_stack.last_mut().and_then(|frame| frame.discover_products.as_mut()) {
+            if def.origin_fresh && !def.synthesized_snapshot {
+                if let Some(choice) = self
+                    .play_stack
+                    .last_mut()
+                    .and_then(PlayFrame::card_opt_mut)
+                    .and_then(|c| c.discover_products.as_mut())
+                {
                     match zone.as_str() {
                         "HAND" => choice.hand.push(id),
                         "DECK" => choice.deck.push(id),
@@ -211,12 +299,12 @@ impl PowerLogParser {
                     }
                 }
             }
-            self.emit_zone_change(id, "CREATED", &zone, None, false, synthesized_snapshot);
+            self.emit_zone_change(id, "CREATED", &zone, None, false, def.synthesized_snapshot);
             counts_published = true;
             entered_play = zone == "PLAY";
             self.emit_deck_effect_edge(id);
         }
-        if let Some(z) = zone {
+        if let Some(z) = def.zone.take() {
             // 同块换控已并入 zone 事件的 fromController，不另发 ControlChange。
             let from_controller = if z.from_controller != 0 {
                 Some(z.from_controller)
@@ -230,13 +318,13 @@ impl PowerLogParser {
                     &z.from,
                     &z.to,
                     from_controller,
-                    identity_changed,
-                    synthesized_snapshot,
+                    def.identity_changed,
+                    def.synthesized_snapshot,
                 );
             }
             counts_published = true;
             entered_play = z.to == "PLAY";
-        } else if let Some(c) = ctrl {
+        } else if let Some(c) = def.ctrl.take() {
             let ev = PowerEvent::ControlChange {
                 entity_id: id,
                 card_id: self.card_id_of(id),
@@ -248,8 +336,8 @@ impl PowerLogParser {
             self.emit_counts();
             counts_published = true;
         }
-        let live_deck_reveal = live_deck_reveal && self.tag_of(id, "ZONE") == Some("DECK");
-        if revealed || live_deck_reveal {
+        let live_deck_reveal = def.live_deck_reveal && self.tag_of(id, "ZONE") == Some("DECK");
+        if def.revealed || live_deck_reveal {
             let controller = self.tag_int(id, "CONTROLLER");
             let zone = self.tag_str(id, "ZONE");
             // 本地玩家判定兜底（弱启发）与双名局交叉校验：调度阶段只有「我」的手牌会被揭示。
@@ -257,17 +345,30 @@ impl PowerLogParser {
             self.note_setup_reveal(id, controller, &zone);
             // 推迟的打出：揭示必须晚于它的 Zone（tracker 按首次入场计召唤类计数），随挂起一起发
             if !deferred_play {
-                let observation = match (live_deck_reveal, revealed) {
+                let observation = match (live_deck_reveal, def.revealed) {
                     (true, true) => crate::events::LiveDeckReveal::Revealed,
                     (true, false) => crate::events::LiveDeckReveal::Confirmed,
                     (false, _) => crate::events::LiveDeckReveal::None,
                 };
-                self.emit_reveal(id, &zone, identity_changed, observation);
-                if revealed {
+                self.emit_reveal(id, &zone, def.identity_changed, observation);
+                if def.revealed {
                     self.emit_deck_effect_edge(id);
                 }
             }
         }
+        (entered_play, counts_published, burned)
+    }
+
+    fn finalize_pending_entity(
+        &mut self,
+        def: &PendingEntityDefinition,
+        deferred_play: bool,
+        entered_play: bool,
+        combat_tags: &[String],
+        counts_published: bool,
+        burned: bool,
+    ) {
+        let id = def.id;
         // 英雄实体揭示
         let hero_pid = self.hero_wanted.get(&id).copied().unwrap_or(0);
         let card_id = self.card_id_of(id);
@@ -277,12 +378,12 @@ impl PowerLogParser {
         // 块内已发过的随从标签不重复；持续物在入场或场上换身份后才完成登记，
         // 其缓存属性需要在登记后补发，避免变形后的耐久 / 冷却被重建状态清空。
         if !deferred_play && (entered_play || self.tag_of(id, "ZONE") == Some("PLAY")) {
-            self.emit_cached_constructed_play_combat(id, &combat_tags);
+            self.emit_cached_constructed_play_combat(id, combat_tags);
         }
         if self.tag_of(id, "ZONE") == Some("HAND") {
             self.emit_cached_hand_state(id);
             if !self.is_bg() && crate::card_id::has_hand_power_flag(&card_id) {
-                if let Some(active) = powered_up {
+                if let Some(active) = def.powered_up {
                     self.emit_named_entity_tag(id, "POWERED_UP", if active { "1" } else { "0" });
                 }
             }
@@ -303,20 +404,18 @@ impl PowerLogParser {
                 self.forward_be_tag(id, name, &value);
             }
         }
-        if count_dirty && !counts_published {
+        if def.count_dirty && !counts_published {
             self.emit_counts();
         }
         if burned {
             self.refresh_godfrey_queue_for_burn(id);
         }
-        if synthesized_snapshot || identity_changed {
-            if self.entities.get(&id).is_some_and(|e| e.pending_assembly.is_some()) {
-                self.entity_mut(id).unwrap().pending_assembly = None;
-            }
+        if def.synthesized_snapshot || def.identity_changed {
+            self.clear_pending_assembly(id);
         } else {
             self.publish_pending_assembly(id);
         }
-        if synthesized_snapshot {
+        if def.synthesized_snapshot {
             let atlas = if self.card_id_str(id) == crate::card_id::GODFREY_ATLAS {
                 id
             } else {
@@ -518,9 +617,7 @@ impl PowerLogParser {
         self.last_turn = 0;
         self.current_player_id = 0;
         // 没等到 BLOCK_END 的 PLAY 再也封不了口：结果按未知封口，tracker 不再等它
-        for frame in self.play_stack.drain(..) {
-            frame.abandon();
-        }
+        self.drain_play_stack();
         self.sub_spells.clear();
         self.results_by_pid.clear();
         self.meta = GameMetaState::default();

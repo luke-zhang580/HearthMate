@@ -43,5 +43,6 @@
 {"deck":{"1":0,"2":0},"hand":{"1":0,"2":2},"type":"counts"}
 {"cardId":"CS2_030","controller":2,"entityId":32,"premium":0,"type":"reveal","zone":"HAND"}
 {"blockSeq":1,"entityId":32,"type":"actionCheckpoint"}
-{"beingPlayed":true,"cardId":"CS2_030","cardType":"INVALID","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":32,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
+{"cardId":"CS2_030","cardType":"INVALID","controller":2,"entityId":32,"tag":"HM_DEFERRED_HAND_EXIT","type":"entityTag","value":1,"zone":"PLAY"}
 {"deck":{"1":0,"2":0},"hand":{"1":0,"2":1},"type":"counts"}
+{"beingPlayed":true,"cardId":"CS2_030","cardType":"INVALID","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":32,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}

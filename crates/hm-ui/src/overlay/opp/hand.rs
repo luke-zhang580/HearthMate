@@ -156,32 +156,56 @@ pub(in crate::overlay) fn hidden_hand_cost(tr: Tr, card: &OppHandCardVM) -> Opti
     if let Some(cost) = card.visible_cost().or(card.generation_cost) {
         return Some(cost.to_string());
     }
-    if let Some(minimum) = card.minimum_discovered_cost { return Some(format!("≥{minimum}")); }
-    if let Some(cost) = card.discovered_printed_cost { return Some(cost.to_string()); }
-    card.previous_printed_cost.map(|n| {
-        tr.fmt("overlay.previousPrintedCostShort", &[("n", &n.to_string())])
-    })
+    if let Some(minimum) = card.minimum_discovered_cost {
+        return Some(format!("≥{minimum}"));
+    }
+    if let Some(cost) = card.discovered_printed_cost {
+        return Some(cost.to_string());
+    }
+    card.previous_printed_cost
+        .map(|n| tr.fmt("overlay.previousPrintedCostShort", &[("n", &n.to_string())]))
 }
 
 pub(in crate::overlay) fn hand_cost_tip(tr: Tr, card: &OppHandCardVM) -> Vec<(String, String)> {
-    let cost_transform = matches!(card.shifting_source_card_id.as_deref(), Some("TTN_485" | "RLK_545"));
+    let cost_transform = matches!(
+        card.shifting_source_card_id.as_deref(),
+        Some("TTN_485" | "RLK_545")
+    );
     let cost_label = if cost_transform || card.creator_card_id.as_deref() == Some("BE_009t3") {
         "overlay.preTransformHandCost"
     } else {
         "overlay.oppHandGenerationCost"
     };
-    let mut rows: Vec<_> = [("overlay.discoveredPrintedCost", card.discovered_printed_cost), ("overlay.minimumDiscoveredCost", card.minimum_discovered_cost), (cost_label, card.generation_cost),
-        ("overlay.previousPrintedCost", card.previous_printed_cost)]
-        .into_iter().filter_map(|(key, cost)| Some((tr.get(key), cost?.to_string()))).collect();
+    let mut rows: Vec<_> = [
+        (
+            "overlay.discoveredPrintedCost",
+            card.discovered_printed_cost,
+        ),
+        (
+            "overlay.minimumDiscoveredCost",
+            card.minimum_discovered_cost,
+        ),
+        (cost_label, card.generation_cost),
+        ("overlay.previousPrintedCost", card.previous_printed_cost),
+    ]
+    .into_iter()
+    .filter_map(|(key, cost)| Some((tr.get(key), cost?.to_string())))
+    .collect();
     if cost_transform && card.generation_cost.is_none() {
         rows.push((tr.get(cost_label), tr.get("overlay.missingTransformCost")));
     }
     rows
 }
 
-pub(in crate::overlay) fn hand_generation_stats_tip(tr: Tr, card: &OppHandCardVM) -> Option<(String, String)> {
+pub(in crate::overlay) fn hand_generation_stats_tip(
+    tr: Tr,
+    card: &OppHandCardVM,
+) -> Option<(String, String)> {
     if let Some([attack, health]) = card.generation_stats {
-        return Some((tr.get("overlay.oppHandGenerationStats"), format!("{attack}/{health}")));
+        return Some((
+            tr.get("overlay.oppHandGenerationStats"),
+            format!("{attack}/{health}"),
+        ));
     }
     let [attack, health] = card.generation_stat_bonus?;
     let label = if card.known_card_type.as_deref() == Some("WEAPON") {
@@ -416,11 +440,19 @@ fn hand_marks(tr: Tr, c: &OppHandCardVM) -> Vec<(&'static str, String)> {
         | OppHandSource::Recovered => {}
     }
     if let Some((_, tip)) = hand_drawer_tip(tr, c) {
-        let icon = if source == OppHandSource::Recovered { "i-undo" } else { "i-deck" };
+        let icon = if source == OppHandSource::Recovered {
+            "i-undo"
+        } else {
+            "i-deck"
+        };
         marks.push((icon, tip));
     }
     let flags = [
-        (on(c.health_payment), "i-heart-f", "overlay.oppHandHealthPayment"),
+        (
+            on(c.health_payment),
+            "i-heart-f",
+            "overlay.oppHandHealthPayment",
+        ),
         (on(c.forged), "i-forge", "legend.mark.forged"),
         (on(c.prepared), PREPARED_ICON, "legend.mark.prepared"),
         (on(c.gift), "i-gift", "legend.mark.gift"),
@@ -460,10 +492,16 @@ fn hand_tip_rows(
     kv.extend(hand_cost_tip(tr, c));
     kv.extend(hand_generation_stats_tip(tr, c));
     if c.health_payment == Some(true) {
-        kv.push((tr.get("overlay.oppHandPayment"), tr.get("overlay.oppHandHealthPayment")));
+        kv.push((
+            tr.get("overlay.oppHandPayment"),
+            tr.get("overlay.oppHandHealthPayment"),
+        ));
     }
     if c.temporary == Some(true) {
-        kv.push((tr.get("overlay.handTemporary"), tr.get("overlay.handTemporaryExpiry")));
+        kv.push((
+            tr.get("overlay.handTemporary"),
+            tr.get("overlay.handTemporaryExpiry"),
+        ));
     }
     if let Some((d, _)) = cost_delta_badge(c.cost_delta) {
         kv.push((tr.get("overlay.oppHandCostDelta"), d));
@@ -483,7 +521,12 @@ fn hand_tip_rows(
             tr.get("legend.mark.prepared"),
             c.prepare_discount.map_or_else(
                 || tr.get("overlay.oppHandPrepared"),
-                |amount| tr.fmt("overlay.oppHandPreparedDiscount", &[("n", &amount.to_string())]),
+                |amount| {
+                    tr.fmt(
+                        "overlay.oppHandPreparedDiscount",
+                        &[("n", &amount.to_string())],
+                    )
+                },
             ),
         ));
     }
@@ -502,7 +545,11 @@ fn hand_tip_rows(
     kv
 }
 
-pub(in crate::overlay) fn hand_buff_tips(tr: Tr, card: &OppHandCardVM, rows: &mut Vec<(String, String)>) {
+pub(in crate::overlay) fn hand_buff_tips(
+    tr: Tr,
+    card: &OppHandCardVM,
+    rows: &mut Vec<(String, String)>,
+) {
     let gifts = card.selected_dark_gifts.as_deref().unwrap_or_default();
     for gift in gifts {
         let key = format!("overlay.darkGift.{}", gift.card_id);
@@ -513,9 +560,17 @@ pub(in crate::overlay) fn hand_buff_tips(tr: Tr, card: &OppHandCardVM, rows: &mu
         };
         rows.push((tr.get("overlay.selectedDarkGift"), value));
     }
-    let buffs: Vec<_> = card.buffs.iter().flatten()
-        .filter(|buff| !gifts.iter().any(|g| buff.card_id.strip_suffix('e') == Some(g.card_id.as_str())))
-        .map(|buff| buff.name.as_str()).collect();
+    let buffs: Vec<_> = card
+        .buffs
+        .iter()
+        .flatten()
+        .filter(|buff| {
+            !gifts
+                .iter()
+                .any(|g| buff.card_id.strip_suffix('e') == Some(g.card_id.as_str()))
+        })
+        .map(|buff| buff.name.as_str())
+        .collect();
     if !buffs.is_empty() {
         rows.push((tr.get("legend.mark.buffed"), buffs.join(" · ")));
     }
@@ -554,7 +609,9 @@ fn hand_row_view(tr: Tr, c: &OppHandCardVM) -> AnyView {
         RowAttrs {
             class,
             card_id: card_id.or_else(|| {
-                c.pool_anchor_id().filter(|_| c.live_creator_pool == Some(true)).map(str::to_owned)
+                c.pool_anchor_id()
+                    .filter(|_| c.live_creator_pool == Some(true))
+                    .map(str::to_owned)
             }),
             tip_kv: kv_json,
             title: kv_title,
@@ -562,8 +619,14 @@ fn hand_row_view(tr: Tr, c: &OppHandCardVM) -> AnyView {
             opp_hand: true,
             hand_position: c.pos,
             opening_coin: c.opening_coin == Some(true),
-            possible_pool: if c.live_creator_pool == Some(true) || c.selected_dark_gifts.as_ref().is_some_and(|g| !g.is_empty())
-                || c.unchosen_options.as_ref().is_some_and(|cards| !cards.is_empty()) {
+            possible_pool: if c.live_creator_pool == Some(true)
+                || c.selected_dark_gifts
+                    .as_ref()
+                    .is_some_and(|g| !g.is_empty())
+                || c.unchosen_options
+                    .as_ref()
+                    .is_some_and(|cards| !cards.is_empty())
+            {
                 Some("1")
             } else {
                 pool_flag(c.possible_cards.as_ref())
@@ -640,10 +703,7 @@ mod tests {
             row.cost_delta,
             Some(("\u{2212}5".to_owned(), "cost-delta down"))
         );
-        assert_eq!(
-            row.kv[1],
-            ("费用修正".to_owned(), "\u{2212}5".to_owned())
-        );
+        assert_eq!(row.kv[1], ("费用修正".to_owned(), "\u{2212}5".to_owned()));
         assert_eq!(row.gem, "4", "宝石仍写宿主给的费用");
 
         let unknown = OppHandCardVM {
@@ -654,7 +714,10 @@ mod tests {
         };
         assert!(packed(&unknown));
         for cost in [0, 2] {
-            let priced = OppHandCardVM { cost: Some(cost), ..unknown.clone() };
+            let priced = OppHandCardVM {
+                cost: Some(cost),
+                ..unknown.clone()
+            };
             assert!(!packed(&priced));
             assert_eq!(hand_row(zh(), &priced).gem, cost.to_string());
         }

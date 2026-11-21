@@ -5,7 +5,7 @@
   "current_helper_commit": "92649619b522ac476878ba521678434272c0b64e",
   "capture_kind": "synthetic Power.log via actual parser, EngineHost, card_detail and frame builder; production deck codec; no manually authored targets",
   "input_sha256": "9206f38deb5d97207721d99833d4026e1ef420f6ea5e83997405846781043c33",
-  "projection_sha256": "2933cf2b4ad1ccd547a8ca26593ce7eee9f872df94cf3f2be0710b5b04a39f0f",
+  "projection_sha256": "16bdd686d9806f20c29ecd4ba6ccfcbc4b4914903d4ad2bdc3863d402ed28d58",
   "cards": {
     "path": "data/cards-snapshot-enUS.json.gz",
     "gzip_sha256": "fc8168b1f94beb89bdc7b85a8436a82e7de676829ede4c309b5eb1b12df59cf1",
@@ -14,20 +14,22 @@
   },
   "rule_inputs": {
     "data/rules/assemble.json": "eb7b46db8a833ca91b04d138dfd74b912f674a63362e8c50589607291875264d",
-    "data/rules/deckAffect.json": "9e059cf8e1fb7fd64cb8ad9ef15ff21c737669850f606dc1d039b06433cea9b8",
-    "data/rules/deckModel.json": "fb19fdc430ac9dd8f64afcaf40168d1f059fd45f28e537d70aa2d29422d90d18",
-    "data/rules/genPool.json": "6af0bbd81f11c69eb13b7309d85f90496075dedf1ffa52c98d03579f0e0b4339",
-    "data/rules/highlights.json": "ff6f828ca0aa4c0b9aa14aeae051b2d1f31683356ac6ec8b3c250a7d394980f0",
+    "data/rules/cardFamilies.json": "b12a6f15bfca40599d088f971bde125c00fdd95412fd9544b923b43d94afcb6f",
+    "data/rules/deckAffect.json": "7f6acdc458050cfedd28cbec067ed21039456e4c2ddfbcb588b869d2006cbb66",
+    "data/rules/deckModel.json": "d77d7b2f74955a997c87ee6d27f8b21e1ea53086d9d43e7f48153fcc5d7ed1e6",
+    "data/rules/genPool.json": "1cc323b3bec19fec833c70e4f715239bbc986acff48a75825a674b1a62720c32",
+    "data/rules/highlights.json": "2ab9f18b43eaae69f7b87777e87e88254ff974a13f7da5296296c93d87ef7097",
     "data/rules/oncePerGame.json": "e4c852b6135cd8df390de7ba1345f6fa528e1af6fe96fd76e69fc5f5f77d7383",
+    "data/rules/opponentCreatorPools.json": "409c7b385cc8f96fed6bccdb474a55904e2024229bb5e1ff83210e2af2578fd8",
     "data/rules/oracles.json": "4258b539dce953792beb450b607777c8379178800814477cde83b382731ea2c2",
-    "data/rules/poolRules.json": "044cc9480e53fc3e8575eea77d894361f5116d7715d0590138213d62672a7bef",
-    "data/rules/secrets.json": "f36c629802731c3e000fb9d53ff36e64c1f5ef85b9dbb4af74b11977316ad901",
-    "data/rules/specialCounters.json": "76503a3f1ca52e45e6b7df502ce15c709fb7d65377354e49e354d9f0a2d64862",
+    "data/rules/poolRules.json": "883e434279f49c6a3e985e362fbfb70b6eaa447d99efd5c678c95cb82c514ca2",
+    "data/rules/secrets.json": "2149cfab87f36272aef04cd8f77235d28d462f1c839c236bae01b382114cc77c",
+    "data/rules/specialCounters.json": "080014c78dbef6167d55faa427489a2b460d4f6078904a679e0b67f3a7150009",
     "data/rules/startDeckGroups.json": "6faaa720eab517a7bc2e6ec5a1615c924eec33e6b3d051a0cb0ab2d221f19a55"
   },
   "derived_tags": {
     "path": "crates/hm-data/data/firestone-card-tags.json",
-    "sha256": "757f080d33ca1676c3f47a3ac0588e18a62d93a72ac36ec36faf717837d36cf5"
+    "sha256": "2e8756dd6424f09442b24f4bdd8be6ad4a142f0683c547a89c78f062621d713f"
   },
   "clock_variations": [
     {

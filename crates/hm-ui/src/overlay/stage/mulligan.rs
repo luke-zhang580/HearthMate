@@ -123,11 +123,11 @@ pub(crate) fn MulliganStage() -> AnyView {
                 </span>
             </div>
             <div id="mulligan-options" class="mulligan-options" data-count=move || count_attr.get()>
-                <For
-                    each={move || 0..count.get()}
-                    key={|i: &usize| *i}
-                    children={move |i: usize| mull_cell(vm, i).into_any()}
-                />
+                {move || {
+                    (0..count.get())
+                        .map(move |i| mull_cell(vm, i).into_any())
+                        .collect::<Vec<AnyView>>()
+                }}
                 {move || miss.get().map(super::miss_chip)}
             </div>
         </div>
@@ -243,7 +243,10 @@ fn cell_data(tr: Tr, lang: &str, c: &MulliganStageCardVM, with_head: bool) -> Ce
             .as_ref()
             .map(|text| ui_text::render(tr, text, lang)),
         personal_label: tr.get("overlay.mullPersonalLabel"),
-        personal_keep: c.personal_keep.as_ref().map(|text| ui_text::render(tr, text, lang)),
+        personal_keep: c
+            .personal_keep
+            .as_ref()
+            .map(|text| ui_text::render(tr, text, lang)),
     }
 }
 

@@ -176,46 +176,89 @@ fn synergy(t: &Tracker, card_id: &str) -> Vec<String> {
 #[test]
 fn yshaarj_progress_belongs_to_the_identified_hand_entity() {
     use hm_contract::presentation::UiText;
-    let mut t = custom_tracker(vec![card("BE_784", 131851, "亚煞极，泰坦杀神", 9, "MINION")], &[], &[]);
+    let mut t = custom_tracker(
+        vec![card("BE_784", 131851, "亚煞极，泰坦杀神", 9, "MINION")],
+        &[],
+        &[],
+    );
     let mut p = begin(&mut t, "20:BE_784:1:HAND 21:BE_784:1:HAND 22:M_1:1:HAND");
     let note = |tracker: &Tracker, side, entity_id| {
-        tracker.card_related_context("BE_784", Some(&CardQueryContext {
-            side, entity_id, match_started_at: tracker.match_started_at().unwrap(),
-        })).condition_note
+        tracker
+            .card_related_context(
+                "BE_784",
+                Some(&CardQueryContext {
+                    side,
+                    entity_id,
+                    match_started_at: tracker.match_started_at().unwrap(),
+                }),
+            )
+            .condition_note
     };
     log(&mut t, &mut p, "@20 TAG_SCRIPT_DATA_NUM_1=4");
-    assert_eq!(note(&t, MatchSide::Me, Some(20)), Some(UiText::with_vars(
-        "pop.yshaarjRemaining", [("n", UiText::raw("4"))],
-    )));
+    assert_eq!(
+        note(&t, MatchSide::Me, Some(20)),
+        Some(UiText::with_vars(
+            "pop.yshaarjRemaining",
+            [("n", UiText::raw("4"))],
+        ))
+    );
     assert_eq!(note(&t, MatchSide::Opp, Some(20)), None);
     assert_eq!(note(&t, MatchSide::Me, Some(21)), None);
     assert_eq!(note(&t, MatchSide::Me, None), None);
     log(&mut t, &mut p, "@20 TAG_SCRIPT_DATA_NUM_1=0");
-    assert_eq!(note(&t, MatchSide::Me, Some(20)), Some(UiText::key("pop.yshaarjReady")));
+    assert_eq!(
+        note(&t, MatchSide::Me, Some(20)),
+        Some(UiText::key("pop.yshaarjReady"))
+    );
     log(&mut t, &mut p, "@20 TAG_SCRIPT_DATA_NUM_1=31");
     assert_eq!(note(&t, MatchSide::Me, Some(20)), None);
-    log(&mut t, &mut p, "@20 TAG_SCRIPT_DATA_NUM_1=1\n@20 z=DECK\n@20 z=HAND");
+    log(
+        &mut t,
+        &mut p,
+        "@20 TAG_SCRIPT_DATA_NUM_1=1\n@20 z=DECK\n@20 z=HAND",
+    );
     assert_eq!(note(&t, MatchSide::Me, Some(20)), None);
 }
 
 #[test]
 fn sundancer_blessing_distinguishes_hand_partners_board_targets_and_the_original_trigger() {
-    let mut t = custom_tracker(vec![
-        card("BE_152", 129131, "太阳舞者", 4, "MINION"),
-        card("BE_152t", 130638, "太阳的祝福", 2, "SPELL"),
-    ], &[], &[]);
+    let mut t = custom_tracker(
+        vec![
+            card("BE_152", 129131, "太阳舞者", 4, "MINION"),
+            card("BE_152t", 130638, "太阳的祝福", 2, "SPELL"),
+        ],
+        &[],
+        &[],
+    );
     let mut p = begin(&mut t, "20:BE_152t:1:HAND 21:M_1:1:HAND 22:M_1:1:PLAY 23:M_1:2:PLAY 24:M_1:2:PLAY 25:BE_152:2:PLAY");
     log(&mut t, &mut p, "@22 CARDTYPE=MINION\n@23 CARDTYPE=MINION\n@24 CARDTYPE=MINION\n@25 CARDTYPE=MINION\n@22 STEALTH=1\n@24 STEALTH=1\n@25 ELUSIVE=1");
-    let targets = |t: &Tracker, id, entity| t.highlight_related(id, MatchSide::Me, Some(entity)).unwrap()
-        .targets.into_iter().filter_map(|m| m.entity_id).collect::<std::collections::BTreeSet<_>>();
+    let targets = |t: &Tracker, id, entity| {
+        t.highlight_related(id, MatchSide::Me, Some(entity))
+            .unwrap()
+            .targets
+            .into_iter()
+            .filter_map(|m| m.entity_id)
+            .collect::<std::collections::BTreeSet<_>>()
+    };
     assert_eq!(targets(&t, "BE_152t", 20), [21, 22, 23].into());
     assert_eq!(targets(&t, "BE_152", 20), [21].into());
     log(&mut t, &mut p, "@22 332=1\n@23 311=1");
     assert_eq!(targets(&t, "BE_152t", 20), [21, 22].into());
-    log(&mut t, &mut p, "@23 CANT_BE_TARGETED_BY_SPELLS=0\n@22 CANT_BE_TARGETED_BY_OPPONENTS=1");
+    log(
+        &mut t,
+        &mut p,
+        "@23 CANT_BE_TARGETED_BY_SPELLS=0\n@22 CANT_BE_TARGETED_BY_OPPONENTS=1",
+    );
     assert_eq!(targets(&t, "BE_152t", 20), [21, 22, 23].into());
     log(&mut t, &mut p, "@3 CURRENT_PLAYER=1\n@1 STEP=MAIN_END\n>TRIGGER 25 0\n+90\n:p=2\n:z=HAND\n:CREATOR=25\n:DISPLAYED_CREATOR=25\n.\n.");
-    let face = |t: &Tracker, entity| t.opp_vm().hand.into_iter().find(|c| c.entity_id == entity).unwrap().card_id;
+    let face = |t: &Tracker, entity| {
+        t.opp_vm()
+            .hand
+            .into_iter()
+            .find(|c| c.entity_id == entity)
+            .unwrap()
+            .card_id
+    };
     assert_eq!(face(&t, 90).as_deref(), Some("BE_152t"));
     log(&mut t, &mut p, "@90 DISPLAYED_CREATOR=23");
     assert_eq!(face(&t, 90), None);
@@ -231,13 +274,26 @@ fn mugzee_reads_the_starting_list_and_keeps_granted_powers_with_their_source() {
         card("JAIL_800hp1", 127468, "穆格的魔法", 0, "HERO_POWER"),
         card("JAIL_800hp2", 127476, "兹伊的力量", 0, "HERO_POWER"),
     ]);
-    let db = MapCardsDb { alias_lookup: true, ..MapCardsDb::from_cards(catalog) };
+    let db = MapCardsDb {
+        alias_lookup: true,
+        ..MapCardsDb::from_cards(catalog)
+    };
     let mut t = Tracker::new(Box::new(db)).with_rules(Box::new(repo_rules()));
     let _parser = begin(&mut t, "10:JAIL_800:1:DECK");
-    let branches = |tracker: &Tracker, side, entity| tracker.dynamic_related_for("JAIL_800", side, entity)
-        .and_then(|pool| pool.branches).unwrap_or_default().into_iter()
-        .map(|b| (b.label, b.cards.into_iter().map(|c| c.card_id).collect::<Vec<_>>()))
-        .collect::<std::collections::BTreeMap<_, _>>();
+    let branches = |tracker: &Tracker, side, entity| {
+        tracker
+            .dynamic_related_for("JAIL_800", side, entity)
+            .and_then(|pool| pool.branches)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|b| {
+                (
+                    b.label,
+                    b.cards.into_iter().map(|c| c.card_id).collect::<Vec<_>>(),
+                )
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
     import_deck(&mut t, &[(126416, 1), (201, 1)]);
     let deck = branches(&t, MatchSide::Me, None);
     assert_eq!(deck["mugzeeEligible"], ["JAIL_800hp1"]);
@@ -248,10 +304,16 @@ fn mugzee_reads_the_starting_list_and_keeps_granted_powers_with_their_source() {
     assert!(deck["mugzeeOtherMinions"].contains(&"JAIL_800".to_owned()));
     assert!(branches(&t, MatchSide::Opp, None).is_empty());
     t.on_power(&hm_core::events::PowerEvent::MugZeeOpeningPower {
-        controller: 2, source: 53, entity: 70, card_id: "JAIL_800hp2".into(),
+        controller: 2,
+        source: 53,
+        entity: 70,
+        card_id: "JAIL_800hp2".into(),
     });
     assert!(branches(&t, MatchSide::Opp, Some(54)).is_empty());
-    assert_eq!(branches(&t, MatchSide::Opp, Some(53))["mugzeeGranted"], ["JAIL_800hp2"]);
+    assert_eq!(
+        branches(&t, MatchSide::Opp, Some(53))["mugzeeGranted"],
+        ["JAIL_800hp2"]
+    );
 }
 
 #[test]
@@ -259,66 +321,129 @@ fn beatrix_uses_each_owners_selection_and_only_unchanged_opening_entities() {
     use hm_core::deckstring::SideboardCard;
     use hm_core::events::PowerEvent;
 
-    let mut t = custom_tracker(vec![
-        card("JAIL_397", 126621, "指挥官碧阿崔克丝", 5, "MINION"),
-        card("JAIL_974", 9100, "竞技场固定随从", 2, "MINION"),
-    ], &[], &[]);
+    let mut t = custom_tracker(
+        vec![
+            card("JAIL_397", 126621, "指挥官碧阿崔克丝", 5, "MINION"),
+            card("JAIL_974", 9100, "竞技场固定随从", 2, "MINION"),
+        ],
+        &[],
+        &[],
+    );
     begin(&mut t, "");
-    let code = |selected| hm_core::test_support::scenario::deck_code(&DeckDefinition {
-        format: 2, heroes: vec![637], cards: vec![(126621, 1)],
-        sideboards: vec![SideboardCard { owner: 126621, card: selected, count: 1 }],
-    });
-    let choice = |t: &Tracker, side| t.dynamic_related_for("JAIL_397", side, None)
-        .and_then(|pool| pool.cards.into_iter().next()).map(|card| card.card_id);
+    let code = |selected| {
+        hm_core::test_support::scenario::deck_code(&DeckDefinition {
+            format: 2,
+            heroes: vec![637],
+            cards: vec![(126621, 1)],
+            sideboards: vec![SideboardCard {
+                owner: 126621,
+                card: selected,
+                count: 1,
+            }],
+        })
+    };
+    let choice = |t: &Tracker, side| {
+        t.dynamic_related_for("JAIL_397", side, None)
+            .and_then(|pool| pool.cards.into_iter().next())
+            .map(|card| card.card_id)
+    };
     assert_eq!(choice(&t, MatchSide::Opp), None);
     t.set_active_deck(&code(103)).unwrap();
     t.import_opponent_deck(&code(108)).unwrap();
     assert_eq!(choice(&t, MatchSide::Me).as_deref(), Some("M_1"));
     assert_eq!(choice(&t, MatchSide::Opp).as_deref(), Some("M_2"));
     for mode in ["GT_ARENA", "GT_UNDERGROUND_ARENA"] {
-        t.on_power(&PowerEvent::GameMeta { game_type: Some(mode.into()), build_number: None,
-            format_type: None, scenario_id: None });
+        t.on_power(&PowerEvent::GameMeta {
+            game_type: Some(mode.into()),
+            build_number: None,
+            format_type: None,
+            scenario_id: None,
+        });
         assert_eq!(choice(&t, MatchSide::Opp).as_deref(), Some("JAIL_974"));
     }
-    t.on_power(&PowerEvent::GameMeta { game_type: Some("GT_RANKED".into()),
-        build_number: None, format_type: None, scenario_id: None });
-    t.on_power(&PowerEvent::BeatrixDeckCopies { source: 50, controller: 2,
-        copies: vec![(91, None), (92, None), (93, None)] });
-    t.on_power(&PowerEvent::BeatrixCopyRevealed { source: 50, controller: 1, entity: 91,
-        card_id: "M_1".into() });
+    t.on_power(&PowerEvent::GameMeta {
+        game_type: Some("GT_RANKED".into()),
+        build_number: None,
+        format_type: None,
+        scenario_id: None,
+    });
+    t.on_power(&PowerEvent::BeatrixDeckCopies {
+        source: 50,
+        controller: 2,
+        copies: vec![(91, None), (92, None), (93, None)],
+    });
+    t.on_power(&PowerEvent::BeatrixCopyRevealed {
+        source: 50,
+        controller: 1,
+        entity: 91,
+        card_id: "M_1".into(),
+    });
     assert_eq!(choice(&t, MatchSide::Opp).as_deref(), Some("M_2"));
-    t.on_power(&PowerEvent::BeatrixCopyRevealed { source: 50, controller: 2, entity: 91,
-        card_id: "M_1".into() });
-    t.on_power(&PowerEvent::CreatorUpdate { entity_id: 92, controller: 2, zone: "DECK".into(),
-        creator_entity_id: Some(301), creator_card_id: None, creator_dbf_id: None });
-    let pool = t.dynamic_related_for("JAIL_397", MatchSide::Opp, Some(50)).unwrap();
+    t.on_power(&PowerEvent::BeatrixCopyRevealed {
+        source: 50,
+        controller: 2,
+        entity: 91,
+        card_id: "M_1".into(),
+    });
+    t.on_power(&PowerEvent::CreatorUpdate {
+        entity_id: 92,
+        controller: 2,
+        zone: "DECK".into(),
+        creator_entity_id: Some(301),
+        creator_card_id: None,
+        creator_dbf_id: None,
+    });
+    let pool = t
+        .dynamic_related_for("JAIL_397", MatchSide::Opp, Some(50))
+        .unwrap();
     let branches = pool.branches.unwrap();
     assert_eq!(branches[0].cards[0].card_id, "M_1");
     assert_eq!(branches[1].cards.len(), 1);
     assert_eq!(branches[1].unknown_count, Some(2));
     let marks = query(&t, "JAIL_397", MatchSide::Opp).unwrap();
-    let marked: Vec<_> = marks.targets.iter().filter_map(|target| target.entity_id).collect();
+    let marked: Vec<_> = marks
+        .targets
+        .iter()
+        .filter_map(|target| target.entity_id)
+        .collect();
     assert_eq!(marked, [91, 93]);
 }
 
 #[test]
 fn stampede_effect_row_tracks_the_casters_live_enchantment() {
-    let mut tracker = custom_tracker(vec![
-        card("UNG_916", 9603, "奔踏", 1, "SPELL"),
-        card("UNG_916e", 9604, "奔踏效果", 0, "ENCHANTMENT"),
-        with_race(card("BEAST", 9605, "野兽", 2, "MINION"), "BEAST"),
-    ], &[], &[]);
+    let mut tracker = custom_tracker(
+        vec![
+            card("UNG_916", 9603, "奔踏", 1, "SPELL"),
+            card("UNG_916e", 9604, "奔踏效果", 0, "ENCHANTMENT"),
+            with_race(card("BEAST", 9605, "野兽", 2, "MINION"), "BEAST"),
+        ],
+        &[],
+        &[],
+    );
     let mut parser = begin(&mut tracker, "20:UNG_916:1:HAND 21:BEAST:1:HAND 22:BEAST:2:HAND 23:M_1:2:HAND 24:UNG_916:2:HAND 25:BEAST:2:PLAY");
     let targets = |t: &Tracker, id: &str, side, entity| {
-        t.card_related_context(id, Some(&CardQueryContext {
-            side, entity_id: Some(entity), match_started_at: t.match_started_at().unwrap(),
-        })).highlight.into_iter().flat_map(|vm| vm.targets)
-            .filter_map(|target| target.entity_id).collect::<Vec<_>>()
+        t.card_related_context(
+            id,
+            Some(&CardQueryContext {
+                side,
+                entity_id: Some(entity),
+                match_started_at: t.match_started_at().unwrap(),
+            }),
+        )
+        .highlight
+        .into_iter()
+        .flat_map(|vm| vm.targets)
+        .filter_map(|target| target.entity_id)
+        .collect::<Vec<_>>()
     };
     assert_eq!(targets(&tracker, "UNG_916", MatchSide::Me, 20), [21]);
     assert_eq!(targets(&tracker, "UNG_916", MatchSide::Opp, 24), [22]);
     for entity in [70, 71] {
-        log(&mut tracker, &mut parser, &format!("+{entity} UNG_916e\n:p=2\n:t=ENCHANTMENT\n:z=PLAY\n@1 STEP=MAIN_ACTION"));
+        log(
+            &mut tracker,
+            &mut parser,
+            &format!("+{entity} UNG_916e\n:p=2\n:t=ENCHANTMENT\n:z=PLAY\n@1 STEP=MAIN_ACTION"),
+        );
     }
     let effects = tracker.effects_vm().unwrap();
     assert!(effects.mine.is_empty());
@@ -332,10 +457,18 @@ fn stampede_effect_row_tracks_the_casters_live_enchantment() {
         assert_eq!(targets(&tracker, id, MatchSide::Opp, first), [22]);
         assert!(targets(&tracker, id, MatchSide::Me, first).is_empty());
     }
-    log(&mut tracker, &mut parser, &format!("@{first} z=REMOVEDFROMGAME"));
+    log(
+        &mut tracker,
+        &mut parser,
+        &format!("@{first} z=REMOVEDFROMGAME"),
+    );
     assert_eq!(tracker.effects_vm().unwrap().opp[0].entity_id, Some(other));
     assert!(targets(&tracker, "UNG_916", MatchSide::Opp, first).is_empty());
-    log(&mut tracker, &mut parser, &format!("@{other} z=REMOVEDFROMGAME"));
+    log(
+        &mut tracker,
+        &mut parser,
+        &format!("@{other} z=REMOVEDFROMGAME"),
+    );
     assert!(tracker.effects_vm().is_none());
 }
 
@@ -343,7 +476,11 @@ fn stampede_effect_row_tracks_the_casters_live_enchantment() {
 fn carress_keeps_school_pairs_per_hand_entity_and_at_play_start() {
     let mut extra = vec![card("VAC_449", 9710, "歌唱明星卡瑞斯", 5, "MINION")];
     for n in 0..21 {
-        let id = if n == 0 { "VAC_449t".to_owned() } else { format!("VAC_449t{n}") };
+        let id = if n == 0 {
+            "VAC_449t".to_owned()
+        } else {
+            format!("VAC_449t{n}")
+        };
         extra.push(card(&id, 9720 + n, &id, 5, "MINION"));
     }
     for (id, school, dbf) in [("FIRE", "FIRE", 9742), ("FROST", "FROST", 9743)] {
@@ -352,18 +489,42 @@ fn carress_keeps_school_pairs_per_hand_entity_and_at_play_start() {
         extra.push(spell);
     }
     let mut t = custom_tracker(extra, &[], &[]);
-    let mut p = begin(&mut t, "20:VAC_449:1:HAND 21:VAC_449:2:HAND 31:FIRE:1:HAND 32:FROST:1:HAND 33:FIRE:1:HAND");
-    let forms = |t: &Tracker, entity, side| t.card_related_context("VAC_449", Some(&CardQueryContext {
-        entity_id: Some(entity), side, match_started_at: t.match_started_at().unwrap(),
-    })).dynamic.unwrap().cards;
+    let mut p = begin(
+        &mut t,
+        "20:VAC_449:1:HAND 21:VAC_449:2:HAND 31:FIRE:1:HAND 32:FROST:1:HAND 33:FIRE:1:HAND",
+    );
+    let forms = |t: &Tracker, entity, side| {
+        t.card_related_context(
+            "VAC_449",
+            Some(&CardQueryContext {
+                entity_id: Some(entity),
+                side,
+                match_started_at: t.match_started_at().unwrap(),
+            }),
+        )
+        .dynamic
+        .unwrap()
+        .cards
+    };
     log(&mut t, &mut p, "@31 CARDTYPE=SPELL\n>PLAY 31 0\n+22 VAC_449\n:p=1\n:t=MINION\n:z=HAND\n@31 z=PLAY\n@31 z=GRAVEYARD\n.");
     assert_eq!(forms(&t, 20, MatchSide::Me).len(), 6);
     assert_eq!(forms(&t, 22, MatchSide::Me).len(), 21);
     assert_eq!(forms(&t, 21, MatchSide::Opp).len(), 21);
-    let targets = t.highlight_related("VAC_449", MatchSide::Me, Some(20)).unwrap().targets;
-    assert!(targets.iter().any(|t| t.entity_id == Some(33) && t.secondary));
-    assert!(targets.iter().any(|t| t.entity_id == Some(32) && !t.secondary));
-    log(&mut t, &mut p, "@32 CARDTYPE=SPELL\n>PLAY 32 0\n@32 z=PLAY\n@32 z=GRAVEYARD\n.");
+    let targets = t
+        .highlight_related("VAC_449", MatchSide::Me, Some(20))
+        .unwrap()
+        .targets;
+    assert!(targets
+        .iter()
+        .any(|t| t.entity_id == Some(33) && t.secondary));
+    assert!(targets
+        .iter()
+        .any(|t| t.entity_id == Some(32) && !t.secondary));
+    log(
+        &mut t,
+        &mut p,
+        "@32 CARDTYPE=SPELL\n>PLAY 32 0\n@32 z=PLAY\n@32 z=GRAVEYARD\n.",
+    );
     let paired = forms(&t, 20, MatchSide::Me);
     assert_eq!(paired.len(), 1);
     assert_eq!(paired[0].card_id, "VAC_449t6");
@@ -375,224 +536,461 @@ fn carress_keeps_school_pairs_per_hand_entity_and_at_play_start() {
 #[test]
 fn school_battlecries_remember_first_spell_from_each_school_for_each_hand_entity() {
     use hm_contract::presentation::UiText;
-    let mut cards = vec![card("BE_171", 9701, "威能恐魔", 3, "MINION"),
-        card("BE_303", 9702, "灼拳智者", 3, "MINION")];
-    for (dbf, id, school) in [(9710, "F1", "FIRE"), (9711, "F2", "FIRE"),
-        (9712, "FR", "FROST"), (9713, "AR", "ARCANE")] {
+    let mut cards = vec![
+        card("BE_171", 9701, "威能恐魔", 3, "MINION"),
+        card("BE_303", 9702, "灼拳智者", 3, "MINION"),
+    ];
+    for (dbf, id, school) in [
+        (9710, "F1", "FIRE"),
+        (9711, "F2", "FIRE"),
+        (9712, "FR", "FROST"),
+        (9713, "AR", "ARCANE"),
+    ] {
         let mut spell = card(id, dbf, id, 2, "SPELL");
         spell.spell_school = Some(school.into());
         cards.push(spell);
     }
     let mut t = custom_tracker(cards, &[], &[]);
     let mut parser = begin(&mut t, "20:BE_171:1:HAND 21:BE_303:2:HAND 22:BE_303:1:HAND 31:F1:1:HAND 32:F2:1:HAND 33:FR:1:HAND 34:AR:1:HAND 35:S_1:1:HAND");
-    let detail = |t: &Tracker, card_id, entity, side| t.card_related_context(card_id, Some(&CardQueryContext {
-        side, entity_id: Some(entity), match_started_at: t.match_started_at().unwrap(),
-    }));
+    let detail = |t: &Tracker, card_id, entity, side| {
+        t.card_related_context(
+            card_id,
+            Some(&CardQueryContext {
+                side,
+                entity_id: Some(entity),
+                match_started_at: t.match_started_at().unwrap(),
+            }),
+        )
+    };
     let cast = |t: &mut Tracker, p: &mut PowerLogParser, id| {
-        log(t, p, &format!("@{id} CARDTYPE=SPELL\n>PLAY {id} 0\n@{id} z=PLAY\n@{id} z=GRAVEYARD\n."));
+        log(
+            t,
+            p,
+            &format!("@{id} CARDTYPE=SPELL\n>PLAY {id} 0\n@{id} z=PLAY\n@{id} z=GRAVEYARD\n."),
+        );
     };
     cast(&mut t, &mut parser, 35);
     cast(&mut t, &mut parser, 31);
     log(&mut t, &mut parser, "+23 BE_171\n:p=1\n:t=MINION\n:z=HAND");
-    let marks = detail(&t, "F2", 32, MatchSide::Me).highlight.unwrap().targets;
-    assert!(marks.iter().any(|r| r.entity_id == Some(20) && r.secondary && r.spell_school.as_deref() == Some("FIRE")));
-    assert!(marks.iter().any(|r| r.entity_id == Some(23) && !r.secondary));
+    let marks = detail(&t, "F2", 32, MatchSide::Me)
+        .highlight
+        .unwrap()
+        .targets;
+    assert!(marks.iter().any(|r| r.entity_id == Some(20)
+        && r.secondary
+        && r.spell_school.as_deref() == Some("FIRE")));
+    assert!(marks
+        .iter()
+        .any(|r| r.entity_id == Some(23) && !r.secondary));
     assert!(!marks.iter().any(|r| r.entity_id == Some(21)));
     cast(&mut t, &mut parser, 32);
     let first = detail(&t, "BE_171", 20, MatchSide::Me);
     assert_eq!(first.dynamic.unwrap().cards[0].card_id, "F1");
-    assert_eq!(first.condition_note, Some(UiText::with_vars("pop.schoolsObserved", [("n", UiText::raw("1"))])));
+    assert_eq!(
+        first.condition_note,
+        Some(UiText::with_vars(
+            "pop.schoolsObserved",
+            [("n", UiText::raw("1"))]
+        ))
+    );
     let marks = first.highlight.unwrap().targets;
-    assert!(marks.iter().any(|r| r.entity_id == Some(33) && !r.secondary && r.spell_school.as_deref() == Some("FROST")));
+    assert!(marks.iter().any(|r| r.entity_id == Some(33)
+        && !r.secondary
+        && r.spell_school.as_deref() == Some("FROST")));
     cast(&mut t, &mut parser, 33);
     cast(&mut t, &mut parser, 34);
-    for (entity, id, ready) in [(20, "BE_171","pop.primusReady"),(22,"BE_303","pop.scholarReady"),(23,"BE_171","pop.primusReady")] {
+    for (entity, id, ready) in [
+        (20, "BE_171", "pop.primusReady"),
+        (22, "BE_303", "pop.scholarReady"),
+        (23, "BE_171", "pop.primusReady"),
+    ] {
         let mine = detail(&t, id, entity, MatchSide::Me);
         assert_eq!(mine.condition_note, Some(UiText::key(ready)));
-        let actual: Vec<_> = mine.dynamic.unwrap().cards.into_iter().map(|card| card.card_id).collect();
+        let actual: Vec<_> = mine
+            .dynamic
+            .unwrap()
+            .cards
+            .into_iter()
+            .map(|card| card.card_id)
+            .collect();
         assert_eq!(actual, [if entity == 23 { "F2" } else { "F1" }, "FR", "AR"]);
     }
     assert!(detail(&t, "BE_303", 21, MatchSide::Opp).dynamic.is_none());
     log(&mut t, &mut parser, "@20 z=DECK\n@20 z=HAND");
     assert!(detail(&t, "BE_171", 20, MatchSide::Me).dynamic.is_none());
-    assert_eq!(detail(&t, "BE_303", 22, MatchSide::Me).dynamic.unwrap().cards.len(), 3);
+    assert_eq!(
+        detail(&t, "BE_303", 22, MatchSide::Me)
+            .dynamic
+            .unwrap()
+            .cards
+            .len(),
+        3
+    );
 }
 
 #[test]
 fn mastermind_distinguishes_future_summons_and_existing_imp_formants() {
     use hm_contract::presentation::UiText;
-    let mut tracker = custom_tracker(vec![
-        card("CAP_406", 9611, "暗金教主谋", 5, "MINION"),
-        card("CAP_406e", 9612, "卧底大鬼", 0, "ENCHANTMENT"),
-        card("CAP_400t2t", 9613, "卧底小鬼", 3, "MINION"),
-    ], &[], &[]);
+    let mut tracker = custom_tracker(
+        vec![
+            card("CAP_406", 9611, "暗金教主谋", 5, "MINION"),
+            card("CAP_406e", 9612, "卧底大鬼", 0, "ENCHANTMENT"),
+            card("CAP_400t2t", 9613, "卧底小鬼", 3, "MINION"),
+        ],
+        &[],
+        &[],
+    );
     import_deck(&mut tracker, &[(9613, 2)]);
     let mut parser = begin(&mut tracker, "20:CAP_406:1:HAND 21:CAP_400t2t:1:HAND 22:CAP_400t2t:2:HAND 23:CAP_400t2t:1:PLAY 24:CAP_400t2t:2:PLAY 25:M_1:2:PLAY 26:CAP_400t2t:1:DECK");
-    let detail = |t: &Tracker, side, entity_id| t.card_related_context("CAP_406", Some(&CardQueryContext {
-        side, entity_id: Some(entity_id), match_started_at: t.match_started_at().unwrap(),
-    }));
+    let detail = |t: &Tracker, side, entity_id| {
+        t.card_related_context(
+            "CAP_406",
+            Some(&CardQueryContext {
+                side,
+                entity_id: Some(entity_id),
+                match_started_at: t.match_started_at().unwrap(),
+            }),
+        )
+    };
     let held = detail(&tracker, MatchSide::Me, 20);
-    assert_eq!(held.condition_note, Some(UiText::key("pop.impFormantsBattlecry")));
+    assert_eq!(
+        held.condition_note,
+        Some(UiText::key("pop.impFormantsBattlecry"))
+    );
     let targets = held.highlight.unwrap().targets;
-    assert!(targets.iter().any(|t| t.entity_id == Some(21) && !t.secondary));
+    assert!(targets
+        .iter()
+        .any(|t| t.entity_id == Some(21) && !t.secondary));
     for id in [22, 23, 24] {
-        assert!(targets.iter().any(|t| t.entity_id == Some(id) && t.secondary));
+        assert!(targets
+            .iter()
+            .any(|t| t.entity_id == Some(id) && t.secondary));
     }
     assert!(!targets.iter().any(|t| t.entity_id == Some(25)));
-    assert!(targets.iter().any(|t| t.zone == HighlightTargetZone::Deck && t.side == MatchSide::Me && t.secondary));
-    log(&mut tracker, &mut parser, "+70 CAP_406e\n:p=2\n:t=ENCHANTMENT\n:z=PLAY\n@1 STEP=MAIN_ACTION");
+    assert!(targets
+        .iter()
+        .any(|t| t.zone == HighlightTargetZone::Deck && t.side == MatchSide::Me && t.secondary));
+    log(
+        &mut tracker,
+        &mut parser,
+        "+70 CAP_406e\n:p=2\n:t=ENCHANTMENT\n:z=PLAY\n@1 STEP=MAIN_ACTION",
+    );
     let opposite = detail(&tracker, MatchSide::Opp, 70);
-    assert_eq!(opposite.condition_note, Some(UiText::key("pop.impFormantsActive")));
-    assert!(opposite.highlight.unwrap().targets.iter().any(|t|
-        t.zone == HighlightTargetZone::Deck && t.side == MatchSide::Me && !t.secondary));
-    assert_eq!(detail(&tracker, MatchSide::Me, 20).condition_note, Some(UiText::key("pop.impFormantsBattlecry")));
+    assert_eq!(
+        opposite.condition_note,
+        Some(UiText::key("pop.impFormantsActive"))
+    );
+    assert!(opposite
+        .highlight
+        .unwrap()
+        .targets
+        .iter()
+        .any(|t| t.zone == HighlightTargetZone::Deck && t.side == MatchSide::Me && !t.secondary));
+    assert_eq!(
+        detail(&tracker, MatchSide::Me, 20).condition_note,
+        Some(UiText::key("pop.impFormantsBattlecry"))
+    );
 }
 
 #[test]
 fn shakar_separates_rush_partners_battlecry_progress_and_active_effect() {
     use hm_contract::presentation::UiText;
-    let mut t = custom_tracker(vec![
-        card("BE_565", 9600, "巢穴女王沙卡尔", 5, "MINION"),
-        card("BE_565e", 9601, "巢穴女王沙卡尔附魔", 0, "ENCHANTMENT"),
-        with_mechanic(card("RUSHER", 9602, "突袭随从", 2, "MINION"), "RUSH"),
-    ], &[], &[]);
+    let mut t = custom_tracker(
+        vec![
+            card("BE_565", 9600, "巢穴女王沙卡尔", 5, "MINION"),
+            card("BE_565e", 9601, "巢穴女王沙卡尔附魔", 0, "ENCHANTMENT"),
+            with_mechanic(card("RUSHER", 9602, "突袭随从", 2, "MINION"), "RUSH"),
+        ],
+        &[],
+        &[],
+    );
     import_deck(&mut t, &[(9602, 2)]);
     let mut p = begin(&mut t, "20:BE_565:1:HAND 21:RUSHER:1:HAND 22:M_1:1:PLAY 23:RUSHER:1:PLAY 24:RUSHER:2:PLAY 25:BE_565:2:HAND 26:RUSHER:1:DECK");
     log(&mut t, &mut p, "@22 CARDTYPE=MINION\n@23 CARDTYPE=MINION\n@24 CARDTYPE=MINION\n@22 RUSH=1\n@23 RUSH=1\n@23 RUSH=0\n@24 RUSH=1\n@24 CHARGE=1");
-    let marks = |tracker: &Tracker, side, entity| tracker.highlight_related("BE_565", side, Some(entity)).unwrap().targets;
+    let marks = |tracker: &Tracker, side, entity| {
+        tracker
+            .highlight_related("BE_565", side, Some(entity))
+            .unwrap()
+            .targets
+    };
     let mine = marks(&t, MatchSide::Me, 20);
-    assert!(mine.iter().any(|entry| entry.entity_id == Some(22) && !entry.secondary));
-    assert!(mine.iter().any(|entry| entry.zone == HighlightTargetZone::Deck && entry.card_id == "RUSHER"));
+    assert!(mine
+        .iter()
+        .any(|entry| entry.entity_id == Some(22) && !entry.secondary));
+    assert!(mine
+        .iter()
+        .any(|entry| entry.zone == HighlightTargetZone::Deck && entry.card_id == "RUSHER"));
     assert!(mine.iter().any(|entry| entry.entity_id == Some(21)));
-    assert!(!mine.iter().any(|entry| matches!(entry.entity_id, Some(23 | 24))));
-    assert!(marks(&t, MatchSide::Opp, 25).iter().any(|entry| entry.entity_id == Some(24) && entry.secondary));
-    let detail = |tracker: &Tracker, side, entity_id| tracker.card_related_context("BE_565", Some(&CardQueryContext {
-        side, entity_id: Some(entity_id), match_started_at: tracker.match_started_at().unwrap(),
-    }));
-    let remaining = |n: i64| Some(UiText::with_vars("pop.shakarRemaining", [("n", UiText::raw(n.to_string()))]));
+    assert!(!mine
+        .iter()
+        .any(|entry| matches!(entry.entity_id, Some(23 | 24))));
+    assert!(marks(&t, MatchSide::Opp, 25)
+        .iter()
+        .any(|entry| entry.entity_id == Some(24) && entry.secondary));
+    let detail = |tracker: &Tracker, side, entity_id| {
+        tracker.card_related_context(
+            "BE_565",
+            Some(&CardQueryContext {
+                side,
+                entity_id: Some(entity_id),
+                match_started_at: tracker.match_started_at().unwrap(),
+            }),
+        )
+    };
+    let remaining = |n: i64| {
+        Some(UiText::with_vars(
+            "pop.shakarRemaining",
+            [("n", UiText::raw(n.to_string()))],
+        ))
+    };
     assert_eq!(detail(&t, MatchSide::Me, 20).condition_note, remaining(5));
     for id in 40..45 {
-        log(&mut t, &mut p, &format!("+{id} M_1\n:p=1\n:t=MINION\n:z=PLAY\n@{id} z=GRAVEYARD"));
+        log(
+            &mut t,
+            &mut p,
+            &format!("+{id} M_1\n:p=1\n:t=MINION\n:z=PLAY\n@{id} z=GRAVEYARD"),
+        );
     }
-    assert_eq!(detail(&t, MatchSide::Me, 20).condition_note, Some(UiText::key("pop.shakarReady")));
+    assert_eq!(
+        detail(&t, MatchSide::Me, 20).condition_note,
+        Some(UiText::key("pop.shakarReady"))
+    );
     assert_eq!(detail(&t, MatchSide::Opp, 25).condition_note, remaining(5));
     log(&mut t, &mut p, "@1 TURN=4\n@3 CURRENT_PLAYER=1");
     assert_eq!(detail(&t, MatchSide::Me, 20).condition_note, remaining(5));
-    log(&mut t, &mut p, "+65 BE_565e\n:p=2\n:t=ENCHANTMENT\n:z=PLAY\n@1 STEP=MAIN_ACTION");
-    assert_eq!(detail(&t, MatchSide::Opp, 25).condition_note, Some(UiText::key("pop.shakarActive")));
+    log(
+        &mut t,
+        &mut p,
+        "+65 BE_565e\n:p=2\n:t=ENCHANTMENT\n:z=PLAY\n@1 STEP=MAIN_ACTION",
+    );
+    assert_eq!(
+        detail(&t, MatchSide::Opp, 25).condition_note,
+        Some(UiText::key("pop.shakarActive"))
+    );
     assert_eq!(detail(&t, MatchSide::Me, 20).condition_note, remaining(5));
     log(&mut t, &mut p, "@2 398=4");
     assert_eq!(detail(&t, MatchSide::Me, 20).condition_note, remaining(1));
-    log(&mut t, &mut p, "@2 NUM_FRIENDLY_MINIONS_THAT_DIED_THIS_TURN=5");
-    assert_eq!(detail(&t, MatchSide::Me, 20).condition_note, Some(UiText::key("pop.shakarReady")));
+    log(
+        &mut t,
+        &mut p,
+        "@2 NUM_FRIENDLY_MINIONS_THAT_DIED_THIS_TURN=5",
+    );
+    assert_eq!(
+        detail(&t, MatchSide::Me, 20).condition_note,
+        Some(UiText::key("pop.shakarReady"))
+    );
     log(&mut t, &mut p, "@1 TURN=5\n@2 CURRENT_PLAYER=1");
     assert_eq!(detail(&t, MatchSide::Me, 20).condition_note, remaining(5));
 }
 
 #[test]
 fn raith_marks_live_reborn_and_distinguishes_cards_that_grant_it() {
-    let mut t = custom_tracker(vec![
-        card("CAP_806", 127068, "雷斯·范盖斯特", 7, "MINION"),
-        with_mechanic(card("CAP_803", 9011, "游荡之魂", 1, "MINION"), "REBORN"),
-        card("ULD_265", 9012, "防腐仪式", 1, "SPELL"),
-    ], &[("ULD_265", &["GIVES_REBORN"])], &[]);
-    let mut p = begin(&mut t, "20:CAP_803:1:HAND 21:ULD_265:1:HAND 22:M_1:1:PLAY 23:CAP_803:1:PLAY 24:M_1:2:PLAY");
+    let mut t = custom_tracker(
+        vec![
+            card("CAP_806", 127068, "雷斯·范盖斯特", 7, "MINION"),
+            with_mechanic(card("CAP_803", 9011, "游荡之魂", 1, "MINION"), "REBORN"),
+            card("ULD_265", 9012, "防腐仪式", 1, "SPELL"),
+        ],
+        &[("ULD_265", &["GIVES_REBORN"])],
+        &[],
+    );
+    let mut p = begin(
+        &mut t,
+        "20:CAP_803:1:HAND 21:ULD_265:1:HAND 22:M_1:1:PLAY 23:CAP_803:1:PLAY 24:M_1:2:PLAY",
+    );
     log(&mut t, &mut p, "@22 CARDTYPE=MINION\n@23 CARDTYPE=MINION\n@24 CARDTYPE=MINION\n@22 REBORN=1\n@23 REBORN=1\n@23 REBORN=0\n@24 REBORN=1");
-    let marks = |side| t.highlight_related("CAP_806", side, None).unwrap().targets
-        .into_iter().filter_map(|target| target.entity_id.map(|entity| (entity, target.secondary)))
-        .collect::<std::collections::BTreeMap<_, _>>();
-    assert_eq!(marks(MatchSide::Me), [(20, false), (21, true), (22, false), (23, true)].into());
+    let marks = |side| {
+        t.highlight_related("CAP_806", side, None)
+            .unwrap()
+            .targets
+            .into_iter()
+            .filter_map(|target| target.entity_id.map(|entity| (entity, target.secondary)))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    assert_eq!(
+        marks(MatchSide::Me),
+        [(20, false), (21, true), (22, false), (23, true)].into()
+    );
     assert_eq!(marks(MatchSide::Opp), [(24, false)].into());
-    assert!(t.dynamic_related_for("CAP_806", MatchSide::Me, None).is_none());
+    assert!(t
+        .dynamic_related_for("CAP_806", MatchSide::Me, None)
+        .is_none());
 }
 
 #[test]
 fn deck_rewards_and_summons_follow_the_cost_of_each_remaining_copy() {
     let mut ship = card("SHIP", 9512, "星舰", 0, "MINION");
     ship.mechanics = Some(vec!["STARSHIP".into()]);
-    let mut t = custom_tracker(vec![
-        card("JAIL_377", 126652, "神圣石索", 2, "SPELL"),
-        card("JAIL_379", 126355, "尖塔保安", 3, "MINION"),
-        card("JAIL_516", 127319, "血色招募者", 5, "MINION"),
-        card("JAIL_327", 126617, "援军光环", 3, "SPELL"),
-        card("BE_251", 129787, "星界之泉", 3, "LOCATION"),
-        card("TEST_SPELL", 9510, "法术", 3, "SPELL"),
-        card("TEST_MINION", 9511, "随从", 5, "MINION"),
-        ship,
-    ], &[], &[]);
+    let mut t = custom_tracker(
+        vec![
+            card("JAIL_377", 126652, "神圣石索", 2, "SPELL"),
+            card("JAIL_379", 126355, "尖塔保安", 3, "MINION"),
+            card("JAIL_516", 127319, "血色招募者", 5, "MINION"),
+            card("JAIL_327", 126617, "援军光环", 3, "SPELL"),
+            card("BE_251", 129787, "星界之泉", 3, "LOCATION"),
+            card("TEST_SPELL", 9510, "法术", 3, "SPELL"),
+            card("TEST_MINION", 9511, "随从", 5, "MINION"),
+            ship,
+        ],
+        &[],
+        &[],
+    );
     import_deck(&mut t, &[(9510, 2), (9511, 1), (9512, 1)]);
     let mut p = begin(&mut t, "20:TEST_SPELL:1:DECK 21:TEST_SPELL:1:DECK 22:TEST_MINION:1:DECK 23:SHIP:1:DECK 31:TEST_MINION:2:DECK");
-    log(&mut t, &mut p, "@20 COST=2\n@21 COST=5\n@22 COST=1\n@31 COST=6");
-    let marks = |t: &Tracker, id| t.highlight_related(id, MatchSide::Me, None).unwrap().targets;
-    for (id, first_secondary, second_secondary) in [("JAIL_377", false, true), ("JAIL_379", true, false)] {
+    log(
+        &mut t,
+        &mut p,
+        "@20 COST=2\n@21 COST=5\n@22 COST=1\n@31 COST=6",
+    );
+    let marks = |t: &Tracker, id| {
+        t.highlight_related(id, MatchSide::Me, None)
+            .unwrap()
+            .targets
+    };
+    for (id, first_secondary, second_secondary) in
+        [("JAIL_377", false, true), ("JAIL_379", true, false)]
+    {
         let targets = marks(&t, id);
         for (entity, secondary) in [(20, first_secondary), (21, second_secondary)] {
-            assert!(targets.iter().any(|r| r.entity_id == Some(entity) && r.secondary == secondary));
+            assert!(targets
+                .iter()
+                .any(|r| r.entity_id == Some(entity) && r.secondary == secondary));
         }
-        assert!(!targets.iter().any(|r| r.card_id == "TEST_SPELL" && r.entity_id.is_none()));
+        assert!(!targets
+            .iter()
+            .any(|r| r.card_id == "TEST_SPELL" && r.entity_id.is_none()));
     }
     for id in ["JAIL_327", "JAIL_516"] {
-        let q = CardQueryContext { side: MatchSide::Me, entity_id: None, match_started_at: t.match_started_at().unwrap() };
+        let q = CardQueryContext {
+            side: MatchSide::Me,
+            entity_id: None,
+            match_started_at: t.match_started_at().unwrap(),
+        };
         let pool = t.card_related_context(id, Some(&q)).dynamic.unwrap();
-        assert_eq!(pool.cards.iter().map(|c| (c.card_id.as_str(), c.cost)).collect::<Vec<_>>(), [("TEST_MINION", 1)]);
+        assert_eq!(
+            pool.cards
+                .iter()
+                .map(|c| (c.card_id.as_str(), c.cost))
+                .collect::<Vec<_>>(),
+            [("TEST_MINION", 1)]
+        );
         assert_eq!(pool.unknown_count, Some(1));
         assert!(marks(&t, id).iter().any(|r| r.entity_id == Some(22)));
-        assert!(t.highlight_related(id, MatchSide::Opp, None).unwrap().targets.is_empty());
+        assert!(t
+            .highlight_related(id, MatchSide::Opp, None)
+            .unwrap()
+            .targets
+            .is_empty());
     }
     let spring = marks(&t, "BE_251");
-    assert!(spring.iter().any(|r| r.card_id == "TEST_SPELL" && !r.secondary));
-    assert!(spring.iter().any(|r| r.card_id == "TEST_MINION" && r.secondary));
+    assert!(spring
+        .iter()
+        .any(|r| r.card_id == "TEST_SPELL" && !r.secondary));
+    assert!(spring
+        .iter()
+        .any(|r| r.card_id == "TEST_MINION" && r.secondary));
     log(&mut t, &mut p, "@22 COST=4\n@20 z=HAND");
     assert!(marks(&t, "JAIL_516").is_empty());
-    assert!(!marks(&t, "JAIL_377").iter().any(|r| r.entity_id == Some(20)));
+    assert!(!marks(&t, "JAIL_377")
+        .iter()
+        .any(|r| r.entity_id == Some(20)));
 }
 
 #[test]
 fn reinforcement_aura_records_only_its_own_recruits_after_play() {
-    let mut t = custom_tracker(vec![
-        card("JAIL_327", 9504, "援军光环", 3, "SPELL"),
-        card("TEST_RECRUIT", 9512, "候选随从", 2, "MINION"),
-    ], &[], &[]);
-    let mut parser = begin(&mut t, "30:JAIL_327:2:HAND 31:TEST_RECRUIT:2:DECK 32:TEST_RECRUIT:2:DECK 33:TEST_RECRUIT:1:DECK");
+    let mut t = custom_tracker(
+        vec![
+            card("JAIL_327", 9504, "援军光环", 3, "SPELL"),
+            card("TEST_RECRUIT", 9512, "候选随从", 2, "MINION"),
+        ],
+        &[],
+        &[],
+    );
+    let mut parser = begin(
+        &mut t,
+        "30:JAIL_327:2:HAND 31:TEST_RECRUIT:2:DECK 32:TEST_RECRUIT:2:DECK 33:TEST_RECRUIT:1:DECK",
+    );
     log(&mut t, &mut parser, "@30 CARDTYPE=SPELL\n>PLAY 30 0\n@30 z=SECRET\n.\n@31 CARDTYPE=MINION\n@32 CARDTYPE=MINION\n@33 CARDTYPE=MINION\n>TRIGGER 30 0\n@31 z=PLAY\n>POWER 31 0\n@32 z=PLAY\n.\n@33 z=PLAY\n.");
-    let query = CardQueryContext { side: MatchSide::Opp, entity_id: None, match_started_at: t.match_started_at().unwrap() };
+    let query = CardQueryContext {
+        side: MatchSide::Opp,
+        entity_id: None,
+        match_started_at: t.match_started_at().unwrap(),
+    };
     let row = t.opponent_row_details("JAIL_327", Some(&query));
-    assert_eq!(row.later_summons.iter().map(|card| card.card_id.as_str()).collect::<Vec<_>>(), ["TEST_RECRUIT"]);
+    assert_eq!(
+        row.later_summons
+            .iter()
+            .map(|card| card.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["TEST_RECRUIT"]
+    );
     assert!(row.dynamic.is_none());
 }
 
 #[test]
 fn unseen_atlas_counts_its_own_hand_slot_and_anonymous_cards_on_the_correct_side() {
-    let mut t = custom_tracker(vec![
-        card("JAIL_514", 9705, "秘密监控", 10, "SPELL"),
-        card("OTHER", 9706, "其他牌", 1, "MINION"),
-    ], &[], &[]);
+    let mut t = custom_tracker(
+        vec![
+            card("JAIL_514", 9705, "秘密监控", 10, "SPELL"),
+            card("OTHER", 9706, "其他牌", 1, "MINION"),
+        ],
+        &[],
+        &[],
+    );
     let mut p = begin(&mut t, "30:JAIL_514:1:HAND 31:OTHER:1:HAND 32:OTHER:1:DECK");
     log(&mut t, &mut p, "+40\n:p=2\n:z=HAND");
     let targets = |side| t.highlight_related("JAIL_514", side, None).unwrap().targets;
     let own = targets(MatchSide::Me);
-    assert_eq!(own.iter().filter_map(|r| r.entity_id).collect::<Vec<_>>(), [30, 31]);
-    assert!(own.iter().all(|r| r.zone == HighlightTargetZone::Hand && r.side == MatchSide::Me));
+    assert_eq!(
+        own.iter().filter_map(|r| r.entity_id).collect::<Vec<_>>(),
+        [30, 31]
+    );
+    assert!(own
+        .iter()
+        .all(|r| r.zone == HighlightTargetZone::Hand && r.side == MatchSide::Me));
     let opp = targets(MatchSide::Opp);
-    assert!(opp.iter().any(|r| r.entity_id == Some(40) && r.card_id.is_empty() && r.side == MatchSide::Opp));
+    assert!(opp
+        .iter()
+        .any(|r| r.entity_id == Some(40) && r.card_id.is_empty() && r.side == MatchSide::Opp));
     assert!(opp.iter().all(|r| r.entity_id != Some(30)));
     log(&mut t, &mut p, "@30 z=GRAVEYARD\n@40 z=DECK");
-    assert!(t.highlight_related("JAIL_514", MatchSide::Me, None).unwrap().targets.iter().all(|r| r.entity_id != Some(30)));
-    assert!(t.highlight_related("JAIL_514", MatchSide::Opp, None).unwrap().targets.iter().all(|r| r.entity_id != Some(40)));
+    assert!(t
+        .highlight_related("JAIL_514", MatchSide::Me, None)
+        .unwrap()
+        .targets
+        .iter()
+        .all(|r| r.entity_id != Some(30)));
+    assert!(t
+        .highlight_related("JAIL_514", MatchSide::Opp, None)
+        .unwrap()
+        .targets
+        .iter()
+        .all(|r| r.entity_id != Some(40)));
 }
 
 #[test]
 fn equipped_weapon_conditions_use_the_current_owner_and_live_slot() {
-    let mut t = custom_tracker(vec![
-        card("TRL_349", 9700, "血顶战略家", 3, "MINION"),
-        card("WEAPON_A", 9701, "武器", 2, "WEAPON"),
-        card("WEAPON_B", 9702, "替换武器", 2, "WEAPON"),
-        card("EQUIP_SPELL", 9703, "装备武器的法术", 2, "SPELL"),
-        card("ATTACK_ONLY", 9704, "只加攻击的法术", 2, "SPELL"),
-    ], &[("EQUIP_SPELL", &["EQUIPS_WEAPON"]), ("ATTACK_ONLY", &["GIVES_HERO_ATTACK"])], &[]);
+    let mut t = custom_tracker(
+        vec![
+            card("TRL_349", 9700, "血顶战略家", 3, "MINION"),
+            card("WEAPON_A", 9701, "武器", 2, "WEAPON"),
+            card("WEAPON_B", 9702, "替换武器", 2, "WEAPON"),
+            card("EQUIP_SPELL", 9703, "装备武器的法术", 2, "SPELL"),
+            card("ATTACK_ONLY", 9704, "只加攻击的法术", 2, "SPELL"),
+        ],
+        &[
+            ("EQUIP_SPELL", &["EQUIPS_WEAPON"]),
+            ("ATTACK_ONLY", &["GIVES_HERO_ATTACK"]),
+        ],
+        &[],
+    );
     let mut p = begin(&mut t, "10:TRL_349:1:HAND 11:WEAPON_A:1:HAND 12:WEAPON_B:1:HAND 13:EQUIP_SPELL:1:HAND 14:ATTACK_ONLY:1:HAND 20:WEAPON_A:2:HAND 21:TRL_349:2:HAND");
     let hover = |tracker: &Tracker, side, entity| {
-        let context = CardQueryContext { side, entity_id: Some(entity), match_started_at: tracker.match_started_at().unwrap() };
+        let context = CardQueryContext {
+            side,
+            entity_id: Some(entity),
+            match_started_at: tracker.match_started_at().unwrap(),
+        };
         tracker.card_related_context("TRL_349", Some(&context))
     };
     let equipped = |tracker: &Tracker| tracker.condition_met_reason("TRL_349").is_some();
@@ -601,22 +999,54 @@ fn equipped_weapon_conditions_use_the_current_owner_and_live_slot() {
     let mine = hover(&t, MatchSide::Me, 10);
     assert!(mine.dynamic.is_none());
     let targets = mine.highlight.unwrap().targets;
-    assert!(targets.iter().all(|r| r.secondary && r.side == MatchSide::Me));
-    assert_eq!(targets.iter().filter_map(|r| r.entity_id).collect::<Vec<_>>(), [11,12,13]);
+    assert!(targets
+        .iter()
+        .all(|r| r.secondary && r.side == MatchSide::Me));
+    assert_eq!(
+        targets
+            .iter()
+            .filter_map(|r| r.entity_id)
+            .collect::<Vec<_>>(),
+        [11, 12, 13]
+    );
     let enemy = hover(&t, MatchSide::Opp, 21);
-    assert!(enemy.highlight.as_ref().unwrap().targets.iter().any(|r| r.entity_id == Some(20) && !r.secondary),
-        "side={:?}, highlights={:?}, equipment={:?}, unknown={:?}", enemy.query_side, enemy.highlight, t.cs.effects, t.cs.unknown_type_in_play);
+    assert!(
+        enemy
+            .highlight
+            .as_ref()
+            .unwrap()
+            .targets
+            .iter()
+            .any(|r| r.entity_id == Some(20) && !r.secondary),
+        "side={:?}, highlights={:?}, equipment={:?}, unknown={:?}",
+        enemy.query_side,
+        enemy.highlight,
+        t.cs.effects,
+        t.cs.unknown_type_in_play
+    );
     log(&mut t, &mut p, "@11 CARDTYPE=WEAPON\n@11 z=PLAY");
     for id in ["TRL_349", "CS3_022", "WC_024", "BE_169"] {
         assert!(t.condition_met_reason(id).is_some(), "{id}");
     }
-    let active = |tracker: &Tracker| hover(tracker, MatchSide::Me, 10).highlight.unwrap().targets
-        .into_iter().filter(|r| !r.secondary).map(|r| r.entity_id).collect::<Vec<_>>();
+    let active = |tracker: &Tracker| {
+        hover(tracker, MatchSide::Me, 10)
+            .highlight
+            .unwrap()
+            .targets
+            .into_iter()
+            .filter(|r| !r.secondary)
+            .map(|r| r.entity_id)
+            .collect::<Vec<_>>()
+    };
     assert_eq!(active(&t), [Some(11)]);
     log(&mut t, &mut p, "+92\n:p=1\n:z=PLAY");
     assert!(equipped(&t));
     assert_eq!(active(&t), [Some(11)]);
-    log(&mut t, &mut p, "@11 z=GRAVEYARD\n@12 CARDTYPE=WEAPON\n@12 z=PLAY");
+    log(
+        &mut t,
+        &mut p,
+        "@11 z=GRAVEYARD\n@12 CARDTYPE=WEAPON\n@12 z=PLAY",
+    );
     assert_eq!(active(&t), [Some(12)]);
     log(&mut t, &mut p, "@12 z=GRAVEYARD");
     assert!(!equipped(&t));
@@ -626,24 +1056,43 @@ fn equipped_weapon_conditions_use_the_current_owner_and_live_slot() {
 
 #[test]
 fn cannoneer_synergy_tracks_the_controller_zone_and_silence_of_each_copy() {
-    let mut t = custom_tracker(vec![
-        card("CAP_103", 9601, "手持火炮", 3, "WEAPON"),
-        card("CAP_106", 9602, "克罗雷船长", 5, "MINION"),
-        card("CAP_107", 9603, "火炮长", 1, "MINION"),
-        card("CAP_107t", 9604, "火炮手", 1, "MINION"),
-        card("DED_519", 9605, "迪菲亚炮手", 3, "MINION"),
-    ], &[], &[]);
+    let mut t = custom_tracker(
+        vec![
+            card("CAP_103", 9601, "手持火炮", 3, "WEAPON"),
+            card("CAP_106", 9602, "克罗雷船长", 5, "MINION"),
+            card("CAP_107", 9603, "火炮长", 1, "MINION"),
+            card("CAP_107t", 9604, "火炮手", 1, "MINION"),
+            card("DED_519", 9605, "迪菲亚炮手", 3, "MINION"),
+        ],
+        &[],
+        &[],
+    );
     let mut p = begin(&mut t, "10:CAP_103:1:HAND 11:CAP_106:1:HAND 12:CAP_107:1:HAND 13:CAP_107t:1:HAND 14:DED_519:1:HAND 20:CAP_107t:1:HAND 21:CAP_107t:1:HAND 22:CAP_107t:2:HAND");
     log(&mut t, &mut p, "@20 CARDTYPE=MINION\n@20 z=PLAY\n@21 CARDTYPE=MINION\n@21 z=PLAY\n@21 SILENCED=1\n@22 CARDTYPE=MINION\n@22 z=PLAY");
     let hover = |tracker: &Tracker, entity, id: &str| {
-        let context = CardQueryContext { side: MatchSide::Me, entity_id: Some(entity), match_started_at: tracker.match_started_at().unwrap() };
-        tracker.card_related_context(id, Some(&context)).highlight.unwrap().targets
+        let context = CardQueryContext {
+            side: MatchSide::Me,
+            entity_id: Some(entity),
+            match_started_at: tracker.match_started_at().unwrap(),
+        };
+        tracker
+            .card_related_context(id, Some(&context))
+            .highlight
+            .unwrap()
+            .targets
     };
     for (entity, id) in [(10, "CAP_103"), (11, "CAP_106"), (12, "CAP_107")] {
         let targets = hover(&t, entity, id);
-        assert!(targets.iter().all(|r| r.side == MatchSide::Me && !matches!(r.entity_id, Some(14 | 22))));
+        assert!(targets
+            .iter()
+            .all(|r| r.side == MatchSide::Me && !matches!(r.entity_id, Some(14 | 22))));
         for (target, secondary) in [(13, true), (20, id == "CAP_107"), (21, true)] {
-            assert!(targets.iter().any(|r| r.entity_id == Some(target) && r.secondary == secondary), "{id} / {target}: {targets:?}");
+            assert!(
+                targets
+                    .iter()
+                    .any(|r| r.entity_id == Some(target) && r.secondary == secondary),
+                "{id} / {target}: {targets:?}"
+            );
         }
     }
     let reverse = hover(&t, 13, "CAP_107t");
@@ -651,63 +1100,116 @@ fn cannoneer_synergy_tracks_the_controller_zone_and_silence_of_each_copy() {
         assert!(reverse.iter().any(|r| r.entity_id == Some(entity)));
     }
     log(&mut t, &mut p, "@20 z=GRAVEYARD");
-    assert!(hover(&t, 10, "CAP_103").iter().all(|r| r.entity_id != Some(20)));
+    assert!(hover(&t, 10, "CAP_103")
+        .iter()
+        .all(|r| r.entity_id != Some(20)));
 }
 
 #[test]
 fn arcanomicon_marks_only_friendly_leylines_and_support() {
-    let mut tracker = custom_tracker(vec![
-        card("MEND_505", 9401, "魔网地图", 6, "SPELL"),
-        card("MEND_500", 9402, "迸发魔网", 4, "SPELL"),
-        card("MEND_506", 9403, "秘魔刃豹", 2, "MINION"),
-        card("LOOT_537", 9404, "魔网操控者", 4, "MINION"),
-    ], &[], &[]);
+    let mut tracker = custom_tracker(
+        vec![
+            card("MEND_505", 9401, "魔网地图", 6, "SPELL"),
+            card("MEND_500", 9402, "迸发魔网", 4, "SPELL"),
+            card("MEND_506", 9403, "秘魔刃豹", 2, "MINION"),
+            card("LOOT_537", 9404, "魔网操控者", 4, "MINION"),
+        ],
+        &[],
+        &[],
+    );
     begin(&mut tracker, "10:MEND_505:1:HAND 11:MEND_500:1:HAND 12:MEND_506:1:HAND 13:LOOT_537:1:HAND 14:MEND_505:1:HAND 20:MEND_505:2:HAND 21:MEND_500:2:HAND 22:LOOT_537:2:HAND");
     let hover = |side, entity, id: &str| {
-        let query = CardQueryContext { side, entity_id: Some(entity), match_started_at: tracker.match_started_at().unwrap() };
-        tracker.card_related_context(id, Some(&query)).highlight.unwrap().targets
+        let query = CardQueryContext {
+            side,
+            entity_id: Some(entity),
+            match_started_at: tracker.match_started_at().unwrap(),
+        };
+        tracker
+            .card_related_context(id, Some(&query))
+            .highlight
+            .unwrap()
+            .targets
     };
     let own = hover(MatchSide::Me, 10, "MEND_505");
-    assert!(own.iter().all(|t| t.side == MatchSide::Me && !matches!(t.entity_id, Some(10 | 13))));
+    assert!(own
+        .iter()
+        .all(|t| t.side == MatchSide::Me && !matches!(t.entity_id, Some(10 | 13))));
     assert!(own.iter().any(|t| t.entity_id == Some(11) && !t.secondary));
     for entity in [12, 14] {
-        assert!(own.iter().any(|t| t.entity_id == Some(entity) && t.secondary));
+        assert!(own
+            .iter()
+            .any(|t| t.entity_id == Some(entity) && t.secondary));
     }
-    assert!(hover(MatchSide::Me, 11, "MEND_500").iter().any(|t| t.entity_id == Some(10) && !t.secondary));
+    assert!(hover(MatchSide::Me, 11, "MEND_500")
+        .iter()
+        .any(|t| t.entity_id == Some(10) && !t.secondary));
     let opponent = hover(MatchSide::Opp, 20, "MEND_505");
     assert_eq!(opponent.len(), 1);
-    assert_eq!((opponent[0].side, opponent[0].entity_id, opponent[0].secondary), (MatchSide::Opp, Some(21), false));
+    assert_eq!(
+        (
+            opponent[0].side,
+            opponent[0].entity_id,
+            opponent[0].secondary
+        ),
+        (MatchSide::Opp, Some(21), false)
+    );
 }
 
 #[test]
 fn bottom_three_demons_follow_the_exact_copies_until_shuffle() {
     use hm_contract::types::{DeckKnownSource, DeckPosition, DeckPositionNamed};
     use hm_core::events::PowerEvent;
-    let mut t = custom_tracker(vec![
-        card("JAIL_510", 9101, "毁灭", 8, "SPELL"),
-        with_race(card("JAIL_399t1", 9102, "小鬼奶奶", 8, "MINION"), "DEMON"),
-    ], &[], &[]);
+    let mut t = custom_tracker(
+        vec![
+            card("JAIL_510", 9101, "毁灭", 8, "SPELL"),
+            with_race(card("JAIL_399t1", 9102, "小鬼奶奶", 8, "MINION"), "DEMON"),
+        ],
+        &[],
+        &[],
+    );
     let mut p = begin(&mut t, "16:JAIL_510:1:HAND 21:JAIL_399t1:1:DECK 22:JAIL_399t1:1:DECK 23:D_1:1:DECK 24:JAIL_399t1:1:DECK 25:JAIL_399t1:1:DECK 26:JAIL_399t1:2:DECK");
     let ids = |t: &Tracker| {
         let vm = query(t, "JAIL_510", MatchSide::Me).unwrap();
         assert!(vm.scoped_only);
-        vm.targets.into_iter().map(|row| {
-            assert_eq!(row.side, MatchSide::Me);
-            assert!(row.known_deck_only);
-            row.entity_id.unwrap()
-        }).collect::<std::collections::BTreeSet<_>>()
+        vm.targets
+            .into_iter()
+            .map(|row| {
+                assert_eq!(row.side, MatchSide::Me);
+                assert!(row.known_deck_only);
+                row.entity_id.unwrap()
+            })
+            .collect::<std::collections::BTreeSet<_>>()
     };
-    for (entity, card) in [(21,"JAIL_399t1"), (22,"JAIL_399t1"), (23,"D_1"), (24,"JAIL_399t1")] {
-        t.note_deck_known(entity, 1, card, DeckKnownSource::Reveal, Some(DeckPosition::Named(DeckPositionNamed::Bottom)));
+    for (entity, card) in [
+        (21, "JAIL_399t1"),
+        (22, "JAIL_399t1"),
+        (23, "D_1"),
+        (24, "JAIL_399t1"),
+    ] {
+        t.note_deck_known(
+            entity,
+            1,
+            card,
+            DeckKnownSource::Reveal,
+            Some(DeckPosition::Named(DeckPositionNamed::Bottom)),
+        );
     }
     assert_eq!(ids(&t), [22, 24].into());
     let reverse = |t: &Tracker, entity| {
         let request = CardQueryContext {
-            side: MatchSide::Me, entity_id: Some(entity), match_started_at: t.match_started_at().unwrap(),
+            side: MatchSide::Me,
+            entity_id: Some(entity),
+            match_started_at: t.match_started_at().unwrap(),
         };
-        t.card_related_context("JAIL_399t1", Some(&request)).highlight
-            .is_some_and(|h| h.targets.iter().any(|x| x.card_id == "JAIL_510"
-                && x.entity_id == Some(16) && x.zone == HighlightTargetZone::Hand))
+        t.card_related_context("JAIL_399t1", Some(&request))
+            .highlight
+            .is_some_and(|h| {
+                h.targets.iter().any(|x| {
+                    x.card_id == "JAIL_510"
+                        && x.entity_id == Some(16)
+                        && x.zone == HighlightTargetZone::Hand
+                })
+            })
     };
     assert!(reverse(&t, 22));
     assert!(!reverse(&t, 21));
@@ -721,7 +1223,11 @@ fn bottom_three_demons_follow_the_exact_copies_until_shuffle() {
     assert_eq!(ids(&t), [25].into());
     let deck = t.deck_vm().unwrap();
     assert!(deck.bottom_known.is_empty());
-    assert!(deck.other_known.unwrap().iter().any(|c| c.entity_id == Some(25)));
+    assert!(deck
+        .other_known
+        .unwrap()
+        .iter()
+        .any(|c| c.entity_id == Some(25)));
     log(&mut t, &mut p, "@25 ZONE_POSITION=0");
     assert!(ids(&t).is_empty());
     log(&mut t, &mut p, "@23 ZONE=HAND");
@@ -731,9 +1237,14 @@ fn bottom_three_demons_follow_the_exact_copies_until_shuffle() {
 #[test]
 fn hogger_separates_opening_copies_from_current_and_later_deck_entries() {
     use hm_core::test_support::scenario::parse;
-    let mut t = custom_tracker(vec![
-        with_rarity(card("JAIL_384", 9315, "破链灾星霍格", 7, "MINION"), "LEGENDARY"),
-    ], &[], &[]);
+    let mut t = custom_tracker(
+        vec![with_rarity(
+            card("JAIL_384", 9315, "破链灾星霍格", 7, "MINION"),
+            "LEGENDARY",
+        )],
+        &[],
+        &[],
+    );
     import_deck(&mut t, &[(9315, 1), (104, 1), (103, 1)]);
     let mut p = begin(&mut t, "30:JAIL_384:1:DECK 31:JAIL_384:2:DECK");
     let trigger = |p: &mut PowerLogParser, t: &mut Tracker, source| {
@@ -742,50 +1253,137 @@ fn hogger_separates_opening_copies_from_current_and_later_deck_entries() {
         t.feed_power_events(&events, false, true);
     };
     trigger(&mut p, &mut t, 30);
-    log(&mut t, &mut p, "+40 L_S\n:p=1\n:z=DECK\n:CREATOR=30\n+41\n:p=1\n:z=DECK\n\
-        >TRIGGER 31 0\n+42 L_B\n:p=1\n:z=DECK\n:CREATOR=31\n.\n.");
+    log(
+        &mut t,
+        &mut p,
+        "+40 L_S\n:p=1\n:z=DECK\n:CREATOR=30\n+41\n:p=1\n:z=DECK\n\
+        >TRIGGER 31 0\n+42 L_B\n:p=1\n:z=DECK\n:CREATOR=31\n.\n.",
+    );
     trigger(&mut p, &mut t, 31);
     let opposing_events = lines(&mut p, "+45\n:p=2\n:z=DECK\n.");
-    assert!(opposing_events.iter().any(|e| matches!(e, hm_core::events::PowerEvent::HoggerDeckCopies { controller: 2, .. })), "{opposing_events:?}");
+    assert!(
+        opposing_events.iter().any(|e| matches!(
+            e,
+            hm_core::events::PowerEvent::HoggerDeckCopies { controller: 2, .. }
+        )),
+        "{opposing_events:?}"
+    );
     t.feed_power_events(&opposing_events, false, true);
-    log(&mut t, &mut p, "+46 L_S\n:p=1\n:z=DECK\n:CREATOR=31\n@1 STEP=MAIN_ACTION");
-    let original = t.dynamic_related_for("JAIL_384", MatchSide::Me, Some(30)).unwrap();
-    assert_eq!(original.cards.iter().map(|card| card.card_id.as_str()).collect::<Vec<_>>(), ["L_S"]);
+    log(
+        &mut t,
+        &mut p,
+        "+46 L_S\n:p=1\n:z=DECK\n:CREATOR=31\n@1 STEP=MAIN_ACTION",
+    );
+    let original = t
+        .dynamic_related_for("JAIL_384", MatchSide::Me, Some(30))
+        .unwrap();
+    assert_eq!(
+        original
+            .cards
+            .iter()
+            .map(|card| card.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["L_S"]
+    );
     assert_eq!(original.unknown_count, Some(1));
-    let opponent = t.dynamic_related_for("JAIL_384", MatchSide::Opp, Some(31)).unwrap();
+    let opponent = t
+        .dynamic_related_for("JAIL_384", MatchSide::Opp, Some(31))
+        .unwrap();
     assert!(opponent.cards.is_empty());
     assert_eq!(opponent.unknown_count, Some(1));
     log(&mut t, &mut p, "~45 L_B\n:CREATOR=31\n@1 STEP=MAIN_ACTION");
-    let revealed = t.dynamic_related_for("JAIL_384", MatchSide::Opp, Some(31)).unwrap();
+    let revealed = t
+        .dynamic_related_for("JAIL_384", MatchSide::Opp, Some(31))
+        .unwrap();
     assert_eq!(revealed.cards[0].card_id, "L_B");
     assert_eq!(revealed.unknown_count, None);
-    log(&mut t, &mut p, "!41 L_B\n:CREATOR=30\n~41 L_B\n:CREATOR=30\n@1 STEP=MAIN_ACTION");
-    assert_eq!(t.dynamic_related_for("JAIL_384", MatchSide::Me, Some(30)).unwrap().unknown_count, Some(1));
-    assert!(t.dynamic_related_for("JAIL_384", MatchSide::Me, Some(31)).is_none());
-    let marks = t.highlight_related("JAIL_384", MatchSide::Me, Some(30)).unwrap().targets;
-    assert!(marks.iter().any(|mark| mark.entity_id == Some(40) && mark.known_deck_only));
-    assert!(!marks.iter().any(|mark| mark.card_id == "JAIL_384" || matches!(mark.entity_id, Some(42 | 46))));
+    log(
+        &mut t,
+        &mut p,
+        "!41 L_B\n:CREATOR=30\n~41 L_B\n:CREATOR=30\n@1 STEP=MAIN_ACTION",
+    );
+    assert_eq!(
+        t.dynamic_related_for("JAIL_384", MatchSide::Me, Some(30))
+            .unwrap()
+            .unknown_count,
+        Some(1)
+    );
+    assert!(t
+        .dynamic_related_for("JAIL_384", MatchSide::Me, Some(31))
+        .is_none());
+    let marks = t
+        .highlight_related("JAIL_384", MatchSide::Me, Some(30))
+        .unwrap()
+        .targets;
+    assert!(marks
+        .iter()
+        .any(|mark| mark.entity_id == Some(40) && mark.known_deck_only));
+    assert!(!marks
+        .iter()
+        .any(|mark| mark.card_id == "JAIL_384" || matches!(mark.entity_id, Some(42 | 46))));
 }
 
 #[test]
 fn epoch_keeps_last_turn_plays_separate_from_surviving_entities_and_destruction() {
-    let mut t = custom_tracker(vec![card("TIME_714", 9314, "时光领主埃博克", 6, "MINION")], &[], &[]);
-    let mut p = begin(&mut t, "20:M_1:1:HAND 21:M_1:1:HAND 22:M_1:1:DECK 30:TIME_714:2:HAND");
-    log(&mut t, &mut p, "@20 CARDTYPE=MINION\n@21 CARDTYPE=MINION\n@22 CARDTYPE=MINION\n\
+    let mut t = custom_tracker(
+        vec![card("TIME_714", 9314, "时光领主埃博克", 6, "MINION")],
+        &[],
+        &[],
+    );
+    let mut p = begin(
+        &mut t,
+        "20:M_1:1:HAND 21:M_1:1:HAND 22:M_1:1:DECK 30:TIME_714:2:HAND",
+    );
+    log(
+        &mut t,
+        &mut p,
+        "@20 CARDTYPE=MINION\n@21 CARDTYPE=MINION\n@22 CARDTYPE=MINION\n\
         >PLAY 20 0\n@20 z=PLAY\n.\n>PLAY 21 0\n@21 z=PLAY\n.\n@22 z=PLAY\n\
-        @1 TURN=4\n@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1");
-    let targets = |t: &Tracker| t.highlight_related("TIME_714", MatchSide::Opp, Some(30)).unwrap()
-        .targets.into_iter().filter_map(|target| target.entity_id).collect::<Vec<_>>();
+        @1 TURN=4\n@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1",
+    );
+    let targets = |t: &Tracker| {
+        t.highlight_related("TIME_714", MatchSide::Opp, Some(30))
+            .unwrap()
+            .targets
+            .into_iter()
+            .filter_map(|target| target.entity_id)
+            .collect::<Vec<_>>()
+    };
     assert_eq!(targets(&t), [20, 21]);
     log(&mut t, &mut p, "@21 z=HAND\n@21 z=PLAY");
-    assert_eq!(targets(&t), [20], "the same entity was summoned on its return");
-    log(&mut t, &mut p, "@30 CARDTYPE=MINION\n>PLAY 30 0\n@30 z=PLAY\n>POWER 30 0\n\
+    assert_eq!(
+        targets(&t),
+        [20],
+        "the same entity was summoned on its return"
+    );
+    log(
+        &mut t,
+        &mut p,
+        "@30 CARDTYPE=MINION\n>PLAY 30 0\n@30 z=PLAY\n>POWER 30 0\n\
         @20 TO_BE_DESTROYED=1\n>TRIGGER 22 0\n@21 TO_BE_DESTROYED=1\n.\n.\n.\n\
-        @20 z=GRAVEYARD\n@1 TURN=5\n@3 CURRENT_PLAYER=0\n@2 CURRENT_PLAYER=1");
-    let query = CardQueryContext { side: MatchSide::Opp, entity_id: None, match_started_at: t.match_started_at().unwrap() };
-    let branches = t.opponent_row_details("TIME_714", Some(&query)).dynamic.unwrap().branches.unwrap();
-    let ids = |label| branches.iter().find(|b| b.label == label).unwrap().cards.iter()
-        .map(|c| c.card_id.as_str()).collect::<Vec<_>>();
+        @20 z=GRAVEYARD\n@1 TURN=5\n@3 CURRENT_PLAYER=0\n@2 CURRENT_PLAYER=1",
+    );
+    let query = CardQueryContext {
+        side: MatchSide::Opp,
+        entity_id: None,
+        match_started_at: t.match_started_at().unwrap(),
+    };
+    let branches = t
+        .opponent_row_details("TIME_714", Some(&query))
+        .dynamic
+        .unwrap()
+        .branches
+        .unwrap();
+    let ids = |label| {
+        branches
+            .iter()
+            .find(|b| b.label == label)
+            .unwrap()
+            .cards
+            .iter()
+            .map(|c| c.card_id.as_str())
+            .collect::<Vec<_>>()
+    };
     assert_eq!(ids("epochLastTurn"), ["M_1", "M_1"]);
     assert_eq!(ids("frameJobDestroyTargets"), ["M_1"]);
 }
@@ -793,35 +1391,70 @@ fn epoch_keeps_last_turn_plays_separate_from_surviving_entities_and_destruction(
 #[test]
 fn enemy_deck_effects_keep_board_hand_deck_and_prior_plays_separate() {
     use hm_contract::types::DeckKnownSource;
-    let mut t = custom_tracker(vec![
-        card("CAP_401", 9303, "腐败警员", 3, "MINION"),
-        card("CAP_403", 9304, "陷害", 5, "SPELL"),
-        card("CAP_400t2t", 9305, "卧底小鬼", 1, "MINION"),
-    ], &[], &[]);
+    let mut t = custom_tracker(
+        vec![
+            card("CAP_401", 9303, "腐败警员", 3, "MINION"),
+            card("CAP_403", 9304, "陷害", 5, "SPELL"),
+            card("CAP_400t2t", 9305, "卧底小鬼", 1, "MINION"),
+        ],
+        &[],
+        &[],
+    );
     let mut p = begin(&mut t, "10:CAP_401:1:HAND 11:CAP_403:1:HAND 20:CAP_400t2t:2:HAND 21:CAP_400t2t:2:DECK 22:M_1:2:HAND 23:M_1:2:DECK 24:S_1:2:DECK 25:M_1:1:HAND 30:CAP_403:2:HAND 31:CAP_401:2:HAND 32:CAP_400t2t:1:DECK");
-    for (entity, owner, card) in [(21,2,"CAP_400t2t"), (23,2,"M_1"), (24,2,"S_1"), (32,1,"CAP_400t2t")] {
+    for (entity, owner, card) in [
+        (21, 2, "CAP_400t2t"),
+        (23, 2, "M_1"),
+        (24, 2, "S_1"),
+        (32, 1, "CAP_400t2t"),
+    ] {
         t.note_deck_known(entity, owner, card, DeckKnownSource::Reveal, None);
     }
-    log(&mut t, &mut p, "@22 CARDTYPE=MINION\n@22 z=PLAY\n@25 CARDTYPE=MINION\n@25 z=PLAY");
+    log(
+        &mut t,
+        &mut p,
+        "@22 CARDTYPE=MINION\n@22 z=PLAY\n@25 CARDTYPE=MINION\n@25 z=PLAY",
+    );
     let marks = |t: &Tracker, id, side| t.highlight_related(id, side, None).unwrap().targets;
     let constable = marks(&t, "CAP_401", MatchSide::Me);
     assert_eq!(constable.len(), 2);
-    assert!(constable.iter().all(|r| r.side == MatchSide::Opp && r.card_id == "CAP_400t2t"));
-    assert!(constable.iter().any(|r| r.zone == HighlightTargetZone::Hand && r.entity_id == Some(20) && r.secondary));
-    assert!(constable.iter().any(|r| r.zone == HighlightTargetZone::Deck && !r.secondary));
+    assert!(constable
+        .iter()
+        .all(|r| r.side == MatchSide::Opp && r.card_id == "CAP_400t2t"));
+    assert!(constable
+        .iter()
+        .any(|r| r.zone == HighlightTargetZone::Hand && r.entity_id == Some(20) && r.secondary));
+    assert!(constable
+        .iter()
+        .any(|r| r.zone == HighlightTargetZone::Deck && !r.secondary));
     let spell = marks(&t, "CAP_403", MatchSide::Me);
     assert_eq!(spell.len(), 3, "targets {spell:?}");
-    assert!(spell.iter().any(|r| r.zone == HighlightTargetZone::Board && r.entity_id == Some(22) && !r.secondary));
-    assert_eq!(spell.iter().filter(|r| r.secondary && r.zone == HighlightTargetZone::Deck).count(), 2);
-    assert!(marks(&t, "CAP_403", MatchSide::Opp).iter().any(|r| r.side == MatchSide::Me && r.entity_id == Some(25)));
+    assert!(spell
+        .iter()
+        .any(|r| r.zone == HighlightTargetZone::Board && r.entity_id == Some(22) && !r.secondary));
+    assert_eq!(
+        spell
+            .iter()
+            .filter(|r| r.secondary && r.zone == HighlightTargetZone::Deck)
+            .count(),
+        2
+    );
+    assert!(marks(&t, "CAP_403", MatchSide::Opp)
+        .iter()
+        .any(|r| r.side == MatchSide::Me && r.entity_id == Some(25)));
 
     log(&mut t, &mut p, "@30 CARDTYPE=SPELL\n>PLAY 30 0\n@30 z=PLAY\n>POWER 30 0\n@25 TO_BE_DESTROYED=1\n@22 TO_BE_DESTROYED=1\n+89 CAP_400t2t\n:p=2\n:z=SETASIDE\n:LINKED_ENTITY=32");
     let mut events = Vec::new();
     let option = "Entities[0]=[entityName=卧底小鬼 id=89 zone=SETASIDE zonePos=0 cardId=CAP_400t2t player=2]";
     for (kind, text) in [
         ("Game", "PlayerID=2, PlayerName=Bob#222"),
-        ("EntityChoices", "id=8 Player=Bob#222 TaskList=1 ChoiceType=GENERAL CountMin=1 CountMax=1"),
-        ("EntityChoices", "Source=[entityName=陷害 id=30 zone=PLAY zonePos=0 cardId=CAP_403 player=2]"),
+        (
+            "EntityChoices",
+            "id=8 Player=Bob#222 TaskList=1 ChoiceType=GENERAL CountMin=1 CountMax=1",
+        ),
+        (
+            "EntityChoices",
+            "Source=[entityName=陷害 id=30 zone=PLAY zonePos=0 cardId=CAP_403 player=2]",
+        ),
         ("EntityChoices", option),
         ("EntitiesChosen", "id=8 Player=Bob#222 EntitiesCount=1"),
         ("EntitiesChosen", option),
@@ -830,9 +1463,16 @@ fn enemy_deck_effects_keep_board_hand_deck_and_prior_plays_separate() {
     }
     t.feed_power_events(&events, false, true);
     log(&mut t, &mut p, ".\n@30 z=GRAVEYARD\n.");
-    let row = |t: &Tracker, id| t.opponent_row_details(id, Some(&CardQueryContext {
-        side: MatchSide::Opp, entity_id: None, match_started_at: t.match_started_at().unwrap(),
-    }));
+    let row = |t: &Tracker, id| {
+        t.opponent_row_details(
+            id,
+            Some(&CardQueryContext {
+                side: MatchSide::Opp,
+                entity_id: None,
+                match_started_at: t.match_started_at().unwrap(),
+            }),
+        )
+    };
     let details = row(&t, "CAP_403");
     assert!(details.highlight.unwrap().targets.is_empty());
     let groups = details.dynamic.unwrap().branches.unwrap();
@@ -841,12 +1481,24 @@ fn enemy_deck_effects_keep_board_hand_deck_and_prior_plays_separate() {
     assert_eq!(groups[0].cards.len(), 1);
     assert_eq!(groups[1].label, "frameJobTop");
     assert_eq!(groups[1].cards[0].card_id, "CAP_400t2t");
-    log(&mut t, &mut p, "@30 z=HAND\n>PLAY 30 0\n@30 z=PLAY\n>POWER 30 0\n.\n@30 z=GRAVEYARD\n.");
-    assert!(row(&t, "CAP_403").dynamic.as_ref().and_then(|pool| pool.branches.as_ref())
+    log(
+        &mut t,
+        &mut p,
+        "@30 z=HAND\n>PLAY 30 0\n@30 z=PLAY\n>POWER 30 0\n.\n@30 z=GRAVEYARD\n.",
+    );
+    assert!(row(&t, "CAP_403")
+        .dynamic
+        .as_ref()
+        .and_then(|pool| pool.branches.as_ref())
         .is_none_or(|branches| !branches.iter().any(|b| b.label.starts_with("frameJob"))));
 
     log(&mut t, &mut p, "@31 CARDTYPE=MINION\n>PLAY 31 0\n@31 z=PLAY\n>POWER 31 0\n+100 CAP_401e\n:p=2\n:t=ENCHANTMENT\n:z=PLAY\n:ATTACHED=32\n.\n.");
-    let group = row(&t, "CAP_401").dynamic.unwrap().branches.unwrap().remove(0);
+    let group = row(&t, "CAP_401")
+        .dynamic
+        .unwrap()
+        .branches
+        .unwrap()
+        .remove(0);
     assert_eq!(group.label, "frameJobTop");
     assert_eq!(group.cards[0].card_id, "CAP_400t2t");
 }
@@ -854,14 +1506,25 @@ fn enemy_deck_effects_keep_board_hand_deck_and_prior_plays_separate() {
 #[test]
 fn crystalline_oracle_copies_from_the_other_deck_and_counts_unknown_copies() {
     use hm_contract::types::{DeckKnownSource, PoolSource};
-    let mut t = custom_tracker(vec![
-        card("UNG_032", 9301, "结晶预言者", 1, "MINION"),
-    ], &[], &[]);
+    let mut t = custom_tracker(
+        vec![card("UNG_032", 9301, "结晶预言者", 1, "MINION")],
+        &[],
+        &[],
+    );
     let mut p = begin(&mut t, "16:UNG_032:1:HAND 25:M_1:1:DECK 26:M_1:1:DECK 27::1:DECK 36:UNG_032:2:PLAY 45:D_1:2:DECK 46::2:DECK");
-    let details = |t: &Tracker, side, entity_id| t.card_related_context("UNG_032", Some(&CardQueryContext {
-        side, entity_id: Some(entity_id), match_started_at: t.match_started_at().unwrap(),
-    }));
-    for id in [25, 26] { t.note_deck_known(id, 1, "M_1", DeckKnownSource::Reveal, None); }
+    let details = |t: &Tracker, side, entity_id| {
+        t.card_related_context(
+            "UNG_032",
+            Some(&CardQueryContext {
+                side,
+                entity_id: Some(entity_id),
+                match_started_at: t.match_started_at().unwrap(),
+            }),
+        )
+    };
+    for id in [25, 26] {
+        t.note_deck_known(id, 1, "M_1", DeckKnownSource::Reveal, None);
+    }
     t.note_deck_known(45, 2, "D_1", DeckKnownSource::Reveal, None);
     log(&mut t, &mut p, "@36 CARDTYPE=MINION");
     // Establish the opposing board entity via its entry to play.
@@ -874,20 +1537,40 @@ fn crystalline_oracle_copies_from_the_other_deck_and_counts_unknown_copies() {
         assert_eq!(detail.query_side, Some(side));
         let pool = detail.dynamic.unwrap();
         assert_eq!(pool.pool_source, Some(PoolSource::OppDeck));
-        assert_eq!(pool.cards.iter().map(|c| c.card_id.as_str()).collect::<Vec<_>>(), [expected]);
+        assert_eq!(
+            pool.cards
+                .iter()
+                .map(|c| c.card_id.as_str())
+                .collect::<Vec<_>>(),
+            [expected]
+        );
         assert_eq!(pool.unknown_count, Some(1));
         let marks = detail.highlight.unwrap();
-        let entities: Vec<_> = marks.targets.iter().map(|target| {
-            assert_eq!(target.side, target_side);
-            assert_eq!(target.zone, HighlightTargetZone::Deck);
-            assert_eq!(target.card_id, expected);
-            assert!(target.known_deck_only);
-            target.entity_id.unwrap()
-        }).collect();
-        assert_eq!(entities, if target_side == MatchSide::Me { vec![25, 26] } else { vec![45] });
+        let entities: Vec<_> = marks
+            .targets
+            .iter()
+            .map(|target| {
+                assert_eq!(target.side, target_side);
+                assert_eq!(target.zone, HighlightTargetZone::Deck);
+                assert_eq!(target.card_id, expected);
+                assert!(target.known_deck_only);
+                target.entity_id.unwrap()
+            })
+            .collect();
+        assert_eq!(
+            entities,
+            if target_side == MatchSide::Me {
+                vec![25, 26]
+            } else {
+                vec![45]
+            }
+        );
     }
     let code = hm_core::test_support::scenario::deck_code(&DeckDefinition {
-        format: 2, heroes: vec![637], cards: vec![(101, 1), (103, 1)], sideboards: vec![],
+        format: 2,
+        heroes: vec![637],
+        cards: vec![(101, 1), (103, 1)],
+        sideboards: vec![],
     });
     t.import_opponent_deck(&code).unwrap();
     assert!(t.opp_vm().deck_model_reliable);
@@ -902,53 +1585,85 @@ fn crystalline_oracle_copies_from_the_other_deck_and_counts_unknown_copies() {
 
 #[test]
 fn shade_separates_copied_cards_from_cards_that_make_copies() {
-    let mut t = custom_tracker(vec![
-        card("UNG_032", 9301, "结晶预言者", 1, "MINION"),
-        card("JAIL_434", 9302, "被奴役的影魔", 2, "MINION"),
-    ], &[("UNG_032", &["COPIES_FROM_OPPONENT"])], &[]);
-    let mut p = begin(&mut t, "16:JAIL_434:1:HAND 20:UNG_032:1:HAND 22:M_1:1:HAND 25:UNG_032:1:PLAY 30:M_1:2:DECK");
+    let mut t = custom_tracker(
+        vec![
+            card("UNG_032", 9301, "结晶预言者", 1, "MINION"),
+            card("JAIL_434", 9302, "被奴役的影魔", 2, "MINION"),
+        ],
+        &[("UNG_032", &["COPIES_FROM_OPPONENT"])],
+        &[],
+    );
+    let mut p = begin(
+        &mut t,
+        "16:JAIL_434:1:HAND 20:UNG_032:1:HAND 22:M_1:1:HAND 25:UNG_032:1:PLAY 30:M_1:2:DECK",
+    );
     log(&mut t, &mut p, "@25 CARDTYPE=MINION\n@30 CARDTYPE=MINION\n>TRIGGER 25 0\n+100 M_1\n:p=1\n:t=M\n:z=HAND\n:CREATOR=25\n.");
     let check = |t: &Tracker| {
-        let ctx = CardQueryContext { side: MatchSide::Me, entity_id: Some(16),
-            match_started_at: t.match_started_at().unwrap() };
+        let ctx = CardQueryContext {
+            side: MatchSide::Me,
+            entity_id: Some(16),
+            match_started_at: t.match_started_at().unwrap(),
+        };
         t.card_related_context("JAIL_434", Some(&ctx))
     };
     let detail = check(&t);
     let vm = detail.highlight.unwrap();
     assert!(vm.scoped_only);
-    assert!(vm.targets.iter().any(|r| r.entity_id == Some(20) && r.secondary));
-    assert!(vm.targets.iter().any(|r| r.entity_id == Some(100) && !r.secondary));
+    assert!(vm
+        .targets
+        .iter()
+        .any(|r| r.entity_id == Some(20) && r.secondary));
+    assert!(vm
+        .targets
+        .iter()
+        .any(|r| r.entity_id == Some(100) && !r.secondary));
     assert!(!vm.targets.iter().any(|r| r.entity_id == Some(22)));
     assert_eq!(detail.dynamic.unwrap().cards[0].card_id, "M_1");
     for (id, entity, planned) in [("UNG_032", 20, true), ("M_1", 100, false)] {
-        let ctx = CardQueryContext { side: MatchSide::Me, entity_id: Some(entity),
-            match_started_at: t.match_started_at().unwrap() };
+        let ctx = CardQueryContext {
+            side: MatchSide::Me,
+            entity_id: Some(entity),
+            match_started_at: t.match_started_at().unwrap(),
+        };
         let reverse = t.card_related_context(id, Some(&ctx)).highlight.unwrap();
-        assert!(reverse.targets.iter().any(|r| r.card_id == "JAIL_434" && r.entity_id == Some(16)
-            && r.secondary == planned));
+        assert!(reverse
+            .targets
+            .iter()
+            .any(|r| r.card_id == "JAIL_434" && r.entity_id == Some(16) && r.secondary == planned));
     }
     log(&mut t, &mut p, "@100 ZONE=GRAVEYARD");
     assert!(check(&t).dynamic.is_none());
     log(&mut t, &mut p, "+101 M_1\n:p=1\n:t=M\n:z=HAND\n:COPIED_FROM_ENTITY_ID=30\n+102 M_1\n:p=1\n:t=M\n:z=HAND\n:COPIED_FROM_ENTITY_ID=22\n+103 S_1\n:p=1\n:t=S\n:z=HAND\n:COPIED_FROM_ENTITY_ID=30\n@1 STEP=MAIN_ACTION");
     let vm = check(&t).highlight.unwrap();
-    let direct = vm.targets.iter().filter(|r| !r.secondary).map(|r| r.entity_id).collect::<Vec<_>>();
+    let direct = vm
+        .targets
+        .iter()
+        .filter(|r| !r.secondary)
+        .map(|r| r.entity_id)
+        .collect::<Vec<_>>();
     assert_eq!(direct, [Some(101)]);
 }
 
 #[test]
 fn customs_enforcer_marks_only_the_created_copy_of_a_known_opposing_deck_card() {
     use hm_contract::types::DeckKnownSource;
-    let mut t = custom_tracker(vec![
-        card("VAC_440", 9201, "海关执法者", 4, "MINION"),
-    ], &[], &[]);
+    let mut t = custom_tracker(
+        vec![card("VAC_440", 9201, "海关执法者", 4, "MINION")],
+        &[],
+        &[],
+    );
     let mut p = begin(&mut t, "16:VAC_440:1:HAND 27:M_1:2:DECK 60:M_2:2:PLAY");
     log(&mut t, &mut p, "+61 HERO_08\n:p=2\n:t=H\n:z=PLAY\n@3 HERO_ENTITY=61\n@60 CARDTYPE=MINION\n>TRIGGER 60 0\n+128 M_1\n:p=2\n:t=M\n:z=DECK\n:CREATOR=60\n.");
     for entity in [27, 128] {
         t.note_deck_known(entity, 2, "M_1", DeckKnownSource::Reveal, None);
     }
     let vm = query(&t, "VAC_440", MatchSide::Me).unwrap();
-    let copies: Vec<_> = vm.targets.iter().filter(|r| r.zone == HighlightTargetZone::Deck)
-        .map(|r| (r.entity_id, r.side, r.known_deck_only)).collect();
+    let copies: Vec<_> = vm
+        .targets
+        .iter()
+        .filter(|r| r.zone == HighlightTargetZone::Deck)
+        .map(|r| (r.entity_id, r.side, r.known_deck_only))
+        .collect();
     assert_eq!(copies, [(Some(128), MatchSide::Opp, true)]);
 }
 
@@ -957,7 +1672,10 @@ fn cost_highlights_match_observed_hand_slots_and_mark_deck_planning_separately()
     let mut t = tracker(&[]);
     import_deck(&mut t, &[(108, 1), (201, 1)]);
     let mut p = begin(&mut t, "16:WW_901:1:HAND 17:WW_901:1:HAND 21:M_1:1:HAND 22:M_1:1:HAND 23:D_2:1:HAND 24:M_1:1:HAND 25:M_1:2:HAND");
-    log(&mut t, &mut p, "+@16 ZONE_POSITION=1
+    log(
+        &mut t,
+        &mut p,
+        "+@16 ZONE_POSITION=1
 @17 ZONE_POSITION=2
 @21 ZONE_POSITION=3
 @22 ZONE_POSITION=4
@@ -969,19 +1687,28 @@ fn cost_highlights_match_observed_hand_slots_and_mark_deck_planning_separately()
 @21 COST=3
 @22 COST=2
 @23 COST=2
-@25 COST=2");
+@25 COST=2",
+    );
     let query = CardQueryContext {
-        side: MatchSide::Me, entity_id: Some(16),
+        side: MatchSide::Me,
+        entity_id: Some(16),
         match_started_at: t.match_started_at().expect("对局中"),
     };
-    let vm = t.card_related_context("WW_901", Some(&query)).highlight.expect("费用高亮");
+    let vm = t
+        .card_related_context("WW_901", Some(&query))
+        .highlight
+        .expect("费用高亮");
     let hand_targets = |vm: &HighlightVM| {
-        let mut positions = vm.targets.iter().filter(|target| target.zone == HighlightTargetZone::Hand)
+        let mut positions = vm
+            .targets
+            .iter()
+            .filter(|target| target.zone == HighlightTargetZone::Hand)
             .map(|target| {
                 assert_eq!(target.side, MatchSide::Me);
                 assert!(!target.secondary);
                 target.hand_position.expect("精确手牌槽")
-            }).collect::<Vec<_>>();
+            })
+            .collect::<Vec<_>>();
         positions.sort_unstable();
         positions
     };
@@ -990,7 +1717,10 @@ fn cost_highlights_match_observed_hand_slots_and_mark_deck_planning_separately()
         target.zone == HighlightTargetZone::Deck && target.card_id == "M_2" && target.secondary
     }));
     log(&mut t, &mut p, "@22 COST=3\n@23 COST=INVALID");
-    let changed = t.card_related_context("WW_901", Some(&query)).highlight.expect("剩余同名实体");
+    let changed = t
+        .card_related_context("WW_901", Some(&query))
+        .highlight
+        .expect("剩余同名实体");
     assert_eq!(hand_targets(&changed), [2]);
     let line_dance = crate::query(&t, "WW_433", MatchSide::Me).expect("3 费手牌");
     assert_eq!(hand_targets(&line_dance), [3, 4]);
@@ -1084,7 +1814,10 @@ fn deck_is_skipped_while_the_deck_model_is_unreliable() {
             log(&mut t, &mut p, "@50 COUNTER=1");
         }
         log(&mut t, &mut p, ".");
-        assert_eq!((t.cs.deck_model_tainted.mine, t.cs.deck_model_tainted.opp), (false, !countered));
+        assert_eq!(
+            (t.cs.deck_model_tainted.mine, t.cs.deck_model_tainted.opp),
+            (false, !countered)
+        );
     }
 }
 
@@ -1173,15 +1906,27 @@ fn hovered_hand_cards_find_service_partners_by_entity_and_card_text() {
     let mut holy = card("HOLY_TEST", 9501, "神圣法术", 1, "SPELL");
     holy.spell_school = Some("HOLY".into());
     let suppliers = [
-        ("BE_541", "MINION"), ("JAIL_718", "MINION"), ("JAIL_880", "MINION"),
-        ("JAIL_802", "MINION"), ("VAC_954", "MINION"), ("BE_209", "MINION"),
-        ("BE_725", "MINION"), ("BE_723", "MINION"), ("JAIL_503", "WEAPON"),
+        ("BE_541", "MINION"),
+        ("JAIL_718", "MINION"),
+        ("JAIL_880", "MINION"),
+        ("JAIL_802", "MINION"),
+        ("VAC_954", "MINION"),
+        ("BE_209", "MINION"),
+        ("BE_725", "MINION"),
+        ("BE_723", "MINION"),
+        ("JAIL_503", "WEAPON"),
         ("JAIL_504", "MINION"),
     ];
     let mut extra = vec![
         holy,
-        with_mechanic(card("DR_TEST", 9502, "亡语随从", 3, "MINION"), "DEATHRATTLE"),
-        with_race(with_mechanic(card("BC_TEST", 9503, "战吼元素", 3, "MINION"), "BATTLECRY"), "ELEMENTAL"),
+        with_mechanic(
+            card("DR_TEST", 9502, "亡语随从", 3, "MINION"),
+            "DEATHRATTLE",
+        ),
+        with_race(
+            with_mechanic(card("BC_TEST", 9503, "战吼元素", 3, "MINION"), "BATTLECRY"),
+            "ELEMENTAL",
+        ),
         with_mechanic(card("CM_TEST", 9504, "连击随从", 2, "MINION"), "COMBO"),
         with_mechanic(card("CS_TEST", 9505, "连击法术", 2, "SPELL"), "COMBO"),
         card("GAME_005", 9506, "幸运币", 0, "SPELL"),
@@ -1190,9 +1935,13 @@ fn hovered_hand_cards_find_service_partners_by_entity_and_card_text() {
         extra.push(card(id, 9600 + i as i64, id, 3, kind));
     }
     for (id, first, expected) in [
-        ("HOLY_TEST", 0, vec![31,34]), ("DR_TEST", 0, vec![22,30,32]),
-        ("BC_TEST", 2, vec![22,33,35]), ("CM_TEST", 5, vec![22,36,37]),
-        ("CS_TEST", 0, vec![31]), ("CS_TEST", 5, vec![37]), ("GAME_005", 5, vec![38,39]),
+        ("HOLY_TEST", 0, vec![31, 34]),
+        ("DR_TEST", 0, vec![22, 30, 32]),
+        ("BC_TEST", 2, vec![22, 33, 35]),
+        ("CM_TEST", 5, vec![22, 36, 37]),
+        ("CS_TEST", 0, vec![31]),
+        ("CS_TEST", 5, vec![37]),
+        ("GAME_005", 5, vec![38, 39]),
     ] {
         let mut t = custom_tracker(extra.clone(), &[("GAME_005", &["IS_COIN"])], &[]);
         let mut deal = format!("16:{id}:1:HAND 22:JAIL_387:1:HAND 23:BE_725:2:HAND");
@@ -1201,10 +1950,19 @@ fn hovered_hand_cards_find_service_partners_by_entity_and_card_text() {
         }
         let _parser = begin(&mut t, &deal);
         let entity = 16;
-        let ctx = CardQueryContext { side: MatchSide::Me, entity_id: Some(entity),
-            match_started_at: t.match_started_at().unwrap() };
-        let mut actual: Vec<_> = t.card_related_context(id, Some(&ctx)).highlight.unwrap()
-            .targets.iter().filter_map(|target| target.entity_id).collect();
+        let ctx = CardQueryContext {
+            side: MatchSide::Me,
+            entity_id: Some(entity),
+            match_started_at: t.match_started_at().unwrap(),
+        };
+        let mut actual: Vec<_> = t
+            .card_related_context(id, Some(&ctx))
+            .highlight
+            .unwrap()
+            .targets
+            .iter()
+            .filter_map(|target| target.entity_id)
+            .collect();
         actual.sort_unstable();
         assert_eq!(actual, expected, "{id}");
     }
@@ -1214,14 +1972,27 @@ fn hovered_hand_cards_find_service_partners_by_entity_and_card_text() {
 fn unbound_deck_highlights_follow_revealed_copies_in_both_directions() {
     let mut holy = card("HOLY_TEST", 9501, "神圣法术", 1, "SPELL");
     holy.spell_school = Some("HOLY".into());
-    let mut t = custom_tracker(vec![holy, card("BE_171", 9502, "威能恐魔", 3, "MINION")], &[], &[]);
+    let mut t = custom_tracker(
+        vec![holy, card("BE_171", 9502, "威能恐魔", 3, "MINION")],
+        &[],
+        &[],
+    );
     let mut p = begin(&mut t,
         "16:HOLY_TEST:1:HAND 17:CATA_111:1:HAND 18:BE_171:1:HAND 30::1:DECK 31::1:DECK 32::1:DECK 33::2:DECK 34::1:DECK");
-    log(&mut t, &mut p, "~30 D_1\n~31 BE_171\n~32 HOLY_TEST\n~33 BE_171");
+    log(
+        &mut t,
+        &mut p,
+        "~30 D_1\n~31 BE_171\n~32 HOLY_TEST\n~33 BE_171",
+    );
     let in_deck = |t: &Tracker, id: &str, entity| {
-        let query = CardQueryContext { side: MatchSide::Me, entity_id: Some(entity),
-            match_started_at: t.match_started_at().unwrap() };
-        t.card_related_context(id, Some(&query)).highlight.into_iter()
+        let query = CardQueryContext {
+            side: MatchSide::Me,
+            entity_id: Some(entity),
+            match_started_at: t.match_started_at().unwrap(),
+        };
+        t.card_related_context(id, Some(&query))
+            .highlight
+            .into_iter()
             .flat_map(|highlight| highlight.targets)
             .filter(|target| target.zone == HighlightTargetZone::Deck)
             .map(|target| (target.entity_id, target.known_deck_only, target.secondary))
@@ -1240,45 +2011,81 @@ fn unbound_deck_highlights_follow_revealed_copies_in_both_directions() {
 fn treant_partners_distinguish_the_board_hand_and_generator_forms() {
     use hm_contract::arena_draft::ArenaDraftCondition;
     use hm_core::rules::arena_draft::{arena_draft_cards_link, ArenaDraftGeneration};
-    let mut t = custom_tracker(vec![
-        card("BOT_419", 9900, "Dendrologist", 2, "MINION"),
-        card("JAM_028", 9901, "Blood Treant", 5, "MINION"),
-        card("CORE_BOT_420", 9902, "Landscaping", 3, "SPELL"),
-        card("REV_336t4", 9903, "Infused Plot of Sin", 3, "SPELL"),
-        card("EDR_271", 9904, "Grove Shaper", 4, "MINION"),
-        card("TTN_950t", 9905, "Sapling", 1, "MINION"),
-        card("REV_336", 9906, "Plot of Sin", 3, "SPELL"),
-    ], &[("JAM_028", &["IS_TREANT"])], &[]);
+    let mut t = custom_tracker(
+        vec![
+            card("BOT_419", 9900, "Dendrologist", 2, "MINION"),
+            card("JAM_028", 9901, "Blood Treant", 5, "MINION"),
+            card("CORE_BOT_420", 9902, "Landscaping", 3, "SPELL"),
+            card("REV_336t4", 9903, "Infused Plot of Sin", 3, "SPELL"),
+            card("EDR_271", 9904, "Grove Shaper", 4, "MINION"),
+            card("TTN_950t", 9905, "Sapling", 1, "MINION"),
+            card("REV_336", 9906, "Plot of Sin", 3, "SPELL"),
+        ],
+        &[("JAM_028", &["IS_TREANT"])],
+        &[],
+    );
     let rules = repo_rules();
-    let deck = ["CORE_BOT_420", "EDR_271", "REV_336", "REV_336t4", "TTN_950t", "JAM_028"];
-    let options = ["BOT_419", "DRG_319", "TTN_927", "TTN_954", "BOT_523", "END_009"];
+    let deck = [
+        "CORE_BOT_420",
+        "EDR_271",
+        "REV_336",
+        "REV_336t4",
+        "TTN_950t",
+        "JAM_028",
+    ];
+    let options = [
+        "BOT_419", "DRG_319", "TTN_927", "TTN_954", "BOT_523", "END_009",
+    ];
     let draft = ArenaDraftGeneration::new(&*t.cards, Some(&rules), Some("DRUID"), &deck, &options);
     for source in options {
         for partner in deck {
             for (left, right) in [(source, partner), (partner, source)] {
                 let condition = matches!(partner, "CORE_BOT_420" | "EDR_271" | "REV_336")
                     .then_some(ArenaDraftCondition::ProvideTreant);
-                assert_eq!(draft.condition(&*t.cards, left, right), condition, "{left} + {right}");
+                assert_eq!(
+                    draft.condition(&*t.cards, left, right),
+                    condition,
+                    "{left} + {right}"
+                );
             }
-            assert_eq!(arena_draft_cards_link(&*t.cards, Some(&rules), source, partner),
-                partner == "JAM_028", "{source} + {partner}");
+            assert_eq!(
+                arena_draft_cards_link(&*t.cards, Some(&rules), source, partner),
+                partner == "JAM_028",
+                "{source} + {partner}"
+            );
         }
     }
 
     let mut p = begin(&mut t, "10:BOT_419:1:HAND 11:CORE_BOT_420:1:HAND 12:EDR_271:1:HAND 13:REV_336t4:1:HAND 14:TTN_950t:1:PLAY 15:JAM_028:1:PLAY 16:JAM_028:2:PLAY 17:JAM_028:1:HAND");
     let targets = |t: &Tracker, source, id| {
-        let q = CardQueryContext { side: MatchSide::Me, entity_id: Some(id), match_started_at: t.match_started_at().unwrap() };
-        let mut rows: Vec<_> = t.card_related_context(source, Some(&q)).highlight.into_iter()
-            .flat_map(|h| h.targets).filter_map(|r| Some((r.entity_id?, r.secondary))).collect();
+        let q = CardQueryContext {
+            side: MatchSide::Me,
+            entity_id: Some(id),
+            match_started_at: t.match_started_at().unwrap(),
+        };
+        let mut rows: Vec<_> = t
+            .card_related_context(source, Some(&q))
+            .highlight
+            .into_iter()
+            .flat_map(|h| h.targets)
+            .filter_map(|r| Some((r.entity_id?, r.secondary)))
+            .collect();
         rows.sort_unstable();
         rows
     };
-    assert_eq!(targets(&t, "BOT_419", 10), [(11,true),(12,true),(15,false),(17,true)]);
-    assert!(targets(&t, "CORE_BOT_420", 11).contains(&(10,true)));
+    assert_eq!(
+        targets(&t, "BOT_419", 10),
+        [(11, true), (12, true), (15, false), (17, true)]
+    );
+    assert!(targets(&t, "CORE_BOT_420", 11).contains(&(10, true)));
     log(&mut t, &mut p, "@15 DORMANT=1");
-    assert!(!targets(&t, "BOT_419", 10).iter().any(|&(entity,_)| entity == 15));
+    assert!(!targets(&t, "BOT_419", 10)
+        .iter()
+        .any(|&(entity, _)| entity == 15));
     log(&mut t, &mut p, ">PLAY 10 0\n@10 z=PLAY\n.");
-    assert!(!targets(&t, "CORE_BOT_420", 11).iter().any(|&(entity,_)| entity == 10));
+    assert!(!targets(&t, "CORE_BOT_420", 11)
+        .iter()
+        .any(|&(entity, _)| entity == 10));
     assert!(targets(&t, "BOT_419", 10).is_empty());
 }
 
@@ -1286,63 +2093,116 @@ fn treant_partners_distinguish_the_board_hand_and_generator_forms() {
 fn outcast_partners_distinguish_playable_cards_from_their_generators() {
     use hm_contract::arena_draft::ArenaDraftCondition;
     use hm_core::rules::arena_draft::{arena_draft_cards_link, arena_draft_condition};
-    let mut tracker = custom_tracker(vec![
-        card("RLK_210", 9901, "Wretched Exile", 2, "MINION"),
-        card("DMF_217", 9902, "Line Hopper", 3, "MINION"),
-        card("DMF_222", 9903, "Redeemed Pariah", 2, "MINION"),
-        card("RLK_215", 9904, "Felerin", 4, "MINION"),
-        card("NX2_025", 9905, "Calamity's Grasp", 1, "WEAPON"),
-        card("CORE_YOP_001", 9906, "Illidari Studies", 1, "SPELL"),
-        with_mechanic(card("BE_264", 9907, "Blind Harrower", 1, "MINION"), "OUTCAST"),
-        with_mechanic(card("BT_480", 9908, "Crimson Sigil Runner", 1, "MINION"), "OUTCAST"),
-    ], &[], &[]);
+    let mut tracker = custom_tracker(
+        vec![
+            card("RLK_210", 9901, "Wretched Exile", 2, "MINION"),
+            card("DMF_217", 9902, "Line Hopper", 3, "MINION"),
+            card("DMF_222", 9903, "Redeemed Pariah", 2, "MINION"),
+            card("RLK_215", 9904, "Felerin", 4, "MINION"),
+            card("NX2_025", 9905, "Calamity's Grasp", 1, "WEAPON"),
+            card("CORE_YOP_001", 9906, "Illidari Studies", 1, "SPELL"),
+            with_mechanic(
+                card("BE_264", 9907, "Blind Harrower", 1, "MINION"),
+                "OUTCAST",
+            ),
+            with_mechanic(
+                card("BT_480", 9908, "Crimson Sigil Runner", 1, "MINION"),
+                "OUTCAST",
+            ),
+        ],
+        &[],
+        &[],
+    );
     let rules = repo_rules();
     for consumer in ["RLK_210", "DMF_217", "DMF_222"] {
         for (partner, direct, condition) in [
-            ("CORE_YOP_001", false, Some(ArenaDraftCondition::GenerateOutcast)),
+            (
+                "CORE_YOP_001",
+                false,
+                Some(ArenaDraftCondition::GenerateOutcast),
+            ),
             ("RLK_215", false, Some(ArenaDraftCondition::GenerateOutcast)),
             ("NX2_025", false, Some(ArenaDraftCondition::GenerateOutcast)),
-            ("BE_264", true, None), ("BT_480", true, None), ("M_1", false, None),
+            ("BE_264", true, None),
+            ("BT_480", true, None),
+            ("M_1", false, None),
         ] {
             for (a, b) in [(consumer, partner), (partner, consumer)] {
-                assert_eq!(arena_draft_cards_link(&*tracker.cards, Some(&rules), a, b), direct, "{a} + {b}");
-                assert_eq!(arena_draft_condition(&*tracker.cards, a, b), condition, "{a} + {b}");
+                assert_eq!(
+                    arena_draft_cards_link(&*tracker.cards, Some(&rules), a, b),
+                    direct,
+                    "{a} + {b}"
+                );
+                assert_eq!(
+                    arena_draft_condition(&*tracker.cards, Some(&rules), a, b),
+                    condition,
+                    "{a} + {b}"
+                );
             }
         }
     }
     let mut p = begin(&mut tracker, "10:RLK_210:1:PLAY 11:RLK_215:1:HAND 12:NX2_025:1:HAND 13:CORE_YOP_001:1:HAND 14:BE_264:1:HAND 15:BT_480:1:HAND 16:M_1:1:HAND");
     log(&mut tracker, &mut p, "@10 CARDTYPE=MINION");
     let targets = |t: &Tracker, id, card| {
-        let query = CardQueryContext { side: MatchSide::Me, entity_id: Some(id), match_started_at: t.match_started_at().unwrap() };
-        let mut v: Vec<_> = t.card_related_context(card, Some(&query)).highlight.into_iter()
-            .flat_map(|h| h.targets).filter_map(|row| Some((row.entity_id?, row.secondary))).collect();
+        let query = CardQueryContext {
+            side: MatchSide::Me,
+            entity_id: Some(id),
+            match_started_at: t.match_started_at().unwrap(),
+        };
+        let mut v: Vec<_> = t
+            .card_related_context(card, Some(&query))
+            .highlight
+            .into_iter()
+            .flat_map(|h| h.targets)
+            .filter_map(|row| Some((row.entity_id?, row.secondary)))
+            .collect();
         v.sort_unstable();
         v
     };
-    assert_eq!(targets(&tracker, 10, "RLK_210"), [(11,true),(12,true),(13,true),(14,false),(15,false)]);
-    assert!(targets(&tracker, 11, "RLK_215").contains(&(10,true)));
+    assert_eq!(
+        targets(&tracker, 10, "RLK_210"),
+        [(11, true), (12, true), (13, true), (14, false), (15, false)]
+    );
+    assert!(targets(&tracker, 11, "RLK_215").contains(&(10, true)));
     log(&mut tracker, &mut p, "@10 SILENCED=1");
-    assert!(!targets(&tracker, 11, "RLK_215").iter().any(|(id,_)| *id == 10));
+    assert!(!targets(&tracker, 11, "RLK_215")
+        .iter()
+        .any(|(id, _)| *id == 10));
 }
 
 #[test]
 fn outcast_partners_that_draw_require_a_remaining_outcast_card() {
     use hm_contract::arena_draft::ArenaDraftCondition;
     use hm_core::rules::arena_draft::ArenaDraftGeneration;
-    let mut t = custom_tracker(vec![
-        card("RLK_210", 9901, "Wretched Exile", 2, "MINION"),
-        card("SCH_422", 9910, "Double Jump", 1, "SPELL"),
-        card("WW_408", 9911, "Bartend-O-Bot", 2, "MINION"),
-        with_mechanic(card("BT_480", 9908, "Crimson Sigil Runner", 1, "MINION"), "OUTCAST"),
-    ], &[], &[]);
+    let mut t = custom_tracker(
+        vec![
+            card("RLK_210", 9901, "Wretched Exile", 2, "MINION"),
+            card("SCH_422", 9910, "Double Jump", 1, "SPELL"),
+            card("WW_408", 9911, "Bartend-O-Bot", 2, "MINION"),
+            with_mechanic(
+                card("BT_480", 9908, "Crimson Sigil Runner", 1, "MINION"),
+                "OUTCAST",
+            ),
+        ],
+        &[],
+        &[],
+    );
     let rules = repo_rules();
     // A different offered card cannot supply the target of the option being picked.
     for (deck, expected) in [
         (vec!["RLK_210"], None),
-        (vec!["RLK_210", "BT_480"], Some(ArenaDraftCondition::DrawOutcast)),
+        (
+            vec!["RLK_210", "BT_480"],
+            Some(ArenaDraftCondition::DrawOutcast),
+        ),
     ] {
-        let draft = ArenaDraftGeneration::new(&*t.cards, Some(&rules), Some("DEMONHUNTER"),
-            &deck, &["SCH_422", "WW_408", "BT_480"]);
+        let draft = ArenaDraftGeneration::new(
+            &*t.cards,
+            Some(&rules),
+            Some("DEMONHUNTER"),
+            &deck,
+            &["SCH_422", "WW_408", "BT_480"],
+        );
         for tutor in ["SCH_422", "WW_408"] {
             assert_eq!(draft.condition(&*t.cards, "RLK_210", tutor), expected);
             assert_eq!(draft.condition(&*t.cards, tutor, "RLK_210"), expected);
@@ -1350,11 +2210,21 @@ fn outcast_partners_that_draw_require_a_remaining_outcast_card() {
     }
 
     import_deck(&mut t, &[(9908, 1), (9901, 1), (9910, 1), (9911, 1)]);
-    let mut p = begin(&mut t, "10:RLK_210:1:PLAY 11:SCH_422:1:HAND 12:WW_408:1:HAND 30:BT_480:1:DECK");
+    let mut p = begin(
+        &mut t,
+        "10:RLK_210:1:PLAY 11:SCH_422:1:HAND 12:WW_408:1:HAND 30:BT_480:1:DECK",
+    );
     log(&mut t, &mut p, "@10 CARDTYPE=MINION");
     let linked = |t: &Tracker, source, id, target| {
-        let q = CardQueryContext { side: MatchSide::Me, entity_id: Some(id), match_started_at: t.match_started_at().unwrap() };
-        t.card_related_context(source, Some(&q)).highlight.into_iter().flat_map(|h| h.targets)
+        let q = CardQueryContext {
+            side: MatchSide::Me,
+            entity_id: Some(id),
+            match_started_at: t.match_started_at().unwrap(),
+        };
+        t.card_related_context(source, Some(&q))
+            .highlight
+            .into_iter()
+            .flat_map(|h| h.targets)
             .any(|row| row.entity_id == Some(target) && row.secondary)
     };
     for (tutor, id) in [("SCH_422", 11), ("WW_408", 12)] {
@@ -1370,19 +2240,31 @@ fn outcast_partners_that_draw_require_a_remaining_outcast_card() {
 
 #[test]
 fn myrmidon_marks_both_hover_directions_only_for_reachable_friendly_copies() {
-    let mut tracker = custom_tracker(vec![
-        card("TID_098", 9511, "纳迦侍从", 3, "MINION"),
-        card("BT_025", 9512, "智慧圣契", 2, "SPELL"),
-        card("TSC_952", 9513, "神圣寿司卷", 1, "SPELL"),
-        card("BOT_234", 9514, "萎缩射线", 5, "SPELL"),
-    ], &[("BT_025", &["SYNERGY_TARGETS_MYRMIDON"])], &[]);
+    let mut tracker = custom_tracker(
+        vec![
+            card("TID_098", 9511, "纳迦侍从", 3, "MINION"),
+            card("BT_025", 9512, "智慧圣契", 2, "SPELL"),
+            card("TSC_952", 9513, "神圣寿司卷", 1, "SPELL"),
+            card("BOT_234", 9514, "萎缩射线", 5, "SPELL"),
+        ],
+        &[("BT_025", &["SYNERGY_TARGETS_MYRMIDON"])],
+        &[],
+    );
     let mut p = begin(&mut tracker, "10:TID_098:1:PLAY 11:TID_098:1:PLAY 12:TID_098:2:PLAY 13:TID_098:1:HAND 14:BT_025:1:HAND 15:TSC_952:1:HAND 16:BOT_234:1:HAND");
     log(&mut tracker, &mut p, "@10 CARDTYPE=MINION\n@11 CARDTYPE=MINION\n@12 CARDTYPE=MINION\n@10 IMMUNE=1\n@11 CANT_BE_TARGETED_BY_SPELLS=1");
     let partners = |t: &Tracker, card_id: &str, entity| {
-        let ctx = CardQueryContext { side: MatchSide::Me, entity_id: Some(entity),
-            match_started_at: t.match_started_at().unwrap() };
-        let mut ids: Vec<_> = t.card_related_context(card_id, Some(&ctx)).highlight.into_iter()
-            .flat_map(|highlight| highlight.targets).filter_map(|target| target.entity_id).collect();
+        let ctx = CardQueryContext {
+            side: MatchSide::Me,
+            entity_id: Some(entity),
+            match_started_at: t.match_started_at().unwrap(),
+        };
+        let mut ids: Vec<_> = t
+            .card_related_context(card_id, Some(&ctx))
+            .highlight
+            .into_iter()
+            .flat_map(|highlight| highlight.targets)
+            .filter_map(|target| target.entity_id)
+            .collect();
         ids.sort_unstable();
         ids
     };
@@ -1393,7 +2275,11 @@ fn myrmidon_marks_both_hover_directions_only_for_reachable_friendly_copies() {
     assert_eq!(partners(&tracker, "TID_098", 13), [14, 15]);
     assert!(partners(&tracker, "TID_098", 11).is_empty());
     assert!(partners(&tracker, "BOT_234", 16).is_empty());
-    log(&mut tracker, &mut p, "@11 CANT_BE_TARGETED_BY_SPELLS=0\n@10 SILENCED=1");
+    log(
+        &mut tracker,
+        &mut p,
+        "@11 CANT_BE_TARGETED_BY_SPELLS=0\n@10 SILENCED=1",
+    );
     assert_eq!(partners(&tracker, "BT_025", 14), [11, 13]);
     log(&mut tracker, &mut p, "@11 DORMANT=1");
     assert_eq!(partners(&tracker, "TSC_952", 15), [13]);
@@ -1401,43 +2287,79 @@ fn myrmidon_marks_both_hover_directions_only_for_reachable_friendly_copies() {
 
 #[test]
 fn myrmidon_choose_one_uses_only_the_current_branch_and_target_copy() {
-    let mut t = custom_tracker(vec![
-        card("TID_098", 9511, "纳迦侍从", 3, "MINION"),
-        card("EDR_570", 9520, "凶险梦魇", 1, "SPELL"),
-        card("EDR_570A", 9521, "噩梦爆发", 1, "SPELL"),
-        card("EDR_570B", 9522, "动荡能量", 1, "SPELL"),
-    ], &[], &[]);
+    let mut t = custom_tracker(
+        vec![
+            card("TID_098", 9511, "纳迦侍从", 3, "MINION"),
+            card("EDR_570", 9520, "凶险梦魇", 1, "SPELL"),
+            card("EDR_570A", 9521, "噩梦爆发", 1, "SPELL"),
+            card("EDR_570B", 9522, "动荡能量", 1, "SPELL"),
+        ],
+        &[],
+        &[],
+    );
     let mut p = begin(&mut t, "10:TID_098:1:PLAY 11:TID_098:1:PLAY 14:EDR_570:1:HAND 15:EDR_570A:1:SETASIDE 16:EDR_570B:1:SETASIDE");
     log(&mut t, &mut p, "@10 CARDTYPE=MINION\n@10 DAMAGE=1\n@11 CARDTYPE=MINION\n@14 CARDTYPE=SPELL\n@14 CHOOSE_ONE=1");
     let options = |p: &mut PowerLogParser, t: &mut Tracker, rows: &[&str]| {
         let mut events = Vec::new();
         for row in rows {
-            p.handle_line_into(&format!("D 21:40:06.5853332 GameState.DebugPrintOptions() - {row}"), &mut events);
+            p.handle_line_into(
+                &format!("D 21:40:06.5853332 GameState.DebugPrintOptions() - {row}"),
+                &mut events,
+            );
         }
         t.feed_power_events(&events, false, true);
     };
-    let context = |t: &Tracker, face: &str, id| t.card_related_context(face, Some(&CardQueryContext {
-        side: MatchSide::Me, entity_id: Some(id), match_started_at: t.match_started_at().unwrap(),
-    }));
-    let marked = |t: &Tracker, face, id| context(t, face, id).highlight.into_iter()
-        .flat_map(|h| h.targets).filter_map(|r| r.entity_id.map(|entity| (entity, r.secondary))).collect::<Vec<_>>();
-    options(&mut p, &mut t, &[
-        "id=7", "  option 3 type=POWER mainEntity=14 error=NONE errorParam=",
-        "    subOption 0 entity=15 error=NONE errorParam=",
-        "    subOption 1 entity=16 error=NONE errorParam=",
-        "      target 0 entity=10 error=NONE errorParam=",
-        "      target 1 entity=11 error=REQ_DAMAGED_TARGET errorParam=",
-        "    target 0 entity=11 error=NONE errorParam=",
-    ]);
+    let context = |t: &Tracker, face: &str, id| {
+        t.card_related_context(
+            face,
+            Some(&CardQueryContext {
+                side: MatchSide::Me,
+                entity_id: Some(id),
+                match_started_at: t.match_started_at().unwrap(),
+            }),
+        )
+    };
+    let marked = |t: &Tracker, face, id| {
+        context(t, face, id)
+            .highlight
+            .into_iter()
+            .flat_map(|h| h.targets)
+            .filter_map(|r| r.entity_id.map(|entity| (entity, r.secondary)))
+            .collect::<Vec<_>>()
+    };
+    options(
+        &mut p,
+        &mut t,
+        &[
+            "id=7",
+            "  option 3 type=POWER mainEntity=14 error=NONE errorParam=",
+            "    subOption 0 entity=15 error=NONE errorParam=",
+            "    subOption 1 entity=16 error=NONE errorParam=",
+            "      target 0 entity=10 error=NONE errorParam=",
+            "      target 1 entity=11 error=REQ_DAMAGED_TARGET errorParam=",
+            "    target 0 entity=11 error=NONE errorParam=",
+        ],
+    );
     assert_eq!(marked(&t, "TID_098", 10), [(14, true)]);
     assert!(marked(&t, "TID_098", 11).is_empty());
     assert_eq!(marked(&t, "EDR_570", 14), [(10, true)]);
-    assert_eq!(context(&t, "EDR_570", 14).condition.unwrap().cards[0].card_id, "EDR_570B");
+    assert_eq!(
+        context(&t, "EDR_570", 14).condition.unwrap().cards[0].card_id,
+        "EDR_570B"
+    );
     assert_eq!(marked(&t, "EDR_570B", 16), [(10, false)]);
     assert!(marked(&t, "EDR_570A", 15).is_empty());
     assert!(marked(&t, "EDR_570B", 15).is_empty());
-    options(&mut p, &mut t, &["id=8", "  option 3 type=POWER mainEntity=14 error=NONE errorParam=",
-        "    subOption 1 entity=16 error=REQ_TARGET_TO_PLAY errorParam=", "      target 0 entity=10 error=NONE errorParam="]);
+    options(
+        &mut p,
+        &mut t,
+        &[
+            "id=8",
+            "  option 3 type=POWER mainEntity=14 error=NONE errorParam=",
+            "    subOption 1 entity=16 error=REQ_TARGET_TO_PLAY errorParam=",
+            "      target 0 entity=10 error=NONE errorParam=",
+        ],
+    );
     assert!(context(&t, "EDR_570", 14).condition.is_none());
     assert!(marked(&t, "EDR_570B", 16).is_empty());
     assert!(marked(&t, "TID_098", 10).is_empty());
@@ -1445,23 +2367,42 @@ fn myrmidon_choose_one_uses_only_the_current_branch_and_target_copy() {
 
 #[test]
 fn myrmidon_uses_each_spells_current_target_packet_in_both_directions() {
-    let mut t = custom_tracker(vec![
-        card("TID_098", 9511, "纳迦侍从", 3, "MINION"),
-        card("EX1_622", 9512, "暗言术：灭", 2, "SPELL"),
-    ], &[], &[]);
-    let mut p = begin(&mut t, "10:TID_098:1:PLAY 11:TID_098:1:PLAY 12:S_1:1:HAND 13:EX1_622:1:HAND");
+    let mut t = custom_tracker(
+        vec![
+            card("TID_098", 9511, "纳迦侍从", 3, "MINION"),
+            card("EX1_622", 9512, "暗言术：灭", 2, "SPELL"),
+        ],
+        &[],
+        &[],
+    );
+    let mut p = begin(
+        &mut t,
+        "10:TID_098:1:PLAY 11:TID_098:1:PLAY 12:S_1:1:HAND 13:EX1_622:1:HAND",
+    );
     log(&mut t, &mut p, "@10 CARDTYPE=MINION\n@11 CARDTYPE=MINION\n@10 ATK=3\n@11 ATK=5\n@12 CARDTYPE=SPELL\n@13 CARDTYPE=SPELL");
     let options = |t: &mut Tracker, p: &mut PowerLogParser, rows: &[&str]| {
         let mut events = Vec::new();
         for row in rows {
-            p.handle_line_into(&format!("D 10:00:00.0000000 GameState.DebugPrintOptions() - {row}"), &mut events);
+            p.handle_line_into(
+                &format!("D 10:00:00.0000000 GameState.DebugPrintOptions() - {row}"),
+                &mut events,
+            );
         }
         t.feed_power_events(&events, false, true);
     };
     let partners = |t: &Tracker, card: &str, entity| {
-        let ctx = CardQueryContext { side: MatchSide::Me, entity_id: Some(entity), match_started_at: t.match_started_at().unwrap() };
-        let mut hits: Vec<_> = t.card_related_context(card, Some(&ctx)).highlight.into_iter()
-            .flat_map(|h| h.targets).filter_map(|r| r.entity_id.map(|id| (id, r.secondary))).collect();
+        let ctx = CardQueryContext {
+            side: MatchSide::Me,
+            entity_id: Some(entity),
+            match_started_at: t.match_started_at().unwrap(),
+        };
+        let mut hits: Vec<_> = t
+            .card_related_context(card, Some(&ctx))
+            .highlight
+            .into_iter()
+            .flat_map(|h| h.targets)
+            .filter_map(|r| r.entity_id.map(|id| (id, r.secondary)))
+            .collect();
         hits.sort_unstable();
         hits
     };
@@ -1476,11 +2417,26 @@ fn myrmidon_uses_each_spells_current_target_packet_in_both_directions() {
     assert_eq!(partners(&t, "TID_098", 10), [(12, true)]);
     assert!(partners(&t, "TID_098", 11).is_empty());
     assert!(partners(&t, "EX1_622", 13).is_empty());
-    options(&mut t, &mut p, &["id=24", "option 1 type=POWER mainEntity=12 error=NONE errorParam=",
-        "subOption 0 entity=99 error=NONE errorParam=", "target 0 entity=11 error=NONE errorParam="]);
+    options(
+        &mut t,
+        &mut p,
+        &[
+            "id=24",
+            "option 1 type=POWER mainEntity=12 error=NONE errorParam=",
+            "subOption 0 entity=99 error=NONE errorParam=",
+            "target 0 entity=11 error=NONE errorParam=",
+        ],
+    );
     assert!(partners(&t, "S_1", 12).is_empty());
     assert_eq!(partners(&t, "EX1_622", 13), [(11, true)]);
-    options(&mut t, &mut p, &["option 2 type=POWER mainEntity=12 error=NONE errorParam=", "target 0 entity=10 error=NONE errorParam="]);
+    options(
+        &mut t,
+        &mut p,
+        &[
+            "option 2 type=POWER mainEntity=12 error=NONE errorParam=",
+            "target 0 entity=10 error=NONE errorParam=",
+        ],
+    );
     log(&mut t, &mut p, "@10 ATK=6");
     assert!(partners(&t, "S_1", 12).is_empty());
     assert_eq!(partners(&t, "EX1_622", 13), [(10, true), (11, true)]);
@@ -1488,24 +2444,55 @@ fn myrmidon_uses_each_spells_current_target_packet_in_both_directions() {
 
 #[test]
 fn targeted_spell_partners_stop_when_the_board_supplier_loses_its_ability() {
-    let mut tracker = custom_tracker(vec![
-        card("BT_254", 9600, "Sethekk Veilweaver", 2, "MINION"),
-        card("CS2_029", 9601, "Fireball", 4, "SPELL"),
-        card("CS2_032", 9602, "Flamestrike", 7, "SPELL"),
-        card("CATA_557", 9604, "Sylvanas’s Triumph", 2, "SPELL"),
-        with_mechanic(card("PASSIVE", 9603, "Passive", 0, "SPELL"), "DUNGEON_PASSIVE_BUFF"),
-    ], &[("M_1", &["GENERATES_SPELL"]), ("PASSIVE", &["SYNERGY_TARGETS_MINION"])], &[]);
+    let mut tracker = custom_tracker(
+        vec![
+            card("BT_254", 9600, "Sethekk Veilweaver", 2, "MINION"),
+            card("CS2_029", 9601, "Fireball", 4, "SPELL"),
+            card("CS2_032", 9602, "Flamestrike", 7, "SPELL"),
+            card("CATA_557", 9604, "Sylvanas’s Triumph", 2, "SPELL"),
+            with_mechanic(
+                card("PASSIVE", 9603, "Passive", 0, "SPELL"),
+                "DUNGEON_PASSIVE_BUFF",
+            ),
+        ],
+        &[
+            ("M_1", &["GENERATES_SPELL"]),
+            ("PASSIVE", &["SYNERGY_TARGETS_MINION"]),
+        ],
+        &[],
+    );
     let mut p = begin(&mut tracker, "10:BT_254:1:PLAY 11:CS2_029:1:HAND 12:CS2_032:1:HAND 13:M_1:1:HAND 14:PASSIVE:1:HAND 15:CATA_557:1:HAND 16:CATA_557:1:HAND");
     log(&mut tracker, &mut p, "@10 CARDTYPE=MINION");
     let partners = |t: &Tracker| {
-        let query = CardQueryContext { side: MatchSide::Me, entity_id: Some(10), match_started_at: t.match_started_at().unwrap() };
-        let mut found: Vec<_> = t.card_related_context("BT_254", Some(&query)).highlight
-            .into_iter().flat_map(|h| h.targets).map(|h| (h.entity_id, h.secondary)).collect();
+        let query = CardQueryContext {
+            side: MatchSide::Me,
+            entity_id: Some(10),
+            match_started_at: t.match_started_at().unwrap(),
+        };
+        let mut found: Vec<_> = t
+            .card_related_context("BT_254", Some(&query))
+            .highlight
+            .into_iter()
+            .flat_map(|h| h.targets)
+            .map(|h| (h.entity_id, h.secondary))
+            .collect();
         found.sort_unstable();
         found
     };
-    assert_eq!(partners(&tracker), [(Some(11), false), (Some(13), true), (Some(15), false), (Some(16), false)]);
-    log(&mut tracker, &mut p, ">PLAY 15 0\n@15 z=PLAY\n@15 z=GRAVEYARD\n.");
+    assert_eq!(
+        partners(&tracker),
+        [
+            (Some(11), false),
+            (Some(13), true),
+            (Some(15), false),
+            (Some(16), false)
+        ]
+    );
+    log(
+        &mut tracker,
+        &mut p,
+        ">PLAY 15 0\n@15 z=PLAY\n@15 z=GRAVEYARD\n.",
+    );
     assert_eq!(partners(&tracker), [(Some(11), false), (Some(13), true)]);
     log(&mut tracker, &mut p, "@10 DORMANT=1");
     assert!(partners(&tracker).is_empty());
@@ -1515,19 +2502,40 @@ fn targeted_spell_partners_stop_when_the_board_supplier_loses_its_ability() {
 
 #[test]
 fn neutral_deck_blockers_belong_to_the_unplayed_copy() {
-    let mut tracker = custom_tracker(vec![
-        card("DRG_231", 9600, "Lightforged Crusader", 7, "MINION"),
-        class_card("PALADIN_TEST", "PALADIN"),
-    ], &[], &[]);
-    let mut p = begin(&mut tracker, "10:DRG_231:1:HAND 15:DRG_231:1:PLAY 30::1:DECK 31::1:DECK");
-    log(&mut tracker, &mut p, "@15 CARDTYPE=MINION\n~30 M_1\n~31 PALADIN_TEST");
+    let mut tracker = custom_tracker(
+        vec![
+            card("DRG_231", 9600, "Lightforged Crusader", 7, "MINION"),
+            class_card("PALADIN_TEST", "PALADIN"),
+        ],
+        &[],
+        &[],
+    );
+    let mut p = begin(
+        &mut tracker,
+        "10:DRG_231:1:HAND 15:DRG_231:1:PLAY 30::1:DECK 31::1:DECK",
+    );
+    log(
+        &mut tracker,
+        &mut p,
+        "@15 CARDTYPE=MINION\n~30 M_1\n~31 PALADIN_TEST",
+    );
     let details = |entity| {
-        let query = CardQueryContext { side: MatchSide::Me, entity_id: Some(entity), match_started_at: tracker.match_started_at().unwrap() };
+        let query = CardQueryContext {
+            side: MatchSide::Me,
+            entity_id: Some(entity),
+            match_started_at: tracker.match_started_at().unwrap(),
+        };
         tracker.card_related_context("DRG_231", Some(&query))
     };
     let held = details(10);
-    let deck: Vec<_> = held.highlight.unwrap().targets.into_iter()
-        .filter(|r| r.zone == HighlightTargetZone::Deck).map(|r| (r.entity_id, r.secondary)).collect();
+    let deck: Vec<_> = held
+        .highlight
+        .unwrap()
+        .targets
+        .into_iter()
+        .filter(|r| r.zone == HighlightTargetZone::Deck)
+        .map(|r| (r.entity_id, r.secondary))
+        .collect();
     assert_eq!(deck, [(Some(30), false)]);
     let played = details(15);
     assert!(played.condition.is_none());
@@ -1536,22 +2544,38 @@ fn neutral_deck_blockers_belong_to_the_unplayed_copy() {
 
 #[test]
 fn cleric_and_atiesh_follow_their_own_entity_and_zone() {
-    let mut t = custom_tracker(vec![
-        card("WC_803", 7101, "安瑟教士", 1, "MINION"),
-        card("TIME_890t", 7102, "圣杖埃提耶什", 4, "WEAPON"),
-        card("TIME_890", 7103, "麦迪文", 8, "MINION"),
-        card("CS2_007", 7104, "治疗之触", 3, "SPELL"),
-        card("CS2_029", 7105, "火球术", 4, "SPELL"),
-    ], &[("CS2_007", &["RESTORE_HEALTH"]), ("CS2_029", &["DEAL_DAMAGE"])], &[]);
+    let mut t = custom_tracker(
+        vec![
+            card("WC_803", 7101, "安瑟教士", 1, "MINION"),
+            card("TIME_890t", 7102, "圣杖埃提耶什", 4, "WEAPON"),
+            card("TIME_890", 7103, "麦迪文", 8, "MINION"),
+            card("CS2_007", 7104, "治疗之触", 3, "SPELL"),
+            card("CS2_029", 7105, "火球术", 4, "SPELL"),
+        ],
+        &[
+            ("CS2_007", &["RESTORE_HEALTH"]),
+            ("CS2_029", &["DEAL_DAMAGE"]),
+        ],
+        &[],
+    );
     let mut p = begin(&mut t, "10:WC_803:1:HAND 11:WC_803:1:HAND 12:TIME_890t:1:HAND 13:TIME_890:1:PLAY 14:TIME_890:2:PLAY 15:CS2_007:1:HAND 16:CS2_029:1:HAND");
     log(&mut t, &mut p, "@13 CARDTYPE=MINION\n@14 CARDTYPE=MINION");
     let targets = |t: &Tracker, card: &str, entity| {
-        let query = CardQueryContext { side: MatchSide::Me, entity_id: Some(entity),
-            match_started_at: t.match_started_at().unwrap() };
-        t.card_related_context(card, Some(&query)).highlight.into_iter().flat_map(|h| h.targets)
-            .filter_map(|r| r.entity_id.map(|id| (id, r.secondary))).collect::<Vec<_>>()
+        let query = CardQueryContext {
+            side: MatchSide::Me,
+            entity_id: Some(entity),
+            match_started_at: t.match_started_at().unwrap(),
+        };
+        t.card_related_context(card, Some(&query))
+            .highlight
+            .into_iter()
+            .flat_map(|h| h.targets)
+            .filter_map(|r| r.entity_id.map(|id| (id, r.secondary)))
+            .collect::<Vec<_>>()
     };
-    for id in [10, 11] { assert!(targets(&t, "CS2_007", 15).contains(&(id, false))); }
+    for id in [10, 11] {
+        assert!(targets(&t, "CS2_007", 15).contains(&(id, false)));
+    }
     log(&mut t, &mut p, "@10 386=1");
     assert!(targets(&t, "WC_803", 10).is_empty());
     assert!(targets(&t, "WC_803", 11).is_empty());
@@ -1578,20 +2602,44 @@ fn cleric_and_atiesh_follow_their_own_entity_and_zone() {
 
 #[test]
 fn lifeweaver_uses_current_healing_sources_and_their_controller() {
-    let mut t = custom_tracker(vec![
-        card("DAL_355", 51791, "织命者", 3, "MINION"),
-        card("CS2_007", 773, "治疗之触", 3, "SPELL"),
-        with_mechanic(card("CS2_117", 1651, "大地之环先知", 3, "MINION"), "BATTLECRY"),
-    ], &[("CS2_007", &["RESTORE_HEALTH"]), ("CS2_117", &["RESTORE_HEALTH"])], &[]);
-    let mut p = begin(&mut t, "10:DAL_355:1:PLAY 11:CS2_117:1:PLAY 12:CS2_007:1:HAND 13:CS2_117:2:PLAY");
-    log(&mut t, &mut p, "@10 CARDTYPE=MINION\n@11 CARDTYPE=MINION\n@13 CARDTYPE=MINION");
+    let mut t = custom_tracker(
+        vec![
+            card("DAL_355", 51791, "织命者", 3, "MINION"),
+            card("CS2_007", 773, "治疗之触", 3, "SPELL"),
+            with_mechanic(
+                card("CS2_117", 1651, "大地之环先知", 3, "MINION"),
+                "BATTLECRY",
+            ),
+        ],
+        &[
+            ("CS2_007", &["RESTORE_HEALTH"]),
+            ("CS2_117", &["RESTORE_HEALTH"]),
+        ],
+        &[],
+    );
+    let mut p = begin(
+        &mut t,
+        "10:DAL_355:1:PLAY 11:CS2_117:1:PLAY 12:CS2_007:1:HAND 13:CS2_117:2:PLAY",
+    );
+    log(
+        &mut t,
+        &mut p,
+        "@10 CARDTYPE=MINION\n@11 CARDTYPE=MINION\n@13 CARDTYPE=MINION",
+    );
     let matches = |t: &Tracker| {
-        t.highlight_related("DAL_355", MatchSide::Me, Some(10)).into_iter()
-            .flat_map(|h| h.targets).filter_map(|r| r.entity_id).collect::<Vec<_>>()
+        t.highlight_related("DAL_355", MatchSide::Me, Some(10))
+            .into_iter()
+            .flat_map(|h| h.targets)
+            .filter_map(|r| r.entity_id)
+            .collect::<Vec<_>>()
     };
     // The Farseer's Battlecry has already resolved. Lifesteal can make it relevant again.
     assert_eq!(matches(&t), [12]);
-    log(&mut t, &mut p, "@11 LIFESTEAL=1\n@13 LIFESTEAL=1\n@3 HEALING_DOES_DAMAGE=1");
+    log(
+        &mut t,
+        &mut p,
+        "@11 LIFESTEAL=1\n@13 LIFESTEAL=1\n@3 HEALING_DOES_DAMAGE=1",
+    );
     assert_eq!(matches(&t), [12, 11]);
     log(&mut t, &mut p, "@2 326=1");
     assert!(matches(&t).is_empty());
@@ -1605,16 +2653,26 @@ fn lifeweaver_uses_current_healing_sources_and_their_controller() {
 
 #[test]
 fn lifeweaver_distinguishes_open_cooling_and_spent_fan_clubs() {
-    let mut t = custom_tracker(vec![
-        card("DAL_355", 51791, "织命者", 3, "MINION"),
-        card("ETC_449", 9991, "粉丝俱乐部", 1, "LOCATION"),
-    ], &[], &[]);
-    let mut p = begin(&mut t, "10:DAL_355:1:HAND 11:ETC_449:1:PLAY 12:ETC_449:2:PLAY");
+    let mut t = custom_tracker(
+        vec![
+            card("DAL_355", 51791, "织命者", 3, "MINION"),
+            card("ETC_449", 9991, "粉丝俱乐部", 1, "LOCATION"),
+        ],
+        &[],
+        &[],
+    );
+    let mut p = begin(
+        &mut t,
+        "10:DAL_355:1:HAND 11:ETC_449:1:PLAY 12:ETC_449:2:PLAY",
+    );
     log(&mut t, &mut p, "@11 CARDTYPE=LOCATION\n@12 CARDTYPE=LOCATION\n@11 HEALTH=3\n@11 DAMAGE=0\n@12 LOCATION_ACTION_COOLDOWN=0");
     let clubs = |t: &Tracker| {
-        t.highlight_related("DAL_355", MatchSide::Me, Some(10)).into_iter()
-            .flat_map(|h| h.targets).filter(|r| r.card_id == "ETC_449")
-            .map(|r| (r.entity_id, r.secondary)).collect::<Vec<_>>()
+        t.highlight_related("DAL_355", MatchSide::Me, Some(10))
+            .into_iter()
+            .flat_map(|h| h.targets)
+            .filter(|r| r.card_id == "ETC_449")
+            .map(|r| (r.entity_id, r.secondary))
+            .collect::<Vec<_>>()
     };
     log(&mut t, &mut p, "@11 LOCATION_ACTION_COOLDOWN=0");
     assert_eq!(clubs(&t), [(Some(11), false)]);
@@ -1626,23 +2684,36 @@ fn lifeweaver_distinguishes_open_cooling_and_spent_fan_clubs() {
 
 #[test]
 fn death_partner_keeps_its_tribe_after_silence_but_the_source_loses_its_trigger() {
-    let mut t = custom_tracker(vec![
-        with_race(card("DMF_707", 9651, "鱼人魔术师", 3, "MINION"), "MURLOC"),
-        with_race(card("YOG_520", 9652, "燃魂者瓦利亚", 3, "MINION"), "UNDEAD"),
-        card("GIL_819", 9653, "女巫的坩埚", 3, "MINION"),
-        with_race(card("GIL_681", 9654, "梦魇融合怪", 3, "MINION"), "ALL"),
-    ], &[], &[]);
-    let mut p = begin(&mut t, "10:DMF_707:1:PLAY 11:YOG_520:1:PLAY 12:GIL_819:1:PLAY 13:GIL_681:1:PLAY 14:GIL_681:2:PLAY");
+    let mut t = custom_tracker(
+        vec![
+            with_race(card("DMF_707", 9651, "鱼人魔术师", 3, "MINION"), "MURLOC"),
+            with_race(card("YOG_520", 9652, "燃魂者瓦利亚", 3, "MINION"), "UNDEAD"),
+            card("GIL_819", 9653, "女巫的坩埚", 3, "MINION"),
+            with_race(card("GIL_681", 9654, "梦魇融合怪", 3, "MINION"), "ALL"),
+        ],
+        &[],
+        &[],
+    );
+    let mut p = begin(
+        &mut t,
+        "10:DMF_707:1:PLAY 11:YOG_520:1:PLAY 12:GIL_819:1:PLAY 13:GIL_681:1:PLAY 14:GIL_681:2:PLAY",
+    );
     log(&mut t, &mut p, "@10 CARDTYPE=MINION\n@11 CARDTYPE=MINION\n@12 CARDTYPE=MINION\n@13 CARDTYPE=MINION\n@14 CARDTYPE=MINION\n@13 SILENCED=1");
     let targets = |tracker: &Tracker, id: &str, entity| {
-        tracker.highlight_related(id, MatchSide::Me, Some(entity)).into_iter()
-            .flat_map(|h| h.targets).filter(|r| r.zone == HighlightTargetZone::Board)
-            .map(|r| (r.entity_id, r.secondary)).collect::<Vec<_>>()
+        tracker
+            .highlight_related(id, MatchSide::Me, Some(entity))
+            .into_iter()
+            .flat_map(|h| h.targets)
+            .filter(|r| r.zone == HighlightTargetZone::Board)
+            .map(|r| (r.entity_id, r.secondary))
+            .collect::<Vec<_>>()
     };
     for (id, entity) in [("DMF_707", 10), ("YOG_520", 11), ("GIL_819", 12)] {
         let active = targets(&t, id, entity);
         assert!(active.contains(&(Some(13), false)), "{id}");
-        assert!(active.iter().all(|(e, _)| *e != Some(entity) && *e != Some(14)));
+        assert!(active
+            .iter()
+            .all(|(e, _)| *e != Some(entity) && *e != Some(14)));
         log(&mut t, &mut p, &format!("@{entity} SILENCED=1"));
         assert!(targets(&t, id, entity).is_empty(), "{id}");
     }
@@ -1650,18 +2721,36 @@ fn death_partner_keeps_its_tribe_after_silence_but_the_source_loses_its_trigger(
 
 #[test]
 fn reverse_hand_only_marks_a_friendly_active_board_supplier() {
-    let mut t = custom_tracker(vec![
-        card("JAIL_718", 9500, "黑市拍卖师", 4, "MINION"),
-        card("VAC_954", 9501, "顶流主唱", 3, "MINION"),
-    ], &[], &[]);
-    let mut parser = begin(&mut t, "16:S_1:1:HAND 17:JAIL_718:1:PLAY 18:JAIL_718:2:PLAY 19:VAC_954:1:PLAY");
-    log(&mut t, &mut parser, "@17 CARDTYPE=MINION\n@18 CARDTYPE=MINION\n@19 CARDTYPE=MINION");
+    let mut t = custom_tracker(
+        vec![
+            card("JAIL_718", 9500, "黑市拍卖师", 4, "MINION"),
+            card("VAC_954", 9501, "顶流主唱", 3, "MINION"),
+        ],
+        &[],
+        &[],
+    );
+    let mut parser = begin(
+        &mut t,
+        "16:S_1:1:HAND 17:JAIL_718:1:PLAY 18:JAIL_718:2:PLAY 19:VAC_954:1:PLAY",
+    );
+    log(
+        &mut t,
+        &mut parser,
+        "@17 CARDTYPE=MINION\n@18 CARDTYPE=MINION\n@19 CARDTYPE=MINION",
+    );
     let board = |t: &Tracker| {
-        let ctx = CardQueryContext { side: MatchSide::Me, entity_id: Some(16),
-            match_started_at: t.match_started_at().unwrap() };
-        t.card_related_context("S_1", Some(&ctx)).highlight.into_iter()
-            .flat_map(|vm| vm.targets).filter(|r| r.zone == HighlightTargetZone::Board)
-            .filter_map(|r| r.entity_id).collect::<Vec<_>>()
+        let ctx = CardQueryContext {
+            side: MatchSide::Me,
+            entity_id: Some(16),
+            match_started_at: t.match_started_at().unwrap(),
+        };
+        t.card_related_context("S_1", Some(&ctx))
+            .highlight
+            .into_iter()
+            .flat_map(|vm| vm.targets)
+            .filter(|r| r.zone == HighlightTargetZone::Board)
+            .filter_map(|r| r.entity_id)
+            .collect::<Vec<_>>()
     };
     assert_eq!(board(&t), vec![17]);
     log(&mut t, &mut parser, "@17 DORMANT=1");
@@ -1683,15 +2772,18 @@ fn class_card(id: &str, class: &str) -> CardData {
 fn deck_replacement_spells_require_a_successful_cast_and_an_affected_deck() {
     let mut dual = class_card("DUAL_LOCK", "PRIEST");
     dual.classes = Some(vec!["PRIEST".into(), "WARLOCK".into()]);
-    for (spell, affected, exempt) in [
-        ("VAC_941", "M_1", "DUAL_LOCK"),
-        ("DMF_108", "S_1", "M_1"),
-    ] {
+    for (spell, affected, exempt) in [("VAC_941", "M_1", "DUAL_LOCK"), ("DMF_108", "S_1", "M_1")] {
         for owner in [1, 2] {
             for (in_deck, counter, expect_taint) in [
-                (affected, false, true), (affected, true, false), (exempt, false, false),
+                (affected, false, true),
+                (affected, true, false),
+                (exempt, false, false),
             ] {
-                let mut t = custom_tracker(vec![card(spell, 950, spell, 2, "SPELL"), dual.clone()], &[], &[]);
+                let mut t = custom_tracker(
+                    vec![card(spell, 950, spell, 2, "SPELL"), dual.clone()],
+                    &[],
+                    &[],
+                );
                 let mut p = begin(&mut t, &format!("40:{spell}:{owner}:HAND 41::{owner}:DECK"));
                 log(&mut t, &mut p, &format!("~41 {in_deck}"));
                 log(&mut t, &mut p, ">PLAY 40 0\n@40 z=PLAY");
@@ -1712,27 +2804,55 @@ fn deck_replacement_spells_require_a_successful_cast_and_an_affected_deck() {
 
 #[test]
 fn announced_replacements_publish_new_faces_and_their_observed_costs() {
-    let mut t = custom_tracker(vec![
-        card("VAC_941", 950, "弃明投暗", 2, "SPELL"), class_card("LOCK", "WARLOCK"),
-    ], &[], &[]);
-    let mut p = begin(&mut t, "30:VAC_941:1:HAND 31:M_1:1:HAND 32::1:DECK 33:M_1:2:HAND 34:LOCK:1:HAND");
-    log(&mut t, &mut p, "~32 M_1\n@31 COST=3\n@32 COST=3\n>PLAY 30 0\n@30 z=PLAY");
+    let mut t = custom_tracker(
+        vec![
+            card("VAC_941", 950, "弃明投暗", 2, "SPELL"),
+            class_card("LOCK", "WARLOCK"),
+        ],
+        &[],
+        &[],
+    );
+    let mut p = begin(
+        &mut t,
+        "30:VAC_941:1:HAND 31:M_1:1:HAND 32::1:DECK 33:M_1:2:HAND 34:LOCK:1:HAND",
+    );
+    log(
+        &mut t,
+        &mut p,
+        "~32 M_1\n@31 COST=3\n@32 COST=3\n>PLAY 30 0\n@30 z=PLAY",
+    );
     log(&mut t, &mut p, "!31 LOCK\n:COST=1\n!32 LOCK\n:COST=0\n.");
     let deck = t.deck_vm().expect("有公开手牌及牌库实体");
     let hand = deck.hand.unwrap();
     let changed = hand.iter().find(|row| row.entity_id == 31).unwrap();
-    assert_eq!((changed.card_id.as_str(), changed.cost, changed.base_cost), ("LOCK", Some(1), Some(2)));
-    assert_eq!(hand.iter().find(|row| row.entity_id == 34).unwrap().cost, Some(2));
+    assert_eq!(
+        (changed.card_id.as_str(), changed.cost, changed.base_cost),
+        ("LOCK", Some(1), Some(2))
+    );
+    assert_eq!(
+        hand.iter().find(|row| row.entity_id == 34).unwrap().cost,
+        Some(2)
+    );
     assert_eq!(t.cs.opp_hand[&33].card_id.as_deref(), Some("M_1"));
     let in_deck = &t.cs.history.deck_known.mine[&32];
-    assert_eq!((in_deck.card_id.as_str(), in_deck.observed_cost), ("LOCK", Some(0)));
+    assert_eq!(
+        (in_deck.card_id.as_str(), in_deck.observed_cost),
+        ("LOCK", Some(0))
+    );
 }
 
 #[test]
 fn a_hero_power_can_change_face_in_place_and_then_yield_to_another_entity() {
     let powers = ["WW_0700p", "WW_0700p2", "WW_0700p4"];
-    let mut t = custom_tracker(powers.iter().enumerate().map(|(i, id)|
-        card(id, 8200 + i as i64, id, 2, "HERO_POWER")).collect(), &[], &[]);
+    let mut t = custom_tracker(
+        powers
+            .iter()
+            .enumerate()
+            .map(|(i, id)| card(id, 8200 + i as i64, id, 2, "HERO_POWER"))
+            .collect(),
+        &[],
+        &[],
+    );
     let mut p = begin(&mut t, "199:WW_0700p:2:PLAY 201:WW_0700p4:2:SETASIDE");
     let accepted = |t: &Tracker, entity, face| {
         let ctx = CardQueryContext {
@@ -1857,49 +2977,86 @@ fn holding_a_dragon_distinguishes_the_source_other_copies_and_future_draws() {
     let mut t = custom_tracker(
         vec![
             with_race(card("LOOT_410", 8911, "破晓之龙", 4, "MINION"), "DRAGON"),
-            with_race(card("DRAGON_IN_DECK", 8912, "牌库龙", 5, "MINION"), "DRAGON"),
+            with_race(
+                card("DRAGON_IN_DECK", 8912, "牌库龙", 5, "MINION"),
+                "DRAGON",
+            ),
             card("SCH_233", 8913, "龙族研习", 1, "SPELL"),
         ],
         &[],
         &[],
     );
     import_deck(&mut t, &[(8912, 1)]);
-    begin(&mut t, "10:LOOT_410:1:HAND 11:LOOT_410:1:HAND 12:SCH_233:1:HAND");
+    begin(
+        &mut t,
+        "10:LOOT_410:1:HAND 11:LOOT_410:1:HAND 12:SCH_233:1:HAND",
+    );
     let context = CardQueryContext {
         side: MatchSide::Me,
         entity_id: Some(10),
         match_started_at: t.match_started_at().unwrap(),
     };
-    let targets = t.card_related_context("LOOT_410", Some(&context)).highlight.unwrap().targets;
+    let targets = t
+        .card_related_context("LOOT_410", Some(&context))
+        .highlight
+        .unwrap()
+        .targets;
     let dragons: Vec<_> = targets.iter().filter(|r| r.card_id == "LOOT_410").collect();
     assert_eq!(dragons.len(), 1);
     assert_eq!(dragons[0].entity_id, Some(11));
     assert!(!dragons[0].secondary);
-    assert!(targets.iter().any(|r| r.card_id == "SCH_233" && r.entity_id == Some(12)));
+    assert!(targets
+        .iter()
+        .any(|r| r.card_id == "SCH_233" && r.entity_id == Some(12)));
     assert!(targets.iter().any(|r| r.card_id == "DRAGON_IN_DECK"
-        && r.zone == HighlightTargetZone::Deck && r.secondary));
+        && r.zone == HighlightTargetZone::Deck
+        && r.secondary));
 }
 
 #[test]
 fn holding_a_dragon_on_board_applies_only_to_an_active_deathrattle() {
-    for source in ["AT_123", "CORE_AT_123", "DRG_304", "LOOT_410", "CORE_KAR_062", "END_033"] {
+    for source in [
+        "AT_123",
+        "CORE_AT_123",
+        "DRG_304",
+        "LOOT_410",
+        "CORE_KAR_062",
+        "END_033",
+    ] {
         let deathrattle = matches!(source, "AT_123" | "CORE_AT_123" | "DRG_304");
-        let mut tracker = custom_tracker(vec![
-            card(source, 8920, source, 4, "MINION"),
-            with_race(card("PARTNER", 8921, "Dragon", 2, "MINION"), "DRAGON"),
-        ], &[], &[]);
-        let mut parser = begin(&mut tracker, &format!("10:{source}:1:HAND 11:PARTNER:1:HAND"));
+        let mut tracker = custom_tracker(
+            vec![
+                card(source, 8920, source, 4, "MINION"),
+                with_race(card("PARTNER", 8921, "Dragon", 2, "MINION"), "DRAGON"),
+            ],
+            &[],
+            &[],
+        );
+        let mut parser = begin(
+            &mut tracker,
+            &format!("10:{source}:1:HAND 11:PARTNER:1:HAND"),
+        );
         log(&mut tracker, &mut parser, "@10 CARDTYPE=MINION");
         let links = |t: &Tracker, id, entity, partner| {
-            let q = CardQueryContext { side: MatchSide::Me, entity_id: Some(entity),
-                match_started_at: t.match_started_at().unwrap() };
-            t.card_related_context(id, Some(&q)).highlight.into_iter().flat_map(|h| h.targets)
+            let q = CardQueryContext {
+                side: MatchSide::Me,
+                entity_id: Some(entity),
+                match_started_at: t.match_started_at().unwrap(),
+            };
+            t.card_related_context(id, Some(&q))
+                .highlight
+                .into_iter()
+                .flat_map(|h| h.targets)
                 .any(|target| target.entity_id == Some(partner) && !target.secondary)
         };
         assert!(links(&tracker, source, 10, 11), "{source} in hand");
         assert!(links(&tracker, "PARTNER", 11, 10));
         log(&mut tracker, &mut parser, ">PLAY 10 0\n@10 z=PLAY\n.");
-        assert_eq!(links(&tracker, source, 10, 11), deathrattle, "{source} on board");
+        assert_eq!(
+            links(&tracker, source, 10, 11),
+            deathrattle,
+            "{source} on board"
+        );
         assert_eq!(links(&tracker, "PARTNER", 11, 10), deathrattle);
         log(&mut tracker, &mut parser, "@10 DORMANT=1");
         assert!(!links(&tracker, source, 10, 11));
@@ -1924,7 +3081,10 @@ fn current_hand_cost_and_deck_draw_filters_use_their_own_zones() {
         &[],
     );
     import_deck(&mut t, &[(8304, 1)]);
-    let mut p = begin(&mut t, "10:FOUR_MURLOC:1:HAND 11:THREE_MURLOC:1:HAND 12:HAND_DR:1:HAND");
+    let mut p = begin(
+        &mut t,
+        "10:FOUR_MURLOC:1:HAND 11:THREE_MURLOC:1:HAND 12:HAND_DR:1:HAND",
+    );
     log(
         &mut t,
         &mut p,
@@ -2001,11 +3161,17 @@ fn stale_or_wrong_entity_context_never_exposes_highlights() {
         entity_id: None,
         match_started_at: t.match_started_at().unwrap() - 1,
     };
-    assert!(no_scoped_marks(t.card_related_context("CATA_111", Some(&ctx)).highlight));
+    assert!(no_scoped_marks(
+        t.card_related_context("CATA_111", Some(&ctx)).highlight
+    ));
     ctx.match_started_at += 1;
     ctx.entity_id = Some(10);
-    assert!(no_scoped_marks(t.card_related_context("CATA_111", Some(&ctx)).highlight));
-    assert!(no_scoped_marks(t.card_related_context("CATA_111", None).highlight));
+    assert!(no_scoped_marks(
+        t.card_related_context("CATA_111", Some(&ctx)).highlight
+    ));
+    assert!(no_scoped_marks(
+        t.card_related_context("CATA_111", None).highlight
+    ));
 }
 
 #[test]
@@ -2066,14 +3232,20 @@ fn coin_highlight_accepts_only_known_coin_facts_in_hand() {
         &[("GAME_005", &["IS_COIN"])],
         &[],
     );
-    begin(&mut t, "10:GAME_005:1:HAND 11:FAKE_COIN:1:HAND 12:LOOT_144:1:HAND");
+    begin(
+        &mut t,
+        "10:GAME_005:1:HAND 11:FAKE_COIN:1:HAND 12:LOOT_144:1:HAND",
+    );
     assert_eq!(synergy(&t, "JAIL_503"), ["GAME_005"]);
     let held_coin = CardQueryContext {
         side: MatchSide::Me,
         entity_id: Some(10),
         match_started_at: t.match_started_at().unwrap(),
     };
-    let highlight = t.card_related_context("GAME_005", Some(&held_coin)).highlight.unwrap();
+    let highlight = t
+        .card_related_context("GAME_005", Some(&held_coin))
+        .highlight
+        .unwrap();
     assert!(highlight.scoped_only && highlight.targets.is_empty());
     let mut t = custom_tracker(
         vec![card("UNKNOWN_COIN", 8603, "Coin", 0, "SPELL")],
@@ -2200,14 +3372,22 @@ fn catchup_and_removed_hand_identity_drop_the_highlight() {
         entity_id: None,
         match_started_at: t.match_started_at().unwrap(),
     };
-    assert!(t.card_related_context("CATA_111", Some(&ctx)).highlight
+    assert!(t
+        .card_related_context("CATA_111", Some(&ctx))
+        .highlight
         .is_some_and(|h| h.targets.iter().any(|target| target.card_id == "D_2")));
     let events = lines(&mut p, "@1 STEP=MAIN_ACTION");
     t.feed_power_events(&events, true, false);
-    assert!(no_scoped_marks(t.card_related_context("CATA_111", Some(&ctx)).highlight));
+    assert!(no_scoped_marks(
+        t.card_related_context("CATA_111", Some(&ctx)).highlight
+    ));
     t.finish_power_catchup();
-    assert!(t.card_related_context("CATA_111", Some(&ctx)).highlight
+    assert!(t
+        .card_related_context("CATA_111", Some(&ctx))
+        .highlight
         .is_some_and(|h| h.targets.iter().any(|target| target.card_id == "D_2")));
     log(&mut t, &mut p, "@10 ZONE=GRAVEYARD");
-    assert!(no_scoped_marks(t.card_related_context("CATA_111", Some(&ctx)).highlight));
+    assert!(no_scoped_marks(
+        t.card_related_context("CATA_111", Some(&ctx)).highlight
+    ));
 }

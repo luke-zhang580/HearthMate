@@ -183,7 +183,9 @@ pub(super) fn main_row(tr: Tr, lang: &str, flags: &RowFlags, c: &CardVM) -> Main
             rarity: c.rarity.clone(),
             depleted: c.depleted == Some(true),
             premium: premium_u8(c.premium),
-            marks: condition_mark(tr, lang, c.condition_met.as_ref()).into_iter().collect(),
+            marks: condition_mark(tr, lang, c.condition_met.as_ref())
+                .into_iter()
+                .collect(),
             // 原生 title 提示含联动与条件原因；data-tip 经 RowExtra 透传。
             tip: row_tip(&linked_tip, &condition_tip),
             ..CardRowData::default()
@@ -204,7 +206,11 @@ fn row_tip(linked: &Option<String>, condition: &Option<String>) -> Option<String
 }
 
 /// 「条件已满足」标记：宿主给了原因就挂 `i-ok`，悬停写「条件已满足 · 原因」；原因渲染为空时只写前半句。
-pub(super) fn condition_mark(tr: Tr, lang: &str, reason: Option<&hm_contract::presentation::UiText>) -> Option<RowMark> {
+pub(super) fn condition_mark(
+    tr: Tr,
+    lang: &str,
+    reason: Option<&hm_contract::presentation::UiText>,
+) -> Option<RowMark> {
     let reason = ui_text::render(tr, reason?, lang);
     let met = tr.get("pop.conditionMet");
     let label = if reason.is_empty() {
@@ -269,7 +275,7 @@ fn main_row_view(m: MainRowModel, pct_ref: NodeRef<leptos::html::Div>) -> impl I
         data,
         style,
         RowExtra {
-            flag: ("data-deck-main", Some("1")),
+            flag: (crate::overlay::synergy::attrs::DECK_MAIN, Some("1")),
             order: "0",
             tip,
             ..RowExtra::default()
@@ -334,12 +340,11 @@ pub(super) fn MainRows(env: DeckEnv, keys: Memo<Vec<usize>>) -> impl IntoView {
             .deck
             .with(|d| d.as_ref().map(RowFlags::of).unwrap_or_default())
     });
-    view! {
-        <For
-            each={move || keys.get()}
-            key={|src: &usize| *src}
-            children={move |src: usize| view! { <MainRow env=env flags=flags src=src/> }.into_any()}
-        />
+    move || {
+        keys.get()
+            .into_iter()
+            .map(move |src| view! { <MainRow env=env flags=flags src=src/> }.into_any())
+            .collect::<Vec<AnyView>>()
     }
 }
 
@@ -419,12 +424,10 @@ fn MainRow(env: DeckEnv, flags: Memo<RowFlags>, src: usize) -> impl IntoView {
                 let owner_id = m.data.card_id.clone().unwrap_or_default();
                 let spare_attr = spare_fold_key(&owner_id);
                 let host_row = main_row_view(m, pct_ref);
-                let spare_rows = view! {
-                    <For
-                        each={move || 0..rows_n.get()}
-                        key={|ri: &usize| *ri}
-                        children={move |ri: usize| view! { <SpareRow env=env gi=gi ri=ri/> }.into_any()}
-                    />
+                let spare_rows = move || {
+                    (0..rows_n.get())
+                        .map(move |ri| view! { <SpareRow env=env gi=gi ri=ri/> }.into_any())
+                        .collect::<Vec<AnyView>>()
                 };
                 view! {
                     <div
@@ -483,14 +486,12 @@ fn MainRow(env: DeckEnv, flags: Memo<RowFlags>, src: usize) -> impl IntoView {
 /// 只增删变了的那几组。
 #[component]
 pub(super) fn Sideboards(env: DeckEnv, keys: Memo<Vec<String>>) -> impl IntoView {
-    view! {
-        <For
-            each={move || keys.get().into_iter().enumerate().collect::<Vec<_>>()}
-            key={|group: &(usize, String)| group.clone()}
-            children={move |(gi, owner): (usize, String)| {
-                view! { <SpareBlock env=env gi=gi owner=owner/> }.into_any()
-            }}
-        />
+    move || {
+        keys.get()
+            .into_iter()
+            .enumerate()
+            .map(move |(gi, owner)| view! { <SpareBlock env=env gi=gi owner=owner/> }.into_any())
+            .collect::<Vec<AnyView>>()
     }
 }
 
@@ -538,12 +539,10 @@ fn SpareBlock(env: DeckEnv, gi: usize, owner: String) -> impl IntoView {
         }
         let fold_key = fold_key.clone();
         let spare_attr = fold_key.clone();
-        let rows = view! {
-            <For
-                each={move || 0..shown_n.get()}
-                key={|ri: &usize| *ri}
-                children={move |ri: usize| view! { <SpareRow env=env gi=gi ri=ri/> }.into_any()}
-            />
+        let rows = move || {
+            (0..shown_n.get())
+                .map(move |ri| view! { <SpareRow env=env gi=gi ri=ri/> }.into_any())
+                .collect::<Vec<AnyView>>()
         };
         Some(view! {
             <div class="sideboard-block" style:order="2">
@@ -573,7 +572,7 @@ fn SpareRow(env: DeckEnv, gi: usize, ri: usize) -> impl IntoView {
                 data,
                 overlay_row_style(),
                 RowExtra {
-                    flag: ("data-deck-main", None),
+                    flag: (crate::overlay::synergy::attrs::DECK_MAIN, None),
                     ..RowExtra::default()
                 },
             )
@@ -600,11 +599,11 @@ pub(super) fn Gained(env: DeckEnv, shape: Memo<GainedShape>) -> impl IntoView {
     let unknown_row = move || unknown.get().then(|| view! { <UnknownRow env=env/> });
     view! {
         {head}
-        <For
-            each={move || 0..created.get()}
-            key={|i: &usize| *i}
-            children={move |i: usize| view! { <GainedRow env=env ix=i/> }.into_any()}
-        />
+        {move || {
+            (0..created.get())
+                .map(move |i| view! { <GainedRow env=env ix=i/> }.into_any())
+                .collect::<Vec<AnyView>>()
+        }}
         {unknown_row}
     }
 }
@@ -628,7 +627,7 @@ fn GainedRow(env: DeckEnv, ix: usize) -> impl IntoView {
                 data,
                 overlay_row_style(),
                 RowExtra {
-                    flag: ("data-deck-gained", Some("1")),
+                    flag: (crate::overlay::synergy::attrs::DECK_GAINED, Some("1")),
                     order: "3",
                     tip: None,
                     ..RowExtra::default()

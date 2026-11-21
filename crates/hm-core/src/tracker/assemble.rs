@@ -53,47 +53,93 @@ impl Tracker {
     }
 
     pub(super) fn note_late_assembly_donor(
-        &mut self, target: i64, source: i64, controller: i64, option: i64, donor: &crate::events::AssemblyDonor,
+        &mut self,
+        target: i64,
+        source: i64,
+        controller: i64,
+        option: i64,
+        donor: &crate::events::AssemblyDonor,
     ) {
         use crate::card_id::PublicHandEffect::Assembly;
-        if controller <= 0 || controller != self.related_player_id(hm_contract::types::MatchSide::Opp)
+        if controller <= 0
+            || controller != self.related_player_id(hm_contract::types::MatchSide::Opp)
             || !matches!(donor.half, 1 | 2)
-        { return; }
-        let Some(hand) = self.cs.opp_hand.get(&target) else { return };
-        let Some((actor, _, birth)) = self.confirmed_public_hand_birth(hand) else { return };
-        if actor.displayed_source != Some(source) || hand.visible_card_id().is_some()
+        {
+            return;
+        }
+        let Some(hand) = self.cs.opp_hand.get(&target) else {
+            return;
+        };
+        let Some((actor, _, birth)) = self.confirmed_public_hand_birth(hand) else {
+            return;
+        };
+        if actor.displayed_source != Some(source)
+            || hand.visible_card_id().is_some()
             || birth.pending_assembly_option.map(|id| id.get()) != Some(option)
-            || !matches!(birth.effect, Assembly { selected_half: None })
-        { return; }
-        let Some(dbf) = self.assembly_donor_dbf(donor) else { return };
-        if let Some(birth) = self.cs.opp_hand.get_mut(&target)
-            .and_then(|card| card.creator_pool_actor.as_mut()).and_then(|actor| actor.public_hand_birth.as_mut())
+            || !matches!(
+                birth.effect,
+                Assembly {
+                    selected_half: None
+                }
+            )
+        {
+            return;
+        }
+        let Some(dbf) = self.assembly_donor_dbf(donor) else {
+            return;
+        };
+        if let Some(birth) = self
+            .cs
+            .opp_hand
+            .get_mut(&target)
+            .and_then(|card| card.creator_pool_actor.as_mut())
+            .and_then(|actor| actor.public_hand_birth.as_mut())
         {
             birth.pending_assembly_option = None;
-            birth.effect = Assembly { selected_half: Some(donor.half) };
+            birth.effect = Assembly {
+                selected_half: Some(donor.half),
+            };
             birth.target_dbf = Some(dbf);
         }
     }
 
     pub(super) fn note_assemble_offers(&mut self, choice: &super::session::DiscoverSession) {
-        let Some(player) = choice.player_id.filter(|player| *player > 0) else { return };
-        let Some(source) = choice.source_card_id.as_deref() else { return };
-        if choice.choice_id <= 0 || choice.source_entity_id.is_none_or(|entity| entity <= 0)
-            || self.bg.bg_mode || !self.cs.game.in_game
-            || self.rules.assemble().and_then(|rules| rules.rule(source)).is_none()
+        let Some(player) = choice.player_id.filter(|player| *player > 0) else {
+            return;
+        };
+        let Some(source) = choice.source_card_id.as_deref() else {
+            return;
+        };
+        if choice.choice_id <= 0
+            || choice.source_entity_id.is_none_or(|entity| entity <= 0)
+            || self.bg.bg_mode
+            || !self.cs.game.in_game
+            || self
+                .rules
+                .assemble()
+                .and_then(|rules| rules.rule(source))
+                .is_none()
         {
             return;
         }
-        let donors: Vec<_> = choice.cards.iter().filter_map(|card| {
-            let halves = self.cs.assembled.get(&card.entity_id).copied()?;
-            let half = usize::from(offered_half(halves)? - 1);
-            let id = self.half_source(halves[half], &card.card_id)?;
-            self.assemble_component(id)?;
-            Some(strip_set_prefix(id).to_owned())
-        }).collect();
+        let donors: Vec<_> = choice
+            .cards
+            .iter()
+            .filter_map(|card| {
+                let halves = self.cs.assembled.get(&card.entity_id).copied()?;
+                let half = usize::from(offered_half(halves)? - 1);
+                let id = self.half_source(halves[half], &card.card_id)?;
+                self.assemble_component(id)?;
+                Some(strip_set_prefix(id).to_owned())
+            })
+            .collect();
         if !donors.is_empty() {
-            self.cs.history.observed_assemble_donors.entry((player, source.to_owned()))
-                .or_default().extend(donors);
+            self.cs
+                .history
+                .observed_assemble_donors
+                .entry((player, source.to_owned()))
+                .or_default()
+                .extend(donors);
         }
     }
 
@@ -128,7 +174,9 @@ impl Tracker {
 
     /// Identity of an active effect half. An open slot has no effect yet.
     pub(super) fn assemble_effect_card<'a>(&'a self, half: i64, id: &'a str) -> Option<&'a str> {
-        if Half::of(half) == Half::Open { return None; }
+        if Half::of(half) == Half::Open {
+            return None;
+        }
         self.half_source(half, id)
     }
 

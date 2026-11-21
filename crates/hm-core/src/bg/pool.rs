@@ -19,7 +19,9 @@ use std::sync::Arc;
 use crate::bg::session::{is_golden_card_id, BgSession};
 use crate::bg::view::bg_minion_in_available_races;
 use crate::cards_db::{BgCard, BgMinionPool, CardsDb};
-use hm_contract::bg::{BgCardRefVM, BgPoolMinionVM, BgPoolTierVM, BgPoolVM, BgShopSlotVM, BG_POOL_MECHANICS};
+use hm_contract::bg::{
+    BgCardRefVM, BgPoolMinionVM, BgPoolTierVM, BgPoolVM, BgShopSlotVM, BG_POOL_MECHANICS,
+};
 
 /// 战棋共享池每酒馆等级份数（T1–T7）。
 ///
@@ -183,12 +185,19 @@ fn available_tavern_tiers(session: &BgSession, player_id: i64) -> Vec<i64> {
                 .bg_hero_power_by_pid
                 .get(&player_id)
                 .is_some_and(|power| power.card_id == "BG27_HERO_801p2")
-                || session.bg_my_trinkets.values().any(|id| id == "BG30_MagicItem_993")
+                || session
+                    .bg_my_trinkets
+                    .values()
+                    .any(|id| id == "BG30_MagicItem_993")
                 || session
                     .bg_quest_reward_eids
                     .values()
                     .any(|q| q.pid == player_id && q.card_id == "BG33_Reward_010")));
-    let first = if anomaly == Some("BG27_Anomaly_556") { 2 } else { 1 };
+    let first = if anomaly == Some("BG27_Anomaly_556") {
+        2
+    } else {
+        1
+    };
     (first..=if tier_seven { 7 } else { 6 }).collect()
 }
 
@@ -304,7 +313,10 @@ pub(crate) fn bg_shop_slot(
     };
     let mechanics = card.map_or_else(Vec::new, |card| {
         bg_mechanic_keys(
-            card.mechanics.as_deref().unwrap_or_default().iter()
+            card.mechanics
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
                 .chain(card.bg_referenced_tags.as_deref().unwrap_or_default())
                 .map(String::as_str),
         )
@@ -315,11 +327,16 @@ pub(crate) fn bg_shop_slot(
         minion_card_id: minion.then(|| card_id.to_owned()),
         spell: (!minion).then(|| BgCardRefVM {
             card_id: card_id.to_owned(),
-            name: card.map(|card| card.name.as_str()).filter(|name| !name.is_empty())
-                .unwrap_or(card_id).to_owned(),
+            name: card
+                .map(|card| card.name.as_str())
+                .filter(|name| !name.is_empty())
+                .unwrap_or(card_id)
+                .to_owned(),
         }),
         normal_card_id: (base != card_id).then_some(base),
-        tier: card.and_then(|card| card.tech_level).filter(|tier| *tier > 0),
+        tier: card
+            .and_then(|card| card.tech_level)
+            .filter(|tier| *tier > 0),
         mechanics,
         races: card.and_then(|card| card.races.clone()).unwrap_or_default(),
         golden: (golden || (minion && card_id.starts_with(BACON_UPS_PREFIX))).then_some(true),

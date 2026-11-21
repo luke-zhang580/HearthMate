@@ -62,23 +62,49 @@ pub struct SubSpellEndEv<'a> {
 }
 
 fn icebelt_public_type(kind: &str) -> Option<&'static str> {
-    ["MINION", "SPELL", "WEAPON", "LOCATION", "HERO"].into_iter().find(|&known| known == kind)
+    ["MINION", "SPELL", "WEAPON", "LOCATION", "HERO"]
+        .into_iter()
+        .find(|&known| known == kind)
 }
 
 impl Tracker {
-    pub(super) fn note_icebelt_draws(&mut self, source: i64, owner: i64, cards: [i64; 2], logged: &[Option<String>; 2]) {
+    pub(super) fn note_icebelt_draws(
+        &mut self,
+        source: i64,
+        owner: i64,
+        cards: [i64; 2],
+        logged: &[Option<String>; 2],
+    ) {
         use super::session::IcebeltDraw;
-        if owner <= 0 || owner != self.related_player_id(hm_contract::types::MatchSide::Opp)
-            || self.assembled_halves(source).is_some() || cards[0] == cards[1] { return; }
-        let mut types = logged.each_ref().map(|kind| kind.as_deref().and_then(icebelt_public_type));
+        if owner <= 0
+            || owner != self.related_player_id(hm_contract::types::MatchSide::Opp)
+            || self.assembled_halves(source).is_some()
+            || cards[0] == cards[1]
+        {
+            return;
+        }
+        let mut types = logged
+            .each_ref()
+            .map(|kind| kind.as_deref().and_then(icebelt_public_type));
         for (index, entity) in cards.iter().enumerate() {
-            let Some(hand) = self.cs.opp_hand.get(entity) else { return };
-            let printed = hand.visible_card_id().and_then(|id| self.cards.get_by_alias(id))
+            let Some(hand) = self.cs.opp_hand.get(entity) else {
+                return;
+            };
+            let printed = hand
+                .visible_card_id()
+                .and_then(|id| self.cards.get_by_alias(id))
                 .and_then(|card| icebelt_public_type(card.card_type.as_deref()?));
-            if types[index].zip(printed).is_some_and(|(logged, card)| logged != card) { return; }
+            if types[index]
+                .zip(printed)
+                .is_some_and(|(logged, card)| logged != card)
+            {
+                return;
+            }
             types[index] = types[index].or(printed);
         }
-        if types == [Some("MINION"); 2] { return; }
+        if types == [Some("MINION"); 2] {
+            return;
+        }
         for (index, entity) in cards.iter().enumerate() {
             let other = 1 - index;
             let evidence = match (types[index], types[other]) {
@@ -87,18 +113,38 @@ impl Tracker {
                 (None, None) => Some(IcebeltDraw::Partner(cards[other])),
                 _ => None,
             };
-            if let Some(hand) = self.cs.opp_hand.get_mut(entity) { hand.icebelt_draw = evidence; }
+            if let Some(hand) = self.cs.opp_hand.get_mut(entity) {
+                hand.icebelt_draw = evidence;
+            }
         }
     }
 
     pub(super) fn reveal_icebelt_partner(&mut self, entity: i64, owner: i64, card_id: &str) {
         use super::session::IcebeltDraw;
-        let Some(IcebeltDraw::Partner(other)) = self.cs.opp_hand.get(&entity).and_then(|hand| hand.icebelt_draw)
-        else { return };
-        if owner <= 0 || owner != self.related_player_id(hm_contract::types::MatchSide::Opp) { return; }
-        let Some(kind) = self.cards.get_by_alias(card_id).and_then(|card| icebelt_public_type(card.card_type.as_deref()?))
-        else { return };
-        if let Some(partner) = self.cs.opp_hand.get_mut(&other).filter(|h| h.icebelt_draw == Some(IcebeltDraw::Partner(entity))) {
+        let Some(IcebeltDraw::Partner(other)) = self
+            .cs
+            .opp_hand
+            .get(&entity)
+            .and_then(|hand| hand.icebelt_draw)
+        else {
+            return;
+        };
+        if owner <= 0 || owner != self.related_player_id(hm_contract::types::MatchSide::Opp) {
+            return;
+        }
+        let Some(kind) = self
+            .cards
+            .get_by_alias(card_id)
+            .and_then(|card| icebelt_public_type(card.card_type.as_deref()?))
+        else {
+            return;
+        };
+        if let Some(partner) = self
+            .cs
+            .opp_hand
+            .get_mut(&other)
+            .filter(|h| h.icebelt_draw == Some(IcebeltDraw::Partner(entity)))
+        {
             partner.icebelt_draw = (kind == "MINION").then_some(IcebeltDraw::NonMinion);
         }
     }
@@ -117,7 +163,10 @@ impl Tracker {
             if let Some(target) = ev.result_entity_id.filter(|target| {
                 ev.targets == [*target] && *target != ev.source_entity_id && ev.controller > 0
             }) {
-                let existing = self.cs.opp_hand.get(&target)
+                let existing = self
+                    .cs
+                    .opp_hand
+                    .get(&target)
                     .and_then(|hand| self.projected_opp_hand_card_id(hand));
                 if existing.is_some_and(|id| id != crate::card_id::BWONSAMDI) {
                     return;
@@ -130,13 +179,18 @@ impl Tracker {
                         hand.identified_by_bwonsamdi_boon = true;
                     }
                 } else if ev.controller == self.cs.my_player_id {
-                    if let Some(face) = self.cs.my_hand.get_mut(&target).filter(|face| face.is_empty()) {
+                    if let Some(face) = self
+                        .cs
+                        .my_hand
+                        .get_mut(&target)
+                        .filter(|face| face.is_empty())
+                    {
                         *face = crate::card_id::BWONSAMDI.into();
                     }
                 }
-                if let Some(minion) = self.cs.minions_in_play.get_mut(&target)
-                    .filter(|minion| minion.controller == ev.controller && minion.card_id.is_empty())
-                {
+                if let Some(minion) = self.cs.minions_in_play.get_mut(&target).filter(|minion| {
+                    minion.controller == ev.controller && minion.card_id.is_empty()
+                }) {
                     minion.card_id = crate::card_id::BWONSAMDI.into();
                 }
             }
@@ -158,7 +212,10 @@ impl Tracker {
                     }
                     if let Some(card) = self.cs.opp_hand.get_mut(&entity).filter(|card| {
                         card.visible_card_id().is_none()
-                            && card.creator_card_id.as_deref().is_none_or(|raw| raw == ev.source_card_id)
+                            && card
+                                .creator_card_id
+                                .as_deref()
+                                .is_none_or(|raw| raw == ev.source_card_id)
                     }) {
                         card.arcanomicon_leyline = Some((ev.source_entity_id, id));
                     }
@@ -167,9 +224,10 @@ impl Tracker {
             return;
         }
         if ev.prefab == crate::log::power::AYA_COIN_TRANSFORM_PREFAB {
-            if let Some(batch) = ev.aya_coin_batch.filter(|_| {
-                ev.controller > 0 && ev.controller != self.cs.my_player_id
-            }) {
+            if let Some(batch) = ev
+                .aya_coin_batch
+                .filter(|_| ev.controller > 0 && ev.controller != self.cs.my_player_id)
+            {
                 self.note_aya_coin_transform(batch, ev.source_entity_id, ev.controller, ev.targets);
                 return;
             }
@@ -230,7 +288,10 @@ impl Tracker {
             let Some(card) = self.cs.opp_hand.get_mut(entity) else {
                 continue;
             };
-            if card.confirmed_aya_coin().is_some_and(|coin| coin.batch == batch) {
+            if card
+                .confirmed_aya_coin()
+                .is_some_and(|coin| coin.batch == batch)
+            {
                 continue;
             }
             // A new transformation supersedes any earlier identity of this slot.
@@ -264,7 +325,11 @@ impl Tracker {
         if choice.controller != controller || choice.batch.is_none_or(|old| old < batch) {
             *choice = pending;
         }
-        if self.cs.opp_aya_replacement.is_none_or(|old| old.batch < batch) {
+        if self
+            .cs
+            .opp_aya_replacement
+            .is_none_or(|old| old.batch < batch)
+        {
             self.cs.opp_aya_replacement = Some(AyaCoinTransform {
                 batch,
                 source_entity: source,
@@ -274,7 +339,9 @@ impl Tracker {
     }
 
     pub(super) fn note_aya_coin_reveal(&mut self, entity: i64, card_id: &str) {
-        let Some(card) = self.cs.opp_hand.get_mut(&entity) else { return };
+        let Some(card) = self.cs.opp_hand.get_mut(&entity) else {
+            return;
+        };
         let coin = card.confirmed_aya_coin();
         let Some(id) = crate::card_id::aya_coin_variant(card_id) else {
             card.aya_coin = None;
@@ -287,18 +354,29 @@ impl Tracker {
         let variant = match coin.variant {
             AyaCoinVariant::Pending => AyaCoinVariant::Confirmed(id),
             AyaCoinVariant::Confirmed(previous) if previous == id => coin.variant,
-            AyaCoinVariant::Confirmed(_) | AyaCoinVariant::Conflicting => AyaCoinVariant::Conflicting,
+            AyaCoinVariant::Confirmed(_) | AyaCoinVariant::Conflicting => {
+                AyaCoinVariant::Conflicting
+            }
         };
         if let Some(source) = self.cs.aya_choices.get_mut(&coin.source_entity) {
             if source.batch == Some(coin.batch) {
                 source.variant = variant;
             }
         }
-        if let Some(active) = self.cs.opp_aya_replacement.as_mut().filter(|c| c.batch == coin.batch) {
+        if let Some(active) = self
+            .cs
+            .opp_aya_replacement
+            .as_mut()
+            .filter(|c| c.batch == coin.batch)
+        {
             active.variant = variant;
         }
         for card in self.cs.opp_hand.values_mut() {
-            if let Some(coin) = card.aya_coin.as_mut().filter(|other| other.batch == coin.batch) {
+            if let Some(coin) = card
+                .aya_coin
+                .as_mut()
+                .filter(|other| other.batch == coin.batch)
+            {
                 coin.variant = variant;
             }
         }
@@ -320,7 +398,11 @@ impl Tracker {
         }
     }
 
-    pub(super) fn aya_related(&self, side: MatchSide, entity: Option<i64>) -> Option<DynamicRelatedVM> {
+    pub(super) fn aya_related(
+        &self,
+        side: MatchSide,
+        entity: Option<i64>,
+    ) -> Option<DynamicRelatedVM> {
         use crate::card_id::{AYA, AYA_COIN_OPTIONS};
         let controller = self.related_player_id(side);
         let chosen = entity.and_then(|entity| {
@@ -337,7 +419,9 @@ impl Tracker {
                 AyaCoinVariant::Pending | AyaCoinVariant::Conflicting => None,
             }
         });
-        let ids = chosen.as_ref().map_or(AYA_COIN_OPTIONS.as_slice(), std::slice::from_ref);
+        let ids = chosen
+            .as_ref()
+            .map_or(AYA_COIN_OPTIONS.as_slice(), std::slice::from_ref);
         let cards: Vec<_> = ids
             .iter()
             .filter_map(|id| self.cards.get_by_alias(id).map(CardData::to_lite))

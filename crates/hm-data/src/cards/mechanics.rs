@@ -290,9 +290,16 @@ mod tests {
             for (id, fact) in &facts.reviewed_printed_keywords {
                 assert!(!id.is_empty() && fact.dbf_id > 0, "{build}/{id}");
                 assert!(!fact.mechanics.is_empty(), "{build}/{id}");
-                assert!(fact.mechanics.iter().all(|tag| {
-                    matches!(tag.as_str(), "DEATHRATTLE" | "OVERLOAD" | "SPELLPOWER" | "TAUNT" | "PREPARE")
-                }), "{build}/{id}: {:?}", fact.mechanics);
+                assert!(
+                    fact.mechanics.iter().all(|tag| {
+                        matches!(
+                            tag.as_str(),
+                            "DEATHRATTLE" | "OVERLOAD" | "SPELLPOWER" | "TAUNT" | "PREPARE"
+                        )
+                    }),
+                    "{build}/{id}: {:?}",
+                    fact.mechanics
+                );
             }
         }
         let bundled = bundled_snapshot_build("enUS");

@@ -724,7 +724,8 @@ fn layout_full(ctx: OverlayCtx, g: &Geo, env: &Env) {
         put(PanelName::Arena, Prop::Transform, &transform);
         // Keep the game navigation along the bottom usable even with a tall deck.
         let before_nav = ((env.vh * 0.84 - top) / env.scale).floor().max(PANEL_MIN_H);
-        let max_h = overlay_panel_auto_max_height(top, env.vh, env.scale, PANEL_MIN_H).min(before_nav);
+        let max_h =
+            overlay_panel_auto_max_height(top, env.vh, env.scale, PANEL_MIN_H).min(before_nav);
         put(PanelName::Arena, Prop::MaxHeight, &px(max_h));
     }
     apply_size(

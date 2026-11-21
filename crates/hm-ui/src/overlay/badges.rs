@@ -175,11 +175,13 @@ pub(crate) fn CounterBadges(side: CounterSide) -> impl IntoView {
             data-count=move || plan.get().total.to_string()
             data-lang=move || ctx.frame.lang.get()
         >
-            <For
-                each=move || shown_ids.get()
-                key=|id| *id
-                children=move |id| view! { <Badge id=id items=items /> }.into_any()
-            />
+            {move || {
+                shown_ids
+                    .get()
+                    .into_iter()
+                    .map(move |id| view! { <Badge id=id items=items /> }.into_any())
+                    .collect::<Vec<AnyView>>()
+            }}
             <button
                 type="button"
                 class=move || {

@@ -33,8 +33,8 @@
 //! - **快照按稳定键绑定轮次，不借用 `current()`**：延迟到达的旧快照绝不能切走活跃新轮
 //!   （`staging_run_id`）。
 //! - **`mode` 与 `contains` 按日志顺序一一对应**（`mode_run_ids` 队列）：
-//!   连续延迟快照必须逐个消费，不能让后者覆盖前者；相邻
-//!   `IN_REWARDS → NO_ACTIVE_DRAFT` 属同一结束边沿，只消费一个 run。
+//!   连续延迟快照必须逐个消费，不能让后者覆盖前者；仅 `IN_REWARDS` 触发结束，
+//!   `mark_done` 对紧随 `IN_REWARDS` 之后到达的 `NO_ACTIVE_DRAFT` 保持幂等（不重复消费下一轮）。
 //! - **非重抽的 contains 快照走合并**（张数只升不降、不删未列出的牌）：
 //!   快照往往缺套牌包复份，26 行不得把 30 张权威牌组压短。重抽快照 /
 //!   侧车 slots / 完整开局码一律整表替换（错一帧下一帧即纠正）。
@@ -81,25 +81,35 @@ pub(super) struct ArenaOfferSignature(Vec<(String, Vec<String>)>);
 
 impl ArenaOfferSignature {
     pub(super) fn new(choices: &[String], packages: &[Vec<String>]) -> Self {
-        let mut options = choices.iter().enumerate().map(|(index, id)| {
-            let mut package = packages.get(index).cloned().unwrap_or_default();
-            package.sort_unstable();
-            (id.clone(), package)
-        }).collect::<Vec<_>>();
+        let mut options = choices
+            .iter()
+            .enumerate()
+            .map(|(index, id)| {
+                let mut package = packages.get(index).cloned().unwrap_or_default();
+                package.sort_unstable();
+                (id.clone(), package)
+            })
+            .collect::<Vec<_>>();
         options.sort_unstable();
         Self(options)
     }
 
     fn includes_pick(&self, picked: &str) -> bool {
         use hm_core::card_id::strip_set_prefix;
-        self.0.iter().any(|(id, _)| strip_set_prefix(id) == strip_set_prefix(picked))
+        self.0
+            .iter()
+            .any(|(id, _)| strip_set_prefix(id) == strip_set_prefix(picked))
     }
 
     fn extends(&self, earlier: &Self) -> bool {
         self.0.len() == earlier.0.len()
-            && self.0.iter().zip(&earlier.0).all(|((id, package), (old_id, old_package))| {
-                id == old_id && (old_package.is_empty() || package == old_package)
-            })
+            && self
+                .0
+                .iter()
+                .zip(&earlier.0)
+                .all(|((id, package), (old_id, old_package))| {
+                    id == old_id && (old_package.is_empty() || package == old_package)
+                })
     }
 }
 
@@ -446,7 +456,7 @@ pub struct ArenaStore {
     undecoded_queued_codes: IndexMap<String, String>,
     /// 已提交快照等待 mode 按日志顺序消费的 run；同一 run 的重复快照只排一次。
     mode_run_ids: Vec<String>,
-    /// 相邻 `IN_REWARDS → NO_ACTIVE_DRAFT` 属于同一结束边沿，不能消费两个 run。
+    /// 记录最近一次结束边沿信号（用于 `IN_REWARDS` 重复到达及紧随其后的 `NO_ACTIVE_DRAFT` 幂等去重）。
     last_mode_signal: Option<String>,
     dirty: bool,
     /// 轮次内容修订号：每次标脏递增。锁外落盘写的是哪一版由它认（写盘期间又来的改动
@@ -723,7 +733,10 @@ impl ArenaStore {
     fn current_index(&self) -> Option<usize> {
         if self.draft_mode.as_deref() == Some("ACTIVE_DRAFT_DECK") {
             if let Some(id) = self.ready_run_id.as_deref() {
-                return self.runs.iter().position(|run| run.id == id && run.done != Some(true));
+                return self
+                    .runs
+                    .iter()
+                    .position(|run| run.id == id && run.done != Some(true));
             }
         }
         self.runs.iter().rposition(|r| r.done != Some(true))
@@ -748,15 +761,21 @@ impl ArenaStore {
         }
     }
 
-    /// A ready signal following a keyed deck snapshot identifies the live run, even if
-    /// a prior version marked it done when the player switched modes.
+    /// 带稳定键的牌表快照紧接就绪信号即确认该轮仍在进行中（例如普通 / 地下竞技场切换时
+    /// `begin_run` 曾把旧轮标记为 `done`，切回旧轮后需恢复活跃状态）。
     pub(super) fn mark_ready(&mut self) {
         self.finish_contains();
-        let Some((id, cards)) = self.pending_ready_snapshot.take() else { return };
+        let Some((id, cards)) = self.pending_ready_snapshot.take() else {
+            return;
+        };
         if cards.is_empty() {
             return;
         }
-        let Some(run) = self.runs.iter_mut().find(|run| run.id == id && run.run_key.is_some()) else {
+        let Some(run) = self
+            .runs
+            .iter_mut()
+            .find(|run| run.id == id && run.run_key.is_some())
+        else {
             return;
         };
         self.ready_run_id = Some(id);
@@ -780,27 +799,40 @@ impl ArenaStore {
         if signature.0.is_empty() {
             return self.live_offer_consumed;
         }
-        self.retired_offers.iter().any(|left| {
-            left.signature.extends(signature) || signature.extends(&left.signature)
-        }) || self.live_offer_signature.as_ref().is_some_and(|current| {
-            current != signature && current.extends(signature)
-        })
+        self.retired_offers
+            .iter()
+            .any(|left| left.signature.extends(signature) || signature.extends(&left.signature))
+            || self
+                .live_offer_signature
+                .as_ref()
+                .is_some_and(|current| current != signature && current.extends(signature))
     }
 
     /// 更新内存候选。漏读时保留当前屏幕的标识。
-    pub(super) fn set_live_offer(&mut self, signature: ArenaOfferSignature, offer: Option<ArenaOfferVM>) {
+    pub(super) fn set_live_offer(
+        &mut self,
+        signature: ArenaOfferSignature,
+        offer: Option<ArenaOfferVM>,
+    ) {
         if offer.is_some() && !signature.0.is_empty() {
             if self.live_offer_signature.as_ref() != Some(&signature) {
-                if self.live_offer_signature.as_ref().is_none_or(|previous| !signature.extends(previous)) {
+                if self
+                    .live_offer_signature
+                    .as_ref()
+                    .is_none_or(|previous| !signature.extends(previous))
+                {
                     if let Some(previous) = self.live_offer_signature.take() {
                         self.retired_offers.push(RetiredArenaOffer {
-                            signature: previous, newer_offers: 0, confirmed: false,
+                            signature: previous,
+                            newer_offers: 0,
+                            confirmed: false,
                         });
                     }
                     for left in &mut self.retired_offers {
                         left.newer_offers += 1;
                     }
-                    self.retired_offers.retain(|left| left.newer_offers < NEWER_OFFERS_BEFORE_REPEAT);
+                    self.retired_offers
+                        .retain(|left| left.newer_offers < NEWER_OFFERS_BEFORE_REPEAT);
                 }
                 self.live_offer_signature = Some(signature);
                 self.live_offer_epoch = self.live_offer_epoch.wrapping_add(1);
@@ -819,15 +851,23 @@ impl ArenaStore {
     }
 
     fn consume_live_offer(&mut self, picked: &str) {
-        if let Some(previous) = self.retired_offers.iter_mut()
+        if let Some(previous) = self
+            .retired_offers
+            .iter_mut()
             .find(|left| !left.confirmed && left.signature.includes_pick(picked))
         {
             previous.confirmed = true;
             self.live_offer_epoch = self.live_offer_epoch.wrapping_add(1);
-        } else if self.live_offer_signature.as_ref().is_some_and(|current| current.includes_pick(picked)) {
+        } else if self
+            .live_offer_signature
+            .as_ref()
+            .is_some_and(|current| current.includes_pick(picked))
+        {
             if let Some(signature) = self.live_offer_signature.take() {
                 self.retired_offers.push(RetiredArenaOffer {
-                    signature, newer_offers: 0, confirmed: true,
+                    signature,
+                    newer_offers: 0,
+                    confirmed: true,
                 });
             }
             self.live_offer = None;
@@ -988,7 +1028,7 @@ impl ArenaStore {
         id
     }
 
-    /// 当前 run 结束（`IN_REWARDS` / `NO_ACTIVE_DRAFT`）。
+    /// 当前 run 结束（正常路径仅由 `IN_REWARDS` 触发；若紧随其后收到 `NO_ACTIVE_DRAFT`，视为同一结束边沿不重复消费）。
     pub fn mark_done(&mut self, mode: Option<&str>) {
         self.pending_ready_snapshot = None;
         self.commit_legendary_browse();
@@ -1032,7 +1072,11 @@ impl ArenaStore {
             self.last_mode_signal = None;
         }
         let index = if within_contains {
-            match self.staging_run_id.as_ref().or_else(|| self.pending_ready_snapshot.as_ref().map(|(id, _)| id)) {
+            match self
+                .staging_run_id
+                .as_ref()
+                .or_else(|| self.pending_ready_snapshot.as_ref().map(|(id, _)| id))
+            {
                 Some(id) => self.runs.iter().position(|item| &item.id == id),
                 None => self.current_index(),
             }
@@ -1256,7 +1300,9 @@ impl ArenaStore {
     }
 
     pub(super) fn set_current_hero_power(&mut self, card_id: &str) -> bool {
-        let Some(index) = self.current_index() else { return false };
+        let Some(index) = self.current_index() else {
+            return false;
+        };
         let power = &mut self.runs[index].hero_power_card_id;
         if power.as_deref() == Some(card_id) {
             return false;
@@ -1386,7 +1432,9 @@ impl ArenaStore {
         if self.staging_run_id.is_none() {
             self.staging_run_id = self.current().map(|r| r.id.clone());
         }
-        self.pending_ready_snapshot = key.and_then(|_| self.staging_run_id.clone()).map(|id| (id, Vec::new()));
+        self.pending_ready_snapshot = key
+            .and_then(|_| self.staging_run_id.clone())
+            .map(|id| (id, Vec::new()));
         self.staging = Some(Vec::new());
         self.flush_pending_queued_decks();
     }
@@ -2064,7 +2112,10 @@ mod tests {
     fn redrafting_mode_keeps_the_live_offer() {
         let dir = tempfile::tempdir().expect("临时目录");
         let mut store = ArenaStore::open(&dir.path().join("arena.json"), opts());
-        store.set_live_offer(ArenaOfferSignature::default(), Some(ArenaOfferVM::default()));
+        store.set_live_offer(
+            ArenaOfferSignature::default(),
+            Some(ArenaOfferVM::default()),
+        );
         store.set_draft_mode(Some("REDRAFTING"));
         assert!(store.live_offer().is_some(), "重抽期不得清掉三选一");
         store.set_draft_mode(Some("ACTIVE_DRAFT_DECK"));

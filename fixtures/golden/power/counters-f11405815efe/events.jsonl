@@ -47,7 +47,8 @@
 {"deck":{"1":1,"2":0},"hand":{"1":2,"2":1},"type":"counts"}
 {"cardId":"CORE_CS2_029","cardType":"SPELL","controller":1,"entityId":60,"tag":"COST","type":"entityTag","value":4,"zone":"HAND"}
 {"blockSeq":1,"entityId":60,"type":"actionCheckpoint"}
+{"cardId":"CORE_CS2_029","cardType":"SPELL","controller":1,"entityId":60,"tag":"HM_DEFERRED_HAND_EXIT","type":"entityTag","value":1,"zone":"PLAY"}
+{"deck":{"1":1,"2":0},"hand":{"1":1,"2":1},"type":"counts"}
 {"cardId":"CORE_CS2_029","cardType":"SPELL","controller":1,"entityId":60,"tag":"COST","type":"entityTag","value":4,"zone":"PLAY"}
 {"beingPlayed":true,"cardId":"CORE_CS2_029","cardType":"SPELL","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":60,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
-{"deck":{"1":1,"2":0},"hand":{"1":1,"2":1},"type":"counts"}
 {"cardId":"CORE_CS2_029","cardType":"SPELL","controller":1,"entityId":60,"tag":"COST","type":"entityTag","value":4,"zone":"PLAY"}

@@ -84,9 +84,9 @@ pub use deck::{
 
 mod opp;
 pub use opp::{
-    CardBuffVM, DeckKnownCardVM, DeckKnownSource, DeckPosition, DeckPositionNamed, OppArchetypeVM,
-    OppCardVM, OppGuessCardVM, OppHandCardVM, OppHandOrigin, OppHistoryVM, OppSummonedVM, OppVM,
-    IcebeltDrawHint, PossibleCardVM,
+    CardBuffVM, DeckKnownCardVM, DeckKnownSource, DeckPosition, DeckPositionNamed, IcebeltDrawHint,
+    OppArchetypeVM, OppCardVM, OppGuessCardVM, OppHandCardVM, OppHandOrigin, OppHistoryVM,
+    OppSummonedVM, OppVM, PossibleCardVM,
 };
 
 mod board;
@@ -108,8 +108,8 @@ pub use counters_vm::{CountersVM, SpellSchoolCountVM};
 
 mod game;
 pub use game::{
-    BgVM, CoinPlay, DiscoverCardVM, DiscoverGiftVM, DiscoverVM, GameVM, SessionRecapVM, StreakResult, StreakVM,
-    UnsupportedMode,
+    BgVM, CoinPlay, DiscoverCardVM, DiscoverGiftVM, DiscoverVM, GameVM, SessionRecapVM,
+    StreakResult, StreakVM, UnsupportedMode,
 };
 
 mod host;
@@ -143,8 +143,9 @@ pub use matches::{
 mod arena;
 pub use arena::{
     ArenaDeckEntry, ArenaMode, ArenaOfferCard, ArenaOfferSource, ArenaOfferVM, ArenaPackageHintVM,
-    ArenaPick, ArenaPowerSample, ArenaRedraftCardVM, ArenaRedraftVM, ArenaRun, ArenaRunTally, ArenaSideboardEntry,
-    ArenaStatContext, ArenaStatsMode, ArenaWrKind, ARENA_RUN_MAX_DECK_CODES, MAX_ARENA_RUNS,
+    ArenaPick, ArenaPowerSample, ArenaRedraftCardVM, ArenaRedraftVM, ArenaRun, ArenaRunTally,
+    ArenaSideboardEntry, ArenaStatContext, ArenaStatsMode, ArenaWrKind, ARENA_RUN_MAX_DECK_CODES,
+    MAX_ARENA_RUNS,
 };
 
 mod mechanics;

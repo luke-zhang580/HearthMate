@@ -798,7 +798,10 @@ impl CardsDb for FixtureCardsDb {
             let Some(tier) = card.tech_level else {
                 continue;
             };
-            buckets.entry(tier).or_default().push(hm_data::cards::db::tavern_card(card, self.build));
+            buckets
+                .entry(tier)
+                .or_default()
+                .push(hm_data::cards::db::tavern_card(card, self.build));
         }
         for cards in buckets.values_mut() {
             cards.sort_by(|a, b| {

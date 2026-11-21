@@ -1292,17 +1292,26 @@ fn arena_discover_uses_drawn_stats_for_the_match_mode_and_scope() {
     use std::sync::Arc;
 
     let table = |id, drawn, wins| {
-        Arc::new(parse_arena_card_stats(&json!({"stats": [{
-            "cardId": id, "stats": {"drawn": drawn, "drawnThenWin": wins,
-                "inStartingDeck": 1000, "inStartingDeckThenWin": 900}
-        }]}), None))
+        Arc::new(parse_arena_card_stats(
+            &json!({"stats": [{
+                "cardId": id, "stats": {"drawn": drawn, "drawnThenWin": wins,
+                    "inStartingDeck": 1000, "inStartingDeckThenWin": 900}
+            }]}),
+            None,
+        ))
     };
-    let baseline = |games, wins| Arc::new(parse_arena_class_stats(&json!({"stats": [{
-        "playerClass": "priest", "totalGames": games, "totalsWins": wins
-    }]})));
+    let baseline = |games, wins| {
+        Arc::new(parse_arena_class_stats(&json!({"stats": [{
+            "playerClass": "priest", "totalGames": games, "totalsWins": wins
+        }]})))
+    };
     let mut cloud = crate::stores::CloudState::default();
-    cloud.arena_by_class_normal.insert("priest".into(), table("BE_151", 280, 140));
-    cloud.arena_by_class_ug.insert("priest".into(), table("BE_151", 1822, 1000));
+    cloud
+        .arena_by_class_normal
+        .insert("priest".into(), table("BE_151", 280, 140));
+    cloud
+        .arena_by_class_ug
+        .insert("priest".into(), table("BE_151", 1822, 1000));
     cloud.arena_cards = Some(table("BE_183", 1612, 988));
     cloud.arena_class_normal = Some(baseline(8194, 4492));
     cloud.arena_class_ug = Some(baseline(78928, 43056));
@@ -1312,7 +1321,9 @@ fn arena_discover_uses_drawn_stats_for_the_match_mode_and_scope() {
     cloud.arena_patch_start_ms = Some(1_793_732_400_000); // 37.0.2
 
     let discover = DiscoverVM {
-        cards: ["BE_151", "BE_183", "BE_151", "EX1_001"].into_iter().enumerate()
+        cards: ["BE_151", "BE_183", "BE_151", "EX1_001"]
+            .into_iter()
+            .enumerate()
             .map(|(i, id)| DiscoverCardVM {
                 entity_id: i as i64 + 10,
                 card_id: id.into(),
@@ -1329,7 +1340,14 @@ fn arena_discover_uses_drawn_stats_for_the_match_mode_and_scope() {
     let mut c = ctx(dir.path());
     for (mode, game_type, drawn, wins, games, class_wins) in [
         (ArenaMode::Normal, "GT_ARENA", 280, 140, 8194, 4492),
-        (ArenaMode::Underground, "GT_UNDERGROUND_ARENA", 1822, 1000, 78928, 43056),
+        (
+            ArenaMode::Underground,
+            "GT_UNDERGROUND_ARENA",
+            1822,
+            1000,
+            78928,
+            43056,
+        ),
     ] {
         let mut engine = super::EngineFrameInput::default();
         engine.snapshot.game.game_type = Some(game_type.into());
@@ -1343,7 +1361,9 @@ fn arena_discover_uses_drawn_stats_for_the_match_mode_and_scope() {
             ..DataPlane::default()
         };
         let frame = build_frame_with(&mut c, engine.clone(), 1, &data).hot_map();
-        let rows = frame["discover"]["cards"].as_array().expect("discover rows in overlay frame");
+        let rows = frame["discover"]["cards"]
+            .as_array()
+            .expect("discover rows in overlay frame");
         let wr = 100.0 * f64::from(wins) / f64::from(drawn);
         let delta = wr - 100.0 * f64::from(class_wins) / f64::from(games);
         assert_eq!(rows[0]["wrN"], json!(drawn));
@@ -1354,12 +1374,24 @@ fn arena_discover_uses_drawn_stats_for_the_match_mode_and_scope() {
             assert_eq!(rows[1]["arenaDrawnGlobal"], json!(true));
             assert!(rows[1]["arenaDrawnDelta"].is_null());
         } else {
-            assert!(rows[1]["wr"].is_null(), "normal table leaked into Underground");
+            assert!(
+                rows[1]["wr"].is_null(),
+                "normal table leaked into Underground"
+            );
         }
-        assert!(rows[2]["wr"].is_null(), "graft received ordinary Discover stats");
-        assert!(rows[3]["wr"].is_null(), "Constructed table leaked into Arena");
+        assert!(
+            rows[2]["wr"].is_null(),
+            "graft received ordinary Discover stats"
+        );
+        assert!(
+            rows[3]["wr"].is_null(),
+            "Constructed table leaked into Arena"
+        );
 
-        let data = DataPlane { lookups: Arc::clone(&lookups), ..DataPlane::default() };
+        let data = DataPlane {
+            lookups: Arc::clone(&lookups),
+            ..DataPlane::default()
+        };
         let frame = build_frame_with(&mut c, engine, 2, &data).hot_map();
         assert!(frame["discover"]["cards"][3]["wr"].is_null());
     }
@@ -1371,7 +1403,11 @@ fn arena_discover_uses_drawn_stats_for_the_match_mode_and_scope() {
     engine.snapshot.game.match_started_at = Some(1_789_047_451_000);
     let mut historical_offer = discover;
     historical_offer.cards.truncate(3);
-    for (card, id) in historical_offer.cards.iter_mut().zip(["CAP_104", "CAP_107", "TIME_054"]) {
+    for (card, id) in historical_offer
+        .cards
+        .iter_mut()
+        .zip(["CAP_104", "CAP_107", "TIME_054"])
+    {
         card.card_id = id.into();
         card.assemble_half = None;
     }
@@ -1385,7 +1421,9 @@ fn arena_discover_uses_drawn_stats_for_the_match_mode_and_scope() {
     };
     assert!(data.arena_discover.is_none());
     let frame = build_frame_with(&mut c, engine, 3, &data).hot_map();
-    let rows = frame["discover"]["cards"].as_array().expect("historical Discover rows");
+    let rows = frame["discover"]["cards"]
+        .as_array()
+        .expect("historical Discover rows");
     assert_eq!(rows.len(), 3);
     assert_eq!(rows[2]["cardId"], json!("TIME_054"));
     assert!(rows[2]["wr"].is_null());
@@ -2280,7 +2318,15 @@ fn frame_carries_overlay_vm() {
     assert_eq!(ov["phase"], json!("nodeck"), "{ov}");
     assert_eq!(
         ov["autoExpand"],
-        json!(["fxMine", "fxOpp", "voidMine", "voidOpp", "godfreyMine", "godfreyOpp", "secrets"]),
+        json!([
+            "fxMine",
+            "fxOpp",
+            "voidMine",
+            "voidOpp",
+            "godfreyMine",
+            "godfreyOpp",
+            "secrets"
+        ]),
         "{ov}"
     );
 
@@ -2455,7 +2501,10 @@ fn mulligan_stage_uses_personal_samples_from_the_exact_deck_and_queue() {
                 mulligan_hand: Some(vec![lite("A1", 1), lite("B2", 2), lite("C3", 3)]),
                 ..hm_contract::types::DeckVM::default()
             }),
-            opp: hm_contract::types::OppVM { klass: Some("MAGE".into()), ..Default::default() },
+            opp: hm_contract::types::OppVM {
+                klass: Some("MAGE".into()),
+                ..Default::default()
+            },
             ..hm_contract::types::AppState::default()
         },
         ..super::EngineFrameInput::default()
@@ -2490,17 +2539,27 @@ fn mulligan_stage_uses_personal_samples_from_the_exact_deck_and_queue() {
     };
     let hot = build_frame_with(&mut c, engine(DECK_A, "FT_STANDARD"), 1, &data).hot_map();
     let stage = &hot["overlay"]["mulligan"];
-    let rate = |rate| serde_json::to_value(UiText::with_vars(
-        "overlay.mullPersonalValue", [("rate", UiText::raw(rate)), ("n", UiText::raw("1"))],
-    )).unwrap();
+    let rate = |rate| {
+        serde_json::to_value(UiText::with_vars(
+            "overlay.mullPersonalValue",
+            [("rate", UiText::raw(rate)), ("n", UiText::raw("1"))],
+        ))
+        .unwrap()
+    };
     assert!(stage["miss"].is_null());
     assert_eq!(stage["cards"][0]["personalKeep"], rate("100%"));
     assert_eq!(stage["cards"][1]["personalKeep"], rate("0%"));
     assert!(stage["cards"][0]["tone"].is_null());
     let wild = build_frame_with(&mut c, engine(DECK_A, "FT_WILD"), 2, &data).hot_map();
-    assert_eq!(wild["overlay"]["mulligan"]["miss"]["parts"][1]["key"], "overlay.mullMissLocal");
+    assert_eq!(
+        wild["overlay"]["mulligan"]["miss"]["parts"][1]["key"],
+        "overlay.mullMissLocal"
+    );
     let other = build_frame_with(&mut c, engine(DECK_B, "FT_STANDARD"), 3, &data).hot_map();
-    assert_eq!(other["overlay"]["mulligan"]["miss"]["key"], "overlay.mullMissDisabled");
+    assert_eq!(
+        other["overlay"]["mulligan"]["miss"]["key"],
+        "overlay.mullMissDisabled"
+    );
 }
 
 #[test]
@@ -2540,10 +2599,12 @@ fn arena_mulligan_uses_its_mode_and_opponent_sample() {
     let mut cloud = crate::stores::CloudState::default();
     cloud.arena_by_class_normal.insert("priest".into(), normal);
     cloud.arena_by_class_ug.insert("priest".into(), underground);
-    let priest_baseline = |games, wins, vs_games, vs_wins| json!({
-        "playerClass": "priest", "totalGames": games, "totalsWins": wins,
-        "matchups": [{"opponentClass": "deathknight", "totalGames": vs_games, "totalsWins": vs_wins}],
-    });
+    let priest_baseline = |games, wins, vs_games, vs_wins| {
+        json!({
+            "playerClass": "priest", "totalGames": games, "totalsWins": wins,
+            "matchups": [{"opponentClass": "deathknight", "totalGames": vs_games, "totalsWins": vs_wins}],
+        })
+    };
     cloud.arena_class_normal = Some(Arc::new(parse_arena_class_stats(&json!({"stats": [
         priest_baseline(8773, 4822, 1722, 886),
     ]}))));
@@ -2565,11 +2626,34 @@ fn arena_mulligan_uses_its_mode_and_opponent_sample() {
             ..CardLiteVM::default()
         })
         .collect();
-    let opp = OppVM { klass: Some("DEATHKNIGHT".into()), ..OppVM::default() };
+    let opp = OppVM {
+        klass: Some("DEATHKNIGHT".into()),
+        ..OppVM::default()
+    };
 
     for (mode, game_type, index, sample, keep, opening_win, reliable, impact, baseline_n) in [
-        (ArenaMode::Normal, "GT_ARENA", 0, 18, "55.6%", "21.4%", false, "-30.0", 1722),
-        (ArenaMode::Underground, "GT_UNDERGROUND_ARENA", 1, 290, "64.5%", "53.9%", true, "+1.1", 16957),
+        (
+            ArenaMode::Normal,
+            "GT_ARENA",
+            0,
+            18,
+            "55.6%",
+            "21.4%",
+            false,
+            "-30.0",
+            1722,
+        ),
+        (
+            ArenaMode::Underground,
+            "GT_UNDERGROUND_ARENA",
+            1,
+            290,
+            "64.5%",
+            "53.9%",
+            true,
+            "+1.1",
+            16957,
+        ),
     ] {
         let arena_mulligan = super::frame::arena_mulligan_stats(
             &cloud,
@@ -2587,7 +2671,10 @@ fn arena_mulligan_uses_its_mode_and_opponent_sample() {
             ..DataPlane::default()
         };
         let mut snapshot = AppState {
-            deck: Some(DeckVM { mulligan_hand: Some(hand.clone()), ..DeckVM::default() }),
+            deck: Some(DeckVM {
+                mulligan_hand: Some(hand.clone()),
+                ..DeckVM::default()
+            }),
             overlay: Some(OverlayVM::default()),
             ..AppState::default()
         };
@@ -2598,18 +2685,27 @@ fn arena_mulligan_uses_its_mode_and_opponent_sample() {
         assert!(stage.miss.is_none());
         assert_eq!(stage.cards[index].keep_text, UiText::raw(keep));
         assert_eq!(stage.cards[index].wr_text, UiText::raw(opening_win));
-        assert_eq!(stage.cards[index].wr_label, Some(UiText::key("overlay.mullArenaOpeningWr")));
-        assert_eq!(stage.cards[index].wr_impact, Some(UiText::with_vars(
-            "overlay.mullArenaImpactValue",
-            [("value", UiText::raw(impact))],
-        )));
+        assert_eq!(
+            stage.cards[index].wr_label,
+            Some(UiText::key("overlay.mullArenaOpeningWr"))
+        );
+        assert_eq!(
+            stage.cards[index].wr_impact,
+            Some(UiText::with_vars(
+                "overlay.mullArenaImpactValue",
+                [("value", UiText::raw(impact))],
+            ))
+        );
         assert_eq!(stage.cards[index].tone.is_some(), reliable);
         let stats = data.arena_mulligan.unwrap();
         let row = &stats[&hand[index].card_id];
         assert_eq!(row.entry.mull_keep_n, Some(sample));
         assert_eq!(row.baseline.unwrap().1, baseline_n);
         assert!(stage.cards[1 - index].keep_pct.is_none());
-        assert!(stage.cards[2].keep_pct.is_none(), "Constructed stats leaked into Arena");
+        assert!(
+            stage.cards[2].keep_pct.is_none(),
+            "Constructed stats leaked into Arena"
+        );
     }
     cloud.arena_class_ug_time = "past-3".into();
     let stats = super::frame::arena_mulligan_stats(

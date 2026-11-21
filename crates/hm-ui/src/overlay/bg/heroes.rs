@@ -36,19 +36,20 @@ pub(super) fn HeroList() -> impl IntoView {
     });
     view! {
         {move || keys.with(Vec::is_empty).then(|| waiting_card(ctx.tr))}
-        <For
-            each={move || keys.get()}
-            key={|k: &RowKey| k.clone()}
-            children={move |row: RowKey| {
-                // 每行一个下标 Memo（行键表变了才重找），英雄行与阵容共用
-                let at = row_at(keys, &row);
-                if row.grouped {
-                    view! { <HeroGroup at=at/> }.into_any()
-                } else {
-                    view! { <HeroRow at=at/> }.into_any()
-                }
-            }}
-        />
+        {move || {
+            keys.get()
+                .into_iter()
+                .map(move |row| {
+                    // 每行一个下标 Memo（行键表变了才重找），英雄行与阵容共用
+                    let at = row_at(keys, &row);
+                    if row.grouped {
+                        view! { <HeroGroup at=at/> }.into_any()
+                    } else {
+                        view! { <HeroRow at=at/> }.into_any()
+                    }
+                })
+                .collect::<Vec<AnyView>>()
+        }}
     }
 }
 

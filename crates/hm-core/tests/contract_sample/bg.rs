@@ -122,9 +122,9 @@ pub(super) fn bg() -> BgVM {
             },
         ]),
         shop: Some(vec![CardLiteVM {
-            retained_cost: None,
-            generation_cost: None,
-            generation_discount: None,
+            retained_cost: Some(2),
+            generation_cost: Some(3),
+            generation_discount: Some(1),
             card_id: "BG_CS2_029".into(),
             name: "随从".into(),
             cost: 3,
@@ -150,14 +150,23 @@ pub(super) fn bg() -> BgVM {
                 mechanics: vec!["TAUNT".into()],
                 races: vec!["MECHANICAL".into()],
                 golden: Some(true),
-                card_advice: Some(BgCardRefVM { card_id: "BG_SOURCE".into(), name: "随从".into() }),
-                tribe_advice: Some(BgCardRefVM { card_id: "BG_TRIBE".into(), name: "机械".into() }),
+                card_advice: Some(BgCardRefVM {
+                    card_id: "BG_SOURCE".into(),
+                    name: "随从".into(),
+                }),
+                tribe_advice: Some(BgCardRefVM {
+                    card_id: "BG_TRIBE".into(),
+                    name: "机械".into(),
+                }),
                 ..Default::default()
             },
             hm_contract::bg::BgShopSlotVM {
                 entity_id: 43,
                 position: 2,
-                spell: Some(BgCardRefVM { card_id: "BG_SPELL".into(), name: "酒馆法术".into() }),
+                spell: Some(BgCardRefVM {
+                    card_id: "BG_SPELL".into(),
+                    name: "酒馆法术".into(),
+                }),
                 ..Default::default()
             },
         ]),

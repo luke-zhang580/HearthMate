@@ -60,15 +60,20 @@ impl ArenaViewBuilder<'_> {
             ArenaMode::Normal => (&self.normal, self.classes_normal),
             ArenaMode::Underground => (&self.underground, self.classes_underground),
         };
-        let class = score::arena_hero_card_class(run.hero_card_id.as_deref(), |id| {
-            self.cards.class_of(id)
-        });
-        let Some(context) = score::arena_class_context(class.as_deref()) else { return };
-        let Some(stats) = bundle.by_class.and_then(|tables| tables.get(&context)) else { return };
+        let class =
+            score::arena_hero_card_class(run.hero_card_id.as_deref(), |id| self.cards.class_of(id));
+        let Some(context) = score::arena_class_context(class.as_deref()) else {
+            return;
+        };
+        let Some(stats) = bundle.by_class.and_then(|tables| tables.get(&context)) else {
+            return;
+        };
         let baseline = cloud::arena_class_row(overview, Some(&context)).map(|row| {
             let power = run.hero_power_card_id.as_deref().and_then(|id| {
                 let card = self.cards.get_by_alias(id)?;
-                let sample = row.hero_powers.get(&id.to_ascii_uppercase())
+                let sample = row
+                    .hero_powers
+                    .get(&id.to_ascii_uppercase())
                     .or_else(|| row.hero_powers.get(&self.basic_power_skin_key(id)?))?;
                 (sample.games > 0.0).then_some((sample, card.name.as_str()))
             });
@@ -86,13 +91,16 @@ impl ArenaViewBuilder<'_> {
                             || UiText::key("arena.readyDeckClassBaseline"),
                             UiText::raw,
                         );
-                        row.deck_impact_tip = Some(UiText::with_vars("arena.readyDeckImpactSamples", [
-                            ("wr", UiText::raw(format!("{wr:.2}%"))),
-                            ("deckN", UiText::raw(format!("{deck_n:.0}"))),
-                            ("label", base_label),
-                            ("base", UiText::raw(format!("{base:.2}%"))),
-                            ("baseN", UiText::raw(format!("{games:.0}"))),
-                        ]));
+                        row.deck_impact_tip = Some(UiText::with_vars(
+                            "arena.readyDeckImpactSamples",
+                            [
+                                ("wr", UiText::raw(format!("{wr:.2}%"))),
+                                ("deckN", UiText::raw(format!("{deck_n:.0}"))),
+                                ("label", base_label),
+                                ("base", UiText::raw(format!("{base:.2}%"))),
+                                ("baseN", UiText::raw(format!("{games:.0}"))),
+                            ],
+                        ));
                     }
                 }
             }
@@ -491,13 +499,17 @@ impl ArenaViewBuilder<'_> {
                         let key = id.to_ascii_uppercase();
                         let basic = self.basic_power_skin_key(id);
                         let sample = class.and_then(|row| {
-                            row.hero_powers.get(&key)
+                            row.hero_powers
+                                .get(&key)
                                 .or_else(|| row.hero_powers.get(basic.as_deref()?))
                         });
                         let global = table.and_then(|rows| {
                             let counts = |power: &str| {
-                                rows.values().filter_map(|row| row.hero_powers.get(power))
-                                    .fold((0.0, 0.0), |(n, w), value| (n + value.games, w + value.wins))
+                                rows.values()
+                                    .filter_map(|row| row.hero_powers.get(power))
+                                    .fold((0.0, 0.0), |(n, w), value| {
+                                        (n + value.games, w + value.wins)
+                                    })
                             };
                             let (mut games, mut wins) = counts(&key);
                             if games == 0.0 {
@@ -522,7 +534,8 @@ impl ArenaViewBuilder<'_> {
                     .collect::<Vec<_>>();
                 if list.iter().all(score_mod::arena_offer_recommendable) {
                     if let Some(best) = list.iter_mut().max_by(|a, b| {
-                        a.wr.unwrap_or_default().total_cmp(&b.wr.unwrap_or_default())
+                        a.wr.unwrap_or_default()
+                            .total_cmp(&b.wr.unwrap_or_default())
                     }) {
                         best.recommended = Some(true);
                     }

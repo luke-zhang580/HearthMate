@@ -64,8 +64,12 @@ pub(crate) fn SectionHost(
         live.get().then(|| match kind {
             SecKind::Grave => view! { <GraveSection side=side/> }.into_any(),
             SecKind::Effects => view! { <EffectsSection side=side/> }.into_any(),
-            SecKind::Void => view! { <SpecialZoneSection side=side kind=SpecialZone::Void/> }.into_any(),
-            SecKind::Godfrey => view! { <SpecialZoneSection side=side kind=SpecialZone::Godfrey/> }.into_any(),
+            SecKind::Void => {
+                view! { <SpecialZoneSection side=side kind=SpecialZone::Void/> }.into_any()
+            }
+            SecKind::Godfrey => {
+                view! { <SpecialZoneSection side=side kind=SpecialZone::Godfrey/> }.into_any()
+            }
         })
     };
     view! {

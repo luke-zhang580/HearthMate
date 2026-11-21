@@ -506,7 +506,14 @@ fn mana_secrets_distinguish_payment_from_end_turn() {
     let three_mana = "@2 RESOURCES=3\n";
     let spend_three = "@2 RESOURCES_USED=3\n@2 NUM_RESOURCES_SPENT_THIS_GAME=3";
     let cases = [
-        ("normal payment", three_mana, spend_three, "", false, (true, true)),
+        (
+            "normal payment",
+            three_mana,
+            spend_three,
+            "",
+            false,
+            (true, true),
+        ),
         (
             "temporary mana spent",
             "@2 RESOURCES=1\n@2 TEMP_RESOURCES=2\n",
@@ -531,7 +538,14 @@ fn mana_secrets_distinguish_payment_from_end_turn() {
             false,
             (false, false),
         ),
-        ("unknown balance", "", spend_three, "", false, (false, false)),
+        (
+            "unknown balance",
+            "",
+            spend_three,
+            "",
+            false,
+            (false, false),
+        ),
         (
             "countered card",
             three_mana,
@@ -540,7 +554,14 @@ fn mana_secrets_distinguish_payment_from_end_turn() {
             false,
             (false, true),
         ),
-        ("full opponent board", three_mana, spend_three, "", true, (true, false)),
+        (
+            "full opponent board",
+            three_mana,
+            spend_three,
+            "",
+            true,
+            (true, false),
+        ),
     ];
     for (name, mana, payment, response, full_board, (double_cross, hidden_meaning)) in cases {
         let (mut t, mut p) = begun(
@@ -562,14 +583,32 @@ fn mana_secrets_distinguish_payment_from_end_turn() {
                 .collect::<String>();
             log(&mut t, &mut p, &board);
         }
-        log(&mut t, &mut p, &format!(">PLAY 10 0\n{payment}\n@10 z=PLAY"));
-        assert!(!t.cs.active_secrets[&50].contains("REV_825"), "{name}, open PLAY");
+        log(
+            &mut t,
+            &mut p,
+            &format!(">PLAY 10 0\n{payment}\n@10 z=PLAY"),
+        );
+        assert!(
+            !t.cs.active_secrets[&50].contains("REV_825"),
+            "{name}, open PLAY"
+        );
         log(&mut t, &mut p, &format!("{response}."));
-        assert_eq!(t.cs.active_secrets[&50].contains("REV_825"), double_cross, "{name}");
+        assert_eq!(
+            t.cs.active_secrets[&50].contains("REV_825"),
+            double_cross,
+            "{name}"
+        );
         log(&mut t, &mut p, "@1 STEP=MAIN_END");
-        assert!(!t.cs.active_secrets[&50].contains("JAM_003"), "{name}, before handoff");
+        assert!(
+            !t.cs.active_secrets[&50].contains("JAM_003"),
+            "{name}, before handoff"
+        );
         feed(&mut t, vec![turn(4, 2)]);
-        assert_eq!(t.cs.active_secrets[&50].contains("JAM_003"), hidden_meaning, "{name}");
+        assert_eq!(
+            t.cs.active_secrets[&50].contains("JAM_003"),
+            hidden_meaning,
+            "{name}"
+        );
     }
 }
 
@@ -609,10 +648,20 @@ fn third_successful_play_checks_secrets_for_every_card_type() {
              >PLAY 12 0\n@2 NUM_CARDS_PLAYED_THIS_TURN=3\n@12 z=PLAY\n.",
         );
         for id in ["BAR_550", "GIL_577", "GIL_903", "MAW_010", "MAW_010t"] {
-            assert!(!t.cs.active_secrets[&50].contains(id), "only two successful plays, {id}");
+            assert!(
+                !t.cs.active_secrets[&50].contains(id),
+                "only two successful plays, {id}"
+            );
         }
-        log(&mut t, &mut p, ">PLAY 13 0\n@2 NUM_CARDS_PLAYED_THIS_TURN=4\n@13 z=PLAY");
-        assert!(!t.cs.active_secrets[&50].contains("MAW_010"), "the PLAY is still open");
+        log(
+            &mut t,
+            &mut p,
+            ">PLAY 13 0\n@2 NUM_CARDS_PLAYED_THIS_TURN=4\n@13 z=PLAY",
+        );
+        assert!(
+            !t.cs.active_secrets[&50].contains("MAW_010"),
+            "the PLAY is still open"
+        );
         if fills_board {
             let board = (100..107)
                 .map(|id| format!("+{id} M1\n:p=2\n:t=M\n:z=PLAY\n"))
@@ -622,7 +671,11 @@ fn third_successful_play_checks_secrets_for_every_card_type() {
         log(&mut t, &mut p, ".");
         for id in ["BAR_550", "GIL_577", "GIL_903", "MAW_010", "MAW_010t"] {
             let has_room = !fills_board || !matches!(id, "BAR_550" | "GIL_577");
-            assert_eq!(t.cs.active_secrets[&50].contains(id), has_room, "{third_type} is the third success, {id}");
+            assert_eq!(
+                t.cs.active_secrets[&50].contains(id),
+                has_room,
+                "{third_type} is the third success, {id}"
+            );
         }
     }
 }
@@ -663,22 +716,40 @@ fn secret_responses_are_scoped_to_their_root_action() {
         } else {
             log(&mut t, &mut p, &chunks.join("\n"));
         }
-        assert!(!t.cs.active_secrets[&50].contains("REV_825"), "same root responded, split={split}");
-        assert!(!t.cs.active_secrets[&50].contains("EX1_610"), "nested attack did not settle independently");
-        assert!(!t.cs.active_secrets[&50].contains("EX1_132"), "nested damage waits for the same root");
+        assert!(
+            !t.cs.active_secrets[&50].contains("REV_825"),
+            "same root responded, split={split}"
+        );
+        assert!(
+            !t.cs.active_secrets[&50].contains("EX1_610"),
+            "nested attack did not settle independently"
+        );
+        assert!(
+            !t.cs.active_secrets[&50].contains("EX1_132"),
+            "nested damage waits for the same root"
+        );
     }
 
     let (mut t, mut p) = begun(cards(), "HERO_05");
     log(&mut t, &mut p, setup);
     log(&mut t, &mut p, other_secret);
     log(&mut t, &mut p, &format!(">ATTACK 70 60\n.\n{response}"));
-    assert!(t.cs.active_secrets[&50].contains("EX1_610"), "a later root cannot cancel the completed attack");
+    assert!(
+        t.cs.active_secrets[&50].contains("EX1_610"),
+        "a later root cannot cancel the completed attack"
+    );
 
     let (mut t, mut p) = begun(cards(), "HERO_05");
     log(&mut t, &mut p, setup);
     log(&mut t, &mut p, &format!(">ATTACK 70 60\n{hit}"));
-    assert!(!t.cs.active_secrets[&50].contains("EX1_610"), "one slot still waits for closure");
-    assert!(!t.cs.active_secrets[&50].contains("EX1_132"), "damage also waits for closure");
+    assert!(
+        !t.cs.active_secrets[&50].contains("EX1_610"),
+        "one slot still waits for closure"
+    );
+    assert!(
+        !t.cs.active_secrets[&50].contains("EX1_132"),
+        "damage also waits for closure"
+    );
     log(&mut t, &mut p, ".");
     assert!(t.cs.active_secrets[&50].contains("EX1_610"));
     assert!(t.cs.active_secrets[&50].contains("EX1_132"));

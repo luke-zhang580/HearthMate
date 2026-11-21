@@ -106,6 +106,7 @@ pub use net::{build_http_client, build_raw_http_client, ProxyApplyError};
 mod shards;
 
 mod arena;
+pub(crate) use arena::ArenaDraftedCardsInput;
 pub use arena::{arena_package_members, current_arena_hero_class};
 
 mod flush;
@@ -808,7 +809,9 @@ impl Stores {
         f(&self.cloud.snapshot().state)
     }
 
-    pub fn arena_discover_samples(&self) -> Option<Arc<hm_data::cloud::service::ArenaDiscoverSamples>> {
+    pub fn arena_discover_samples(
+        &self,
+    ) -> Option<Arc<hm_data::cloud::service::ArenaDiscoverSamples>> {
         self.cloud.snapshot().state.arena_discover_samples.clone()
     }
 
@@ -1064,10 +1067,24 @@ use crate::store_tasks::{store_flush_tick, FlushHost};
 /// 跨领域派生在 CloudService 完成提交后执行，不持云领域锁。
 pub fn refresh_cloud_stats_blocking(stores: &Stores) -> bool {
     let archetypes = stores.with_archetypes(Clone::clone);
+    let match_archetype = |upstream: Option<&str>, hero_class: &str, card_ids: &[String]| {
+        if archetypes.is_stale(upstream) {
+            return None;
+        }
+        let (arch, matched_cards) = archetypes.match_complete_deck(hero_class, card_ids)?;
+        let cloud_id = arch.cloud_id.filter(|id| *id > 0)?;
+        let cloud_key = hm_data::archetypes::db::archetype_cloud_key(arch)?;
+        Some(hm_data::cloud::CompleteDeckArchetype {
+            cloud_id,
+            cloud_key,
+            klass: arch.klass.clone(),
+            matched_cards,
+        })
+    };
     let effects = stores.cloud.refresh_with_archetypes(
         stores.http().as_ref(),
         Clock::System.now_ms(),
-        Some(&archetypes),
+        Some(&match_archetype),
     );
     if let Some(samples) = stores.arena_discover_samples() {
         if stores.apply_arena_discover_pool(&samples.card_ids) {

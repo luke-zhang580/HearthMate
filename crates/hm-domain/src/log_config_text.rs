@@ -688,7 +688,7 @@ mod tests {
     }
 
     #[test]
-    fn required_text_has_the_four_sections_and_is_already_compliant() {
+    fn required_text_has_the_five_sections_and_is_already_compliant() {
         let text = required_log_config_text();
         for s in ["[Power]", "[Decks]", "[LoadingScreen]", "[Arena]", "[Net]"] {
             assert!(text.contains(s), "缺 {s}");
@@ -713,7 +713,7 @@ mod tests {
     }
 
     #[test]
-    fn empty_file_gets_all_four_sections_crlf() {
+    fn empty_file_gets_all_five_sections_crlf() {
         let (out, changed) = edit_log_config_text("");
         assert!(changed);
         for s in ["[Power]", "[Decks]", "[LoadingScreen]", "[Arena]", "[Net]"] {

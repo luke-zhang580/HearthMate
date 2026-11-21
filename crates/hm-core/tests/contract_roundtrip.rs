@@ -1032,7 +1032,12 @@ fn literal_enums_roundtrip_every_value() {
     {
         use hm_core::bg::panel::{BgCombatSide, BgPinKind, BgPinOp, BgPlaceTone, BgSubChipKind};
         check(
-            &[BgPinKind::Minion, BgPinKind::Race, BgPinKind::Tier, BgPinKind::Mechanic],
+            &[
+                BgPinKind::Minion,
+                BgPinKind::Race,
+                BgPinKind::Tier,
+                BgPinKind::Mechanic,
+            ],
             &["minion", "race", "tier", "mechanic"],
         );
         check(

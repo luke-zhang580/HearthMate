@@ -45,7 +45,6 @@ fn ui_18_forced_colors_use_outline_and_system_colors() {
         ":is([data-card-id], [data-opp-hand][data-entity-id]).synergy:not(.synergy-secondary):not(.synergy-src) {",
         ".synergy-secondary {",
         "[data-card-id].synergy-src {",
-        "[data-card-id].synergy-locked {",
         ".row.linked::before",
         ".arena-draft-card-widget.arena-offer-best .arena-draft-card-stats",
         ".mulligan-card-widget.mull-offer-best .mulligan-card-stats",

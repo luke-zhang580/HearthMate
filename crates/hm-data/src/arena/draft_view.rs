@@ -15,9 +15,9 @@
 //! 那个，Rust `{:.N}` 取偶数——`52.25` 写 `52.3` 而不是 `52.2`；`Math.round` 得到的 −0 由 `js_number_to_string` 写成 `0`）。
 
 use hm_contract::arena_draft::{
-    ArenaDraftConditionalOption, ArenaDraftListKind, ArenaDraftListVM, ArenaDraftRedraftRowVM, ArenaDraftRedraftVM,
-    ArenaDraftRowVM, ArenaDraftStageKind, ArenaDraftStageVM, ArenaDraftStatVM, ArenaDraftVM,
-    ArenaDraftWidgetVM, ArenaDraftedCardVM, ArenaStatTone,
+    ArenaDraftConditionalOption, ArenaDraftListKind, ArenaDraftListVM, ArenaDraftRedraftRowVM,
+    ArenaDraftRedraftVM, ArenaDraftRowVM, ArenaDraftStageKind, ArenaDraftStageVM, ArenaDraftStatVM,
+    ArenaDraftVM, ArenaDraftWidgetVM, ArenaDraftedCardVM, ArenaStatTone,
 };
 use hm_contract::jsfmt::{compact_count, js_number_to_string, js_round, js_to_fixed};
 use hm_contract::presentation::UiText;
@@ -65,7 +65,8 @@ pub(super) fn drafted_cards(
     rules: Option<&hm_core::rules::RuleSet>,
 ) -> Vec<ArenaDraftedCardVM> {
     use hm_core::rules::arena_draft::{
-        arena_draft_cards_link, arena_draft_condition, arena_draft_discard_link, ArenaDraftGeneration,
+        arena_draft_cards_link, arena_draft_condition, arena_draft_discard_link,
+        ArenaDraftGeneration,
     };
 
     let deck = super::view::arena_run_effective_deck(run);
@@ -73,9 +74,13 @@ pub(super) fn drafted_cards(
     for id in super::live::arena_live_deck_card_ids(&run.picks, deck.as_deref()) {
         *counts.entry(id).or_default() += 1;
     }
-    let hero_class = run.hero_card_id.as_deref().and_then(|id| cards.class_of(id));
+    let hero_class = run
+        .hero_card_id
+        .as_deref()
+        .and_then(|id| cards.class_of(id));
     let drafted_ids: Vec<_> = counts.keys().map(String::as_str).collect();
-    let generation = ArenaDraftGeneration::new(cards, rules, hero_class.as_deref(), &drafted_ids, options);
+    let generation =
+        ArenaDraftGeneration::new(cards, rules, hero_class.as_deref(), &drafted_ids, options);
     let mut rows = Vec::with_capacity(counts.len());
     for (card_id, count) in &counts {
         let card = cards.get_by_alias(card_id);
@@ -85,15 +90,23 @@ pub(super) fn drafted_cards(
             .filter(|option| arena_draft_cards_link(cards, rules, option, card_id))
             .map(str::to_owned)
             .collect();
-        let discard_options = options.iter().copied()
+        let discard_options = options
+            .iter()
+            .copied()
             .filter(|option| arena_draft_discard_link(cards, option, card_id))
             .map(str::to_owned)
             .collect();
-        let conditional_options = options.iter().filter_map(|option| {
-            let condition = arena_draft_condition(cards, option, card_id)
-                .or_else(|| generation.condition(cards, option, card_id))?;
-            Some(ArenaDraftConditionalOption { card_id: (*option).to_owned(), condition })
-        }).collect();
+        let conditional_options = options
+            .iter()
+            .filter_map(|option| {
+                let condition = arena_draft_condition(cards, rules, option, card_id)
+                    .or_else(|| generation.condition(cards, option, card_id))?;
+                Some(ArenaDraftConditionalOption {
+                    card_id: (*option).to_owned(),
+                    condition,
+                })
+            })
+            .collect();
         rows.push(ArenaDraftedCardVM {
             name: card.map_or_else(|| card_id.clone(), |card| card.name.clone()),
             cost: card.map_or(0, |card| card.cost),
@@ -109,7 +122,8 @@ pub(super) fn drafted_cards(
         });
     }
     rows.sort_by(|a, b| {
-        a.cost.cmp(&b.cost)
+        a.cost
+            .cmp(&b.cost)
             .then_with(|| hm_core::collate::compare_card_name(&a.name, &b.name))
             .then_with(|| a.card_id.cmp(&b.card_id))
     });
@@ -178,7 +192,9 @@ fn hero_power_stage_vm(
             let name = display_name(&card.name, &card.card_id);
             let mut stats = vec![ArenaDraftStatVM {
                 label: UiText::raw(name),
-                value: card.wr.map_or_else(|| "—".to_owned(), |wr| format!("{wr:.1}%")),
+                value: card
+                    .wr
+                    .map_or_else(|| "—".to_owned(), |wr| format!("{wr:.1}%")),
                 tone: None,
             }];
             if let Some(global) = &card.hero_power_global {
@@ -420,7 +436,10 @@ fn row_vm(card: &ArenaOfferCard, hero_power_choice: bool) -> ArenaDraftRowVM {
         right,
         pct: card.wr.map(wr_text).or_else(|| {
             let sample = card.hero_power_global.as_ref()?;
-            Some(UiText::join(vec![UiText::key("arena.statsGlobal"), wr_text(sample.wr)], SEP))
+            Some(UiText::join(
+                vec![UiText::key("arena.statsGlobal"), wr_text(sample.wr)],
+                SEP,
+            ))
         }),
         tip: (card.wr.is_some() || card.hero_power_global.is_some()).then(|| {
             if hero_power_choice {
@@ -440,7 +459,11 @@ fn hero_power_tip(card: &ArenaOfferCard) -> UiText {
     }
     parts.extend(card.n.map(|n| sample_text(n.to_string())));
     if let Some(sample) = &card.hero_power_global {
-        parts.extend([UiText::key("arena.statsGlobal"), wr_text(sample.wr), sample_text(sample.n.to_string())]);
+        parts.extend([
+            UiText::key("arena.statsGlobal"),
+            wr_text(sample.wr),
+            sample_text(sample.n.to_string()),
+        ]);
     }
     UiText::join(parts, SEP)
 }

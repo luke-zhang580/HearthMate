@@ -906,3 +906,120 @@ fn reconnect_snapshot_does_not_keep_combat_values_it_left_out() {
     );
     assert_eq!(retagged.1[0], Some((Some(2), Some(0), text("3/2"))));
 }
+
+/// TRK-01：对手手牌推理事件统一走 `is_opponent_controller`，拒绝 `controller == 0` 并在对手玩家 ID 尚未登记前接受对手控制者。
+#[test]
+fn opponent_hand_insight_events_use_consistent_opponent_controller_check() {
+    let mut dark_gift = card("EDR_100t", 9001, "ENCHANTMENT");
+    dark_gift.mechanics = Some(vec!["DARK_GIFT".into()]);
+    let mut partner = card("M_PARTNER", 9002, "MINION");
+    partner.attack = Some(2);
+    partner.health = Some(3);
+    let mut cards = MapCardsDb::from_cards([dark_gift, partner]);
+    cards.dark_gifts.push("EDR_100t".into());
+    let mut t = ready(Tracker::new(Box::new(cards)));
+    t.feed_power_events(
+        &[
+            E::GameStart {
+                synthesized: None,
+                reconnect: None,
+                log_time: None,
+            },
+            E::LocalPlayer {
+                player_id: 1,
+                name: Some("Alice#111".into()),
+            },
+        ],
+        false,
+        true,
+    );
+    // 手动塞入一张对手手牌，但尚未收到对方的 Player / Hero 事件（opp player_id 仍未登记）
+    t.cs.opp_hand.insert(77, Default::default());
+
+    // controller == 0 全部被拒
+    t.feed_power_events(
+        &[
+            E::DarkGiftGranted {
+                target: 77,
+                effect: 80,
+                card_id: "EDR_100t".into(),
+                controller: 0,
+            },
+            E::TrustFallPartner {
+                hand: 77,
+                source: 81,
+                controller: 0,
+                revealed: "M_PARTNER".into(),
+                combined: Some([5, 7]),
+            },
+            E::TitanSpawnCopy {
+                hand: 77,
+                source: 82,
+                controller: 0,
+                card_id: "M_PARTNER".into(),
+            },
+            E::IvoryDiscoveryCost {
+                hand: 77,
+                source: 83,
+                source_card: "SRC".into(),
+                controller: 0,
+                amount: 4,
+                at_least: false,
+            },
+        ],
+        false,
+        true,
+    );
+    assert!(!t.cs.opp_dark_gifts.contains_key(&77));
+    let slot = &t.cs.opp_hand[&77];
+    assert!(slot.trust_fall.is_none());
+    assert!(slot.confirmed_choice.is_none());
+    assert!(slot.ivory_discovery.is_none());
+
+    // controller == 2（对手）全部生效，不因 opp_player_id 未登记而漏记
+    t.feed_power_events(
+        &[
+            E::DarkGiftGranted {
+                target: 77,
+                effect: 80,
+                card_id: "EDR_100t".into(),
+                controller: 2,
+            },
+            E::TrustFallPartner {
+                hand: 77,
+                source: 81,
+                controller: 2,
+                revealed: "M_PARTNER".into(),
+                combined: Some([5, 7]),
+            },
+            E::TitanSpawnCopy {
+                hand: 77,
+                source: 82,
+                controller: 2,
+                card_id: "M_PARTNER".into(),
+            },
+            E::IvoryDiscoveryCost {
+                hand: 77,
+                source: 83,
+                source_card: "SRC".into(),
+                controller: 2,
+                amount: 4,
+                at_least: false,
+            },
+        ],
+        false,
+        true,
+    );
+    assert!(t
+        .cs
+        .opp_dark_gifts
+        .get(&77)
+        .is_some_and(|m| m.contains_key(&80)));
+    let slot = &t.cs.opp_hand[&77];
+    assert_eq!(
+        slot.trust_fall.as_ref().and_then(|tf| tf.printed),
+        Some([3, 4])
+    );
+    assert!(slot.confirmed_choice.is_some());
+    assert!(slot.ivory_discovery.is_some());
+}

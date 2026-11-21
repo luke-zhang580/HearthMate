@@ -211,12 +211,20 @@ fn deck_order_imp_gangster_bottom_and_frame_up_top_follow_real_log_order() {
         "D 10:00:02.0000000 GameState.DebugPrintEntitiesChosen() - Entities[0]=[entityName=小鬼奶奶 id=135 zone=SETASIDE zonePos=0 cardId=JAIL_399t1 player=2]".into(),
     ];
     // A linked copy from a different choice cannot move a second real card.
-    feed(&mut t, &parse(&mut parser, &[
-        pw("FULL_ENTITY - Creating ID=136 CardID=JAIL_399t1"),
-        pw("    tag=CONTROLLER value=2"), pw("    tag=ZONE value=SETASIDE"),
-        pw("TAG_CHANGE Entity=136 tag=LINKED_ENTITY value=111"),
-        chosen[0].clone(), chosen[1].replace("id=135 ", "id=136 "),
-    ]));
+    feed(
+        &mut t,
+        &parse(
+            &mut parser,
+            &[
+                pw("FULL_ENTITY - Creating ID=136 CardID=JAIL_399t1"),
+                pw("    tag=CONTROLLER value=2"),
+                pw("    tag=ZONE value=SETASIDE"),
+                pw("TAG_CHANGE Entity=136 tag=LINKED_ENTITY value=111"),
+                chosen[0].clone(),
+                chosen[1].replace("id=135 ", "id=136 "),
+            ],
+        ),
+    );
     assert!(known_edge(&t, true, Top).is_empty());
     feed(&mut t, &parse(&mut parser, &choice[3..]));
     // head 和选中实体跨轮询批次也要识别，不能把未选中的发现选项都记成顶牌。
@@ -1548,20 +1556,39 @@ fn held_xavius_shows_only_confirmed_deck_minions_without_a_deck_list() {
             named_card(2, "EDR_856", 500, "MINION"),
             named_card(2, "M", 11, "MINION"),
             named_card(2, "S", 12, "SPELL"),
-        ]).with_rules(Box::new(repo_rules())),
+        ])
+        .with_rules(Box::new(repo_rules())),
         "20:EDR_856:1:HAND 21:M:1:HAND 22:S:1:HAND 23::1:DECK",
     );
     log(&mut t, &mut p, "@21 z=DECK\n@22 z=DECK");
     let preview = |tracker: &Tracker, side, entity_id| {
-        tracker.card_related_context("EDR_856", Some(&CardQueryContext {
-            side, entity_id, match_started_at: tracker.match_started_at().unwrap(),
-        })).dynamic
+        tracker
+            .card_related_context(
+                "EDR_856",
+                Some(&CardQueryContext {
+                    side,
+                    entity_id,
+                    match_started_at: tracker.match_started_at().unwrap(),
+                }),
+            )
+            .dynamic
     };
     let pool = preview(&t, MatchSide::Me, Some(20)).unwrap();
-    assert_eq!(pool.title_key.as_deref(), Some("pop.confirmedDeckCandidates"));
-    assert_eq!(pool.cards.iter().map(|c| c.card_id.as_str()).collect::<Vec<_>>(), ["M"]);
+    assert_eq!(
+        pool.title_key.as_deref(),
+        Some("pop.confirmedDeckCandidates")
+    );
+    assert_eq!(
+        pool.cards
+            .iter()
+            .map(|c| c.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["M"]
+    );
     assert_eq!(pool.unknown_count, None);
-    assert!(t.dynamic_related_for("EDR_856", MatchSide::Me, Some(20)).is_none());
+    assert!(t
+        .dynamic_related_for("EDR_856", MatchSide::Me, Some(20))
+        .is_none());
     assert!(preview(&t, MatchSide::Me, None).is_none());
     assert!(preview(&t, MatchSide::Opp, Some(20)).is_none());
     t.cs.deck_model_tainted.mine = true;

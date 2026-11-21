@@ -27,14 +27,21 @@ pub enum LiveDeckReveal {
 
 /// Effect directly enclosing a hidden transformation of this hand entity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum HandTransformCause {
     HandTrigger {
         source: i64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mirror: Option<HandMirrorRoll>,
     },
-    Alarashi { source: i64, play_seq: NonZeroI64 },
+    Alarashi {
+        source: i64,
+        play_seq: NonZeroI64,
+    },
     RelativeCost(HandCostTransform),
 }
 
@@ -61,7 +68,10 @@ impl HandMirror {
     }
 
     pub(crate) fn card_id(self) -> &'static str {
-        match self { Self::Chameleos => "GIL_142", Self::DisguisedKthir => "TTN_741" }
+        match self {
+            Self::Chameleos => "GIL_142",
+            Self::DisguisedKthir => "TTN_741",
+        }
     }
 }
 
@@ -99,9 +109,17 @@ impl HandCostEffect {
 )]
 pub enum PowerEvent {
     /// A hand spell's published target check for a friendly minion that reacts to spells cast on itself.
-    SpellTargetOption { spell: i64, target: i64, allowed: bool },
+    SpellTargetOption {
+        spell: i64,
+        target: i64,
+        allowed: bool,
+    },
     /// Public Choose One face in the current packet. Its target rows use the child entity.
-    SpellTargetBranch { spell: i64, child: i64, card_id: String },
+    SpellTargetBranch {
+        spell: i64,
+        child: i64,
+        card_id: String,
+    },
     /// The next options packet or game-state change invalidated the previous target checks.
     SpellTargetOptionsExpired,
     /// CREATE_GAME。
@@ -138,41 +156,102 @@ pub enum PowerEvent {
     Turn { turn: i64, current_player_id: i64 },
 
     /// Deck entries at the end of Hogger's opening trigger. Hidden entries have no face.
-    HoggerDeckCopies { source: i64, controller: i64, copies: Vec<(i64, Option<String>)> },
+    HoggerDeckCopies {
+        source: i64,
+        controller: i64,
+        copies: Vec<(i64, Option<String>)>,
+    },
 
     /// A face shown with an explicit physical Hogger as CREATOR.
-    HoggerCopyRevealed { source: i64, controller: i64, entity: i64, card_id: String },
+    HoggerCopyRevealed {
+        source: i64,
+        controller: i64,
+        entity: i64,
+        card_id: String,
+    },
 
     /// Physical sideboard entries witnessed in the Commander's own setup trigger.
-    BeatrixDeckCopies { source: i64, controller: i64, copies: Vec<(i64, Option<String>)> },
-    BeatrixCopyRevealed { source: i64, controller: i64, entity: i64, card_id: String },
+    BeatrixDeckCopies {
+        source: i64,
+        controller: i64,
+        copies: Vec<(i64, Option<String>)>,
+    },
+    BeatrixCopyRevealed {
+        source: i64,
+        controller: i64,
+        entity: i64,
+        card_id: String,
+    },
     /// A hero power publicly created in this physical Mug'Zee's own opening trigger.
-    MugZeeOpeningPower { source: i64, controller: i64, entity: i64, card_id: String },
+    MugZeeOpeningPower {
+        source: i64,
+        controller: i64,
+        entity: i64,
+        card_id: String,
+    },
 
     /// Raith's own battlecry is about to resolve; subsequent attacks can add more Reborn minions.
-    RaithBattlecry { source: i64, controller: i64, play_seq: NonZeroI64 },
+    RaithBattlecry {
+        source: i64,
+        controller: i64,
+        play_seq: NonZeroI64,
+    },
     /// A completed Dark Gift effect and its parent both identified this hand or deck entity.
-    DarkGiftGranted { target: i64, effect: i64, card_id: String, controller: i64 },
+    DarkGiftGranted {
+        target: i64,
+        effect: i64,
+        card_id: String,
+        controller: i64,
+    },
     /// Public face of one of the two Trust Fall discoveries. When both hand stats
     /// were exposed together, the partner's printed stats can also be inferred.
-    TrustFallPartner { hand: i64, source: i64, controller: i64, revealed: String, combined: Option<[i64; 2]> },
+    TrustFallPartner {
+        hand: i64,
+        source: i64,
+        controller: i64,
+        revealed: String,
+        combined: Option<[i64; 2]>,
+    },
     /// The same Titan ability created this public minion and a copy in hand.
-    TitanSpawnCopy { hand: i64, source: i64, controller: i64, card_id: String },
+    TitanSpawnCopy {
+        hand: i64,
+        source: i64,
+        controller: i64,
+        card_id: String,
+    },
     /// Mana cost inferred from one Ivory Knight or Ivory Rook battlecry and its hand entity.
-    IvoryDiscoveryCost { hand: i64, source: i64, source_card: String, controller: i64, amount: i64, at_least: bool },
+    IvoryDiscoveryCost {
+        hand: i64,
+        source: i64,
+        source_card: String,
+        controller: i64,
+        amount: i64,
+        at_least: bool,
+    },
     /// Public faces of other options from the choice that put this entity in hand.
     UnchosenHandOptions {
-        target: i64, source: i64, source_card: String, cards: Vec<String>,
+        target: i64,
+        source: i64,
+        source_card: String,
+        cards: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cost_delta: Option<i64>,
     },
     /// An option chosen for this hidden assembled hand card later disclosed its half.
     AssemblyOptionRevealed {
-        target: i64, source: i64, controller: i64, option: i64,
+        target: i64,
+        source: i64,
+        controller: i64,
+        option: i64,
         donor: AssemblyDonor,
     },
     /// A printed Icebelt drew these two hand entities and directly summoned a Water Elemental.
-    IcebeltDrawPair { source: i64, controller: i64, cards: [i64; 2], card_types: [Option<String>; 2] },
+    IcebeltDrawPair {
+        source: i64,
+        controller: i64,
+        cards: [i64; 2],
+        card_types: [Option<String>; 2],
+    },
     /// CHANGE_ENTITY replaced a hand identity without disclosing the new face.
     HiddenHandTransform {
         entity_id: i64,
@@ -180,7 +259,13 @@ pub enum PowerEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cause: Option<HandTransformCause>,
     },
-    TransmogrifierResult { entity_id: i64, controller: i64, source: i64, block_seq: NonZeroI64, displayed_in_trigger: bool },
+    TransmogrifierResult {
+        entity_id: i64,
+        controller: i64,
+        source: i64,
+        block_seq: NonZeroI64,
+        displayed_in_trigger: bool,
+    },
 
     /// The Atlas's explicit queue size and identities linked to exact pending tokens.
     GodfreyQueue {
@@ -255,7 +340,7 @@ pub enum PowerEvent {
         /// 打出目标实体 / 块发起实体）。
         /// **只在进程内流转**：不序列化、不进 `events.jsonl` 金标。
         #[serde(skip_serializing)]
-        block_ctx: ZoneBlockCtx,
+        block_ctx: Box<ZoneBlockCtx>,
     },
 
     /// 控制权变更（精神控制/偷手牌/换手牌等），zone 不变。
@@ -325,7 +410,13 @@ pub enum PowerEvent {
     },
 
     /// Both hand cards are public as a multiset. Their positions are not paired with their faces.
-    WorldPillarHand { controller: i64, source: i64, play_seq: NonZeroI64, hand: [i64; 2], cards: [String; 2] },
+    WorldPillarHand {
+        controller: i64,
+        source: i64,
+        play_seq: NonZeroI64,
+        hand: [i64; 2],
+        cards: [String; 2],
+    },
 
     /// The revealed choice proxies and their destinations agree for one discovery.
     DiscoverShuffleResult {
@@ -950,7 +1041,10 @@ impl Eq for SecretAction {}
 
 impl LocationActivation {
     pub(crate) fn pending(seq: NonZeroI64) -> Self {
-        Self { seq, confirmed: Arc::new(AtomicBool::new(false)) }
+        Self {
+            seq,
+            confirmed: Arc::new(AtomicBool::new(false)),
+        }
     }
 
     pub(crate) fn confirm(&self) {
@@ -1234,19 +1328,26 @@ pub type DiscoverMinion = DiscoverLinkedCard;
 impl DiscoverChoice {
     /// The minion shown with a Dark Gift, or the original option when no pair was revealed.
     pub(crate) fn displayed_card(&self) -> (i64, &str) {
-        self.dark_gift_minion.as_ref().map_or((self.entity_id, self.card_id.as_str()), |minion| {
-            (minion.entity_id, minion.card_id.as_str())
-        })
+        self.dark_gift_minion
+            .as_ref()
+            .map_or((self.entity_id, self.card_id.as_str()), |minion| {
+                (minion.entity_id, minion.card_id.as_str())
+            })
     }
 
     pub(crate) fn offered_gift(&self) -> Option<(i64, &str)> {
         if self.dark_gift_minion.is_some() {
             Some((self.entity_id, &self.card_id))
         } else {
-            self.dark_gift.as_ref().map(|gift| (gift.entity_id, gift.card_id.as_str()))
+            self.dark_gift
+                .as_ref()
+                .map(|gift| (gift.entity_id, gift.card_id.as_str()))
         }
     }
 }
+
+// 防止 PowerEvent 再次膨胀：Zone 的块上下文走堆装箱（AR-03）。
+const _: () = assert!(std::mem::size_of::<PowerEvent>() <= 256);
 
 impl PowerEvent {
     /// 从 [`PowerEvent::Counts`] 的一侧取某玩家的计数（把字符串键读回整数）。
@@ -1683,8 +1784,12 @@ mod tests {
             },
             PowerEvent::DeckShuffled { player_id: 1 },
             PowerEvent::DeckTransformTarget {
-                entity_id: 24, controller: 1, source: 15, source_card_id: "DRG_062".into(),
-                play_seq: std::num::NonZeroI64::new(1).unwrap(), face_revealed: false,
+                entity_id: 24,
+                controller: 1,
+                source: 15,
+                source_card_id: "DRG_062".into(),
+                play_seq: std::num::NonZeroI64::new(1).unwrap(),
+                face_revealed: false,
             },
             PowerEvent::DeckEdge {
                 entity_id: 1,

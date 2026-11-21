@@ -60,10 +60,11 @@ fn opp_hand_turn_label(source: OppHandSource, turn: i64) -> OppHandTurnLabelVM {
 pub fn decorate_opp_hand(hand: &mut [OppHandCardVM]) {
     for card in hand {
         let stolen = card.stolen == Some(true);
-        let source = if !stolen && matches!(
-            card.drawer_card_id.as_deref(),
-            Some(crate::card_id::GODFREY_ATLAS | crate::card_id::IRIDA_VOID)
-        ) {
+        let source = if !stolen
+            && matches!(
+                card.drawer_card_id.as_deref(),
+                Some(crate::card_id::GODFREY_ATLAS | crate::card_id::IRIDA_VOID)
+            ) {
             OppHandSource::Recovered
         } else {
             opp_hand_source(card.origin, stolen)

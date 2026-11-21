@@ -17,6 +17,9 @@
 | [card-support-questions.md](card-support-questions.md) | 台账附件 | 全卡支持中无法从日志或权威资料确定的规则（Q1 起，逐题编号与状态见文首索引）及证据，每题五栏，文首有状态索引 | 结论确定后写在对应 Q 下并回写 ROADMAP §3.14；批次验证记录不写在这里 |
 | [card-support-q26-past-excluded.md](card-support-q26-past-excluded.md) | 台账附件 | Q26 裁定的逐张名单：“来自过去”的随机生成排除的旧版本（当前标准里有同名可收藏牌），列卡号、中英文名与对应的标准同名牌 | 补丁日或标准轮换按补丁日 SOP 第 5b 行逐张复核；裁定若改，随 Q26 更新 |
 | [../bug.md](../bug.md) | 本轮缺陷 | B001 / B002 的规则口径、修复和 G1 回归记录 | 保留供全卡支持查阅 |
+| [firestone-parity-checklist.md](firestone-parity-checklist.md) | 执行清单与证据 | 与 Firestone 19.3.2 的逐卡候选池、协同高亮与行为对照清单（锚点被 `firestone-shared-rule-checklist.md` 与 `bug.md` 引用） | 随规则与全卡支持更新；只保留仓库外可查依据，不引 `target/` 或本机路径 |
+| [firestone-shared-rule-checklist.md](firestone-shared-rule-checklist.md) | 执行清单与证据 | 345 个共用生成来源的逐卡规则、四赛制候选差异与对局证据汇总表 | 随 `genPool.json` 与对局取证更新；收口后按 D26 冻结归档 |
+| [firestone-card-service-highlights.tsv](firestone-card-service-highlights.tsv) | 执行清单与证据 | Firestone 卡牌服务协同高亮登记逐项核对表（TSV） | 随 `data/rules/highlights.json` 补录更新 |
 | [Windows真机验收计划-2026-10-11.md](Windows真机验收计划-2026-10-11.md) | 执行清单 | §0–§8 清单与准备；§9–§16 执行记录已移到项目外归档（编号不变） | 结果填在条目的「结果」栏；新缺陷转入 ROADMAP §3 |
 | [acceptance/wave-b-2026-10-14/](acceptance/wave-b-2026-10-14/INDEX.md) | 证据包 | 波次 B 缺陷 #7–#15 的脱敏日志、截图与索引 | 冻结 |
 | [侧车协议v2.md](侧车协议v2.md) | 规格 | `HmReader` / 进程内内存读取的 JSON 协议（握手、帧、`diag`、`hsWindow`、`assemble`） | 协议字段变化时同步；偏移表结构语义变了（不只是数值）时升偏移表的 `schema`（`crates/hm-memory/offsets/unity-mono-x64.json` 的表头与 `offsets.rs` 的 `EMBEDDED_SCHEMA` 一起改），并在协议里登记 |
@@ -94,4 +97,5 @@
 - **证据留在本机、不入库，文档也不引本机路径。** 日志与收据放在本机忽略目录，不随仓库分发；入库的文字不引 `target/` 下的任何东西（总线、账本、规格稿、外发目录、收据都会消失），依据写成仓库外也查得到的：提交号、HSJSON build 号、Firestone 源文件路径（如 `libs/game-state/src/lib/...`）、Q 文档节号；用户裁定写「用户 2026-11-07 19:40 裁定（线程 C 转达）」这种。构建产物与工具输出目录（如 `target/release/bundle`、`target/dev-sessions/`）照常写。
 - **不要改名或移动被代码引用的文档与章节。** 代码注释和配置直接引用（xtask 测试自 2026-11-06 起已不读文档）：`rust/00` §0 第 1 条 / §1 / §2.1 / §2.2 / §2.3 / §2.4 / §3 / §5.2（注释里也写作「规格 §n」）、`rust/03` §3 / §8（注释里的“记录见补丁 SOP”）、`rust/02` §7.3、`侧车协议v2.md`、`Windows真机验收计划-2026-10-11.md` §2.2（步骤 E / G）/ §4、`ROADMAP.md` §3.8 / §3.14 / §5 / §6 与 §4 的裁决编号（如 D3、Q8、U2、R1、R7）、`card-support-questions.md` Q3 / Q4 / Q8 / Q9 / Q13 / Q14 / Q15 / Q16 / Q17 / Q19 / Q20 / Q21 / Q23 / Q24 / Q25 / Q26 / Q27、`ui-design/UI-DESIGN-SPEC.md` §1（第 2、4 条）/ §2.1 / §2.2 / §3 / §3.3 / §3.3.1 / §4；仓库根的 `README.md` 被多处注释按小节引用，`fixtures/golden/README.md` 的路径被 `cargo xtask golden-diff` 用到，“已消除的非确定性”一节被注释引用。项目外归档里也有被代码注释按编号引用的：`rust-ts-test-ledger.md` 的 G 编号、§0.4 / §3.3 / §6.2 / §8（按节名“CSS / 文案锁（r15-css-locks）”引用）与 hmUiBootRules 行，`2026-10-真机验收执行记录.md` 的 §9–§16（代码里的“验收 §12.2”），`ui-design-PROTOTYPE-v3.md` §5 / §6（CSS 注释写作「v3 §n」）；归档原样保存，编号不再变。
 - **改动后自检。** xtask 测试不读文档，文档改动不会让测试变红，纯文档改动也不触发 `rust.yml`。改名、移动文档或改章节号之前，先按上一条清单并全仓搜索核对代码注释里的引用，再检查相对链接。
+- **代码注释语言约定。** 仓库新增或改写的 Rust / CSS / 脚本注释默认使用简体中文，保持与既有模块注释风格一致；协议字段名、卡牌 / 标签枚举、外部工具名及上游源码标识符保留英文原名。
 - **表格不做空格对齐。** 单元格前后各留一个空格、分隔行写 `| --- |`；对齐填充会让长表格的体积成倍增加。

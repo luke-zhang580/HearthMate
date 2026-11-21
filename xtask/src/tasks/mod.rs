@@ -7,6 +7,7 @@
 //! `args` 是任务名之后的命令行参数。
 
 // 门禁类
+pub mod d63_fixture;
 pub mod dead_pub_fns;
 pub mod golden_diff;
 pub mod i18n_audit;

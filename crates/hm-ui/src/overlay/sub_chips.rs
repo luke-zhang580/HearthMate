@@ -311,42 +311,104 @@ pub(super) fn SubChipRow(
             measure();
         }
     });
-    let shown = move || {
+    let rendered: StoredValue<Vec<(SubChip, web_sys::Element)>, LocalStorage> =
+        StoredValue::new_local(Vec::new());
+    Effect::new(move |_| {
+        let Some(el) = host.get() else {
+            return;
+        };
         let all = chips.get();
-        cut.with(|c| shown_chips(all, c))
-    };
+        let want = cut.with(|c| shown_chips(all, c));
+        reconcile_chips(&el, rendered, want);
+    });
     let tip = move || tip.and_then(|t| t.get());
     view! {
-        <span class="panel-sub" id=id data-tip=tip title=tip node_ref=host>
-            <For each=shown key=Clone::clone children=chip_view />
-        </span>
+        <span class="panel-sub" id=id data-tip=tip title=tip node_ref=host></span>
     }
 }
 
-/// 一枚胶囊：`<span class=… data-prio>`，有图标时内含 `<svg class="ic xs">` + `<span>` 文字，有提示时挂 `data-tip` + `title`。
-fn chip_view(chip: SubChip) -> impl IntoView {
-    let SubChip {
-        class,
-        prio,
-        text,
-        icon,
-        tip,
-    } = chip;
-    let body = match icon {
-        Some(icon) => view! {
-            <svg class="ic xs" aria-hidden="true">
-                <use href=format!("#{icon}")></use>
-            </svg>
-            <span>{text}</span>
-        }
-        .into_any(),
-        None => text.into_any(),
+/// 按值键控的命令式胶囊协调器：单调调窄时只摘掉被裁胶囊、绝不重插保留胶囊（守住 `OVL-SUBCHIPS`），
+/// 同时免去 Leptos `<For>` 单态化体积。
+#[inline(never)]
+fn reconcile_chips(
+    host: &web_sys::Element,
+    rendered: StoredValue<Vec<(SubChip, web_sys::Element)>, LocalStorage>,
+    want: Vec<SubChip>,
+) {
+    let Some(doc) = host.owner_document() else {
+        return;
     };
-    view! {
-        <span class=class data-prio=prio.to_string() data-tip=tip.clone() title=tip>
-            {body}
-        </span>
+    let mut prev = Vec::new();
+    rendered.update_value(|v| std::mem::swap(&mut prev, v));
+    let mut claimed = vec![false; prev.len()];
+    let mut matched: Vec<Option<usize>> = Vec::with_capacity(want.len());
+    for chip in &want {
+        let idx = prev
+            .iter()
+            .enumerate()
+            .position(|(i, (c, _))| !claimed[i] && c == chip);
+        if let Some(i) = idx {
+            claimed[i] = true;
+        }
+        matched.push(idx);
     }
+    for (i, (_, el)) in prev.iter().enumerate() {
+        if !claimed[i] {
+            let _ = host.remove_child(el);
+        }
+    }
+    let mut next: Vec<(SubChip, web_sys::Element)> = Vec::with_capacity(want.len());
+    for (chip, idx) in want.into_iter().zip(matched) {
+        let el = match idx {
+            Some(i) => prev[i].1.clone(),
+            None => match build_chip_el(&doc, &chip) {
+                Some(el) => el,
+                None => continue,
+            },
+        };
+        next.push((chip, el));
+    }
+    prev.clear();
+    let host_node: &web_sys::Node = host.as_ref();
+    let mut next_sib: Option<web_sys::Node> = None;
+    for (_, el) in next.iter().rev() {
+        let same_parent = el.parent_node().as_ref() == Some(host_node);
+        if !same_parent || el.next_sibling() != next_sib {
+            let _ = host.insert_before(el, next_sib.as_ref());
+        }
+        next_sib = Some(el.clone().unchecked_into());
+    }
+    rendered.set_value(next);
+}
+
+#[inline(never)]
+fn build_chip_el(doc: &web_sys::Document, chip: &SubChip) -> Option<web_sys::Element> {
+    let span = doc.create_element("span").ok()?;
+    span.set_class_name(chip.class);
+    let _ = span.set_attribute("data-prio", &chip.prio.to_string());
+    if let Some(tip) = &chip.tip {
+        let _ = span.set_attribute("data-tip", tip);
+        let _ = span.set_attribute("title", tip);
+    }
+    if let Some(icon) = chip.icon {
+        let svg = doc
+            .create_element_ns(Some("http://www.w3.org/2000/svg"), "svg")
+            .ok()?;
+        let _ = svg.set_attribute("class", "ic xs");
+        let _ = svg.set_attribute("aria-hidden", "true");
+        let use_el = doc
+            .create_element_ns(Some("http://www.w3.org/2000/svg"), "use")
+            .ok()?;
+        let _ = use_el.set_attribute("href", &format!("#{icon}"));
+        let _ = svg.append_child(&use_el);
+        let _ = span.append_child(&svg);
+        let text = doc.create_element("span").ok()?;
+        text.set_text_content(Some(&chip.text));
+        let _ = span.append_child(&text);
+    } else {
+        span.set_text_content(Some(&chip.text));
+    }
+    Some(span)
 }
 
 #[cfg(test)]

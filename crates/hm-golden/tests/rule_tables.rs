@@ -971,7 +971,7 @@ fn highlight_rules_exist_in_the_snapshot_and_are_not_self_contradictory() {
     let names = snapshot_en_names();
     let set = rules();
     let table = set.highlights();
-    assert_eq!(table.rules().len(), 899, "协同高亮表的登记数量");
+    assert_eq!(table.rules().len(), 911, "协同高亮表的登记数量");
     let mut problems = Vec::new();
     for (id, rule) in table.rules() {
         if !names.contains_key(id) {
@@ -988,10 +988,12 @@ fn highlight_rules_exist_in_the_snapshot_and_are_not_self_contradictory() {
         }
     }
     assert!(problems.is_empty(), "协同高亮表：\n{}", problems.join("\n"));
-    // 登记进规则表：来源卡与点名的卡各一张（夹具存在性由 `every_table_id_exists_in_hsjson_fixture` 核）
+    // 登记进规则表：来源卡、点名的卡、虚拟机制集合、敌方指向法术清单（夹具存在性由 `every_table_id_exists_in_hsjson_fixture` 核）
     let registered: BTreeSet<String> = tables(&set).into_iter().map(|t| t.name).collect();
     assert!(registered.contains("HIGHLIGHT_RULES"));
     assert!(registered.contains("HIGHLIGHT_NAMED_IDS"));
+    assert!(registered.contains("HIGHLIGHT_MECHANIC_SETS"));
+    assert!(registered.contains("HIGHLIGHT_ENEMY_TARGET_SPELLS"));
 }
 
 /// 规则里用到的机制 / 种族 / 学派取值必须在「随包 enUS 快照出现过的值 ∪ 补充表」之内（用户 2026-11-08 裁定，线程 C 转达）：
@@ -1090,6 +1092,7 @@ fn rule_filter_values_exist_in_the_card_pool() {
             .iter()
             .map(|s| (*s).to_owned()),
     );
+    highlight_mechanics.extend(rules().highlights().mechanic_sets().keys().cloned());
     let mut seen = 0usize;
     let mut problems = Vec::new();
     let mut files = 0usize;
@@ -1654,7 +1657,10 @@ const COLOSSAL_GUARD_EXCEPTIONS: [(&str, &str); 10] = [
     ("WON_039", "每回合在手牌里变形成随机 2 费随从，不上场"),
     ("WON_077", "每回合在手牌里变形成随机 4 费随从，不上场"),
     ("TTN_485", "手牌里的随从按费用变形，不上场"),
-    ("VAC_702t", "Firestone 256589 的发现观测含 10 张可收藏巨型传说随从，共 194 次"),
+    (
+        "VAC_702t",
+        "Firestone 256589 的发现观测含 10 张可收藏巨型传说随从，共 194 次",
+    ),
 ];
 
 /// 收藏源 / 过去源的随从叶子（分支各算一片、`any` 子池按运行期 `merged_for_any_branch` 合并）
@@ -1906,15 +1912,34 @@ fn explicit_gen_pool_ids_never_name_hero_skins() {
     );
 }
 
-fn is_exact_coin_highlight(id: &str, rule: &hm_core::rules::highlights::HighlightRule) -> bool {
+fn is_exact_coin_highlight(
+    id: &str,
+    rule: &hm_core::rules::highlights::HighlightRule,
+    filter: &GenPoolFilter,
+) -> bool {
     use hm_core::rules::highlights::HighlightZone::{Deck, Hand};
-    matches!((id, rule.zones.as_slice()), ("JAIL_503", [Hand]) | ("JAIL_504", [Hand, Deck]))
-        && rule.branches.is_none()
-        && rule.filter.as_ref()
-            == Some(&GenPoolFilter {
-                mechanic: Some("IS_COIN".to_owned()),
-                ..GenPoolFilter::default()
-            })
+    let coin_filter = GenPoolFilter {
+        mechanic: Some("IS_COIN".to_owned()),
+        ..GenPoolFilter::default()
+    };
+    match (id, rule.zones.as_slice()) {
+        ("JAIL_503", [Hand]) => *filter == coin_filter,
+        ("JAIL_504", [Hand, Deck]) => {
+            *filter == coin_filter
+                || *filter
+                    == GenPoolFilter {
+                        any: Some(vec![
+                            coin_filter,
+                            GenPoolFilter {
+                                ids: Some(vec!["CFM_630".to_owned()]),
+                                ..GenPoolFilter::default()
+                            },
+                        ]),
+                        ..GenPoolFilter::default()
+                    }
+        }
+        _ => false,
+    }
 }
 
 #[test]
@@ -1937,13 +1962,24 @@ fn every_highlight_branch_matches_a_collectible_card_or_the_exact_coin_set() {
     // Check the exact IDs reach the runtime database through both identity gates.
     let mut copy_sources = std::collections::BTreeSet::new();
     for (id, row) in entries {
-        if !row["tags"].as_array().expect("tags").iter().any(|v| v == "COPIES_FROM_OPPONENT") {
+        if !row["tags"]
+            .as_array()
+            .expect("tags")
+            .iter()
+            .any(|v| v == "COPIES_FROM_OPPONENT")
+        {
             continue;
         }
-        let card = db.get(id).expect("copy supplier exists in bundled snapshot");
+        let card = db
+            .get(id)
+            .expect("copy supplier exists in bundled snapshot");
         assert_eq!(card.id, *id);
         assert_eq!(Some(card.dbf_id), row["dbfId"].as_i64());
-        assert!(db.highlight_tags(id).expect("exact tag facts").iter().any(|t| t == "COPIES_FROM_OPPONENT"));
+        assert!(db
+            .highlight_tags(id)
+            .expect("exact tag facts")
+            .iter()
+            .any(|t| t == "COPIES_FROM_OPPONENT"));
         copy_sources.insert(id.as_str());
     }
     assert_eq!(copy_sources.len(), 56);
@@ -1976,36 +2012,43 @@ fn every_highlight_branch_matches_a_collectible_card_or_the_exact_coin_set() {
         .highlights()
         .highlight_of("JAIL_503")
         .expect("coin source");
-    assert!(is_exact_coin_highlight("JAIL_503", coin_rule));
-    assert!(is_exact_coin_highlight("JAIL_504", set.highlights().highlight_of("JAIL_504").unwrap()));
+    let coin_branch = coin_rule.filters().next().expect("JAIL_503 coin branch");
+    assert!(is_exact_coin_highlight("JAIL_503", coin_rule, coin_branch));
+    let jail504 = set.highlights().highlight_of("JAIL_504").unwrap();
+    let jail504_branch = jail504.filters().next().expect("JAIL_504 coin branch");
+    assert!(is_exact_coin_highlight("JAIL_504", jail504, jail504_branch));
     assert!(
-        !is_exact_coin_highlight("OTHER", coin_rule),
+        !is_exact_coin_highlight("OTHER", coin_rule, coin_branch),
         "ordinary empty rules have no token exception"
     );
     let mut changed = coin_rule.clone();
     changed
         .zones
         .push(hm_core::rules::highlights::HighlightZone::Deck);
-    assert!(!is_exact_coin_highlight("JAIL_503", &changed));
-    changed = coin_rule.clone();
-    changed.filter.as_mut().unwrap().mechanic = Some("NO_MATCH".into());
-    assert!(!is_exact_coin_highlight("JAIL_503", &changed));
+    assert!(!is_exact_coin_highlight("JAIL_503", &changed, coin_branch));
+    let mut bad_filter = coin_branch.clone();
+    bad_filter.mechanic = Some("NO_MATCH".into());
+    assert!(!is_exact_coin_highlight("JAIL_503", coin_rule, &bad_filter));
     let mut empty = Vec::new();
     for (id, rule) in set.highlights().rules() {
         for (index, filter) in rule.filters().enumerate() {
             let matches = |card: &&hm_core::cards_db::CardData| {
-                hm_core::rules::highlights::highlight_filter_matches(&db, card, filter)
-                    == Some(true)
+                set.highlight_filter_matches(&db, card, filter) == Some(true)
             };
             let regular = candidates.iter().any(matches);
-            let exact_coins = is_exact_coin_highlight(id, rule) && coins.iter().all(matches);
+            let exact_coins =
+                is_exact_coin_highlight(id, rule, filter) && coins.iter().all(matches);
             let fixed_token = match id.as_str() {
                 "CAP_401" | "CAP_406" | "CAP_406e" => Some("CAP_400t2t"),
                 "CAP_103" | "CAP_106" | "CAP_107" => Some("CAP_107t"),
                 _ => None,
             };
             let exact_token = fixed_token.is_some_and(|token| {
-                filter == &GenPoolFilter { ids: Some(vec![token.to_owned()]), ..Default::default() }
+                filter
+                    == &GenPoolFilter {
+                        ids: Some(vec![token.to_owned()]),
+                        ..Default::default()
+                    }
                     && db.get(token).as_ref().is_some_and(matches)
             });
             if !regular && !exact_coins && !exact_token {

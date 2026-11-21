@@ -50,3 +50,4 @@
 {"cardId":"ICC_830","cardType":"HERO","controller":1,"entityId":80,"tag":"ARMOR","type":"entityTag","value":5,"zone":"PLAY"}
 {"cardId":"ICC_830","cardType":"HERO","controller":1,"entityId":80,"tag":"DAMAGE","type":"entityTag","value":0,"zone":"PLAY"}
 {"beingPlayed":false,"cardId":"ICC_830","cardType":"HERO","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":80,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
+{"heroCardId":"ICC_830","playerId":1,"type":"currentHero"}

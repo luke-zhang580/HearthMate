@@ -578,6 +578,7 @@ fn mulligan_stage_waits_for_the_client_table_fade_in() {
             has_bg: s.bg.is_some(),
             arena_draft_ui: false,
             client_table: table,
+            trackers_in_background: false,
             flags: OverlayFlags::default(),
         })
         .panels

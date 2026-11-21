@@ -63,7 +63,8 @@ fn created_ns(meta: &Metadata) -> Option<u64> {
         .and_then(|d| u64::try_from(d.as_nanos()).ok())
 }
 
-fn hash_range(reader: &mut (impl Read + Seek), start: u64, end: u64) -> io::Result<String> {
+/// 从 `start` 起最多取 [`FINGERPRINT_BYTES`]（1 KiB，且不超过 `end`）做 SHA-256 指纹，不扫描整段区间。
+fn fingerprint_at(reader: &mut (impl Read + Seek), start: u64, end: u64) -> io::Result<String> {
     let len = end.saturating_sub(start).min(FINGERPRINT_BYTES) as usize;
     let mut bytes = vec![0; len];
     reader.seek(SeekFrom::Start(start))?;
@@ -164,13 +165,13 @@ impl Checkpoint {
 
     fn hashes(&self, reader: &mut (impl Read + Seek)) -> io::Result<(String, String, String)> {
         Ok((
-            hash_range(reader, 0, self.consumed)?,
-            hash_range(
+            fingerprint_at(reader, 0, self.consumed)?,
+            fingerprint_at(
                 reader,
                 self.consumed.saturating_sub(FINGERPRINT_BYTES),
                 self.consumed,
             )?,
-            hash_range(reader, self.replay_start, self.consumed)?,
+            fingerprint_at(reader, self.replay_start, self.consumed)?,
         ))
     }
 
@@ -227,7 +228,11 @@ impl Checkpoint {
         reader: &mut (impl Read + Seek),
         previous: Option<&Self>,
     ) -> io::Result<()> {
-        let Some(key) = self.game.as_ref().and_then(|g| g.match_source_key.as_deref()) else {
+        let Some(key) = self
+            .game
+            .as_ref()
+            .and_then(|g| g.match_source_key.as_deref())
+        else {
             return Ok(());
         };
         if previous.is_some_and(|p| {
@@ -244,15 +249,18 @@ impl Checkpoint {
         let mut end = self.replay_start;
         for _ in 0..tail::MAX_CATCHUP_CREATE_GAMES {
             let Some(marker) = tail::scan_last_marker(reader, end, tail::CREATE_GAME_MARK, floor)
-                .map_err(io::Error::other)? else {
+                .map_err(io::Error::other)?
+            else {
                 break;
             };
             let Some(start) = tail::find_line_start(reader, marker, floor)
-                .map_err(io::Error::other)?.filter(|&start| start >= floor) else {
+                .map_err(io::Error::other)?
+                .filter(|&start| start >= floor)
+            else {
                 break;
             };
             if game_marker_matches(reader, start, &session, key)? {
-                self.replay_hash = hash_range(reader, start, self.consumed)?;
+                self.replay_hash = fingerprint_at(reader, start, self.consumed)?;
                 self.replay_start = start;
                 break;
             }
@@ -1011,7 +1019,8 @@ mod tests {
         std::fs::create_dir_all(&user).unwrap();
         let log = session.join("Power.log");
         let (text, reconnect_at, cut) = reconnected_game();
-        let game_start = text.find("D 21:37:31.5476207 GameState.DebugPrintPower() - CREATE_GAME")
+        let game_start = text
+            .find("D 21:37:31.5476207 GameState.DebugPrintPower() - CREATE_GAME")
             .unwrap() as u64;
         std::fs::write(&log, &text[..cut]).unwrap();
         let key = hm_core::tracker::match_::match_source_key_for_session(
@@ -1066,7 +1075,11 @@ mod tests {
         let app = app_at(&user, &install);
         let mut watcher = LogWatcher::new();
         catch_up(&mut watcher, app.handle());
-        assert_eq!(watcher.replay_floor, Some(game_start), "旧断点恢复到原始开局");
+        assert_eq!(
+            watcher.replay_floor,
+            Some(game_start),
+            "旧断点恢复到原始开局"
+        );
         assert_eq!(stored(&app), (1, true), "同一局只记一条");
         drop(watcher);
         drop(app);

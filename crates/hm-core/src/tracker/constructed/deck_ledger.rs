@@ -3,7 +3,10 @@
 use super::*;
 
 impl Tracker {
-    pub(in crate::tracker) fn deck_ends_mut(&mut self, controller: i64) -> &mut crate::tracker::session::DeckEnds {
+    pub(in crate::tracker) fn deck_ends_mut(
+        &mut self,
+        controller: i64,
+    ) -> &mut crate::tracker::session::DeckEnds {
         if controller == self.cs.my_player_id {
             &mut self.cs.history.deck_ends.mine
         } else {
@@ -37,12 +40,7 @@ impl Tracker {
     ///   `inc_created`，两张都抽走后牌库面板还剩一张幽灵；
     /// - 生成牌被揭示成另一张（牌库内变形）：旧身份扣掉、新身份记上；
     /// - 其余（非生成实体）：卡组码里没有的卡 / 裂魂者复制按旧口径记进 created。
-    pub(super) fn note_my_deck_reveal(
-        &mut self,
-        entity_id: i64,
-        card_id: &str,
-        setup_copy: bool,
-    ) {
+    pub(super) fn note_my_deck_reveal(&mut self, entity_id: i64, card_id: &str, setup_copy: bool) {
         let generated = self.cs.my_deck_generated.contains(&entity_id);
         let origin = self.cs.my_deck_origin.get(&entity_id).cloned();
         match origin {
@@ -69,8 +67,15 @@ impl Tracker {
                     self.inc_created(card_id);
                     self.cs.my_deck_origin.insert(entity_id, card_id.to_owned());
                     self.cs.my_deck_generated.insert(entity_id);
-                } else if self.has_imported_deck() && self.dbf_of(card_id).is_none()
-                    && !self.cs.history.deck_known.mine.get(&entity_id).is_some_and(|known| known.card_id == card_id)
+                } else if self.has_imported_deck()
+                    && self.dbf_of(card_id).is_none()
+                    && !self
+                        .cs
+                        .history
+                        .deck_known
+                        .mine
+                        .get(&entity_id)
+                        .is_some_and(|known| known.card_id == card_id)
                 {
                     self.inc_created(card_id);
                 }
@@ -182,11 +187,20 @@ impl Tracker {
         }
         let mine = controller == self.cs.my_player_id;
         let count = if mine {
-            self.cs.counts.deck_known.mine.then_some(self.cs.counts.deck.mine)
+            self.cs
+                .counts
+                .deck_known
+                .mine
+                .then_some(self.cs.counts.deck.mine)
         } else {
-            self.cs.counts.deck_known.opp.then_some(self.cs.counts.deck.opp)
+            self.cs
+                .counts
+                .deck_known
+                .opp
+                .then_some(self.cs.counts.deck.opp)
         };
-        self.deck_ends_mut(controller).positioned(entity_id, position, count);
+        self.deck_ends_mut(controller)
+            .positioned(entity_id, position, count);
         if position > 0 {
             self.cs
                 .history
@@ -248,13 +262,21 @@ impl Tracker {
         let previous = ev.from_controller.unwrap_or(ev.controller);
         if ev.from == "DECK" && ev.to == "DECK" && previous != ev.controller {
             self.transfer_deck_entity(ev.entity_id, previous, ev.controller, ev.card_id);
-            self.note_my_deck_creator(ev.entity_id, ev.controller, ev.creator_card_id, ev.creator_dbf_id);
+            self.note_my_deck_creator(
+                ev.entity_id,
+                ev.controller,
+                ev.creator_card_id,
+                ev.creator_dbf_id,
+            );
             return;
         }
         if previous > 0 && ev.from == "DECK" && (ev.to != "DECK" || ev.from_controller.is_some()) {
             self.deck_ends_mut(previous).leave(ev.entity_id);
         }
-        if ev.controller > 0 && ev.to == "DECK" && (ev.from != "DECK" || ev.from_controller.is_some()) {
+        if ev.controller > 0
+            && ev.to == "DECK"
+            && (ev.from != "DECK" || ev.from_controller.is_some())
+        {
             self.deck_ends_mut(ev.controller).enter(ev.entity_id);
         }
         if ev.from == "DECK" && ev.to != "DECK" {
@@ -305,7 +327,8 @@ impl Tracker {
             && self.cs.my_player_id > 0
             && ev.controller > 0
         {
-            let shuffled_by_me = ev.controller != self.cs.my_player_id && self.moved_into_deck_by_me(ev);
+            let shuffled_by_me =
+                ev.controller != self.cs.my_player_id && self.moved_into_deck_by_me(ev);
             self.note_deck_known(
                 ev.entity_id,
                 ev.controller,
@@ -374,9 +397,16 @@ impl Tracker {
         if from <= 0 || to <= 0 || from_mine == to_mine {
             return;
         }
-        let known = if from_mine { &self.cs.history.deck_known.mine } else { &self.cs.history.deck_known.opp };
+        let known = if from_mine {
+            &self.cs.history.deck_known.mine
+        } else {
+            &self.cs.history.deck_known.opp
+        };
         let face = if card_id.is_empty() {
-            known.get(&entity).map(|c| c.card_id.clone()).unwrap_or_default()
+            known
+                .get(&entity)
+                .map(|c| c.card_id.clone())
+                .unwrap_or_default()
         } else {
             card_id.to_owned()
         };
@@ -563,7 +593,10 @@ impl Tracker {
             self.dec_created_only(card_id);
         } else if self.has_imported_deck() {
             if self.cards.get_by_alias(card_id).is_none() && self.deck_has_unresolved_entries() {
-                self.cs.history.my_unresolved_draws.insert(entity_id, card_id.to_string());
+                self.cs
+                    .history
+                    .my_unresolved_draws
+                    .insert(entity_id, card_id.to_string());
             } else {
                 self.dec_remaining(card_id);
             }

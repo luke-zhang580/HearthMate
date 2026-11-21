@@ -252,12 +252,14 @@ pub(super) fn deck_row(tr: Tr, input: &DeckRowIn) -> CardRowData {
 
 fn deck_row_view(tr: Tr, input: &DeckRowIn) -> impl IntoView {
     let extra = RowExtra {
-        flag: ("data-opp-deck", Some("1")),
+        flag: (crate::overlay::synergy::attrs::OPP_DECK, Some("1")),
         order: order::GUESS,
         ..RowExtra::default()
     };
-    overlay_card_row(deck_row(tr, input), row_style(""), extra)
-        .attr("data-card-zone", (input.reliable && input.card.remaining > 0).then_some("deck"))
+    overlay_card_row(deck_row(tr, input), row_style(""), extra).attr(
+        crate::overlay::synergy::attrs::CARD_ZONE,
+        (input.reliable && input.card.remaining > 0).then_some("deck"),
+    )
 }
 
 #[cfg(test)]

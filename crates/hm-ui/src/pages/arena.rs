@@ -560,7 +560,10 @@ fn offer_kv(tr: Tr, p: &ArenaOfferCard) -> Vec<(String, String)> {
         kv.push((tr.t("arena.sampleLabel")(), n.to_string()));
     }
     if let Some(sample) = &p.hero_power_global {
-        kv.push((tr.t("arena.statsGlobal")(), format!("{} ({})", pct_fixed1(tr, sample.wr), sample.n)));
+        kv.push((
+            tr.t("arena.statsGlobal")(),
+            format!("{} ({})", pct_fixed1(tr, sample.wr), sample.n),
+        ));
     }
     if let Some(played) = p.played_wr {
         let value = match p.played_n {

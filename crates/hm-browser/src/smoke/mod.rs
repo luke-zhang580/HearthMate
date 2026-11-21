@@ -13,6 +13,23 @@
 //!（`skip: true`，不算失败；汇总时每条发 `::warning`）。
 //! 输出：`<out>/summary.json`（每条 `{id, title, pass, skip?, detail, expect?}`）+ 控制台逐条 PASS / FAIL / SKIP；退出码：任一断言未过 → 1，
 //! 产物缺页 → 2。`summarize` 子命令把 summary.json 写成作业摘要 + 注解。
+//!
+//! ## 模块导航（按职责）
+//!
+//! 部分模块名沿用了历史批次标识以保持锁与文档引用稳定，实际职责如下：
+//!
+//! | 模块 | 职责 |
+//! | --- | --- |
+//! | [`checks`] / [`scenarios`] / [`summary`] | 检查注册表（`CHECKS`）、场景与真实词典构造、`summary.json` 与作业摘要输出 |
+//! | [`layout`] / [`skin_preview`] / [`async_ui`] / [`tooltips`] | 主窗样式表与设置页双列布局、皮肤预览对比度、异步 IPC 生命周期、双窗提示原位更新 |
+//! | [`tsport_b`] | 主窗/悬浮层共用启动脚本 `boot.js`（皮肤缓存、故障兜底）与主窗中文最小字号/窄宽布局 |
+//! | [`wmain`] | WASM 主窗设置页接线（schema 拉取失败/重试、写回退、皮肤拒绝提示、主播块显隐） |
+//! | [`wovl`] / [`wovl_hit`] / [`wovl_lock`] / [`wovl_arena`] | WASM 悬浮层基础接线、命中矩形与 panic 恢复、锁定角标与切语言、竞技场三选一拖柄复位 |
+//! | `wovl_ovlpre1`（`wovl` 子模块） | 悬浮层 `html[lang]` 跟帧与样式纪元（强制配色、切语言手牌标记与副标题重删） |
+//! | `wovl_pg`（`wovl` 子模块） | 悬浮层卡名截断自绘 tip 与原生 `title` 暂存/恢复、真鼠标悬停 |
+//! | `wovl_layout` / `wovl_layout2`（`wovl` 子模块） | 悬浮层计算样式与几何（第一批：锁态/手牌/留牌；第二批：战棋/设置变更/竞技场三选一） |
+//! | `wovl_mulligan` / `wovl_rebuild` / `wovl_subchips`（`wovl` 子模块） | 留牌舞台混合统计对齐、本地子树重建锚点与高亮重涂、面板头部副标题胶囊重删 |
+//! | [`highlights`] / `overlay_count` / `overlay_names` / `overlay_states` | D63 真实宿主高亮投影、覆盖窗数量/卡名色与排除/已见/关联状态回归 |
 
 pub mod async_ui;
 pub mod checks;

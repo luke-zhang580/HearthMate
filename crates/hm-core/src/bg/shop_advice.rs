@@ -26,16 +26,25 @@ impl<'a> ShopAdvice<'a> {
             })
         };
         Self {
-            hero_power: session.bg_hero_power_by_pid.get(&player).map(|hp| hp.card_id.as_str()),
+            hero_power: session
+                .bg_hero_power_by_pid
+                .get(&player)
+                .map(|hp| hp.card_id.as_str()),
             tier,
-            fungalmancer: session.bg_my_trinkets.values().any(|card| card == FUNGALMANCER),
+            fungalmancer: session
+                .bg_my_trinkets
+                .values()
+                .any(|card| card == FUNGALMANCER),
             captain: board("BG33_826"),
             hogrider: board("BG31_323"),
         }
     }
 
     pub(crate) fn apply(&self, slot: &mut BgShopSlotVM, cards: &dyn CardsDb) {
-        let base = slot.normal_card_id.as_deref().or(slot.minion_card_id.as_deref())
+        let base = slot
+            .normal_card_id
+            .as_deref()
+            .or(slot.minion_card_id.as_deref())
             .map(bg_pool_base_id);
         let tribe = match self.hero_power {
             Some("TB_BaconShop_HP_072") => Some("PIRATE"),
@@ -51,7 +60,9 @@ impl<'a> ShopAdvice<'a> {
             None
         };
 
-        let mut source = self.hero_power.filter(|power| base.is_some_and(|id| power_supports(power, id)));
+        let mut source = self
+            .hero_power
+            .filter(|power| base.is_some_and(|id| power_supports(power, id)));
         if source.is_none() && self.fungalmancer && base == Some(GAMBLER) {
             source = Some(FUNGALMANCER);
         }
@@ -63,17 +74,27 @@ impl<'a> ShopAdvice<'a> {
         }
         slot.card_advice = source.map(|source| card_ref(source, cards));
 
-        slot.tribe_advice = self.hero_power.zip(tribe)
-            .filter(|(_, tribe)| base.is_some() && (chosen.is_some_and(|card| card.has_race(tribe))
-                || slot.races.iter().any(|race| race == tribe || race == "ALL")))
+        slot.tribe_advice = self
+            .hero_power
+            .zip(tribe)
+            .filter(|(_, tribe)| {
+                base.is_some()
+                    && (chosen.is_some_and(|card| card.has_race(tribe))
+                        || slot.races.iter().any(|race| race == tribe || race == "ALL"))
+            })
             .map(|(power, _)| card_ref(power, cards));
     }
 }
 
 fn power_supports(power: &str, card: &str) -> bool {
     match power {
-        "BG26_HERO_101p" | "TB_BaconShop_HP_001" | "TB_BaconShop_HP_008" | "TB_BaconShop_HP_042"
-        | "TB_BaconShop_HP_056" | "TB_BaconShop_HP_072" | "BG27_HERO_801p2" => card == GAMBLER,
+        "BG26_HERO_101p"
+        | "TB_BaconShop_HP_001"
+        | "TB_BaconShop_HP_008"
+        | "TB_BaconShop_HP_042"
+        | "TB_BaconShop_HP_056"
+        | "TB_BaconShop_HP_072"
+        | "BG27_HERO_801p2" => card == GAMBLER,
         "TB_BaconShop_HP_104" | "TB_BaconShop_HP_087t" | "BG26_HERO_104p" => card == DRAKKARI,
         "TB_BaconShop_HP_054" => matches!(card, GAMBLER | "BG24_715" | "BGS_115" | "BG21_040"),
         _ => false,
@@ -81,6 +102,12 @@ fn power_supports(power: &str, card: &str) -> bool {
 }
 
 fn card_ref(id: &str, cards: &dyn CardsDb) -> BgCardRefVM {
-    let name = cards.get_by_alias(id).map(|card| card.name.as_str()).filter(|name| !name.is_empty());
-    BgCardRefVM { card_id: id.to_owned(), name: name.unwrap_or(id).to_owned() }
+    let name = cards
+        .get_by_alias(id)
+        .map(|card| card.name.as_str())
+        .filter(|name| !name.is_empty());
+    BgCardRefVM {
+        card_id: id.to_owned(),
+        name: name.unwrap_or(id).to_owned(),
+    }
 }

@@ -580,7 +580,6 @@ mod tests {
         assert_eq!(to_fixed(3.0, 0), "3");
     }
 
-
     #[test]
     fn display_deck_name_falls_back_to_arena_mode_then_my_deck() {
         let tr = crate::test_support::tr_with(&[

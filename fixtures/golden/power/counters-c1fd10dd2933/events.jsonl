@@ -49,9 +49,10 @@
 {"cardId":"TST_DRAGON","cardType":"MINION","controller":1,"entityId":40,"tag":"COST","type":"entityTag","value":3,"zone":"HAND"}
 {"cardId":"TST_DRAGON","cardType":"MINION","controller":1,"entityId":40,"tag":"ATK","type":"entityTag","value":0,"zone":"HAND"}
 {"blockSeq":1,"entityId":40,"type":"actionCheckpoint"}
+{"cardId":"TST_DRAGON","cardType":"MINION","controller":1,"entityId":40,"tag":"HM_DEFERRED_HAND_EXIT","type":"entityTag","value":1,"zone":"PLAY"}
+{"deck":{"1":1,"2":0},"hand":{"1":1,"2":1},"type":"counts"}
 {"cardId":"TST_DRAGON","cardType":"MINION","controller":1,"entityId":40,"tag":"COST","type":"entityTag","value":3,"zone":"PLAY"}
 {"beingPlayed":true,"cardId":"TST_DRAGON","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":40,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
-{"deck":{"1":1,"2":0},"hand":{"1":1,"2":1},"type":"counts"}
 {"cardId":"TST_DRAGON","cardType":"MINION","controller":1,"entityId":40,"tag":"COST","type":"entityTag","value":3,"zone":"PLAY"}
 {"cardId":"TST_DRAGON","cardType":"MINION","controller":1,"entityId":40,"tag":"ATK","type":"entityTag","value":0,"zone":"PLAY"}
 {"currentPlayerId":2,"turn":1,"type":"turn"}
@@ -61,8 +62,9 @@
 {"cardId":"TST_DRAGON","cardType":"MINION","controller":2,"entityId":50,"tag":"COST","type":"entityTag","value":3,"zone":"HAND"}
 {"cardId":"TST_DRAGON","cardType":"MINION","controller":2,"entityId":50,"tag":"ATK","type":"entityTag","value":0,"zone":"HAND"}
 {"blockSeq":2,"entityId":50,"type":"actionCheckpoint"}
+{"cardId":"TST_DRAGON","cardType":"MINION","controller":2,"entityId":50,"tag":"HM_DEFERRED_HAND_EXIT","type":"entityTag","value":1,"zone":"PLAY"}
+{"deck":{"1":1,"2":0},"hand":{"1":1,"2":1},"type":"counts"}
 {"cardId":"TST_DRAGON","cardType":"MINION","controller":2,"entityId":50,"tag":"COST","type":"entityTag","value":3,"zone":"PLAY"}
 {"beingPlayed":true,"cardId":"TST_DRAGON","cardType":"MINION","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":50,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
-{"deck":{"1":1,"2":0},"hand":{"1":1,"2":1},"type":"counts"}
 {"cardId":"TST_DRAGON","cardType":"MINION","controller":2,"entityId":50,"tag":"COST","type":"entityTag","value":3,"zone":"PLAY"}
 {"cardId":"TST_DRAGON","cardType":"MINION","controller":2,"entityId":50,"tag":"ATK","type":"entityTag","value":0,"zone":"PLAY"}

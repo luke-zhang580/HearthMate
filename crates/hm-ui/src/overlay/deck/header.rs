@@ -258,10 +258,7 @@ mod tests {
         };
         let chips = sub_chips(tr, Some(&deck), Some(&game));
         let got: Vec<(&str, i64)> = chips.iter().map(|c| (c.text.as_str(), c.prio)).collect();
-        assert_eq!(
-            got,
-            [("法师", 1), ("标准 · 后手", 4), ("5-3（63%）", 3)]
-        );
+        assert_eq!(got, [("法师", 1), ("标准 · 后手", 4), ("5-3（63%）", 3)]);
         // 缺译回原文（tEnumOr），没有对局信息时一枚都不出
         let raw = sub_chips(
             tr,

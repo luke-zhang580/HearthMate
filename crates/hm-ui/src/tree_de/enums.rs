@@ -2,22 +2,32 @@
 //! derive 给每个枚举各编一份变体分派与 `deserialize_enum`；这里共用一个读取函数，每个枚举只留名字表与一次取值。
 //! 名字表与契约的 `#[serde(rename…)]` 逐项一致：用例拿 derive 对拍，未知名字的报错列出 derive 的全部变体名，两边逐字相同。
 
-use hm_contract::bg::SessionBgBucket;
+use hm_contract::arena_draft::{
+    ArenaDraftCondition, ArenaDraftListKind, ArenaDraftStageKind, ArenaStatTone,
+};
+use hm_contract::badges::CounterBadgeTone;
+use hm_contract::bg::{BgOfferKind, SessionBgBucket};
+use hm_contract::bg_panel::{BgCombatSide, BgPinKind, BgPlaceTone, BgSubChipKind};
+use hm_contract::counters::CounterSide;
+use hm_contract::deck_panel::MetaNoteKind;
 use hm_contract::ipc::{
     ArchetypeOrigin, ArenaModeSetResult, ArenaRecordTone, DraftSkipReason, RestoreEntryKind,
     TwitchAuthPhase,
 };
 use hm_contract::match_views::PlaceTone;
+use hm_contract::opp_panel::OppSubChipKind;
+use hm_contract::presentation::UiTextFormat;
 use hm_contract::settings_ui::{
     SettingButtonVariant, SettingGroup, SettingNormalWhen, SettingRowMode, SettingRowTag,
 };
 use hm_contract::skin::{SkinIssueCode, SkinTone};
 use hm_contract::types::{
     AffectKind, ArenaMode, ArenaOfferSource, ArenaStatContext, ArenaStatsMode, ArenaWrKind,
-    CardsDbStatus, CoinPlay, CounterVis, DeckSource, DynamicRelatedKind, HotkeyFailureReason,
-    MatchSide, MatchSummaryScope, MulliganAdvice, OracleKind, PoolSource, RankTier, SkinBase,
-    SkinBgFit, SkinBgMode, SkinClassScheme, SkinSemanticScheme, StatusActionKind, StatusGroup,
-    StatusHealthKind, StatusTone, StreakResult, UiMode, WrTone,
+    CardsDbStatus, CoinPlay, CounterVis, DeckSource, DynamicRelatedKind, HighlightTargetZone,
+    HotkeyFailureReason, MatchSide, MatchSummaryScope, MulliganAdvice, OracleKind,
+    OverlayAnchorEdge, PoolSource, RankTier, SkinBase, SkinBgFit, SkinBgMode, SkinClassScheme,
+    SkinSemanticScheme, StatusActionKind, StatusGroup, StatusHealthKind, StatusTone, StreakResult,
+    UiMode, WrTone,
 };
 use serde::de::{Error as _, Unexpected};
 use serde_json::{Error, Value};
@@ -72,6 +82,35 @@ unit_enums! {
     archetype_origin: ArchetypeOrigin {
         "none" => None, "bundled" => Bundled, "user" => User, "refreshed" => Refreshed,
     }
+    arena_draft_condition: ArenaDraftCondition {
+        "weaponSlot" => WeaponSlot, "heroAttackBonus" => HeroAttackBonus,
+        "discoverThenCast" => DiscoverThenCast, "randomPirate" => RandomPirate,
+        "obtainCoin" => ObtainCoin, "holdCoin" => HoldCoin, "upgradeCoin" => UpgradeCoin,
+        "generateOutcast" => GenerateOutcast, "drawOutcast" => DrawOutcast,
+        "provideTreant" => ProvideTreant, "obtainEnemyTargetSpell" => ObtainEnemyTargetSpell,
+        "targetEnemyWithQuickdraw" => TargetEnemyWithQuickdraw,
+        "targetEnemyWithoutQuickdraw" => TargetEnemyWithoutQuickdraw,
+    }
+    arena_draft_list_kind: ArenaDraftListKind {
+        "offer" => Offer, "redraft" => Redraft, "ready" => Ready, "waiting" => Waiting,
+    }
+    arena_draft_stage_kind: ArenaDraftStageKind {
+        "offer" => Offer, "redraft" => Redraft, "miss" => Miss,
+    }
+    arena_stat_tone: ArenaStatTone {
+        "impact-pos" => ImpactPos, "impact-neg" => ImpactNeg, "impact-mid" => ImpactMid,
+    }
+    bg_combat_side: BgCombatSide {
+        "mine" => Mine, "myTeammate" => MyTeammate, "opp" => Opp, "oppTeammate" => OppTeammate,
+    }
+    bg_offer_kind: BgOfferKind { "trinket" => Trinket, "darkGift" => DarkGift }
+    bg_pin_kind: BgPinKind {
+        "minion" => Minion, "race" => Race, "tier" => Tier, "mechanic" => Mechanic,
+    }
+    bg_place_tone: BgPlaceTone { "top1" => Top1, "top4" => Top4, "bottom" => Bottom }
+    bg_sub_chip_kind: BgSubChipKind {
+        "turn" => Turn, "tier" => Tier, "gold" => Gold, "deity" => Deity,
+    }
     arena_mode: ArenaMode { "normal" => Normal, "underground" => Underground }
     arena_mode_set_result: ArenaModeSetResult {
         "ok" => Ok, "unchanged" => Unchanged, "notFound" => NotFound,
@@ -90,6 +129,10 @@ unit_enums! {
         "idle" => Idle, "downloading" => Downloading, "ready" => Ready, "error" => Error,
     }
     coin_play: CoinPlay { "coin" => Coin, "play" => Play }
+    counter_badge_tone: CounterBadgeTone {
+        "turn" => Turn, "match" => Match, "resource" => Resource, "tribe" => Tribe, "card" => Card,
+    }
+    counter_side: CounterSide { "mine" => Mine, "opp" => Opp }
     counter_vis: CounterVis { "auto" => Auto, "always" => Always, "never" => Never }
     deck_source: DeckSource { "auto" => Auto, "manual" => Manual, "none" => None }
     draft_skip_reason: DraftSkipReason {
@@ -99,14 +142,25 @@ unit_enums! {
         "sideboard" => Sideboard, "affected" => Affected, "drawpool" => Drawpool,
         "oracle" => Oracle, "genpool" => Genpool,
     }
+    highlight_target_zone: HighlightTargetZone {
+        "hand" => Hand, "deck" => Deck, "startingDeck" => StartingDeck,
+        "board" => Board, "graveyard" => Graveyard,
+    }
     hotkey_failure_reason: HotkeyFailureReason { "duplicate" => Duplicate }
     match_side: MatchSide { "me" => Me, "opp" => Opp }
     match_summary_scope: MatchSummaryScope { "active" => Active, "all" => All }
+    meta_note_kind: MetaNoteKind {
+        "sample" => Sample, "cloud" => Cloud, "cloudUnsliced" => CloudUnsliced,
+    }
     mulligan_advice: MulliganAdvice { "keep" => Keep, "swap" => Swap, "mid" => Mid }
+    opp_sub_chip_kind: OppSubChipKind {
+        "klass" => Klass, "name" => Name, "archetype" => Archetype, "history" => History,
+    }
     oracle_kind: OracleKind {
         "tess" => Tess, "mixtape" => Mixtape, "held3" => Held3, "fizzle" => Fizzle,
         "macaw" => Macaw,
     }
+    overlay_anchor_edge: OverlayAnchorEdge { "left" => Left, "right" => Right, "center" => Center }
     place_tone: PlaceTone { "good" => Good, "neutral" => Neutral, "bad" => Bad }
     pool_source: PoolSource {
         "secretsTriggered" => SecretsTriggered, "collectible" => Collectible, "deck" => Deck,
@@ -174,6 +228,9 @@ unit_enums! {
         "denied" => Denied, "error" => Error,
     }
     ui_mode: UiMode { "normal" => Normal, "expert" => Expert }
+    ui_text_format: UiTextFormat {
+        "localTime" => LocalTime, "clock" => Clock, "bytes" => Bytes,
+    }
     wr_tone: WrTone { "wr-high" => High, "wr-mid" => Mid, "wr-low" => Low }
 }
 

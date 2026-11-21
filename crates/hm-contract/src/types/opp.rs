@@ -197,7 +197,10 @@ contract! {
 
 impl OppHandCardVM {
     pub fn pool_anchor_id(&self) -> Option<&str> {
-        self.card_id.as_deref().or(self.shifting_source_card_id.as_deref()).or(self.creator_card_id.as_deref())
+        self.card_id
+            .as_deref()
+            .or(self.shifting_source_card_id.as_deref())
+            .or(self.creator_card_id.as_deref())
     }
 
     /// A hidden card can have a public COST tag before its identity is revealed.

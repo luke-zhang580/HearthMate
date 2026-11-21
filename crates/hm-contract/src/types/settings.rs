@@ -54,6 +54,18 @@ pub struct OverlayPixelPos {
     pub anchor: Option<OverlayAnchor>,
 }
 
+impl OverlayPixelPos {
+    /// 未设置（使用默认落位）的像素位哨兵，与 [`AppSettings::default`] 及 `sanitize_pixel_pos` 同口径。
+    #[must_use]
+    pub const fn unset() -> Self {
+        Self {
+            x: -1.0,
+            y: -1.0,
+            anchor: None,
+        }
+    }
+}
+
 /// 以 **0–1 屏幕比例**记忆位置的悬浮层设置值（主播遮罩贴片），与 [`OverlayPixelPos`] 互不兼容。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct OverlayRatioPos {
@@ -268,8 +280,8 @@ contract_custom_default! {
         pub overlay_pos_bg: OverlayPixelPos,
         /// 竞技场逐 pick 评分面板位置
         pub overlay_pos_arena: OverlayPixelPos,
-        /// Position of the ready-up deck list.
-        #[serde(default)]
+        /// 竞技场构筑就绪卡组列表面板位置；{-1,-1} 表示用默认落位
+        #[serde(default = "OverlayPixelPos::unset")]
         pub overlay_pos_arena_deck: OverlayPixelPos,
         /// 留牌助手贴牌舞台位置；{-1,-1} 表示用默认居中
         pub overlay_pos_mulligan: OverlayPixelPos,
@@ -684,5 +696,38 @@ impl SkinSettings {
             skin_semantic_scheme: s.skin_semantic_scheme,
             skin_advanced_json: s.skin_advanced_json.clone(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn serde_default_fields_match_app_settings_default() {
+        let defaults = AppSettings::default();
+        let mut obj = serde_json::to_value(&defaults)
+            .expect("serialize AppSettings::default")
+            .as_object()
+            .cloned()
+            .expect("AppSettings serializes as JSON object");
+        // 删除全部带 #[serde(default)] 的键，确认缺键反序列化结果与 AppSettings::default() 逐字段一致。
+        for key in [
+            "poolScrollBinding",
+            "overlayPosArenaDeck",
+            "bgPinnedTiers",
+            "bgPinnedMechanics",
+            "bgShopHighlightGolden",
+            "bgShopSuggestCards",
+            "bgShopSuggestTribes",
+        ] {
+            assert!(
+                obj.remove(key).is_some(),
+                "expected key {key} in serialized AppSettings"
+            );
+        }
+        let decoded: AppSettings = serde_json::from_value(serde_json::Value::Object(obj))
+            .expect("deserialize with defaults");
+        assert_eq!(decoded, defaults);
     }
 }

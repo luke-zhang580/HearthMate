@@ -289,29 +289,105 @@ fn sync_collection(stores: &crate::stores::Stores, sync: &CollectionSync) -> boo
     changed
 }
 
+/// 单个会话目录的 `Net.log` 增量删除游标：记录已消费偏移、头部 1 KiB 指纹和累计删除 ID。
+/// 文件被截断或替换（长度缩短或头部变化）时自动归零重扫；支持超过 8 MiB 的长会话。
+#[derive(Default)]
+struct NetDeletionCursor {
+    offset: u64,
+    head_sample: Vec<u8>,
+    deleted: std::collections::HashSet<u64>,
+}
+
+const NET_LOG_HEAD_SAMPLE_BYTES: usize = 1024;
+/// 单次增量扫描保护上限（128 MiB），避免异常损坏文件阻塞落库线程；触顶时记日志。
+const NET_LOG_SCAN_CAP_BYTES: u64 = 128 * 1024 * 1024;
+
+static NET_DELETION_CURSORS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, NetDeletionCursor>>,
+> = std::sync::LazyLock::new(Default::default);
+
+fn parse_delete_deck_line(line: &[u8]) -> Option<u64> {
+    let text = std::str::from_utf8(line)
+        .ok()?
+        .trim_end_matches(['\r', '\n']);
+    let (_, body) = hm_core::log::time::split_log_line(text)?;
+    body.strip_prefix("Network.DeleteDeck ")?
+        .trim()
+        .parse()
+        .ok()
+}
+
 fn collection_deletions(session: &str) -> std::collections::HashSet<u64> {
-    use std::io::{BufRead as _, BufReader, Read as _};
+    use std::io::{BufRead as _, BufReader, Read as _, Seek as _, SeekFrom};
 
     if session.is_empty() {
         return Default::default();
     }
     let path = std::path::Path::new(session).join("Net.log");
-    let Ok(file) = std::fs::File::open(path) else {
+    let Ok(mut file) = std::fs::File::open(&path) else {
         return Default::default();
     };
-    // 只提取本会话删除套牌的 ID，不保留其他 Net 日志内容。
-    BufReader::new(file.take(8 * 1024 * 1024))
-        .split(b'\n')
-        .map_while(Result::ok)
-        .filter_map(|line| {
-            let text = std::str::from_utf8(&line).ok()?.trim_end_matches('\r');
-            let (_, body) = hm_core::log::time::split_log_line(text)?;
-            body.strip_prefix("Network.DeleteDeck ")?
-                .trim()
-                .parse()
-                .ok()
-        })
-        .collect()
+    let file_len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let head_len = (file_len as usize).min(NET_LOG_HEAD_SAMPLE_BYTES);
+    let mut head_sample = vec![0u8; head_len];
+    if head_len > 0 && file.read_exact(&mut head_sample).is_err() {
+        return Default::default();
+    }
+
+    let mut map = NET_DELETION_CURSORS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let cursor = map.entry(path.clone()).or_default();
+    let head_changed = cursor.offset > 0
+        && (cursor.head_sample.len() > head_sample.len()
+            || !head_sample.starts_with(&cursor.head_sample));
+    if file_len < cursor.offset || head_changed {
+        cursor.offset = 0;
+        cursor.deleted.clear();
+        cursor.head_sample.clear();
+    }
+    if cursor.head_sample.len() < head_sample.len() {
+        cursor.head_sample = head_sample;
+    }
+
+    let mut result = cursor.deleted.clone();
+    if file.seek(SeekFrom::Start(cursor.offset)).is_err() {
+        return result;
+    }
+    let mut reader = BufReader::new(file.take(NET_LOG_SCAN_CAP_BYTES));
+    let mut line = Vec::new();
+    let mut scanned = 0u64;
+    loop {
+        line.clear();
+        match reader.read_until(b'\n', &mut line) {
+            Ok(0) => break,
+            Ok(n) => {
+                scanned += n as u64;
+                let ended_with_nl = line.ends_with(b"\n");
+                if let Some(id) = parse_delete_deck_line(&line) {
+                    result.insert(id);
+                    if ended_with_nl {
+                        cursor.deleted.insert(id);
+                    }
+                }
+                if ended_with_nl {
+                    cursor.offset += n as u64;
+                } else {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    if scanned >= NET_LOG_SCAN_CAP_BYTES && cursor.offset < file_len {
+        tracing::warn!(
+            "[decklib] Net.log 单次扫描触及上限 {} MiB（当前偏移 {} / 总长 {}），跳过余下部分",
+            NET_LOG_SCAN_CAP_BYTES / (1024 * 1024),
+            cursor.offset,
+            file_len
+        );
+    }
+    result
 }
 
 /// 片段写盘失败的进程内累计，按数据目录分账（测试各用各的临时目录，互不串扰）。
@@ -684,5 +760,45 @@ mod tests {
         persister.send(batch(7)).expect("入队");
         assert!(persister.flush(Duration::from_secs(5)));
         assert!(afters.lock().expect("锁").contains(&true));
+    }
+
+    #[test]
+    fn collection_deletions_reads_past_8mib_and_handles_log_replacement() {
+        use std::io::Write as _;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("Net.log");
+        {
+            let mut f = std::fs::File::create(&path).expect("create");
+            let filler = b"D 10:00:00.0000000 Net.Traffic - padding line for long session\n";
+            let mut written = 0usize;
+            while written < 8 * 1024 * 1024 + 4096 {
+                f.write_all(filler).expect("write filler");
+                written += filler.len();
+            }
+            f.write_all(b"D 10:15:00.0000000 Network.DeleteDeck 424242\n")
+                .expect("write delete");
+        }
+        let session = dir.path().to_str().expect("utf8 path");
+        let first = super::collection_deletions(session);
+        assert!(first.contains(&424242), "超过 8 MiB 后的删牌记录也必须读到");
+
+        // 追加新删牌：增量续读应合并两条记录
+        {
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .expect("append");
+            f.write_all(b"D 10:16:00.0000000 Network.DeleteDeck 999999\n")
+                .expect("write second delete");
+        }
+        let second = super::collection_deletions(session);
+        assert!(second.contains(&424242) && second.contains(&999999));
+
+        // 日志被截断替换：旧删除集合应清空、只保留新文件内容
+        std::fs::write(&path, "D 11:00:00.0000000 Network.DeleteDeck 777\n").expect("replace");
+        let replaced = super::collection_deletions(session);
+        assert!(!replaced.contains(&424242));
+        assert!(replaced.contains(&777));
     }
 }

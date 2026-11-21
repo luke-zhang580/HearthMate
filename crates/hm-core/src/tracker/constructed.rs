@@ -31,10 +31,10 @@ use super::model::{
     grave_key, is_hs_secret_card, is_hs_secret_zone_quest, is_non_board_occupancy_type,
 };
 use super::session::{
-    board_entity_state, AscentCost, AyaCoinTransform, BoardFlags, CoinBirth, CreatorPoolActor, DeckKnownEntry, DiscoverSession, HandEnterTurn,
-    HandGained, HeldSpellCast, HeldSpellCasts, HeroVitals, MinionInPlay, OppHandRec, OppPlay,
-    OppSummonedRec, PendingDeckExit, PendingSecretElim, PendingSpellCast, PlayedPoolEvidence,
-    QuestTagCache, ReconnectBoardReplay,
+    board_entity_state, AscentCost, AyaCoinTransform, BoardFlags, CoinBirth, CreatorPoolActor,
+    DeckKnownEntry, DiscoverSession, HandEnterTurn, HandGained, HeldSpellCast, HeldSpellCasts,
+    HeroVitals, MinionInPlay, OppHandRec, OppPlay, OppSummonedRec, PendingDeckExit,
+    PendingSecretElim, PendingSpellCast, PlayedPoolEvidence, QuestTagCache, ReconnectBoardReplay,
     TurnGraved, MAX_PENDING_CASTS,
 };
 use super::{model::EffectEntry, model::GraveEntry, Tracker};
@@ -46,8 +46,8 @@ mod reconnect_replay;
 mod board_copy;
 mod cheese;
 mod deck_generation;
-mod fins;
 mod deck_ledger;
+mod fins;
 
 mod entity_tags;
 
@@ -93,8 +93,12 @@ pub struct ZoneEv<'a> {
 
 impl<'a> ZoneEv<'a> {
     fn hand_recovery(&self) -> Option<&'a HandRecovery> {
-        if self.from != "SETASIDE" || self.to != "HAND" || self.setup_phase
-            || self.during_mulligan || self.synthesized_snapshot || self.identity_changed
+        if self.from != "SETASIDE"
+            || self.to != "HAND"
+            || self.setup_phase
+            || self.during_mulligan
+            || self.synthesized_snapshot
+            || self.identity_changed
         {
             return None;
         }
@@ -159,6 +163,30 @@ pub struct DamageEv<'a> {
     pub attacker_controller: Option<i64>,
     pub attacker_is_minion: Option<bool>,
     pub secret_action: Option<&'a SecretAction>,
+}
+
+/// `attack` 事件里构筑侧要读的字段。
+#[derive(Debug, Clone, Copy)]
+struct AttackEv<'a> {
+    attacker_controller: i64,
+    attacker_is_hero: bool,
+    target_controller: i64,
+    target_is_hero: bool,
+    target_has_divine_shield: Option<bool>,
+    has_redirect_target: Option<bool>,
+    attack_resolution: Option<&'a SecretAction>,
+    action: Option<&'a SecretAction>,
+}
+
+/// 入队一条待结算奥秘排除推理的参数。
+struct SecretTriggerQueue<'a> {
+    trigger: SecretTrigger,
+    extra: Option<&'a SecretTriggerCtx>,
+    require_in_play_entity_id: Option<i64>,
+    play: Option<(PlayTargetObservation, Option<i64>)>,
+    require_minion_target: bool,
+    action: Option<&'a SecretAction>,
+    attack_resolution: Option<&'a SecretAction>,
 }
 
 /// `powerBlockEnd` 事件的借用视图。
@@ -228,16 +256,227 @@ impl Tracker {
         self.cards.get_by_dbf(dbf_id).map(|c| c.id.clone())
     }
 
+    /// 统一判定一个已知正控制者是否属于对手（`my_player_id` 已知、控制者非零且不同于我方；见 TRK-01）。
+    #[inline]
+    pub(super) fn is_opponent_controller(&self, controller: i64) -> bool {
+        self.cs.my_player_id > 0 && controller > 0 && controller != self.cs.my_player_id
+    }
+
     /* ═══════════ 事件分派 ═══════════ */
+
+    fn handle_opp_hand_insight_event(&mut self, ev: &PowerEvent) {
+        match ev {
+            PowerEvent::DarkGiftGranted {
+                target,
+                effect,
+                card_id,
+                controller,
+            } => {
+                if self.is_opponent_controller(*controller) && self.cards.is_dark_gift(card_id) {
+                    self.cs
+                        .opp_dark_gifts
+                        .entry(*target)
+                        .or_default()
+                        .insert(*effect, card_id.clone());
+                }
+            }
+            PowerEvent::TrustFallPartner {
+                hand,
+                source,
+                controller,
+                revealed,
+                combined,
+            } => {
+                if self.is_opponent_controller(*controller) {
+                    if let (Some(slot), Some(card)) = (
+                        self.cs.opp_hand.get_mut(hand),
+                        self.cards.get_by_alias(revealed),
+                    ) {
+                        if let (Some(attack), Some(health)) = (card.attack, card.health) {
+                            let printed = combined.and_then(|[atk, hp]| {
+                                let a = atk.checked_sub(attack)?;
+                                let h = hp.checked_sub(health)?;
+                                (a >= 0 && h > 0).then_some([a, h])
+                            });
+                            let pick = slot.trust_fall.get_or_insert_with(|| {
+                                Box::new(super::session::TrustFallStats {
+                                    source: *source,
+                                    bonus: [attack, health],
+                                    printed: None,
+                                })
+                            });
+                            if pick.source == *source
+                                && pick.bonus == [attack, health]
+                                && printed.is_some()
+                            {
+                                pick.printed = printed;
+                            }
+                        }
+                    }
+                }
+            }
+            PowerEvent::TitanSpawnCopy {
+                hand,
+                source,
+                controller,
+                card_id,
+            } => {
+                if self.is_opponent_controller(*controller) {
+                    if let Some(slot) = self.cs.opp_hand.get_mut(hand) {
+                        slot.confirmed_choice = Some(super::session::ChoiceIdentity {
+                            source_entity: *source,
+                            source_card: crate::card_id::YSHAARJ_TITAN_BANE,
+                            card: card_id.clone(),
+                        });
+                    }
+                }
+            }
+            PowerEvent::IvoryDiscoveryCost {
+                hand,
+                source,
+                source_card,
+                controller,
+                amount,
+                at_least,
+            } => {
+                if self.is_opponent_controller(*controller) {
+                    if let Some(slot) = self.cs.opp_hand.get_mut(hand) {
+                        slot.ivory_discovery = Some(Box::new(super::session::IvoryDiscoveryPick {
+                            source: *source,
+                            source_card: source_card.clone(),
+                            amount: *amount,
+                            at_least: *at_least,
+                        }));
+                    }
+                }
+            }
+            PowerEvent::UnchosenHandOptions {
+                target,
+                source,
+                source_card,
+                cards,
+                cost_delta,
+            } => {
+                if let Some(hand) = self.cs.opp_hand.get_mut(target) {
+                    hand.unchosen_options = Some(Box::new(super::session::PublicHandChoice {
+                        source: *source,
+                        source_card: source_card.clone(),
+                        others: cards.clone(),
+                        cost_delta: *cost_delta,
+                        paired_entity: None,
+                    }));
+                }
+            }
+            PowerEvent::RaithBattlecry {
+                source,
+                controller,
+                play_seq,
+            } => {
+                if self.is_opponent_controller(*controller) && !self.cs.play_timeline.has_gap() {
+                    self.cs
+                        .history
+                        .opp_play_pools
+                        .entry((*source, *play_seq))
+                        .or_insert_with(|| {
+                            PlayedPoolEvidence::RebornAtBattlecry(
+                                self.cs
+                                    .has_been_reborn
+                                    .values()
+                                    .filter(|(owner, _)| owner == controller)
+                                    .map(|(_, id)| id.clone())
+                                    .collect(),
+                            )
+                        });
+                }
+            }
+            PowerEvent::HoggerDeckCopies {
+                source,
+                controller,
+                copies,
+            } => {
+                for (entity, face) in copies {
+                    if let Some(id) = face {
+                        self.note_deck_known(
+                            *entity,
+                            *controller,
+                            id,
+                            DeckKnownSource::Reveal,
+                            None,
+                        );
+                    }
+                }
+                let entries = copies
+                    .iter()
+                    .map(|(entity, id)| {
+                        let face = id.clone().map_or(
+                            super::session::OpeningCopyFace::Hidden,
+                            super::session::OpeningCopyFace::Known,
+                        );
+                        (*entity, face)
+                    })
+                    .collect();
+                self.cs
+                    .history
+                    .hogger_copies
+                    .insert((*controller, *source), entries);
+            }
+            PowerEvent::GodfreyQueue {
+                atlas_entity_id,
+                controller,
+                count,
+                known_cards,
+            } => {
+                if *count <= 0 {
+                    self.cs.godfrey_queues.shift_remove(atlas_entity_id);
+                } else {
+                    self.cs.godfrey_queues.insert(
+                        *atlas_entity_id,
+                        super::session::GodfreyQueue {
+                            controller: *controller,
+                            count: *count,
+                            known_cards: if i64::try_from(known_cards.len())
+                                .is_ok_and(|known| known <= *count)
+                            {
+                                known_cards.clone()
+                            } else {
+                                Vec::new()
+                            },
+                        },
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
 
     /// 分派构筑对局事件。
     pub(super) fn cs_handle_game_event(&mut self, ev: &PowerEvent) {
         match ev {
-            PowerEvent::SpellTargetOption { spell, target, allowed } => {
-                self.cs.spell_target_options.insert((*spell, *target), *allowed);
+            PowerEvent::DarkGiftGranted { .. }
+            | PowerEvent::TrustFallPartner { .. }
+            | PowerEvent::TitanSpawnCopy { .. }
+            | PowerEvent::IvoryDiscoveryCost { .. }
+            | PowerEvent::UnchosenHandOptions { .. }
+            | PowerEvent::RaithBattlecry { .. }
+            | PowerEvent::HoggerDeckCopies { .. }
+            | PowerEvent::GodfreyQueue { .. } => self.handle_opp_hand_insight_event(ev),
+            PowerEvent::SpellTargetOption {
+                spell,
+                target,
+                allowed,
+            } => {
+                self.cs
+                    .spell_target_options
+                    .insert((*spell, *target), *allowed);
             }
-            PowerEvent::SpellTargetBranch { spell, child, card_id } => {
-                self.cs.spell_target_branches.insert(*child, (*spell, card_id.clone()));
+            PowerEvent::SpellTargetBranch {
+                spell,
+                child,
+                card_id,
+            } => {
+                self.cs
+                    .spell_target_branches
+                    .insert(*child, (*spell, card_id.clone()));
             }
             PowerEvent::SpellTargetOptionsExpired => {
                 self.cs.spell_target_options.clear();
@@ -291,108 +530,58 @@ impl Tracker {
                     block_ctx,
                 },
             ),
-            PowerEvent::DarkGiftGranted { target, effect, card_id, controller } => {
-                if *controller == self.related_player_id(MatchSide::Opp) && self.cards.is_dark_gift(card_id) {
-                    self.cs.opp_dark_gifts.entry(*target).or_default().insert(*effect, card_id.clone());
-                }
-            }
-            PowerEvent::TrustFallPartner { hand, source, controller, revealed, combined } => {
-                if self.cs.my_player_id > 0 && *controller == self.related_player_id(MatchSide::Opp) {
-                    if let (Some(slot), Some(card)) = (self.cs.opp_hand.get_mut(hand), self.cards.get_by_alias(revealed)) {
-                        if let (Some(attack), Some(health)) = (card.attack, card.health) {
-                            let printed = combined.and_then(|[atk, hp]| {
-                                let a = atk.checked_sub(attack)?;
-                                let h = hp.checked_sub(health)?;
-                                (a >= 0 && h > 0).then_some([a, h])
-                            });
-                            let pick = slot.trust_fall.get_or_insert_with(|| Box::new(super::session::TrustFallStats {
-                                source: *source, bonus: [attack, health], printed: None,
-                            }));
-                            if pick.source == *source && pick.bonus == [attack, health] && printed.is_some() {
-                                pick.printed = printed;
-                            }
-                        }
-                    }
-                }
-            }
-            PowerEvent::TitanSpawnCopy { hand, source, controller, card_id } => {
-                if self.cs.my_player_id > 0 && *controller == self.related_player_id(MatchSide::Opp) {
-                    if let Some(slot) = self.cs.opp_hand.get_mut(hand) {
-                        slot.confirmed_choice = Some(super::session::ChoiceIdentity {
-                            source_entity: *source, source_card: crate::card_id::YSHAARJ_TITAN_BANE, card: card_id.clone(),
-                        });
-                    }
-                }
-            }
-            PowerEvent::IvoryDiscoveryCost { hand, source, source_card, controller, amount, at_least } => {
-                if self.cs.my_player_id > 0 && *controller > 0 && *controller != self.cs.my_player_id {
-                    if let Some(slot) = self.cs.opp_hand.get_mut(hand) {
-                        slot.ivory_discovery = Some(Box::new(super::session::IvoryDiscoveryPick {
-                            source: *source, source_card: source_card.clone(), amount: *amount, at_least: *at_least,
-                        }));
-                    }
-                }
-            }
-            PowerEvent::UnchosenHandOptions { target, source, source_card, cards, cost_delta } => {
-                if let Some(hand) = self.cs.opp_hand.get_mut(target) {
-                    hand.unchosen_options = Some(Box::new(super::session::PublicHandChoice {
-                        source: *source, source_card: source_card.clone(), others: cards.clone(), cost_delta: *cost_delta, paired_entity: None,
-                    }));
-                }
-            }
-            PowerEvent::AssemblyOptionRevealed { target, source, controller, option, donor } => {
+            PowerEvent::AssemblyOptionRevealed {
+                target,
+                source,
+                controller,
+                option,
+                donor,
+            } => {
                 self.note_late_assembly_donor(*target, *source, *controller, *option, donor);
             }
-            PowerEvent::IcebeltDrawPair { source, controller, cards, card_types } => {
+            PowerEvent::IcebeltDrawPair {
+                source,
+                controller,
+                cards,
+                card_types,
+            } => {
                 self.note_icebelt_draws(*source, *controller, *cards, card_types);
             }
-            PowerEvent::RaithBattlecry { source, controller, play_seq } => {
-                if *controller == self.related_player_id(MatchSide::Opp) && !self.cs.play_timeline.has_gap() {
-                    self.cs.history.opp_play_pools.entry((*source, *play_seq)).or_insert_with(|| {
-                        PlayedPoolEvidence::RebornAtBattlecry(self.cs.has_been_reborn.values()
-                            .filter(|(owner, _)| owner == controller).map(|(_, id)| id.clone()).collect())
-                    });
-                }
-            }
-            PowerEvent::MugZeeOpeningPower { source, controller, entity, card_id } => {
-                self.cs.history.mugzee_opening_powers.entry((*controller, *source)).or_default()
+            PowerEvent::MugZeeOpeningPower {
+                source,
+                controller,
+                entity,
+                card_id,
+            } => {
+                self.cs
+                    .history
+                    .mugzee_opening_powers
+                    .entry((*controller, *source))
+                    .or_default()
                     .insert(*entity, card_id.clone());
             }
-            PowerEvent::BeatrixDeckCopies { source, controller, copies } => {
+            PowerEvent::BeatrixDeckCopies {
+                source,
+                controller,
+                copies,
+            } => {
                 self.record_beatrix_batch(*source, *controller, copies);
             }
-            PowerEvent::BeatrixCopyRevealed { source, controller, entity, card_id } => {
+            PowerEvent::BeatrixCopyRevealed {
+                source,
+                controller,
+                entity,
+                card_id,
+            } => {
                 self.reveal_beatrix_copy(*source, *controller, *entity, card_id);
             }
-            PowerEvent::HoggerCopyRevealed { source, controller, entity, card_id } => {
+            PowerEvent::HoggerCopyRevealed {
+                source,
+                controller,
+                entity,
+                card_id,
+            } => {
                 self.note_hogger_copy_face(*controller, *source, *entity, card_id);
-            }
-            PowerEvent::HoggerDeckCopies { source, controller, copies } => {
-                for (entity, face) in copies {
-                    if let Some(id) = face {
-                        self.note_deck_known(*entity, *controller, id, DeckKnownSource::Reveal, None);
-                    }
-                }
-                let entries = copies.iter().map(|(entity, id)| {
-                    let face = id.clone().map_or(super::session::OpeningCopyFace::Hidden, super::session::OpeningCopyFace::Known);
-                    (*entity, face)
-                }).collect();
-                self.cs.history.hogger_copies.insert((*controller, *source), entries);
-            }
-            PowerEvent::GodfreyQueue { atlas_entity_id, controller, count, known_cards } => {
-                if *count <= 0 {
-                    self.cs.godfrey_queues.shift_remove(atlas_entity_id);
-                } else {
-                    self.cs.godfrey_queues.insert(*atlas_entity_id, super::session::GodfreyQueue {
-                        controller: *controller,
-                        count: *count,
-                        known_cards: if i64::try_from(known_cards.len()).is_ok_and(|known| known <= *count) {
-                            known_cards.clone()
-                        } else {
-                            Vec::new()
-                        },
-                    });
-                }
             }
             PowerEvent::ControlChange {
                 entity_id,
@@ -507,26 +696,44 @@ impl Tracker {
                     secret_action.as_ref(),
                 );
             }
-            PowerEvent::SecondCardDrawn { player_id, turn, secret_action } => {
-                if *player_id == self.cs.my_player_id && self.cs.game.my_turn
-                    && self.cs.game.turn == *turn && self.cs.unobserved_turn.is_none()
+            PowerEvent::SecondCardDrawn {
+                player_id,
+                turn,
+                secret_action,
+            } => {
+                if *player_id == self.cs.my_player_id
+                    && self.cs.game.my_turn
+                    && self.cs.game.turn == *turn
+                    && self.cs.unobserved_turn.is_none()
                     && secret_action.is_some()
                 {
                     self.fire_secret_trigger_for_play(
                         SecretTrigger::CardDrawn,
-                        Some(&SecretTriggerCtx { actor_cards_drawn_this_turn: Some(2), ..Default::default() }),
+                        Some(&SecretTriggerCtx {
+                            actor_cards_drawn_this_turn: Some(2),
+                            ..Default::default()
+                        }),
                         None,
                         None,
                         secret_action.as_ref(),
                     );
                 }
             }
-            PowerEvent::HeroPowerUsed { player_id, secret_action } => {
-                if *player_id == self.cs.my_player_id && self.cs.game.my_turn
-                    && self.cs.unobserved_turn.is_none() && secret_action.is_some()
+            PowerEvent::HeroPowerUsed {
+                player_id,
+                secret_action,
+            } => {
+                if *player_id == self.cs.my_player_id
+                    && self.cs.game.my_turn
+                    && self.cs.unobserved_turn.is_none()
+                    && secret_action.is_some()
                 {
                     self.fire_secret_trigger_for_play(
-                        SecretTrigger::HeroPowerUsed, None, None, None, secret_action.as_ref(),
+                        SecretTrigger::HeroPowerUsed,
+                        None,
+                        None,
+                        None,
+                        secret_action.as_ref(),
                     );
                 }
             }
@@ -560,15 +767,18 @@ impl Tracker {
                 originating_card_id,
                 originating_entity_id,
                 cards,
-            } => self.on_discover(ev, DiscoverSession {
-                choice_id: *choice_id,
-                player_id: *player_id,
-                source_card_id: source_card_id.clone(),
-                source_entity_id: *source_entity_id,
-                originating_card_id: originating_card_id.clone(),
-                originating_entity_id: *originating_entity_id,
-                cards: cards.clone(),
-            }),
+            } => self.on_discover(
+                ev,
+                DiscoverSession {
+                    choice_id: *choice_id,
+                    player_id: *player_id,
+                    source_card_id: source_card_id.clone(),
+                    source_entity_id: *source_entity_id,
+                    originating_card_id: originating_card_id.clone(),
+                    originating_entity_id: *originating_entity_id,
+                    cards: cards.clone(),
+                },
+            ),
             PowerEvent::DiscoverEnd { choice_id } => self.on_discover_end(*choice_id),
             PowerEvent::AyaCoinChoice {
                 source_entity_id,
@@ -580,26 +790,64 @@ impl Tracker {
                 controller,
                 block_seq,
             } => self.note_opp_aya_resolution(*source_entity_id, *controller, *block_seq),
-            PowerEvent::HiddenHandTransform { entity_id, controller, cause } => {
+            PowerEvent::HiddenHandTransform {
+                entity_id,
+                controller,
+                cause,
+            } => {
                 self.note_hidden_hand_transform(*entity_id, *controller, *cause);
             }
-            PowerEvent::TransmogrifierResult { entity_id, controller, source, block_seq, displayed_in_trigger } => {
-                self.note_transmogrifier_result(*entity_id, *controller, *source, *block_seq, *displayed_in_trigger);
+            PowerEvent::TransmogrifierResult {
+                entity_id,
+                controller,
+                source,
+                block_seq,
+                displayed_in_trigger,
+            } => {
+                self.note_transmogrifier_result(
+                    *entity_id,
+                    *controller,
+                    *source,
+                    *block_seq,
+                    *displayed_in_trigger,
+                );
             }
-            PowerEvent::DeckTransformTarget { entity_id, controller, source, source_card_id, play_seq, face_revealed } => {
-                if self.cs.my_player_id <= 0 || self.bg.bg_mode { return; }
+            PowerEvent::DeckTransformTarget {
+                entity_id,
+                controller,
+                source,
+                source_card_id,
+                play_seq,
+                face_revealed,
+            } => {
+                if self.cs.my_player_id <= 0 || self.bg.bg_mode {
+                    return;
+                }
                 let mine = *controller == self.cs.my_player_id;
                 // Replacement changes the face in place. It does not move the deck slot.
                 if !face_revealed {
-                    let known = if mine { &mut self.cs.history.deck_known.mine } else { &mut self.cs.history.deck_known.opp };
+                    let known = if mine {
+                        &mut self.cs.history.deck_known.mine
+                    } else {
+                        &mut self.cs.history.deck_known.opp
+                    };
                     known.shift_remove(entity_id);
                 }
                 self.forget_changed_identity(*entity_id, Some(mine), true);
                 if !mine {
-                    let actor = self.direct_pool_actor(*controller, *source, source_card_id,
-                        Some(super::session::CreatorPoolAction::Play(*play_seq)));
-                    self.cs.history.opp_deck_generation_births.insert(*entity_id,
-                        super::session::DeckGenerationBirth { controller: *controller, actor });
+                    let actor = self.direct_pool_actor(
+                        *controller,
+                        *source,
+                        source_card_id,
+                        Some(super::session::CreatorPoolAction::Play(*play_seq)),
+                    );
+                    self.cs.history.opp_deck_generation_births.insert(
+                        *entity_id,
+                        super::session::DeckGenerationBirth {
+                            controller: *controller,
+                            actor,
+                        },
+                    );
                 }
             }
             PowerEvent::HandSpellReplaced {
@@ -608,7 +856,10 @@ impl Tracker {
                 effect_card_id,
                 source_entity_id,
             } => self.note_hidden_spell_replacement(
-                *entity_id, *controller, effect_card_id, *source_entity_id,
+                *entity_id,
+                *controller,
+                effect_card_id,
+                *source_entity_id,
             ),
             PowerEvent::Attack {
                 attacker_controller,
@@ -619,16 +870,16 @@ impl Tracker {
                 has_redirect_target,
                 attack_resolution,
                 secret_action,
-            } => self.on_attack(
-                *attacker_controller,
-                *attacker_is_hero,
-                *target_controller,
-                *target_is_hero,
-                *target_has_divine_shield,
-                *has_redirect_target,
-                attack_resolution.as_ref(),
-                secret_action.as_ref(),
-            ),
+            } => self.on_attack(AttackEv {
+                attacker_controller: *attacker_controller,
+                attacker_is_hero: *attacker_is_hero,
+                target_controller: *target_controller,
+                target_is_hero: *target_is_hero,
+                target_has_divine_shield: *target_has_divine_shield,
+                has_redirect_target: *has_redirect_target,
+                attack_resolution: attack_resolution.as_ref(),
+                action: secret_action.as_ref(),
+            }),
             PowerEvent::Damage {
                 controller,
                 is_hero,
@@ -669,7 +920,9 @@ impl Tracker {
                 card_class,
             } => {
                 self.note_faction_hero(*player_id, hero_card_id);
-                if *keep_prior_class { return; }
+                if *keep_prior_class {
+                    return;
+                }
                 if !self.cs.heroes.contains_key(player_id) {
                     // A cold reconnect may have no observed starting hero.
                     self.cs.heroes.insert(*player_id, hero_card_id.clone());
@@ -677,10 +930,9 @@ impl Tracker {
                         self.cs.hero_classes.insert(*player_id, class.clone());
                     }
                 }
-                self.cs.current_pool_heroes.insert(
-                    *player_id,
-                    (hero_card_id.clone(), card_class.clone()),
-                );
+                self.cs
+                    .current_pool_heroes
+                    .insert(*player_id, (hero_card_id.clone(), card_class.clone()));
             }
             PowerEvent::Reveal {
                 entity_id,
@@ -725,62 +977,168 @@ impl Tracker {
                 zone,
             } => self.on_joust(*entity_id, card_id, *controller, zone),
             PowerEvent::DeckShuffled { player_id } => self.clear_deck_order(*player_id),
-            PowerEvent::DrawnSpellCopies { controller, source_entity_id, source_card_id, play_seq, card_id, entities } => {
-                self.note_drawn_spell_copies(*controller, *source_entity_id, source_card_id, *play_seq, card_id, entities);
+            PowerEvent::DrawnSpellCopies {
+                controller,
+                source_entity_id,
+                source_card_id,
+                play_seq,
+                card_id,
+                entities,
+            } => {
+                self.note_drawn_spell_copies(
+                    *controller,
+                    *source_entity_id,
+                    source_card_id,
+                    *play_seq,
+                    card_id,
+                    entities,
+                );
             }
-            PowerEvent::DrawnSpellCast { entity_id, controller, card_id, creator_entity_id } => {
+            PowerEvent::DrawnSpellCast {
+                entity_id,
+                controller,
+                card_id,
+                creator_entity_id,
+            } => {
                 self.note_shuffled_spell_cast(*entity_id, *controller, card_id, *creator_entity_id);
             }
-            PowerEvent::EnemyDeckEffectResult { source_card_id, controller, source_entity_id, play_seq, entity_id, card_id, moved_to_top } => {
-                if self.cs.my_player_id > 0 && *controller > 0 && *controller != self.cs.my_player_id {
-                    let record = self.cs.history.opp_play_pools.entry((*source_entity_id, *play_seq))
+            PowerEvent::EnemyDeckEffectResult {
+                source_card_id,
+                controller,
+                source_entity_id,
+                play_seq,
+                entity_id,
+                card_id,
+                moved_to_top,
+            } => {
+                if self.cs.my_player_id > 0
+                    && *controller > 0
+                    && *controller != self.cs.my_player_id
+                {
+                    let record = self
+                        .cs
+                        .history
+                        .opp_play_pools
+                        .entry((*source_entity_id, *play_seq))
                         .or_insert_with(|| PlayedPoolEvidence::EnemyDeckEffect {
-                            source: source_card_id.clone(), prior_minions: Vec::new(), destroy_targets: IndexMap::new(), top_cards: IndexMap::new(),
+                            source: source_card_id.clone(),
+                            prior_minions: Vec::new(),
+                            destroy_targets: IndexMap::new(),
+                            top_cards: IndexMap::new(),
                         });
-                    if let PlayedPoolEvidence::EnemyDeckEffect { source, destroy_targets, top_cards, .. } = record {
-                        let group = if *moved_to_top { top_cards } else { destroy_targets };
-                        if source == source_card_id { group.insert(*entity_id, card_id.clone()); }
+                    if let PlayedPoolEvidence::EnemyDeckEffect {
+                        source,
+                        destroy_targets,
+                        top_cards,
+                        ..
+                    } = record
+                    {
+                        let group = if *moved_to_top {
+                            top_cards
+                        } else {
+                            destroy_targets
+                        };
+                        if source == source_card_id {
+                            group.insert(*entity_id, card_id.clone());
+                        }
                     }
                 }
             }
-            PowerEvent::WorldPillarHand { controller, source, play_seq, hand, cards } => {
-                if self.cs.my_player_id > 0 && *controller > 0 && *controller != self.cs.my_player_id {
-                    self.cs.history.pillar_hands.entry((*source, *play_seq)).or_default().insert(*hand, cards.clone());
+            PowerEvent::WorldPillarHand {
+                controller,
+                source,
+                play_seq,
+                hand,
+                cards,
+            } => {
+                if self.cs.my_player_id > 0
+                    && *controller > 0
+                    && *controller != self.cs.my_player_id
+                {
+                    self.cs
+                        .history
+                        .pillar_hands
+                        .entry((*source, *play_seq))
+                        .or_default()
+                        .insert(*hand, cards.clone());
                     for (entity, peer) in [(hand[0], hand[1]), (hand[1], hand[0])] {
                         if let Some(slot) = self.cs.opp_hand.get_mut(&entity) {
-                            slot.unchosen_options = Some(Box::new(super::session::PublicHandChoice {
-                                source: *source, source_card: "DEEP_999t3".into(), others: cards.to_vec(), cost_delta: None, paired_entity: Some(peer),
-                            }));
+                            slot.unchosen_options =
+                                Some(Box::new(super::session::PublicHandChoice {
+                                    source: *source,
+                                    source_card: "DEEP_999t3".into(),
+                                    others: cards.to_vec(),
+                                    cost_delta: None,
+                                    paired_entity: Some(peer),
+                                }));
                         }
                     }
                     for entity in hand {
-                        if let Some(face) = self.cs.opp_hand.get(entity).and_then(|slot| slot.visible_card_id()).map(str::to_owned) {
+                        if let Some(face) = self
+                            .cs
+                            .opp_hand
+                            .get(entity)
+                            .and_then(|slot| slot.visible_card_id())
+                            .map(str::to_owned)
+                        {
                             self.note_pillar_hand_face(*entity, &face, None);
                         }
                     }
                 }
             }
-            PowerEvent::DiscoverShuffleResult { controller, source_entity_id, source_card_id, play_seq,
-                hand_entity_id, selected, shuffled } => {
-                if self.cs.my_player_id > 0 && *controller > 0 && *controller != self.cs.my_player_id {
+            PowerEvent::DiscoverShuffleResult {
+                controller,
+                source_entity_id,
+                source_card_id,
+                play_seq,
+                hand_entity_id,
+                selected,
+                shuffled,
+            } => {
+                if self.cs.my_player_id > 0
+                    && *controller > 0
+                    && *controller != self.cs.my_player_id
+                {
                     let source = match source_card_id.as_str() {
-                        "TLC_514" => "TLC_514", "EDR_882" => "EDR_882", _ => return,
+                        "TLC_514" => "TLC_514",
+                        "EDR_882" => "EDR_882",
+                        _ => return,
                     };
-                    self.cs.history.opp_shuffle_choices.entry((*source_entity_id, *play_seq)).or_default()
-                        .insert(*hand_entity_id, super::session::ShuffleOutcome {
-                            source, selected: selected.clone(), shuffled: shuffled.clone(),
-                        });
+                    self.cs
+                        .history
+                        .opp_shuffle_choices
+                        .entry((*source_entity_id, *play_seq))
+                        .or_default()
+                        .insert(
+                            *hand_entity_id,
+                            super::session::ShuffleOutcome {
+                                source,
+                                selected: selected.clone(),
+                                shuffled: shuffled.clone(),
+                            },
+                        );
                     if let Some(hand) = self.cs.opp_hand.get_mut(hand_entity_id) {
                         hand.confirmed_choice = Some(super::session::ChoiceIdentity {
-                            source_entity: *source_entity_id, source_card: source, card: selected.clone(),
+                            source_entity: *source_entity_id,
+                            source_card: source,
+                            card: selected.clone(),
                         });
                     }
                 }
             }
-            PowerEvent::NoxiousBribeCopy { entity_id, controller, source_entity_id, card_id } => {
+            PowerEvent::NoxiousBribeCopy {
+                entity_id,
+                controller,
+                source_entity_id,
+                card_id,
+            } => {
                 if *controller > 0 && *controller != self.cs.my_player_id {
                     if let Some(hand) = self.cs.opp_hand.get_mut(entity_id) {
-                        hand.confirmed_choice = Some(super::session::ChoiceIdentity { source_entity: *source_entity_id, source_card: crate::card_id::NOXIOUS_BRIBE, card: card_id.clone() });
+                        hand.confirmed_choice = Some(super::session::ChoiceIdentity {
+                            source_entity: *source_entity_id,
+                            source_card: crate::card_id::NOXIOUS_BRIBE,
+                            card: card_id.clone(),
+                        });
                     }
                 }
             }
@@ -1084,31 +1442,85 @@ impl Tracker {
 
     /// 处理换区；raw 为字段借自的原始事件，并原样交给战棋实现。
     fn on_zone(&mut self, raw: &PowerEvent, ev: ZoneEv<'_>) {
+        // 移动前的控制者：换控+换区同块发生时与 controller 不同
+        let from_ctrl = ev.from_controller.unwrap_or(ev.controller);
+        let from_mine = from_ctrl == self.cs.my_player_id;
+        let mine = ev.controller == self.cs.my_player_id;
+        self.on_zone_clear_hand_and_opp_state(&ev, from_ctrl, from_mine);
+        self.on_zone_sync_transient_state(&ev, from_ctrl, from_mine, mine);
+        // 重连快照重放以快照为准重建在场 / 在手集合
+        let replayed_card_id = self.apply_reconnect_replay(&ev, mine);
+        let ev = ZoneEv {
+            card_id: replayed_card_id.as_deref().unwrap_or(ev.card_id),
+            ..ev
+        };
+        self.on_zone_record_origins(&ev);
+        // 裂魂者的敌方复制带 CREATOR/CREATOR_DBID 指向 JAIL_430
+        let az_copy = self.is_azalina_copy(ev.creator_card_id, ev.creator_dbf_id);
+        // 开局发牌阶段生成的牌库不计（以卡组码为准）
+        if ev.setup_phase && ev.to == "DECK" && ev.from == "CREATED" && !az_copy {
+            return;
+        }
+        self.on_zone_shuffle_and_draw_meta(&ev, from_mine);
+        self.on_zone_pipeline(
+            raw,
+            &ev,
+            replayed_card_id.is_some(),
+            from_mine,
+            mine,
+            az_copy,
+        );
+    }
+
+    /// 换区前半段：清理与手牌/对手派生追踪相关的临时态。
+    fn on_zone_clear_hand_and_opp_state(
+        &mut self,
+        ev: &ZoneEv<'_>,
+        from_ctrl: i64,
+        from_mine: bool,
+    ) {
         self.cs.astrobiologist_effects.swap_remove(&ev.entity_id);
-        if ev.card_id == crate::card_id::ASTROBIOLOGIST_EFFECT && ev.to == "PLAY"
-            && !ev.synthesized_snapshot && !ev.identity_changed && ev.from_controller.is_none()
+        if ev.card_id == crate::card_id::ASTROBIOLOGIST_EFFECT
+            && ev.to == "PLAY"
+            && !ev.synthesized_snapshot
+            && !ev.identity_changed
+            && ev.from_controller.is_none()
             && ev.creator_card_id == Some(crate::card_id::ASTROBIOLOGIST)
         {
-            if let (Some(parent), Some(seq)) = (ev.block_ctx.astrobiologist_parent, ev.block_ctx.direct_created_play_seq) {
-                self.cs.astrobiologist_effects.insert(ev.entity_id, (parent, seq));
+            if let (Some(parent), Some(seq)) = (
+                ev.block_ctx.astrobiologist_parent,
+                ev.block_ctx.direct_created_play_seq,
+            ) {
+                self.cs
+                    .astrobiologist_effects
+                    .insert(ev.entity_id, (parent, seq));
             }
         }
-        if ev.from == "HAND" && ev.to != "HAND" && !ev.identity_changed && !ev.synthesized_snapshot
-            && !ev.block_ctx.in_game_reset && ev.from_controller.is_none_or(|old| old == ev.controller)
+        if ev.from == "HAND"
+            && ev.to != "HAND"
+            && !ev.identity_changed
+            && !ev.synthesized_snapshot
+            && !ev.block_ctx.in_game_reset
+            && ev.from_controller.is_none_or(|old| old == ev.controller)
             && !ev.card_id.is_empty()
         {
             self.reveal_icebelt_partner(ev.entity_id, ev.controller, ev.card_id);
         }
-        if ev.identity_changed || ev.synthesized_snapshot
+        if ev.identity_changed
+            || ev.synthesized_snapshot
             || ev.from_controller.is_some_and(|from| from != ev.controller)
             || !(ev.from == "DECK" && ev.to == "HAND" || ev.from == ev.to)
         {
             self.cs.opp_dark_gifts.swap_remove(&ev.entity_id);
         }
-        if ev.to != "HAND" || ev.identity_changed || ev.from_controller.is_some_and(|from| from != ev.controller) {
+        if ev.to != "HAND"
+            || ev.identity_changed
+            || ev.from_controller.is_some_and(|from| from != ev.controller)
+        {
             self.reset_school_holder(ev.entity_id);
         }
-        if !matches!(ev.to, "HAND" | "DECK") || ev.identity_changed
+        if !matches!(ev.to, "HAND" | "DECK")
+            || ev.identity_changed
             || (ev.from == "HAND" && ev.to == "DECK")
             || ev.from_controller.is_some_and(|from| from != ev.controller)
         {
@@ -1118,34 +1530,41 @@ impl Tracker {
         if let Some(action) = &ev.block_ctx.secret_action {
             self.settle_secret_elims_before(action.seq);
         }
-        // 移动前的控制者：换控+换区同块发生时与 controller 不同
-        let from_ctrl = ev.from_controller.unwrap_or(ev.controller);
-        let from_mine = from_ctrl == self.cs.my_player_id;
-        self.track_shuffled_hand_product(&ev);
-        if from_ctrl > 0 && !from_mine && from_ctrl == ev.controller
-            && ev.from == "HAND" && ev.to == "GRAVEYARD" && !is_play_move(&ev)
+        self.track_shuffled_hand_product(ev);
+        if from_ctrl > 0
+            && !from_mine
+            && from_ctrl == ev.controller
+            && ev.from == "HAND"
+            && ev.to == "GRAVEYARD"
+            && !is_play_move(ev)
         {
-            self.note_discarded_pool_result(&ev);
+            self.note_discarded_pool_result(ev);
         }
         // A discard or a forced summon can publicly name the transformed hand
         // entity for the first time, without a SHOW_ENTITY or a PLAY block.
-        if from_ctrl > 0 && !from_mine && ev.from == "HAND"
-            && (is_play_move(&ev) || (from_ctrl == ev.controller && matches!(ev.to, "PLAY" | "GRAVEYARD")))
-            && !ev.identity_changed && !ev.synthesized_snapshot && !ev.block_ctx.in_game_reset
+        if from_ctrl > 0
+            && !from_mine
+            && ev.from == "HAND"
+            && (is_play_move(ev)
+                || (from_ctrl == ev.controller && matches!(ev.to, "PLAY" | "GRAVEYARD")))
+            && !ev.identity_changed
+            && !ev.synthesized_snapshot
+            && !ev.block_ctx.in_game_reset
             && !ev.card_id.is_empty()
         {
             self.note_hand_transform_reveal(ev.entity_id, ev.card_id);
         }
         if from_ctrl > 0
             && !from_mine
-            && is_play_move(&ev)
+            && is_play_move(ev)
             && !ev.identity_changed
             && !ev.card_id.is_empty()
         {
             self.note_aya_coin_reveal(ev.entity_id, ev.card_id);
-            self.note_generated_card_play(&ev);
+            self.note_generated_card_play(ev);
             if ev.creator_card_id == Some(crate::card_id::BREAKOUT_ARCHITECT)
-                && !ev.synthesized_snapshot && !ev.block_ctx.in_game_reset
+                && !ev.synthesized_snapshot
+                && !ev.block_ctx.in_game_reset
             {
                 self.note_breakout_spell_reveal(
                     ev.entity_id,
@@ -1157,28 +1576,52 @@ impl Tracker {
         if ev.identity_changed {
             self.forget_changed_identity(ev.entity_id, Some(from_mine), ev.from == "DECK");
         }
-        if from_ctrl != ev.controller || is_play_move(&ev) {
-            self.cs.history.opp_drawn_spell_copies.swap_remove(&ev.entity_id);
+        if from_ctrl != ev.controller || is_play_move(ev) {
+            self.cs
+                .history
+                .opp_drawn_spell_copies
+                .swap_remove(&ev.entity_id);
         }
-        self.track_fins_copy(&ev);
-        self.track_generated_deck_card(&ev);
-        if matches!(ev.from, "CREATED" | "SETASIDE") && ev.to == "HAND"
-            && !ev.identity_changed && !ev.setup_phase && !ev.synthesized_snapshot
+    }
+
+    /// 换区前半段：同步实体临时区状态与快照/侧边栏/站位记录。
+    fn on_zone_sync_transient_state(
+        &mut self,
+        ev: &ZoneEv<'_>,
+        from_ctrl: i64,
+        from_mine: bool,
+        mine: bool,
+    ) {
+        self.track_fins_copy(ev);
+        self.track_generated_deck_card(ev);
+        if matches!(ev.from, "CREATED" | "SETASIDE")
+            && ev.to == "HAND"
+            && !ev.identity_changed
+            && !ev.setup_phase
+            && !ev.synthesized_snapshot
         {
             if let Some(birth) = &ev.block_ctx.ectoplasm_birth {
-                self.cs.history.ectoplasm_births.insert(ev.entity_id, (**birth).clone());
+                self.cs
+                    .history
+                    .ectoplasm_births
+                    .insert(ev.entity_id, (**birth).clone());
             }
             if let Some(outcome) = &ev.block_ctx.informant_outcome {
                 self.note_informant_outcome(ev.controller, outcome);
             }
         }
         if ev.card_id == "CATA_614" && ev.to == "HAND" {
-            self.cs.history.informant_outcomes.swap_remove(&ev.entity_id);
+            self.cs
+                .history
+                .informant_outcomes
+                .swap_remove(&ev.entity_id);
         }
         if ev.synthesized_snapshot && ev.from == "CREATED" {
             self.forget_snapshot_redefined_state(ev.entity_id, ev.card_id);
             if ev.to == "HAND" && ev.controller > 0 && ev.controller == self.cs.my_player_id {
-                self.cs.my_hand_payment.insert(ev.entity_id, super::session::HandPayment::Unknown);
+                self.cs
+                    .my_hand_payment
+                    .insert(ev.entity_id, super::session::HandPayment::Unknown);
             }
         }
         if ev.to != "HAND" || ev.controller != self.cs.my_player_id {
@@ -1201,12 +1644,11 @@ impl Tracker {
         {
             self.cs.board_positions.shift_remove(&ev.entity_id);
         }
-        let mine = ev.controller == self.cs.my_player_id;
         if self.cs.pending_end_mana_secret.is_some()
             && ((ev.to == "PLAY" && ev.controller > 0 && !mine)
                 || (ev.from == "PLAY" && from_ctrl > 0 && !from_mine))
             && matches!(
-                self.zone_card_type(&ev).as_deref(),
+                self.zone_card_type(ev).as_deref(),
                 Some("MINION" | "LOCATION") | None
             )
         {
@@ -1225,14 +1667,12 @@ impl Tracker {
         if ev.to != "HAND" || ev.controller != self.cs.my_player_id {
             self.cs.reconnect_held_replay.shift_remove(&ev.entity_id);
         }
-        // 重连快照重放以快照为准重建在场 / 在手集合
-        let replayed_card_id = self.apply_reconnect_replay(&ev, mine);
-        let ev = ZoneEv {
-            card_id: replayed_card_id.as_deref().unwrap_or(ev.card_id),
-            ..ev
-        };
-        self.note_q8_history_zone(&ev);
-        self.note_entity_link_zone(&ev);
+    }
+
+    /// 换区中段（重连补卡号后、开局早退前）：登记实体起源、虚空/高弗雷与战棋环境字段。
+    fn on_zone_record_origins(&mut self, ev: &ZoneEv<'_>) {
+        self.note_q8_history_zone(ev);
+        self.note_entity_link_zone(ev);
         if ev.to != "SETASIDE" {
             self.cs.history.void_cards.shift_remove(&ev.entity_id);
         } else if ev.from == "DECK"
@@ -1241,10 +1681,13 @@ impl Tracker {
             && !ev.setup_phase
             && !ev.synthesized_snapshot
         {
-            self.cs.history.void_cards.insert(ev.entity_id, super::session::VoidCard {
-                controller: ev.controller,
-                card_id: ev.card_id.to_owned(),
-            });
+            self.cs.history.void_cards.insert(
+                ev.entity_id,
+                super::session::VoidCard {
+                    controller: ev.controller,
+                    card_id: ev.card_id.to_owned(),
+                },
+            );
         }
         if ev.to != "PLAY" {
             self.cs.godfrey_queues.shift_remove(&ev.entity_id);
@@ -1255,17 +1698,20 @@ impl Tracker {
                 .reconnect_opp_hand_replay
                 .shift_remove(&ev.entity_id);
         }
-
         // Capture initial DECK facts before the setup early return, and freeze
         // every accepted play before hand cleanup or nonempty-cardId gates.
-        self.note_origin_zone(&ev);
+        self.note_origin_zone(ev);
         if !self.cs.history.beatrix_batches.is_empty() {
-            self.move_beatrix_copy(ev.entity_id, ev.controller, ev.to, ev.identity_changed || ev.synthesized_snapshot);
+            self.move_beatrix_copy(
+                ev.entity_id,
+                ev.controller,
+                ev.to,
+                ev.identity_changed || ev.synthesized_snapshot,
+            );
         }
-        self.note_scythe_consumed(&ev);
+        self.note_scythe_consumed(ev);
         // 未来的时光流汇（TIME_436t2）：地标最近召唤的随从 → 同一地标复制进手的牌的身份
-        self.note_conflux_future_zone(&ev);
-
+        self.note_conflux_future_zone(ev);
         // 战棋会话字段只在战棋局 / GameType 尚未知时维护
         if self.bg_env_open() {
             if ev.premium > 0 {
@@ -1283,14 +1729,12 @@ impl Tracker {
                 self.bg.bg_hand_types.shift_remove(&ev.entity_id);
             }
         }
-        // 裂魂者的敌方复制带 CREATOR/CREATOR_DBID 指向 JAIL_430
-        let az_copy = self.is_azalina_copy(ev.creator_card_id, ev.creator_dbf_id);
-        // 开局发牌阶段生成的牌库不计（以卡组码为准）
-        if ev.setup_phase && ev.to == "DECK" && ev.from == "CREATED" && !az_copy {
-            return;
-        }
+    }
+
+    /// 换区中段（开局早退后）：洗入计数与定向抽牌来源。
+    fn on_zone_shuffle_and_draw_meta(&mut self, ev: &ZoneEv<'_>, from_mine: bool) {
         // 回溯的逆向区移动：撤销第一次结算记下的抽牌 / 阵亡，不当成洗入
-        let rewind_undo = self.rewind_undo_zone(&ev, from_mine);
+        let rewind_undo = self.rewind_undo_zone(ev, from_mine);
         // 按目标牌库控制者归边；同一块与牌库主人组合只计一次洗入。
         if !self.bg.bg_mode
             && !rewind_undo
@@ -1300,7 +1744,7 @@ impl Tracker {
             && !ev.during_mulligan
             && !ev.synthesized_snapshot
             && ev.controller > 0
-            && self.shuffle_counts_once(&ev)
+            && self.shuffle_counts_once(ev)
         {
             if ev.controller == self.cs.my_player_id {
                 self.cs.history.shuffled.mine += 1;
@@ -1308,7 +1752,6 @@ impl Tracker {
                 self.cs.history.shuffled.opp += 1;
             }
         }
-
         // 抽牌来源独立于 CREATOR；生成后洗入的牌也可能被定向抽到。
         // HDT: commit 98de5ceaab1f57ac181d0f1e8dbe6810909965bf (SecretsManager).
         if !matches!(ev.to, "HAND" | "SECRET") {
@@ -1326,35 +1769,61 @@ impl Tracker {
             }
         }
         if let Some(recovery) = ev.hand_recovery() {
-            self.cs.history.entity_drawers.insert(ev.entity_id, recovery.source_card_id().into());
+            self.cs
+                .history
+                .entity_drawers
+                .insert(ev.entity_id, recovery.source_card_id().into());
         }
+    }
 
+    /// 换区后半段：主 `ZONE_PIPELINE` 与收尾清理。
+    fn on_zone_pipeline(
+        &mut self,
+        raw: &PowerEvent,
+        ev: &ZoneEv<'_>,
+        replayed: bool,
+        from_mine: bool,
+        mine: bool,
+        az_copy: bool,
+    ) {
         // 越时因果打出：反转打出方牌库的位置情报（须先于 note_my_play 登记 turn_played）
-        self.note_deck_reverse_play(&ev);
+        self.note_deck_reverse_play(ev);
         // 本回合连击牌：在流水线把这张登进 `turn_played` 之前判回溯重放
-        self.note_combo_play_this_turn(&ev);
+        self.note_combo_play_this_turn(ev);
         // 以恰好 2 费打出的牌：打出者自己 PLAY 块里第一条区移动带的实付
-        self.note_two_mana_play(&ev);
+        self.note_two_mana_play(ev);
 
         // ---- ZONE_PIPELINE ----
-        self.apply_deck_zone(&ev, from_mine, az_copy);
-        self.note_secret_from_hand(&ev);
-        self.apply_hand_zone(&ev, from_mine);
-        if !mine && !ev.synthesized_snapshot && !ev.identity_changed
+        self.apply_deck_zone(ev, from_mine, az_copy);
+        self.note_secret_from_hand(ev);
+        self.apply_hand_zone(ev, from_mine);
+        if !mine
+            && !ev.synthesized_snapshot
+            && !ev.identity_changed
             && matches!(ev.from, "CREATED" | "SETASIDE")
         {
             if let Some((target, delta)) = ev.block_ctx.generated_hand_cost_enchant {
                 if self.cs.opp_hand.contains_key(&target) {
-                    self.cs.generated_hand_cost_enchants.entry(ev.entity_id).or_insert((target, delta));
+                    self.cs
+                        .generated_hand_cost_enchants
+                        .entry(ev.entity_id)
+                        .or_insert((target, delta));
                 }
             }
         }
-        if ev.to == "PLAY" && ev.controller > 0 && crate::card_id::followup_discover(ev.card_id).is_some() {
-            self.cs.followup_discover_enchants.insert(ev.entity_id, ev.controller);
+        if ev.to == "PLAY"
+            && ev.controller > 0
+            && crate::card_id::followup_discover(ev.card_id).is_some()
+        {
+            self.cs
+                .followup_discover_enchants
+                .insert(ev.entity_id, ev.controller);
         } else if ev.from == "PLAY" || ev.identity_changed {
-            self.cs.followup_discover_enchants.swap_remove(&ev.entity_id);
+            self.cs
+                .followup_discover_enchants
+                .swap_remove(&ev.entity_id);
         }
-        self.note_board_copy_zone(&ev);
+        self.note_board_copy_zone(ev);
         if ev.card_type == Some("ENCHANTMENT") && matches!(ev.to, "GRAVEYARD" | "REMOVEDFROMGAME") {
             self.detach_enchant(ev.entity_id);
         }
@@ -1362,25 +1831,25 @@ impl Tracker {
         if ev.to != "HAND" {
             self.cs.entity_pos.shift_remove(&ev.entity_id);
         }
-        self.apply_dest_zone(&ev, mine, from_mine, az_copy);
+        self.apply_dest_zone(ev, mine, from_mine, az_copy);
         if ev.to != "HAND" {
             self.cs.cheese_upgrades.swap_remove(&ev.entity_id);
         }
-        self.apply_secrets_zone(&ev);
-        self.note_direct_secret_birth(&ev);
-        self.note_public_generated_hand_result(&ev);
-        self.note_received_play_result(&ev);
-        self.note_direct_spell_result(&ev);
-        self.note_deck_cast_result(&ev);
+        self.apply_secrets_zone(ev);
+        self.note_direct_secret_birth(ev);
+        self.note_public_generated_hand_result(ev);
+        self.note_received_play_result(ev);
+        self.note_direct_spell_result(ev);
+        self.note_deck_cast_result(ev);
         // 墓地收集（双方）
         if ev.to == "GRAVEYARD" && !ev.card_id.is_empty() {
-            self.collect_grave(mine, &ev);
-            self.note_grave_entity_card(&ev);
+            self.collect_grave(mine, ev);
+            self.note_grave_entity_card(ev);
         }
         // 场上持续物：武器 / 任务 / 地标（双方）
-        self.track_effects_zone(&ev);
+        self.track_effects_zone(ev);
         // 重连重放补过卡号时，按补后的卡号重建一份交给战棋实现
-        let rebuilt = replayed_card_id.is_some().then(|| zone_event_of(&ev));
+        let rebuilt = replayed.then(|| zone_event_of(ev));
         let raw = rebuilt.as_ref().unwrap_or(raw);
         // 酒馆战棋：英雄注册 + 对手阵容快照
         if self.bg.bg_mode {
@@ -1391,16 +1860,16 @@ impl Tracker {
             self.with_bg_ctx(|ops, ctx| ops.track_bg_env_zone(ctx, raw));
         }
         // 场上随从登记最后更新
-        self.track_minions_in_play(&ev);
+        self.track_minions_in_play(ev);
         // 在场英雄技能实体（月亮的祝福读它的 COST）
-        self.track_hero_power_zone(&ev);
+        self.track_hero_power_zone(ev);
         // ---- pipeline 结束 ----
         // 块发起实体与 PLAY 目标实体的消费（囤积者 / 挖掘工 / 变异体，`block_source.rs`）
-        self.note_block_source_zone(&ev);
+        self.note_block_source_zone(ev);
         // 奥秘职业 / 锁定清理、无面谜团记录、预备标记清理；Kindred 种族 / 学派
-        self.note_secret_zone(&ev);
-        self.note_kindred_play(&ev, from_mine);
-        self.note_mother_zone(&ev);
+        self.note_secret_zone(ev);
+        self.note_kindred_play(ev, from_mine);
+        self.note_mother_zone(ev);
         if ev.from == "HAND" {
             self.cs
                 .history
@@ -1436,7 +1905,9 @@ impl Tracker {
         self.cs.opp_hand_cost_delta.shift_remove(&entity_id);
         self.cs.opp_dark_gifts.swap_remove(&entity_id);
         self.cs.opp_hand_cost_unknown.shift_remove(&entity_id);
-        self.cs.generated_hand_cost_enchants.retain(|_, (target, _)| *target != entity_id);
+        self.cs
+            .generated_hand_cost_enchants
+            .retain(|_, (target, _)| *target != entity_id);
         self.cs.history.opp_prepared.shift_remove(&entity_id);
         if let Some(hand) = self.cs.opp_hand.get_mut(&entity_id) {
             hand.creation_cost_delta = None;
@@ -1500,33 +1971,59 @@ impl Tracker {
         self.forget_unrevealed_setup_copy(entity_id);
         self.move_beatrix_copy(entity_id, 0, "", true);
         for copies in self.cs.history.hogger_copies.values_mut() {
-            if let Some(face @ super::session::OpeningCopyFace::Hidden) = copies.get_mut(&entity_id) {
+            if let Some(face @ super::session::OpeningCopyFace::Hidden) = copies.get_mut(&entity_id)
+            {
                 *face = super::session::OpeningCopyFace::ChangedBeforeReveal;
             }
         }
         self.forget_secret_hand_origin(entity_id);
         self.cs.history.opp_dark_gift_births.swap_remove(&entity_id);
-        self.cs.history.opp_deck_generation_births.swap_remove(&entity_id);
-        self.cs.history.opp_drawn_spell_copies.swap_remove(&entity_id);
+        self.cs
+            .history
+            .opp_deck_generation_births
+            .swap_remove(&entity_id);
+        self.cs
+            .history
+            .opp_drawn_spell_copies
+            .swap_remove(&entity_id);
         self.cs.history.ectoplasm_births.swap_remove(&entity_id);
         self.cs.history.informant_outcomes.swap_remove(&entity_id);
         self.forget_transformed_entity(entity_id, owner_mine, in_deck);
         self.forget_q8_entity(entity_id, true);
     }
 
-    fn note_hidden_hand_transform(&mut self, entity: i64, controller: i64, cause: Option<crate::events::HandTransformCause>) {
+    fn note_hidden_hand_transform(
+        &mut self,
+        entity: i64,
+        controller: i64,
+        cause: Option<crate::events::HandTransformCause>,
+    ) {
         use crate::events::HandTransformCause;
         let opponent = self.related_player_id(MatchSide::Opp);
-        if self.bg.bg_mode || self.cs.my_player_id <= 0 || controller <= 0
-            || controller == self.cs.my_player_id || (opponent > 0 && controller != opponent)
+        if self.bg.bg_mode
+            || self.cs.my_player_id <= 0
+            || controller <= 0
+            || controller == self.cs.my_player_id
+            || (opponent > 0 && controller != opponent)
         {
             return;
         }
         // A hand slot and its non-local controller are known even before the opponent's hero.
-        let Some(hand) = self.cs.opp_hand.get(&entity) else { return };
-        if let Some(HandTransformCause::HandTrigger { mirror: Some(roll), .. }) = cause {
+        let Some(hand) = self.cs.opp_hand.get(&entity) else {
+            return;
+        };
+        if let Some(HandTransformCause::HandTrigger {
+            mirror: Some(roll), ..
+        }) = cause
+        {
             // A trigger, CHANGE_ENTITY and the following enchantment can all describe the same roll.
-            if hand.mirror_form.as_ref().is_some_and(|form| form.roll == roll) { return; }
+            if hand
+                .mirror_form
+                .as_ref()
+                .is_some_and(|form| form.roll == roll)
+            {
+                return;
+            }
         }
         let (turn, origin) = (hand.turn, hand.origin);
         let hero = self.generation_hero(controller);
@@ -1534,15 +2031,28 @@ impl Tracker {
             Some(HandTransformCause::Alarashi { source, play_seq }) => Some((source, play_seq)),
             _ => None,
         };
-        let retained_cost = self.cs.entity_cost.get(&entity).copied()
-            .filter(|cost| alarashi.is_some() && *cost >= 0 && !self.cs.opp_hand_cost_unknown.contains(&entity));
-        let retained_attack = self.cs.hand_attack.get(&entity).copied().filter(|_| alarashi.is_some());
+        let retained_cost = self.cs.entity_cost.get(&entity).copied().filter(|cost| {
+            alarashi.is_some() && *cost >= 0 && !self.cs.opp_hand_cost_unknown.contains(&entity)
+        });
+        let retained_attack = self
+            .cs
+            .hand_attack
+            .get(&entity)
+            .copied()
+            .filter(|_| alarashi.is_some());
         let cost_transform = match cause {
             Some(HandTransformCause::RelativeCost(change)) => {
                 // TRANSFORMING_ENTITY and CHANGE_ENTITY can describe one change.
                 // Keep the cost before its first definition, including an unknown cost.
-                Some(hand.cost_transform.filter(|first| first.source == change.source
-                    && first.play_seq == change.play_seq && first.effect == change.effect).unwrap_or(change))
+                Some(
+                    hand.cost_transform
+                        .filter(|first| {
+                            first.source == change.source
+                                && first.play_seq == change.play_seq
+                                && first.effect == change.effect
+                        })
+                        .unwrap_or(change),
+                )
             }
             _ => None,
         };
@@ -1552,19 +2062,35 @@ impl Tracker {
         self.cs.displayed_hand_creators.shift_remove(&entity);
         if let Some(HandTransformCause::HandTrigger { source, .. }) = cause {
             if let Some(buffs) = self.cs.history.opp_hand_buffs.get_mut(&entity) {
-                buffs.retain(|enchantment, card| (source == entity || source == *enchantment)
-                    && super::opp::HandShift::enchantment_source(card).is_some());
+                buffs.retain(|enchantment, card| {
+                    (source == entity || source == *enchantment)
+                        && super::opp::HandShift::enchantment_source(card).is_some()
+                });
             }
         } else {
             self.cs.history.opp_hand_buffs.shift_remove(&entity);
         }
         if let Some((source, seq)) = alarashi {
-            let actor = self.direct_pool_actor(controller, source, crate::card_id::ALARASHI,
-                Some(super::session::CreatorPoolAction::Play(seq)));
-            let record = self.cs.history.opp_play_pools.entry((source, seq)).or_insert_with(||
-                PlayedPoolEvidence::Alarashi { actor: Box::new(actor), forms: IndexMap::new() });
+            let actor = self.direct_pool_actor(
+                controller,
+                source,
+                crate::card_id::ALARASHI,
+                Some(super::session::CreatorPoolAction::Play(seq)),
+            );
+            let record = self
+                .cs
+                .history
+                .opp_play_pools
+                .entry((source, seq))
+                .or_insert_with(|| PlayedPoolEvidence::Alarashi {
+                    actor: Box::new(actor),
+                    forms: IndexMap::new(),
+                });
             if let PlayedPoolEvidence::Alarashi { forms, .. } = record {
-                forms.entry(entity).or_insert(super::session::AlarashiForm { cost: retained_cost, revealed: None });
+                forms.entry(entity).or_insert(super::session::AlarashiForm {
+                    cost: retained_cost,
+                    revealed: None,
+                });
             }
             if let Some(cost) = retained_cost {
                 self.cs.entity_cost.insert(entity, cost);
@@ -1574,58 +2100,107 @@ impl Tracker {
             }
         }
         if let Some(change) = cost_transform {
-            let record = self.cs.history.opp_play_pools.entry((change.source, change.play_seq))
+            let record = self
+                .cs
+                .history
+                .opp_play_pools
+                .entry((change.source, change.play_seq))
                 .or_insert_with(|| PlayedPoolEvidence::HandTransforms {
-                    effect: change.effect, hero: hero.clone(), targets: IndexMap::new(), revealed: IndexMap::new(),
+                    effect: change.effect,
+                    hero: hero.clone(),
+                    targets: IndexMap::new(),
+                    revealed: IndexMap::new(),
                 });
-            if let PlayedPoolEvidence::HandTransforms { effect, targets, .. } = record {
-                if *effect == change.effect { targets.entry(entity).or_insert(change); }
+            if let PlayedPoolEvidence::HandTransforms {
+                effect, targets, ..
+            } = record
+            {
+                if *effect == change.effect {
+                    targets.entry(entity).or_insert(change);
+                }
             }
         }
         let mirror_form = match cause {
-            Some(HandTransformCause::HandTrigger { mirror: Some(roll), .. }) => {
-                Some(Box::new(super::session::MirrorForm {
-                    roll, candidates: self.mirror_candidates(roll.effect, MatchSide::Me),
-                }))
-            }
+            Some(HandTransformCause::HandTrigger {
+                mirror: Some(roll), ..
+            }) => Some(Box::new(super::session::MirrorForm {
+                roll,
+                candidates: self.mirror_candidates(roll.effect, MatchSide::Me),
+            })),
             _ => None,
         };
-        self.cs.opp_hand.insert(entity, OppHandRec {
-            entity_id: entity, turn, origin, alarashi_transform: alarashi, cost_transform,
-            transform_hero: cause.map(|_| Box::new(hero)), mirror_form, ..OppHandRec::default()
-        });
+        self.cs.opp_hand.insert(
+            entity,
+            OppHandRec {
+                entity_id: entity,
+                turn,
+                origin,
+                alarashi_transform: alarashi,
+                cost_transform,
+                transform_hero: cause.map(|_| Box::new(hero)),
+                mirror_form,
+                ..OppHandRec::default()
+            },
+        );
     }
 
     fn note_hand_transform_reveal(&mut self, entity: i64, card: &str) {
-        let Some(hand) = self.cs.opp_hand.get(&entity) else { return };
+        let Some(hand) = self.cs.opp_hand.get(&entity) else {
+            return;
+        };
         if let Some(key) = hand.alarashi_transform {
-            if let Some(PlayedPoolEvidence::Alarashi { forms, .. }) = self.cs.history.opp_play_pools.get_mut(&key) {
+            if let Some(PlayedPoolEvidence::Alarashi { forms, .. }) =
+                self.cs.history.opp_play_pools.get_mut(&key)
+            {
                 if let Some(form) = forms.get_mut(&entity) {
                     form.revealed.get_or_insert_with(|| card.to_owned());
                 }
             }
             return;
         }
-        let Some(change) = hand.cost_transform else { return };
-        if let Some(PlayedPoolEvidence::HandTransforms { revealed, .. }) =
-            self.cs.history.opp_play_pools.get_mut(&(change.source, change.play_seq))
+        let Some(change) = hand.cost_transform else {
+            return;
+        };
+        if let Some(PlayedPoolEvidence::HandTransforms { revealed, .. }) = self
+            .cs
+            .history
+            .opp_play_pools
+            .get_mut(&(change.source, change.play_seq))
         {
             revealed.entry(entity).or_insert_with(|| card.to_owned());
         }
     }
 
-    fn note_transmogrifier_result(&mut self, entity: i64, controller: i64, source: i64, seq: std::num::NonZeroI64, displayed: bool) {
-        if controller <= 0 || controller != self.related_player_id(MatchSide::Opp)
-            || self.cs.opp_hand.get(&entity).is_none_or(|hand| hand.origin != OppHandOrigin::Drawn)
-        { return; }
+    fn note_transmogrifier_result(
+        &mut self,
+        entity: i64,
+        controller: i64,
+        source: i64,
+        seq: std::num::NonZeroI64,
+        displayed: bool,
+    ) {
+        if controller <= 0
+            || controller != self.related_player_id(MatchSide::Opp)
+            || self
+                .cs
+                .opp_hand
+                .get(&entity)
+                .is_none_or(|hand| hand.origin != OppHandOrigin::Drawn)
+        {
+            return;
+        }
         if displayed {
             self.cs.displayed_hand_creators.insert(entity, source);
         } else if self.cs.displayed_hand_creators.get(&entity) == Some(&source) {
             // An earlier identity's displayed creator cannot confirm this transformation.
             self.cs.displayed_hand_creators.shift_remove(&entity);
         }
-        let actor = self.direct_pool_actor(controller, source, crate::card_id::TRANSMOGRIFIER,
-            Some(super::session::CreatorPoolAction::Trigger(seq)));
+        let actor = self.direct_pool_actor(
+            controller,
+            source,
+            crate::card_id::TRANSMOGRIFIER,
+            Some(super::session::CreatorPoolAction::Trigger(seq)),
+        );
         if let Some(hand) = self.cs.opp_hand.get_mut(&entity) {
             hand.creator_card_id = None;
             hand.creator_pool_actor = Some(actor);
@@ -1633,31 +2208,46 @@ impl Tracker {
     }
 
     fn note_hidden_spell_replacement(
-        &mut self, entity: i64, controller: i64, effect: &str, source: Option<i64>,
+        &mut self,
+        entity: i64,
+        controller: i64,
+        effect: &str,
+        source: Option<i64>,
     ) {
-        if controller <= 0 || controller == self.cs.my_player_id
+        if controller <= 0
+            || controller == self.cs.my_player_id
             || !self.cs.opp_hand.contains_key(&entity)
         {
             return;
         }
         let coin_source = source.filter(|_| effect == crate::card_id::AGENT_OF_THE_OLD_ONES);
         let cost = self.cs.entity_cost.get(&entity).copied();
-        let ascent = source.filter(|_| effect == crate::card_id::YOGG_ASCENT).and_then(|source| {
-            let hand = self.cs.opp_hand.get(&entity)?;
-            let printed = self.projected_opp_hand_card_id(hand)
-                .and_then(|id| self.cards.get_by_alias(id))
-                .filter(|card| card.card_type.as_deref() == Some("SPELL") && card.cost >= 0)
-                .map(|card| card.cost);
-            let observed = cost.filter(|n| *n >= 0);
-            let preview_cost = printed.filter(|printed| match observed {
-                Some(actual) => actual == *printed,
-                None => !self.cs.opp_hand_cost_unknown.contains(&entity)
-                    && self.opp_hand_cost_delta(entity).is_none()
-                    && hand.creation_cost_delta.is_none()
-                    && hand.pending_discount_source.is_none(),
+        let ascent = source
+            .filter(|_| effect == crate::card_id::YOGG_ASCENT)
+            .and_then(|source| {
+                let hand = self.cs.opp_hand.get(&entity)?;
+                let printed = self
+                    .projected_opp_hand_card_id(hand)
+                    .and_then(|id| self.cards.get_by_alias(id))
+                    .filter(|card| card.card_type.as_deref() == Some("SPELL") && card.cost >= 0)
+                    .map(|card| card.cost);
+                let observed = cost.filter(|n| *n >= 0);
+                let preview_cost = printed.filter(|printed| match observed {
+                    Some(actual) => actual == *printed,
+                    None => {
+                        !self.cs.opp_hand_cost_unknown.contains(&entity)
+                            && self.opp_hand_cost_delta(entity).is_none()
+                            && hand.creation_cost_delta.is_none()
+                            && hand.pending_discount_source.is_none()
+                    }
+                });
+                Some(AscentCost {
+                    source,
+                    printed,
+                    observed,
+                    preview_cost,
+                })
             });
-            Some(AscentCost { source, printed, observed, preview_cost })
-        });
         self.forget_changed_identity(entity, Some(false), false);
         if let Some(cost) = cost.filter(|_| coin_source.is_none()) {
             self.cs.entity_cost.insert(entity, cost);
@@ -1765,11 +2355,14 @@ impl Tracker {
             }
         }
         if from_controller != to_controller {
-            self.cs.generated_hand_cost_enchants.retain(|enchant, (target, _)| {
-                *enchant != entity_id && *target != entity_id
-            });
+            self.cs
+                .generated_hand_cost_enchants
+                .retain(|enchant, (target, _)| *enchant != entity_id && *target != entity_id);
             self.cs.history.my_amalgam_plays.swap_remove(&entity_id);
-            self.cs.history.opp_drawn_spell_copies.swap_remove(&entity_id);
+            self.cs
+                .history
+                .opp_drawn_spell_copies
+                .swap_remove(&entity_id);
             self.cs.pending_board_copies.swap_remove(&entity_id);
             self.cs.fins_copies.swap_remove(&entity_id);
             self.cs.cheese_upgrades.swap_remove(&entity_id);
@@ -1832,8 +2425,8 @@ impl Tracker {
                             coin_birth: None,
                             attack_pool_pick: None,
                             unchosen_options: None,
-                        ivory_discovery: None,
-                        trust_fall: None,
+                            ivory_discovery: None,
+                            trust_fall: None,
                             ascent: None,
                             generation_hero: Default::default(),
                             attack_pool_play_seq: None,
@@ -1971,20 +2564,33 @@ impl Tracker {
         }
     }
 
-    fn note_informant_outcome(&mut self, controller: i64, outcome: &crate::events::InformantOutcome) {
+    fn note_informant_outcome(
+        &mut self,
+        controller: i64,
+        outcome: &crate::events::InformantOutcome,
+    ) {
         if controller <= 0 || self.cs.my_player_id <= 0 || self.bg.bg_mode {
             return;
         }
-        let Some(class) = self.infer_informant_class(outcome.offered.iter().map(String::as_str))
-            .map(str::to_owned) else { return };
+        let Some(class) = self
+            .infer_informant_class(outcome.offered.iter().map(String::as_str))
+            .map(str::to_owned)
+        else {
+            return;
+        };
         let history = &mut self.cs.history;
-        if let Some(seq) = outcome.play_seq.filter(|_| controller != self.cs.my_player_id) {
+        if let Some(seq) = outcome
+            .play_seq
+            .filter(|_| controller != self.cs.my_player_id)
+        {
             history.opp_play_pools.insert(
                 (outcome.source_entity, seq),
                 PlayedPoolEvidence::InformantClass(class.clone()),
             );
         }
-        history.informant_outcomes.insert(outcome.source_entity, (controller, class));
+        history
+            .informant_outcomes
+            .insert(outcome.source_entity, (controller, class));
     }
 
     /// 结束发现会话。
@@ -2027,17 +2633,17 @@ impl Tracker {
     }
 
     /// 处理攻击观测。
-    fn on_attack(
-        &mut self,
-        attacker_controller: i64,
-        attacker_is_hero: bool,
-        target_controller: i64,
-        target_is_hero: bool,
-        target_has_divine_shield: Option<bool>,
-        has_redirect_target: Option<bool>,
-        attack_resolution: Option<&SecretAction>,
-        action: Option<&SecretAction>,
-    ) {
+    fn on_attack(&mut self, ev: AttackEv<'_>) {
+        let AttackEv {
+            attacker_controller,
+            attacker_is_hero,
+            target_controller,
+            target_is_hero,
+            target_has_divine_shield,
+            has_redirect_target,
+            attack_resolution,
+            action,
+        } = ev;
         // 战棋：战斗阶段内首攻冻结阵容；招募阶段的攻击不算开战
         if self.bg.bg_mode {
             self.with_bg_ctx(|ops, ctx| ops.on_bg_attack(ctx));
@@ -2079,9 +2685,15 @@ impl Tracker {
                     ..SecretTriggerCtx::default()
                 };
                 let trigger_attack = |tracker: &mut Self, trigger| {
-                    tracker.queue_secret_trigger(
-                        trigger, Some(&extra), None, None, false, action, attack_resolution,
-                    );
+                    tracker.queue_secret_trigger(SecretTriggerQueue {
+                        trigger,
+                        extra: Some(&extra),
+                        require_in_play_entity_id: None,
+                        play: None,
+                        require_minion_target: false,
+                        action,
+                        attack_resolution,
+                    });
                 };
                 trigger_attack(self, SecretTrigger::AttackAny);
                 if !attacker_is_hero {
@@ -2429,17 +3041,21 @@ impl Tracker {
 
     /// 处理身份揭示；raw 原样交给战棋实现。
     fn on_reveal(&mut self, raw: &PowerEvent, ev: RevealEv<'_>) {
-        if ev.zone == "PLAY" && ev.controller > 0 && crate::card_id::followup_discover(ev.card_id).is_some() {
-            self.cs.followup_discover_enchants.insert(ev.entity_id, ev.controller);
-        } else if ev.identity_changed == Some(true) {
-            self.cs.followup_discover_enchants.swap_remove(&ev.entity_id);
+        self.on_reveal_opp_and_transient(&ev);
+        self.on_reveal_secrets(&ev);
+        self.on_reveal_in_play(&ev);
+        self.on_reveal_deck_and_hand(&ev);
+        if self.bg.bg_mode && !ev.card_id.is_empty() {
+            // 先更新 my_hand 身份，再让战棋重算变形后的牌池占用和三连提示。
+            self.with_bg_ctx(|ops, ctx| ops.on_bg_reveal(ctx, raw));
+            if matches!(ev.zone, "HAND" | "PLAY") {
+                self.with_bg_ctx(|ops, ctx| ops.refresh_bg_pool_holding(ctx));
+            }
         }
-        if ev.zone == "HAND" && ev.identity_changed != Some(true) && !ev.card_id.is_empty() {
-            self.reveal_icebelt_partner(ev.entity_id, ev.controller, ev.card_id);
-        }
-        if ev.identity_changed == Some(true) || ev.card_id != crate::card_id::YSHAARJ_TITAN_BANE {
-            self.cs.yshaarj_remaining.shift_remove(&ev.entity_id);
-        }
+    }
+
+    /// 身份揭示（1/4）：对手手牌/明牌揭示、变身清理、连接/虚空/品质。
+    fn on_reveal_opp_and_transient(&mut self, ev: &RevealEv<'_>) {
         let RevealEv {
             entity_id,
             card_id,
@@ -2447,17 +3063,38 @@ impl Tracker {
             zone,
             premium,
             identity_changed,
-            creator_dbf_id,
             creator_card_id,
-        } = ev;
+            ..
+        } = *ev;
+        if zone == "PLAY" && controller > 0 && crate::card_id::followup_discover(card_id).is_some()
+        {
+            self.cs
+                .followup_discover_enchants
+                .insert(entity_id, controller);
+        } else if identity_changed == Some(true) {
+            self.cs.followup_discover_enchants.swap_remove(&entity_id);
+        }
+        if zone == "HAND" && identity_changed != Some(true) && !card_id.is_empty() {
+            self.reveal_icebelt_partner(entity_id, controller, card_id);
+        }
+        if identity_changed == Some(true) || card_id != crate::card_id::YSHAARJ_TITAN_BANE {
+            self.cs.yshaarj_remaining.shift_remove(&entity_id);
+        }
         if zone == "PLAY" && !card_id.is_empty() && identity_changed == Some(true) {
             if let Some(slot) = self.bg.bg_shop_slots.get_mut(&entity_id) {
-                *slot = crate::bg::pool::bg_shop_slot(entity_id, slot.position, card_id,
-                    slot.minion_card_id.is_some(), premium == 1, &*self.cards);
+                *slot = crate::bg::pool::bg_shop_slot(
+                    entity_id,
+                    slot.position,
+                    card_id,
+                    slot.minion_card_id.is_some(),
+                    premium == 1,
+                    &*self.cards,
+                );
             }
         }
         self.with_bg_ctx(|ops, ctx| ops.note_bg_dark_gift(ctx, card_id));
-        if zone == "SECRET" && identity_changed != Some(true)
+        if zone == "SECRET"
+            && identity_changed != Some(true)
             && !self.cs.opp_known_secrets.contains_key(&entity_id)
         {
             self.note_generated_secret_reveal(entity_id, controller, card_id, creator_card_id);
@@ -2509,10 +3146,24 @@ impl Tracker {
         } else {
             self.bg.bg_premium_entities.shift_remove(&entity_id);
         }
+    }
+
+    /// 身份揭示（2/4）：奥秘区身份与排除同步。
+    fn on_reveal_secrets(&mut self, ev: &RevealEv<'_>) {
+        let RevealEv {
+            entity_id,
+            card_id,
+            controller,
+            zone,
+            ..
+        } = *ev;
         // 身份揭示与离开奥秘区是两件事；仍在 SECRET 的明牌奥秘继续显示并计数。
         if zone != "SECRET"
             && self.cs.active_secrets.contains_key(&entity_id)
-            && self.cs.last_opp_secret_response.is_none_or(|(_, answered)| answered != entity_id)
+            && self
+                .cs
+                .last_opp_secret_response
+                .is_none_or(|(_, answered)| answered != entity_id)
         {
             self.drop_responded_secret_elims();
         }
@@ -2540,6 +3191,20 @@ impl Tracker {
                 .my_secret_cards
                 .insert(entity_id, card_id.to_string());
         }
+    }
+
+    /// 身份揭示（3/4）：场上随从、持续物、英雄技能与奥秘区效果实体。
+    fn on_reveal_in_play(&mut self, ev: &RevealEv<'_>) {
+        let RevealEv {
+            entity_id,
+            card_id,
+            controller,
+            zone,
+            identity_changed,
+            creator_dbf_id,
+            creator_card_id,
+            ..
+        } = *ev;
         if zone == "PLAY" && !card_id.is_empty() {
             self.note_protoss_discount(
                 entity_id,
@@ -2550,7 +3215,8 @@ impl Tracker {
             );
             let card_type = self.card_type_exact(card_id);
             let current_power = self.cs.hero_power_entity.get(&controller).copied();
-            if card_type.as_deref() == Some("HERO_POWER") && controller > 0
+            if card_type.as_deref() == Some("HERO_POWER")
+                && controller > 0
                 && current_power.is_none_or(|active| active == entity_id)
             {
                 self.register_hero_power(controller, entity_id, card_id);
@@ -2577,11 +3243,19 @@ impl Tracker {
                         && self.cs.my_player_id > 0
                         && controller > 0
                         && controller != self.cs.my_player_id
-                        && self.cs.minions_in_play.get(&entity_id).is_some_and(|previous| {
-                            previous.controller == controller && previous.card_id != card_id
-                        })
+                        && self
+                            .cs
+                            .minions_in_play
+                            .get(&entity_id)
+                            .is_some_and(|previous| {
+                                previous.controller == controller && previous.card_id != card_id
+                            })
                     {
-                        self.cs.history.opp_summoned.entry(card_id.to_owned()).or_default()
+                        self.cs
+                            .history
+                            .opp_summoned
+                            .entry(card_id.to_owned())
+                            .or_default()
                             .transformed_count += 1;
                     }
                     let seq = existing_seq.unwrap_or_else(|| {
@@ -2644,11 +3318,29 @@ impl Tracker {
             }
             self.remember_secret_effect(entity_id, Some(card_id), controller);
         }
+    }
+
+    /// 身份揭示（4/4）：牌库与手牌记录、挂账补扣与品质学习。
+    fn on_reveal_deck_and_hand(&mut self, ev: &RevealEv<'_>) {
+        let RevealEv {
+            entity_id,
+            card_id,
+            controller,
+            zone,
+            premium,
+            creator_dbf_id,
+            creator_card_id,
+            ..
+        } = *ev;
         // 我方牌库内的牌被揭示（探底/裂魂者的敌方复制 / 从牌库发现等）
         if controller == self.cs.my_player_id && zone == "DECK" && !card_id.is_empty() {
             // 揭示时带的创建者同样是逐张来源
             self.note_my_deck_creator(entity_id, controller, creator_card_id, creator_dbf_id);
-            self.note_my_deck_reveal(entity_id, card_id, self.is_azalina_copy(creator_card_id, creator_dbf_id));
+            self.note_my_deck_reveal(
+                entity_id,
+                card_id,
+                self.is_azalina_copy(creator_card_id, creator_dbf_id),
+            );
         }
         // 对手手牌被明示
         if controller != self.cs.my_player_id && zone == "HAND" && !card_id.is_empty() {
@@ -2720,7 +3412,8 @@ impl Tracker {
                 // 补记「获得」标记
                 if zone == "HAND" && controller == self.cs.my_player_id {
                     let foreign = az || self.drawn_face_outside_list(entity_id, card_id);
-                    if foreign || self.cs.my_deck_generated.contains(&entity_id)
+                    if foreign
+                        || self.cs.my_deck_generated.contains(&entity_id)
                         || self.is_sideboard_joined_copy(entity_id, card_id)
                     {
                         self.cs.my_hand_gained.insert(
@@ -2749,13 +3442,6 @@ impl Tracker {
         }
         if controller == self.cs.my_player_id && zone == "HAND" {
             self.note_opening_coin_play_if_due();
-        }
-        if self.bg.bg_mode && !card_id.is_empty() {
-            // 先更新 my_hand 身份，再让战棋重算变形后的牌池占用和三连提示。
-            self.with_bg_ctx(|ops, ctx| ops.on_bg_reveal(ctx, raw));
-            if matches!(zone, "HAND" | "PLAY") {
-                self.with_bg_ctx(|ops, ctx| ops.refresh_bg_pool_holding(ctx));
-            }
         }
     }
 
@@ -2802,7 +3488,9 @@ impl Tracker {
                 self.cs.history.mulligan_count += 1;
             }
             self.cs.opp_hand.shift_remove(&ev.entity_id);
-            self.cs.generated_hand_cost_enchants.retain(|_, (target, _)| *target != ev.entity_id);
+            self.cs
+                .generated_hand_cost_enchants
+                .retain(|_, (target, _)| *target != ev.entity_id);
             // 离开对手手牌即不再是「被偷在手」
             self.cs.history.stolen_hand.shift_remove(&ev.entity_id);
             self.clear_hand_buffs(ev.entity_id);
@@ -2837,8 +3525,10 @@ impl Tracker {
             self.cs.cards_drawn_this_turn.mine += 1;
             // Older or synthetic streams can supply only the moves, without
             // a root action or the game's separate draw count.
-            if ev.block_ctx.secret_action.is_none() && !ev.synthesized_snapshot
-                && !ev.block_ctx.in_game_reset && self.cs.unobserved_turn.is_none()
+            if ev.block_ctx.secret_action.is_none()
+                && !ev.synthesized_snapshot
+                && !ev.block_ctx.in_game_reset
+                && self.cs.unobserved_turn.is_none()
                 && self.cs.cards_drawn_this_turn.mine == 2
             {
                 self.begin_secret_action();
@@ -2896,7 +3586,8 @@ impl Tracker {
             // 幸运币开局（setup / 调度期）CREATED→HAND 也登记「获得」：与对手侧（setup 阶段
             // CREATED→HAND 记「生成」）同一口径计「非起始卡组牌」（见 counters.rs）
             let own_draw = ev.from == "DECK" && from_mine;
-            let foreign = az_copy || (own_draw && self.drawn_face_outside_list(ev.entity_id, ev.card_id));
+            let foreign =
+                az_copy || (own_draw && self.drawn_face_outside_list(ev.entity_id, ev.card_id));
             let original_deck_entity = self.original_deck_entity(ev.entity_id, true);
             // 并入牌库的备牌区复制（Beatrix）在卡组模型里，但按游戏口径不算初始卡组
             let joined_copy = self.is_sideboard_joined_copy(ev.entity_id, ev.card_id);
@@ -3023,15 +3714,15 @@ impl Tracker {
                             action,
                         );
                         // 目标要等 PLAY 封口才知道是不是随从
-                        self.queue_secret_trigger(
-                            SecretTrigger::SpellTargetsMinion,
-                            None,
-                            None,
-                            Some(play),
-                            true,
+                        self.queue_secret_trigger(SecretTriggerQueue {
+                            trigger: SecretTrigger::SpellTargetsMinion,
+                            extra: None,
+                            require_in_play_entity_id: None,
+                            play: Some(play),
+                            require_minion_target: true,
                             action,
-                            None,
-                        );
+                            attack_resolution: None,
+                        });
                     } else if card_type.as_deref() == Some("WEAPON") && !countered {
                         self.fire_secret_trigger_for_play(
                             SecretTrigger::WeaponPlayed,
@@ -3117,13 +3808,23 @@ impl Tracker {
         }
         self.finish_board_copies(ev);
         self.note_cheese_play(ev);
-        if let Some(seq) = ev.block_ctx.first_play_zone_seq.filter(|_| ev.card_id == crate::card_id::CHRONO_LORD_EPOCH) {
+        if let Some(seq) = ev
+            .block_ctx
+            .first_play_zone_seq
+            .filter(|_| ev.card_id == crate::card_id::CHRONO_LORD_EPOCH)
+        {
             let pool = self.dynamic_related_for(ev.card_id, MatchSide::Opp, None);
             if let Some(pool) = pool {
-                let record = self.cs.history.opp_play_pools.entry((ev.entity_id, seq))
+                let record = self
+                    .cs
+                    .history
+                    .opp_play_pools
+                    .entry((ev.entity_id, seq))
                     .or_insert_with(|| PlayedPoolEvidence::EnemyDeckEffect {
-                        source: ev.card_id.to_owned(), prior_minions: Vec::new(),
-                        destroy_targets: IndexMap::new(), top_cards: IndexMap::new(),
+                        source: ev.card_id.to_owned(),
+                        prior_minions: Vec::new(),
+                        destroy_targets: IndexMap::new(),
+                        top_cards: IndexMap::new(),
                     });
                 if let PlayedPoolEvidence::EnemyDeckEffect { prior_minions, .. } = record {
                     *prior_minions = pool.cards.into_iter().map(|c| c.card_id).collect();
@@ -3131,14 +3832,25 @@ impl Tracker {
             }
         }
         if strip_set_prefix(ev.card_id) == crate::card_id::DREAMPLANNER_ZEPHRYS {
-            if let Some((seq, tours)) = ev.block_ctx.first_play_zone_seq.zip(ev.block_ctx.zephrys_play_tours.as_ref()) {
-                self.cs.history.opp_play_pools.insert((ev.entity_id, seq), PlayedPoolEvidence::ZephrysTours(tours.clone()));
+            if let Some((seq, tours)) = ev
+                .block_ctx
+                .first_play_zone_seq
+                .zip(ev.block_ctx.zephrys_play_tours.as_ref())
+            {
+                self.cs.history.opp_play_pools.insert(
+                    (ev.entity_id, seq),
+                    PlayedPoolEvidence::ZephrysTours(tours.clone()),
+                );
             }
         }
         if let Some((seq, play)) = ev.block_ctx.first_play_zone_seq.zip(self.amalgam_play(ev)) {
-            self.cs.history.opp_play_pools.insert((ev.entity_id, seq), PlayedPoolEvidence::Amalgam {
-                play, revealed: IndexMap::new(),
-            });
+            self.cs.history.opp_play_pools.insert(
+                (ev.entity_id, seq),
+                PlayedPoolEvidence::Amalgam {
+                    play,
+                    revealed: IndexMap::new(),
+                },
+            );
         }
         let informant_class = (ev.card_id == "CATA_614")
             .then(|| self.informant_class(ev.entity_id))
@@ -3156,7 +3868,9 @@ impl Tracker {
                     self.excavator_legendaries(ev.card_id, self.related_player_id(MatchSide::Opp))
                         .map(Vec::into_boxed_slice)
                 }),
-                excavated_twice: self.rules.hand_condition_of(ev.card_id)
+                excavated_twice: self
+                    .rules
+                    .hand_condition_of(ev.card_id)
                     .filter(|rule| **rule == crate::rules::pools::HandCondition::ExcavatedTwice)
                     .and_then(|rule| self.missing_for_resource_condition(rule, MatchSide::Opp))
                     .map(|left| left == 0),
@@ -3166,19 +3880,30 @@ impl Tracker {
                 if let Some(seq) = prior.seq.filter(|seq| Some(*seq) != play_seq) {
                     let key = (prior.entity_id, seq);
                     // An earlier play can still have generated cards in hand.
-                    if !matches!(history.opp_play_pools.get(&key),
-                        Some(PlayedPoolEvidence::Creator { .. } | PlayedPoolEvidence::Breakout { .. }
-                            | PlayedPoolEvidence::DeckCast { .. } | PlayedPoolEvidence::BoardCopies(_)
-                            | PlayedPoolEvidence::FinsCopies(_) | PlayedPoolEvidence::Amalgam { .. }
-                            | PlayedPoolEvidence::HandTransforms { .. } | PlayedPoolEvidence::Alarashi { .. }
-                            | PlayedPoolEvidence::Attacks { .. } | PlayedPoolEvidence::Scion { .. } | PlayedPoolEvidence::HandCopy { .. }))
-                    {
+                    if !matches!(
+                        history.opp_play_pools.get(&key),
+                        Some(
+                            PlayedPoolEvidence::Creator { .. }
+                                | PlayedPoolEvidence::Breakout { .. }
+                                | PlayedPoolEvidence::DeckCast { .. }
+                                | PlayedPoolEvidence::BoardCopies(_)
+                                | PlayedPoolEvidence::FinsCopies(_)
+                                | PlayedPoolEvidence::Amalgam { .. }
+                                | PlayedPoolEvidence::HandTransforms { .. }
+                                | PlayedPoolEvidence::Alarashi { .. }
+                                | PlayedPoolEvidence::Attacks { .. }
+                                | PlayedPoolEvidence::Scion { .. }
+                                | PlayedPoolEvidence::HandCopy { .. }
+                        )
+                    ) {
                         history.opp_play_pools.swap_remove(&key);
                     }
                 }
             }
             if let (Some(seq), Some(class)) = (play_seq, informant_class) {
-                history.opp_play_pools.entry((ev.entity_id, seq))
+                history
+                    .opp_play_pools
+                    .entry((ev.entity_id, seq))
                     .or_insert_with(|| PlayedPoolEvidence::InformantClass(class.to_owned()));
             }
             if let Some(seq) = play_seq.filter(|_| ev.card_id == crate::card_id::ECTOPLASM) {
@@ -3248,10 +3973,10 @@ impl Tracker {
                     let spell = pool.cards.into_iter().next()?.card_id;
                     Some((seq, spell))
                 }) {
-                    self.cs.history.opp_play_pools.insert(
-                        (ev.entity_id, seq),
-                        PlayedPoolEvidence::EnemySpell(spell),
-                    );
+                    self.cs
+                        .history
+                        .opp_play_pools
+                        .insert((ev.entity_id, seq), PlayedPoolEvidence::EnemySpell(spell));
                 }
             }
             self.note_match_play(MatchSide::Opp, ev, spell, observation.clone());
@@ -3288,61 +4013,116 @@ impl Tracker {
                         // A second copy can name the first summoned minion as its creator.
                         // Require both physical entities to belong to the source's own play.
                         let block = ev.block_ctx;
-                        let source = block.block_source_entity.zip(block.direct_minion_effect_play_seq)
-                            .filter(|key| self.cs.history.opp_play_products.get(key).is_some_and(|record| {
-                                block.draw_source_card_id.as_deref() == Some(record.source.as_str())
-                                    && block.creator_entity_id.and_then(|id| record.minions.get(&id.get()))
-                                        .is_some_and(|parent| parent.card_id == ev.card_id)
-                            }));
-                        (source.map(|key| key.0), source.map(|key| key.1), block.draw_source_card_id.as_deref())
+                        let source = block
+                            .block_source_entity
+                            .zip(block.direct_minion_effect_play_seq)
+                            .filter(|key| {
+                                self.cs
+                                    .history
+                                    .opp_play_products
+                                    .get(key)
+                                    .is_some_and(|record| {
+                                        block.draw_source_card_id.as_deref()
+                                            == Some(record.source.as_str())
+                                            && block
+                                                .creator_entity_id
+                                                .and_then(|id| record.minions.get(&id.get()))
+                                                .is_some_and(|parent| parent.card_id == ev.card_id)
+                                    })
+                            });
+                        (
+                            source.map(|key| key.0),
+                            source.map(|key| key.1),
+                            block.draw_source_card_id.as_deref(),
+                        )
                     }
                     "CREATED" | "SETASIDE" => (
                         ev.block_ctx.creator_entity_id.map(|id| id.get()),
                         ev.block_ctx.direct_created_play_seq,
                         ev.creator_card_id,
                     ),
-                    "DECK" if t.as_deref() == Some("MINION")
-                        && ev.from_controller.is_none_or(|p| p == ev.controller) => (
-                        ev.block_ctx.block_source_entity,
-                        ev.block_ctx.direct_minion_effect_play_seq,
-                        ev.block_ctx.draw_source_card_id.as_deref(),
-                    ),
+                    "DECK"
+                        if t.as_deref() == Some("MINION")
+                            && ev.from_controller.is_none_or(|p| p == ev.controller) =>
+                    {
+                        (
+                            ev.block_ctx.block_source_entity,
+                            ev.block_ctx.direct_minion_effect_play_seq,
+                            ev.block_ctx.draw_source_card_id.as_deref(),
+                        )
+                    }
                     _ => (None, None, None),
                 };
                 if let (Some(actor), Some(seq), Some(source_id)) = (actor, seq, source) {
-                    let record = self.cs.history.opp_play_products.entry((actor, seq))
+                    let record = self
+                        .cs
+                        .history
+                        .opp_play_products
+                        .entry((actor, seq))
                         .or_insert_with(|| super::session::PlayProducts {
                             source: source_id.to_owned(),
                             ..Default::default()
                         });
                     if record.source == source_id {
                         if t.as_deref() == Some("WEAPON") {
-                            record.weapons.entry(ev.entity_id).or_insert_with(|| ev.card_id.to_owned());
+                            record
+                                .weapons
+                                .entry(ev.entity_id)
+                                .or_insert_with(|| ev.card_id.to_owned());
                         } else {
                             let (attack, health) = ev.block_ctx.direct_summon_stats;
-                            record.minions.entry(ev.entity_id).or_insert_with(|| super::session::SummonedMinion {
-                                card_id: ev.card_id.to_owned(), attack, health,
+                            record.minions.entry(ev.entity_id).or_insert_with(|| {
+                                super::session::SummonedMinion {
+                                    card_id: ev.card_id.to_owned(),
+                                    attack,
+                                    health,
+                                }
                             });
                         }
                     }
                 }
                 let later = match ev.from {
-                    "DECK" if ev.from_controller.is_none_or(|owner| owner == ev.controller) =>
-                        ev.block_ctx.aura_recruit.map(|(source, seq)| (source, "JAIL_327", crate::events::SummonEffect { seq, location: None })),
-                    "CREATED" | "SETASIDE" => ev.block_ctx.creator_entity_id.zip(ev.creator_card_id)
+                    "DECK"
+                        if ev
+                            .from_controller
+                            .is_none_or(|owner| owner == ev.controller) =>
+                    {
+                        ev.block_ctx.aura_recruit.map(|(source, seq)| {
+                            (
+                                source,
+                                "JAIL_327",
+                                crate::events::SummonEffect {
+                                    seq,
+                                    location: None,
+                                },
+                            )
+                        })
+                    }
+                    "CREATED" | "SETASIDE" => ev
+                        .block_ctx
+                        .creator_entity_id
+                        .zip(ev.creator_card_id)
                         .zip(ev.block_ctx.later_summon.as_ref())
                         .map(|((entity, source), effect)| (entity.get(), source, effect.clone())),
                     _ => None,
                 };
-                if let (Some("MINION"), Some((source, source_card, effect))) = (t.as_deref(), later) {
-                    let record = self.cs.history.opp_later_summons.entry((source, effect.seq))
+                if let (Some("MINION"), Some((source, source_card, effect))) = (t.as_deref(), later)
+                {
+                    let record = self
+                        .cs
+                        .history
+                        .opp_later_summons
+                        .entry((source, effect.seq))
                         .or_insert_with(|| super::session::LaterSummons {
                             source: source_card.to_owned(),
                             effect,
                             cards: IndexMap::new(),
                         });
                     if record.source == source_card {
-                        record.cards.entry(ev.entity_id).or_insert_with(|| ev.card_id.to_owned());
+                        record
+                            .cards
+                            .entry(ev.entity_id)
+                            .or_insert_with(|| ev.card_id.to_owned());
                     }
                 }
             }
@@ -3412,7 +4192,11 @@ impl Tracker {
         let id = strip_set_prefix(block.draw_source_card_id.as_deref()?);
         let source = block.block_source_entity?;
         let (observed, actor) = block.hidden_hand_pool_source?;
-        if observed != source || ev.creator_card_id.is_some_and(|raw| strip_set_prefix(raw) != id) {
+        if observed != source
+            || ev
+                .creator_card_id
+                .is_some_and(|raw| strip_set_prefix(raw) != id)
+        {
             return None;
         }
         // These effects create only Coins for the matching recipient. A draw
@@ -3420,11 +4204,12 @@ impl Tracker {
         let creates_coin = match id {
             "CATA_EVENT_402" | "SW_070" | "SW_434" | "TIME_054" | "TTN_002t20" => true,
             TIMELESS_CHEST | "DAL_771" | "LOOT_144" | "TRL_504" => actor != ev.controller,
-            AYA | "AT_031" | "CFM_669" | "DAL_366t3" | "DRG_027" | "GIL_687"
-            | "JAIL_720" | "JAIL_851" | "JAIL_851e" | "JAIL_851e1" | "JAM_000t3"
-            | "LOE_012" | "LOOT_534" | "TOY_510" | "TTN_002t20e" | "TTN_921"
-            | "TTN_921e" | "VAC_330" | "VAC_460" | "WON_340" | "WORK_019"
-            | "WW_001t18" | "WW_006" | "WW_363" | "WW_901" | "YOD_030" => actor == ev.controller,
+            AYA | "AT_031" | "CFM_669" | "DAL_366t3" | "DRG_027" | "GIL_687" | "JAIL_720"
+            | "JAIL_851" | "JAIL_851e" | "JAIL_851e1" | "JAM_000t3" | "LOE_012" | "LOOT_534"
+            | "TOY_510" | "TTN_002t20e" | "TTN_921" | "TTN_921e" | "VAC_330" | "VAC_460"
+            | "WON_340" | "WORK_019" | "WW_001t18" | "WW_006" | "WW_363" | "WW_901" | "YOD_030" => {
+                actor == ev.controller
+            }
             _ => false,
         };
         if !creates_coin {
@@ -3442,7 +4227,14 @@ impl Tracker {
             Some(_) => return None,
             None => false,
         };
-        Some((CoinBirth { source_entity: source, source_card_id: id.to_owned(), confirmed }, replacement))
+        Some((
+            CoinBirth {
+                source_entity: source,
+                source_card_id: id.to_owned(),
+                confirmed,
+            },
+            replacement,
+        ))
     }
 
     fn hand_copy_pool_at_birth(&self, ev: &ZoneEv<'_>) -> Option<super::session::HandCopyPool> {
@@ -3453,7 +4245,10 @@ impl Tracker {
             || controller != ev.controller
             || controller == self.cs.my_player_id
             || block.block_source_entity != Some(source_entity)
-            || block.draw_source_card_id.as_deref().map(crate::card_id::strip_set_prefix)
+            || block
+                .draw_source_card_id
+                .as_deref()
+                .map(crate::card_id::strip_set_prefix)
                 != Some(crate::card_id::DEJA_VU)
         {
             return None;
@@ -3495,17 +4290,29 @@ impl Tracker {
             .history
             .opp_play_pools
             .entry((pool.source_entity, seq))
-            .or_insert_with(|| PlayedPoolEvidence::HandCopy { pool: pool.clone(), revealed: IndexMap::new() });
+            .or_insert_with(|| PlayedPoolEvidence::HandCopy {
+                pool: pool.clone(),
+                revealed: IndexMap::new(),
+            });
         if !matches!(record, PlayedPoolEvidence::HandCopy { pool: saved, .. } if saved == &pool) {
             *record = PlayedPoolEvidence::Ambiguous;
         }
     }
 
     fn remember_played_attack_pool(&mut self, entity: i64) {
-        let Some(card) = self.cs.opp_hand.get(&entity) else { return };
-        let Some(seq) = card.attack_pool_play_seq else { return };
-        let Some(pick) = self.confirmed_attack_pool_pick(card) else { return };
-        if let PlayedPoolEvidence::Attacks { source, values, .. } = self.cs.history.opp_play_pools
+        let Some(card) = self.cs.opp_hand.get(&entity) else {
+            return;
+        };
+        let Some(seq) = card.attack_pool_play_seq else {
+            return;
+        };
+        let Some(pick) = self.confirmed_attack_pool_pick(card) else {
+            return;
+        };
+        if let PlayedPoolEvidence::Attacks { source, values, .. } = self
+            .cs
+            .history
+            .opp_play_pools
             .entry((pick.source_entity, seq))
             .or_insert_with(|| PlayedPoolEvidence::Attacks {
                 source: pick.creator,
@@ -3522,51 +4329,96 @@ impl Tracker {
     }
 
     fn note_astrobiologist_reveal(&mut self, entity: i64, face: &str) {
-        let Some(hand) = self.cs.opp_hand.get(&entity) else { return };
-        let Some(actor) = hand.creator_pool_actor.as_ref().filter(|actor| actor.astrobiologist_play.is_some())
-            else { return };
-        let Some(key) = hand.generation_action else { return };
-        if actor.displayed_source != Some(key.0) || hand.forged_in_hand
-            || self.cs.displayed_hand_creators.get(&entity).is_some_and(|shown| *shown != key.0)
+        let Some(hand) = self.cs.opp_hand.get(&entity) else {
+            return;
+        };
+        let Some(actor) = hand
+            .creator_pool_actor
+            .as_ref()
+            .filter(|actor| actor.astrobiologist_play.is_some())
+        else {
+            return;
+        };
+        let Some(key) = hand.generation_action else {
+            return;
+        };
+        if actor.displayed_source != Some(key.0)
+            || hand.forged_in_hand
+            || self
+                .cs
+                .displayed_hand_creators
+                .get(&entity)
+                .is_some_and(|shown| *shown != key.0)
             || hand.visible_card_id().is_some_and(|id| id != face)
-            || !self.cards.get_by_alias(face).is_some_and(|card| card.card_type.as_deref() == Some("SPELL"))
+            || !self
+                .cards
+                .get_by_alias(face)
+                .is_some_and(|card| card.card_type.as_deref() == Some("SPELL"))
         {
             return;
         }
-        if let Some(PlayedPoolEvidence::Creator { revealed, .. }) = self.cs.history.opp_play_pools.get_mut(&key) {
+        if let Some(PlayedPoolEvidence::Creator { revealed, .. }) =
+            self.cs.history.opp_play_pools.get_mut(&key)
+        {
             revealed.entry(entity).or_insert_with(|| face.to_owned());
         }
     }
 
     /// A named SHOW_ENTITY can reveal a created card before it leaves the hand.
     fn note_created_hand_reveal(&mut self, entity: i64, face: &str, creator: &str) {
-        let Some(hand) = self.cs.opp_hand.get(&entity) else { return };
-        let Some((source, seq)) = hand.generation_action else { return };
-        if hand.origin != OppHandOrigin::Created || hand.private_discover_draw(Some(creator))
-            || hand.forged_in_hand || hand.visible_card_id().is_some_and(|known| known != face)
-            || self.cs.displayed_hand_creators.get(&entity).is_some_and(|shown| *shown != source)
+        let Some(hand) = self.cs.opp_hand.get(&entity) else {
+            return;
+        };
+        let Some((source, seq)) = hand.generation_action else {
+            return;
+        };
+        if hand.origin != OppHandOrigin::Created
+            || hand.private_discover_draw(Some(creator))
+            || hand.forged_in_hand
+            || hand.visible_card_id().is_some_and(|known| known != face)
+            || self
+                .cs
+                .displayed_hand_creators
+                .get(&entity)
+                .is_some_and(|shown| *shown != source)
         {
             return;
         }
-        let Some(actor) = self.confirmed_creator_pool_actor(hand, creator) else { return };
-        if actor.side != MatchSide::Opp || actor.displayed_source != Some(source)
+        let Some(actor) = self.confirmed_creator_pool_actor(hand, creator) else {
+            return;
+        };
+        if actor.side != MatchSide::Opp
+            || actor.displayed_source != Some(source)
             || actor.displayed_source_card_id.as_deref() != Some(creator)
-            || actor.action.as_ref().is_none_or(|action| action.seq() != seq)
+            || actor
+                .action
+                .as_ref()
+                .is_none_or(|action| action.seq() != seq)
         {
             return;
         }
-        if let Some(PlayedPoolEvidence::Creator { revealed, .. }) = self.cs.history.opp_play_pools.get_mut(&(source, seq)) {
+        if let Some(PlayedPoolEvidence::Creator { revealed, .. }) =
+            self.cs.history.opp_play_pools.get_mut(&(source, seq))
+        {
             revealed.entry(entity).or_insert_with(|| face.to_owned());
         }
     }
 
     fn remember_played_creator_pool(&mut self, entity: i64) {
-        use crate::card_id::{fixed_public_hand_card, PublicHandEffect, BREAKOUT_ARCHITECT, TINKER};
+        use crate::card_id::{
+            fixed_public_hand_card, PublicHandEffect, BREAKOUT_ARCHITECT, TINKER,
+        };
 
-        let Some(card) = self.cs.opp_hand.get(&entity) else { return };
-        let Some(creator) = card.creator_pool_actor.as_ref()
+        let Some(card) = self.cs.opp_hand.get(&entity) else {
+            return;
+        };
+        let Some(creator) = card
+            .creator_pool_actor
+            .as_ref()
             .and_then(|actor| actor.displayed_source_card_id.as_deref())
-        else { return };
+        else {
+            return;
+        };
         if creator == crate::card_id::SCION_OF_INSIGHT {
             self.remember_scion_choice(entity, None);
             return;
@@ -3581,25 +4433,45 @@ impl Tracker {
         };
         let observed_filter = self.observed_creator_filter(creator, entity);
         let eligible = if creator == crate::card_id::MUROZOND {
-            self.confirmed_public_hand_birth(card).is_some_and(|(_, _, birth)| matches!(birth.effect, PublicHandEffect::FabledBundle(_)))
-        } else if creator == TINKER {
-            self.confirmed_public_hand_birth(card).is_some_and(|(_, _, birth)| matches!(birth.effect, PublicHandEffect::Assembly { .. }))
-        } else if let Some(required) = required_effect {
-            self.confirmed_public_hand_birth(card).is_some_and(|(actor, _, birth)| {
-                use super::session::CreatorPoolAction;
-                birth.effect == required && (!fixed || match actor.action.as_ref() {
-                    Some(CreatorPoolAction::Location(_)) => crate::card_id::strip_set_prefix(creator) == crate::card_id::SPAWNING_POOL,
-                    Some(CreatorPoolAction::Trigger(_)) => creator == crate::card_id::SUNDANCER,
-                    Some(CreatorPoolAction::Play(_)) => crate::card_id::strip_set_prefix(creator) == crate::card_id::GORGONZORMU
-                        || crate::card_id::fixed_play_hand_card(creator).is_some(),
-                    _ => false,
+            self.confirmed_public_hand_birth(card)
+                .is_some_and(|(_, _, birth)| {
+                    matches!(birth.effect, PublicHandEffect::FabledBundle(_))
                 })
-            })
+        } else if creator == TINKER {
+            self.confirmed_public_hand_birth(card)
+                .is_some_and(|(_, _, birth)| {
+                    matches!(birth.effect, PublicHandEffect::Assembly { .. })
+                })
+        } else if let Some(required) = required_effect {
+            self.confirmed_public_hand_birth(card)
+                .is_some_and(|(actor, _, birth)| {
+                    use super::session::CreatorPoolAction;
+                    birth.effect == required
+                        && (!fixed
+                            || match actor.action.as_ref() {
+                                Some(CreatorPoolAction::Location(_)) => {
+                                    crate::card_id::strip_set_prefix(creator)
+                                        == crate::card_id::SPAWNING_POOL
+                                }
+                                Some(CreatorPoolAction::Trigger(_)) => {
+                                    creator == crate::card_id::SUNDANCER
+                                }
+                                Some(CreatorPoolAction::Play(_)) => {
+                                    crate::card_id::strip_set_prefix(creator)
+                                        == crate::card_id::GORGONZORMU
+                                        || crate::card_id::fixed_play_hand_card(creator).is_some()
+                                }
+                                _ => false,
+                            })
+                })
         } else if mana_discover {
             // Payment determines the candidates. A public result has its own
             // evidence in the source play, the hand entity and its later reveal.
             card.creator_pool_actor.as_ref().is_some_and(|actor| {
-                matches!(actor.action, Some(super::session::CreatorPoolAction::Play(_)))
+                matches!(
+                    actor.action,
+                    Some(super::session::CreatorPoolAction::Play(_))
+                )
             })
         } else if creator == crate::card_id::NIGHTMARE_FUEL {
             true
@@ -3610,32 +4482,55 @@ impl Tracker {
             return;
         }
         let actor = if fixed || creator == crate::card_id::MUROZOND {
-            self.confirmed_public_hand_birth(card).map(|(actor, _, _)| actor)
+            self.confirmed_public_hand_birth(card)
+                .map(|(actor, _, _)| actor)
         } else {
             self.confirmed_creator_pool_actor(card, creator)
         };
-        let Some(actor) = actor
-            .filter(|actor| actor.side == MatchSide::Opp
-                && (actor.hero.class.is_some() || fixed || breakout || mana_discover || observed_filter.is_some()
-                    || matches!(creator, crate::card_id::NIGHTMARE_FUEL | crate::card_id::MUROZOND)))
-        else { return };
-        if card.creator_card_id.as_deref().is_some_and(|id| id != creator) {
+        let Some(actor) = actor.filter(|actor| {
+            actor.side == MatchSide::Opp
+                && (actor.hero.class.is_some()
+                    || fixed
+                    || breakout
+                    || mana_discover
+                    || observed_filter.is_some()
+                    || matches!(
+                        creator,
+                        crate::card_id::NIGHTMARE_FUEL | crate::card_id::MUROZOND
+                    ))
+        }) else {
+            return;
+        };
+        if card
+            .creator_card_id
+            .as_deref()
+            .is_some_and(|id| id != creator)
+        {
             return;
         }
-        let (Some(source), Some(action)) = (actor.displayed_source, actor.action.as_ref()) else { return };
+        let (Some(source), Some(action)) = (actor.displayed_source, actor.action.as_ref()) else {
+            return;
+        };
         let seq = action.seq();
         let actor = actor.clone();
-        if let Some(PublicHandEffect::FabledBundle(Some(power))) = actor.public_hand_birth.map(|birth| birth.effect) {
+        if let Some(PublicHandEffect::FabledBundle(Some(power))) =
+            actor.public_hand_birth.map(|birth| birth.effect)
+        {
             self.note_murozond_member(entity, source, power, None);
         }
         if let Some(proxy) = actor.dark_gift_proxy {
-            self.cs.history.opp_dark_gift_births.entry(entity).or_insert(
-                super::session::DarkGiftHandBirth { source, seq, proxy },
-            );
+            self.cs
+                .history
+                .opp_dark_gift_births
+                .entry(entity)
+                .or_insert(super::session::DarkGiftHandBirth { source, seq, proxy });
         }
         self.record_played_creator_pool(actor, breakout);
-        if !breakout && matches!(self.cs.history.opp_play_pools.get(&(source, seq)),
-            Some(PlayedPoolEvidence::Creator { .. }))
+        if !breakout
+            && matches!(
+                self.cs.history.opp_play_pools.get(&(source, seq)),
+                Some(PlayedPoolEvidence::Creator { .. })
+            )
         {
             if let Some(card) = self.cs.opp_hand.get_mut(&entity) {
                 card.generation_action.get_or_insert((source, seq));
@@ -3645,22 +4540,44 @@ impl Tracker {
 
     pub(super) fn remember_scion_choice(&mut self, entity: i64, revealed_id: Option<&str>) {
         use super::session::CreatorPoolAction;
-        let Some(hand) = self.cs.opp_hand.get(&entity) else { return };
+        let Some(hand) = self.cs.opp_hand.get(&entity) else {
+            return;
+        };
         let id = crate::card_id::SCION_OF_INSIGHT;
-        let Some(actor) = self.confirmed_creator_pool_actor(hand, id) else { return };
-        let (Some(source), Some(CreatorPoolAction::Play(seq))) = (actor.displayed_source, actor.action.as_ref()) else { return };
-        if actor.displayed_source_card_id.as_deref() != Some(id) || actor.side != MatchSide::Opp
-            || self.cs.displayed_hand_creators.get(&entity).is_some_and(|creator| *creator != source)
-            || hand.forged_in_hand || hand.private_discover_draw(Some(id))
-            || revealed_id.zip(hand.visible_card_id()).is_some_and(|(new, old)| new != old)
+        let Some(actor) = self.confirmed_creator_pool_actor(hand, id) else {
+            return;
+        };
+        let (Some(source), Some(CreatorPoolAction::Play(seq))) =
+            (actor.displayed_source, actor.action.as_ref())
+        else {
+            return;
+        };
+        if actor.displayed_source_card_id.as_deref() != Some(id)
+            || actor.side != MatchSide::Opp
+            || self
+                .cs
+                .displayed_hand_creators
+                .get(&entity)
+                .is_some_and(|creator| *creator != source)
+            || hand.forged_in_hand
+            || hand.private_discover_draw(Some(id))
+            || revealed_id
+                .zip(hand.visible_card_id())
+                .is_some_and(|(new, old)| new != old)
         {
             return;
         }
         let key = (source, *seq);
         let choice = (actor.hero.clone(), hand.scion_runes);
-        let evidence = self.cs.history.opp_play_pools.entry(key).or_insert_with(|| PlayedPoolEvidence::Scion {
-            picks: IndexMap::new(), revealed: IndexMap::new(),
-        });
+        let evidence = self
+            .cs
+            .history
+            .opp_play_pools
+            .entry(key)
+            .or_insert_with(|| PlayedPoolEvidence::Scion {
+                picks: IndexMap::new(),
+                revealed: IndexMap::new(),
+            });
         if let PlayedPoolEvidence::Scion { picks, revealed } = evidence {
             picks.insert(entity, choice);
             if let Some(id) = revealed_id {
@@ -3672,53 +4589,95 @@ impl Tracker {
         }
     }
 
-    fn note_murozond_member(&mut self, entity: i64, source: i64, power: std::num::NonZeroI64, id: Option<&str>) {
-        let member = self.cs.murozond_members.entry(entity)
-            .or_insert(super::session::FabledHandMember { source, power, original: None });
+    fn note_murozond_member(
+        &mut self,
+        entity: i64,
+        source: i64,
+        power: std::num::NonZeroI64,
+        id: Option<&str>,
+    ) {
+        let member =
+            self.cs
+                .murozond_members
+                .entry(entity)
+                .or_insert(super::session::FabledHandMember {
+                    source,
+                    power,
+                    original: None,
+                });
         if member.source == source && member.power == power && member.original.is_none() {
             member.original = id.filter(|id| !id.is_empty()).map(str::to_owned);
         }
     }
 
     fn note_murozond_reveal(&mut self, entity: i64, id: &str, creator: Option<&str>) {
-        let Some(hand) = self.cs.opp_hand.get(&entity) else { return };
-        if hand.forged_in_hand || hand.visible_card_id().is_some_and(|visible| visible != id)
+        let Some(hand) = self.cs.opp_hand.get(&entity) else {
+            return;
+        };
+        if hand.forged_in_hand
+            || hand.visible_card_id().is_some_and(|visible| visible != id)
             || creator.is_some_and(|id| id != crate::card_id::MUROZOND)
         {
             return;
         }
-        let Some((actor, _, birth)) = self.confirmed_public_hand_birth(hand) else { return };
+        let Some((actor, _, birth)) = self.confirmed_public_hand_birth(hand) else {
+            return;
+        };
         let (Some(source), crate::card_id::PublicHandEffect::FabledBundle(Some(power))) =
-            (actor.displayed_source, birth.effect) else { return };
+            (actor.displayed_source, birth.effect)
+        else {
+            return;
+        };
         self.note_murozond_member(entity, source, power, Some(id));
     }
 
     fn note_fixed_hand_result(&mut self, entity: i64, card_id: &str, creator: Option<&str>) {
-        let Some(hand) = self.cs.opp_hand.get(&entity) else { return };
-        let Some((actor, source_id, birth)) = self.confirmed_public_hand_birth(hand) else { return };
+        let Some(hand) = self.cs.opp_hand.get(&entity) else {
+            return;
+        };
+        let Some((actor, source_id, birth)) = self.confirmed_public_hand_birth(hand) else {
+            return;
+        };
         if birth.effect != crate::card_id::PublicHandEffect::Fixed
             || crate::card_id::fixed_public_hand_card(source_id) != Some(card_id)
             || creator.is_some_and(|id| id != source_id)
         {
             return;
         }
-        let Some((source, action)) = actor.displayed_source.zip(actor.action.as_ref()) else { return };
-        if let Some(PlayedPoolEvidence::Creator { revealed, .. }) =
-            self.cs.history.opp_play_pools.get_mut(&(source, action.seq()))
+        let Some((source, action)) = actor.displayed_source.zip(actor.action.as_ref()) else {
+            return;
+        };
+        if let Some(PlayedPoolEvidence::Creator { revealed, .. }) = self
+            .cs
+            .history
+            .opp_play_pools
+            .get_mut(&(source, action.seq()))
         {
             revealed.entry(entity).or_insert_with(|| card_id.to_owned());
         }
     }
 
     pub(super) fn record_played_creator_pool(&mut self, actor: CreatorPoolActor, breakout: bool) {
-        let (Some(source), Some(action)) = (actor.displayed_source, actor.action.as_ref()) else { return };
+        let (Some(source), Some(action)) = (actor.displayed_source, actor.action.as_ref()) else {
+            return;
+        };
         let seq = action.seq();
-        let record = self.cs.history.opp_play_pools.entry((source, seq))
+        let record = self
+            .cs
+            .history
+            .opp_play_pools
+            .entry((source, seq))
             .or_insert_with(|| {
                 if breakout {
-                    PlayedPoolEvidence::Breakout { actor: Box::new(actor.clone()), revealed: IndexMap::new() }
+                    PlayedPoolEvidence::Breakout {
+                        actor: Box::new(actor.clone()),
+                        revealed: IndexMap::new(),
+                    }
                 } else {
-                    PlayedPoolEvidence::Creator { actor: Box::new(actor.clone()), revealed: IndexMap::new() }
+                    PlayedPoolEvidence::Creator {
+                        actor: Box::new(actor.clone()),
+                        revealed: IndexMap::new(),
+                    }
                 }
             });
         let saved = match record {
@@ -3746,7 +4705,10 @@ impl Tracker {
         use crate::rules::gen_pool::GenPoolSource;
         self.rules.gen_pool_of(source).is_some_and(|filter| {
             (filter.card_type.as_deref() == Some("SPELL")
-                || filter.types.as_ref().is_some_and(|types| types.iter().any(|kind| kind == "SPELL")))
+                || filter
+                    .types
+                    .as_ref()
+                    .is_some_and(|types| types.iter().any(|kind| kind == "SPELL")))
                 && matches!(filter.source, None | Some(GenPoolSource::Collectible))
         })
     }
@@ -3759,7 +4721,8 @@ impl Tracker {
         action: Option<super::session::CreatorPoolAction>,
     ) -> CreatorPoolActor {
         let opponent_class = self.current_pool_hero_class(self.cs.my_player_id);
-        let opponent_class_changed = self.class_of_player(self.cs.my_player_id)
+        let opponent_class_changed = self
+            .class_of_player(self.cs.my_player_id)
             .is_some_and(|initial| Some(&initial) != opponent_class.as_ref());
         CreatorPoolActor {
             side: MatchSide::Opp,
@@ -3781,15 +4744,31 @@ impl Tracker {
     }
 
     fn note_received_play_result(&mut self, ev: &ZoneEv<'_>) {
-        let Some(seq) = ev.block_ctx.received_from_opponent_play else { return };
-        let (Some(source), Some(face), Some(origin)) =
-            (ev.block_ctx.creator_entity_id, ev.creator_card_id, ev.block_ctx.origin.as_deref()) else { return };
-        if !matches!(ev.from, "CREATED" | "SETASIDE") || ev.from_controller.is_some()
-            || ev.synthesized_snapshot || ev.identity_changed || ev.card_id.is_empty() || face.is_empty()
+        let Some(seq) = ev.block_ctx.received_from_opponent_play else {
+            return;
+        };
+        let (Some(source), Some(face), Some(origin)) = (
+            ev.block_ctx.creator_entity_id,
+            ev.creator_card_id,
+            ev.block_ctx.origin.as_deref(),
+        ) else {
+            return;
+        };
+        if !matches!(ev.from, "CREATED" | "SETASIDE")
+            || ev.from_controller.is_some()
+            || ev.synthesized_snapshot
+            || ev.identity_changed
+            || ev.card_id.is_empty()
+            || face.is_empty()
             || origin.definition != crate::events::OriginDefinition::LiveCreationObserved
-            || origin.initial_controller != Some(ev.controller) || origin.identity_changed
-            || origin.transformed_from_card.is_some_and(|dbf| dbf > 0) || origin.forged == Some(true)
-            || origin.displayed_creator.as_ref().is_some_and(|creator| creator.entity_id > 0 && creator.entity_id != source.get())
+            || origin.initial_controller != Some(ev.controller)
+            || origin.identity_changed
+            || origin.transformed_from_card.is_some_and(|dbf| dbf > 0)
+            || origin.forged == Some(true)
+            || origin
+                .displayed_creator
+                .as_ref()
+                .is_some_and(|creator| creator.entity_id > 0 && creator.entity_id != source.get())
         {
             return;
         }
@@ -3797,76 +4776,158 @@ impl Tracker {
         if ev.to != "HAND" && !equipped {
             return;
         }
-        let record = self.cs.history.opp_play_products.entry((source.get(), seq))
-            .or_insert_with(|| super::session::PlayProducts { source: face.to_owned(), ..Default::default() });
+        let record = self
+            .cs
+            .history
+            .opp_play_products
+            .entry((source.get(), seq))
+            .or_insert_with(|| super::session::PlayProducts {
+                source: face.to_owned(),
+                ..Default::default()
+            });
         if record.source == face {
-            let products = if equipped { &mut record.equipped_for_us } else { &mut record.given_to_us };
-            products.entry(ev.entity_id).or_insert_with(|| ev.card_id.to_owned());
+            let products = if equipped {
+                &mut record.equipped_for_us
+            } else {
+                &mut record.given_to_us
+            };
+            products
+                .entry(ev.entity_id)
+                .or_insert_with(|| ev.card_id.to_owned());
         }
     }
 
     /// Generated cards may already have a public identity when they enter the opponent's hand.
     fn note_public_generated_hand_result(&mut self, ev: &ZoneEv<'_>) {
-        if ev.to != "HAND" || !matches!(ev.from, "CREATED" | "SETASIDE")
-            || self.bg.bg_mode || self.cs.my_player_id <= 0 || ev.controller <= 0
-            || ev.controller == self.cs.my_player_id || ev.from_controller.is_some()
-            || ev.setup_phase || ev.during_mulligan || ev.synthesized_snapshot
-            || ev.identity_changed || ev.block_ctx.in_game_reset
+        if ev.to != "HAND"
+            || !matches!(ev.from, "CREATED" | "SETASIDE")
+            || self.bg.bg_mode
+            || self.cs.my_player_id <= 0
+            || ev.controller <= 0
+            || ev.controller == self.cs.my_player_id
+            || ev.from_controller.is_some()
+            || ev.setup_phase
+            || ev.during_mulligan
+            || ev.synthesized_snapshot
+            || ev.identity_changed
+            || ev.block_ctx.in_game_reset
         {
             return;
         }
         use super::session::CreatorPoolAction;
-        let Some(origin) = ev.block_ctx.origin.as_deref() else { return };
+        let Some(origin) = ev.block_ctx.origin.as_deref() else {
+            return;
+        };
         if origin.definition != crate::events::OriginDefinition::LiveCreationObserved
-            || origin.initial_controller != Some(ev.controller) || origin.identity_changed
-            || origin.forged == Some(true) || origin.transformed_from_card.is_some_and(|dbf| dbf > 0)
+            || origin.initial_controller != Some(ev.controller)
+            || origin.identity_changed
+            || origin.forged == Some(true)
+            || origin.transformed_from_card.is_some_and(|dbf| dbf > 0)
         {
             return;
         }
         let (source, source_id, action) = if let Some(proxy) = ev.block_ctx.dark_gift_hand_proxy {
-            let (Some(parent), Some(seq)) = (&ev.block_ctx.dark_gift_creator, ev.block_ctx.related_pool_play_seq) else { return };
+            let (Some(parent), Some(seq)) = (
+                &ev.block_ctx.dark_gift_creator,
+                ev.block_ctx.related_pool_play_seq,
+            ) else {
+                return;
+            };
             if ev.creator_card_id != Some(crate::card_id::DARK_GIFT_PROXY)
-                || origin.creator.as_ref().is_none_or(|c| c.entity_id != proxy.get())
-                || origin.displayed_creator.as_ref().is_none_or(|c| c.entity_id != parent.entity_id || c.card_id != parent.card_id)
+                || origin
+                    .creator
+                    .as_ref()
+                    .is_none_or(|c| c.entity_id != proxy.get())
+                || origin
+                    .displayed_creator
+                    .as_ref()
+                    .is_none_or(|c| c.entity_id != parent.entity_id || c.card_id != parent.card_id)
             {
                 return;
             }
-            (parent.entity_id, parent.card_id.as_str(), CreatorPoolAction::Play(seq))
+            (
+                parent.entity_id,
+                parent.card_id.as_str(),
+                CreatorPoolAction::Play(seq),
+            )
         } else {
-            let action = ev.block_ctx.direct_created_play_seq.map(CreatorPoolAction::Play)
-                .or_else(|| ev.block_ctx.related_pool_trigger_seq.map(CreatorPoolAction::Trigger));
-            let (Some(source), Some(id), Some(action)) = (ev.block_ctx.creator_entity_id, ev.creator_card_id, action) else { return };
-            if origin.creator.as_ref().is_none_or(|c| c.entity_id != source.get())
-                || origin.displayed_creator.as_ref().is_some_and(|c| c.entity_id != source.get()) {
+            let action = ev
+                .block_ctx
+                .direct_created_play_seq
+                .map(CreatorPoolAction::Play)
+                .or_else(|| {
+                    ev.block_ctx
+                        .related_pool_trigger_seq
+                        .map(CreatorPoolAction::Trigger)
+                });
+            let (Some(source), Some(id), Some(action)) =
+                (ev.block_ctx.creator_entity_id, ev.creator_card_id, action)
+            else {
+                return;
+            };
+            if origin
+                .creator
+                .as_ref()
+                .is_none_or(|c| c.entity_id != source.get())
+                || origin
+                    .displayed_creator
+                    .as_ref()
+                    .is_some_and(|c| c.entity_id != source.get())
+            {
                 return;
             }
             (source.get(), id, action)
         };
         if source_id == crate::card_id::MUROZOND {
-            let Some(crate::card_id::PublicHandEffect::FabledBundle(Some(power))) = ev.block_ctx.public_hand_effect else { return };
+            let Some(crate::card_id::PublicHandEffect::FabledBundle(Some(power))) =
+                ev.block_ctx.public_hand_effect
+            else {
+                return;
+            };
             self.note_murozond_member(ev.entity_id, source, power, Some(ev.card_id));
-            if ev.card_id.is_empty() { return }
-        } else if !self.cards.get_by_alias(ev.card_id).is_some_and(|card| card.collectible)
+            if ev.card_id.is_empty() {
+                return;
+            }
+        } else if !self
+            .cards
+            .get_by_alias(ev.card_id)
+            .is_some_and(|card| card.collectible)
             || if crate::card_id::discovers_at_remaining_mana(source_id) {
-                ev.block_ctx.mana_discover.is_none() || !matches!(action, CreatorPoolAction::Play(_))
+                ev.block_ctx.mana_discover.is_none()
+                    || !matches!(action, CreatorPoolAction::Play(_))
             } else {
-                self.observed_creator_filter(source_id, ev.entity_id).is_none()
+                self.observed_creator_filter(source_id, ev.entity_id)
+                    .is_none()
             }
         {
             return;
         }
         if crate::card_id::strip_set_prefix(source_id) == crate::card_id::BLOODSCALP_STRATEGIST
-            && (!matches!(action, CreatorPoolAction::Play(_)) || self.weapon_slot(ev.controller).flatten().is_none()
-                || self.cards.get_by_alias(ev.card_id).and_then(|card| card.card_type.as_deref()) != Some("SPELL")) {
+            && (!matches!(action, CreatorPoolAction::Play(_))
+                || self.weapon_slot(ev.controller).flatten().is_none()
+                || self
+                    .cards
+                    .get_by_alias(ev.card_id)
+                    .and_then(|card| card.card_type.as_deref())
+                    != Some("SPELL"))
+        {
             return;
         }
         let seq = action.seq();
         let mut actor = self.direct_pool_actor(ev.controller, source, source_id, Some(action));
-        actor.discover_mana = ev.block_ctx.mana_discover.and_then(|pick| pick.mana_after_payment);
+        actor.discover_mana = ev
+            .block_ctx
+            .mana_discover
+            .and_then(|pick| pick.mana_after_payment);
         if source_id == crate::card_id::ASTROBIOLOGIST_EFFECT {
-            actor.astrobiologist_play = self.cs.opp_hand.get(&ev.entity_id)
+            actor.astrobiologist_play = self
+                .cs
+                .opp_hand
+                .get(&ev.entity_id)
                 .and_then(|hand| self.confirmed_creator_pool_actor(hand, source_id))
-                .filter(|birth| birth.displayed_source == Some(source) && birth.action == actor.action)
+                .filter(|birth| {
+                    birth.displayed_source == Some(source) && birth.action == actor.action
+                })
                 .and_then(|birth| birth.astrobiologist_play);
         }
         actor.confirmed_by_creator = true;
@@ -3875,7 +4936,9 @@ impl Tracker {
             self.cs.history.opp_play_pools.get_mut(&(source, seq))
         {
             if actor.displayed_source_card_id.as_deref() == Some(source_id) {
-                revealed.entry(ev.entity_id).or_insert_with(|| ev.card_id.to_owned());
+                revealed
+                    .entry(ev.entity_id)
+                    .or_insert_with(|| ev.card_id.to_owned());
                 if let Some(hand) = self.cs.opp_hand.get_mut(&ev.entity_id) {
                     hand.generation_action = Some((source, seq));
                 }
@@ -3884,29 +4947,59 @@ impl Tracker {
     }
 
     fn reject_public_hand_result_creator(&mut self, entity: i64, creator: i64) {
-        if self.cs.murozond_members.get(&entity).is_some_and(|member| creator > 0 && member.source != creator) {
+        if self
+            .cs
+            .murozond_members
+            .get(&entity)
+            .is_some_and(|member| creator > 0 && member.source != creator)
+        {
             self.cs.murozond_members.swap_remove(&entity);
         }
-        let Some(hand) = self.cs.opp_hand.get_mut(&entity) else { return };
-        if hand.trust_fall.as_ref().is_some_and(|pick| creator > 0 && pick.source != creator) {
+        let Some(hand) = self.cs.opp_hand.get_mut(&entity) else {
+            return;
+        };
+        if hand
+            .trust_fall
+            .as_ref()
+            .is_some_and(|pick| creator > 0 && pick.source != creator)
+        {
             hand.trust_fall = None;
         }
-        if hand.ivory_discovery.as_ref().is_some_and(|pick| creator > 0 && pick.source != creator) {
+        if hand
+            .ivory_discovery
+            .as_ref()
+            .is_some_and(|pick| creator > 0 && pick.source != creator)
+        {
             hand.ivory_discovery = None;
         }
-        if hand.unchosen_options.as_ref().is_some_and(|choice| creator > 0 && choice.source != creator) {
+        if hand
+            .unchosen_options
+            .as_ref()
+            .is_some_and(|choice| creator > 0 && choice.source != creator)
+        {
             hand.unchosen_options = None;
         }
         if let Some(actor) = hand.creator_pool_actor.as_mut() {
-            if actor.displayed_source != Some(creator) && actor.public_hand_birth.is_some_and(|birth| {
-                matches!(birth.effect, crate::card_id::PublicHandEffect::Assembly { .. })
-            }) {
+            if actor.displayed_source != Some(creator)
+                && actor.public_hand_birth.is_some_and(|birth| {
+                    matches!(
+                        birth.effect,
+                        crate::card_id::PublicHandEffect::Assembly { .. }
+                    )
+                })
+            {
                 actor.public_hand_birth = None;
             }
         }
-        let Some(key) = hand.generation_action.filter(|(source, _)| creator > 0 && creator != *source)
-        else { return };
-        if let Some(PlayedPoolEvidence::Scion { picks, revealed }) = self.cs.history.opp_play_pools.get_mut(&key) {
+        let Some(key) = hand
+            .generation_action
+            .filter(|(source, _)| creator > 0 && creator != *source)
+        else {
+            return;
+        };
+        if let Some(PlayedPoolEvidence::Scion { picks, revealed }) =
+            self.cs.history.opp_play_pools.get_mut(&key)
+        {
             picks.shift_remove(&entity);
             revealed.shift_remove(&entity);
             hand.scion_runes = 0;
@@ -3914,7 +5007,9 @@ impl Tracker {
             return;
         }
         if hand.visible_card_id().is_some() {
-            if let Some(PlayedPoolEvidence::Creator { revealed, .. }) = self.cs.history.opp_play_pools.get_mut(&key) {
+            if let Some(PlayedPoolEvidence::Creator { revealed, .. }) =
+                self.cs.history.opp_play_pools.get_mut(&key)
+            {
                 if revealed.shift_remove(&entity).is_some() {
                     hand.generation_action = None;
                 }
@@ -3924,32 +5019,53 @@ impl Tracker {
 
     /// An actual cast enters PLAY. The unused candidates from the same effect stay in SETASIDE.
     fn note_direct_spell_result(&mut self, ev: &ZoneEv<'_>) {
-        if ev.to != "PLAY" || !matches!(ev.from, "CREATED" | "SETASIDE")
-            || ev.controller <= 0 || self.cs.my_player_id <= 0 || ev.controller == self.cs.my_player_id
-            || ev.from_controller.is_some() || ev.identity_changed || ev.setup_phase
-            || ev.synthesized_snapshot || ev.block_ctx.in_game_reset
+        if ev.to != "PLAY"
+            || !matches!(ev.from, "CREATED" | "SETASIDE")
+            || ev.controller <= 0
+            || self.cs.my_player_id <= 0
+            || ev.controller == self.cs.my_player_id
+            || ev.from_controller.is_some()
+            || ev.identity_changed
+            || ev.setup_phase
+            || ev.synthesized_snapshot
+            || ev.block_ctx.in_game_reset
         {
             return;
         }
         let (Some(source), Some(source_id), Some(seq), Some(origin)) = (
-            ev.block_ctx.creator_entity_id, ev.creator_card_id, ev.block_ctx.direct_created_play_seq,
+            ev.block_ctx.creator_entity_id,
+            ev.creator_card_id,
+            ev.block_ctx.direct_created_play_seq,
             ev.block_ctx.origin.as_deref(),
-        ) else { return };
+        ) else {
+            return;
+        };
         if origin.definition != crate::events::OriginDefinition::LiveCreationObserved
-            || origin.identity_changed || origin.forged == Some(true)
+            || origin.identity_changed
+            || origin.forged == Some(true)
             || origin.transformed_from_card.is_some_and(|dbf| dbf > 0)
-            || origin.creator.iter().chain(origin.displayed_creator.iter())
-                .any(|creator| creator.entity_id > 0 && (creator.entity_id != source.get()
-                    || (!creator.card_id.is_empty() && creator.card_id != source_id)))
+            || origin
+                .creator
+                .iter()
+                .chain(origin.displayed_creator.iter())
+                .any(|creator| {
+                    creator.entity_id > 0
+                        && (creator.entity_id != source.get()
+                            || (!creator.card_id.is_empty() && creator.card_id != source_id))
+                })
             || !self.direct_collectible_spell_source(source_id)
-            || !self.cards.get_by_alias(ev.card_id).is_some_and(|card| {
-                card.collectible && card.card_type.as_deref() == Some("SPELL")
-            })
+            || !self
+                .cards
+                .get_by_alias(ev.card_id)
+                .is_some_and(|card| card.collectible && card.card_type.as_deref() == Some("SPELL"))
         {
             return;
         }
         let mut actor = self.direct_pool_actor(
-            ev.controller, source.get(), source_id, Some(super::session::CreatorPoolAction::Play(seq)),
+            ev.controller,
+            source.get(),
+            source_id,
+            Some(super::session::CreatorPoolAction::Play(seq)),
         );
         actor.confirmed_by_creator = true;
         self.record_played_creator_pool(actor, false);
@@ -3957,13 +5073,17 @@ impl Tracker {
             self.cs.history.opp_play_pools.get_mut(&(source.get(), seq))
         {
             if actor.displayed_source_card_id.as_deref() == Some(source_id) {
-                revealed.entry(ev.entity_id).or_insert_with(|| ev.card_id.to_owned());
+                revealed
+                    .entry(ev.entity_id)
+                    .or_insert_with(|| ev.card_id.to_owned());
             }
         }
     }
 
     pub(super) fn is_spell_card(&self, id: &str) -> bool {
-        self.cards.get_by_alias(id).is_some_and(|card| card.card_type.as_deref() == Some("SPELL"))
+        self.cards
+            .get_by_alias(id)
+            .is_some_and(|card| card.card_type.as_deref() == Some("SPELL"))
     }
 
     fn note_deck_cast_result(&mut self, ev: &ZoneEv<'_>) {
@@ -3971,95 +5091,175 @@ impl Tracker {
             ev.block_ctx.deck_cast_action,
             ev.block_ctx.block_source_entity,
             ev.block_ctx.draw_source_card_id.as_deref(),
-        ) else { return };
-        if self.cs.my_player_id <= 0 || ev.controller <= 0 || ev.controller == self.cs.my_player_id
-            || ev.setup_phase || ev.synthesized_snapshot || ev.identity_changed
-            || ev.from_controller.is_some() || ev.block_ctx.in_game_reset
+        ) else {
+            return;
+        };
+        if self.cs.my_player_id <= 0
+            || ev.controller <= 0
+            || ev.controller == self.cs.my_player_id
+            || ev.setup_phase
+            || ev.synthesized_snapshot
+            || ev.identity_changed
+            || ev.from_controller.is_some()
+            || ev.block_ctx.in_game_reset
         {
             return;
         }
         let hidden = ev.card_id.is_empty();
         let secret_only = crate::card_id::casts_secret_from_deck(card_id);
         if (hidden && (ev.to != "SECRET" || (!secret_only && !ev.block_ctx.entering_secret)))
-            || (!hidden && (!self.is_spell_card(ev.card_id)
-                || (secret_only && !self.is_secret_card(Some(ev.card_id)))))
+            || (!hidden
+                && (!self.is_spell_card(ev.card_id)
+                    || (secret_only && !self.is_secret_card(Some(ev.card_id)))))
         {
             return;
         }
         let seq = action.seq();
-        let evidence = self.cs.history.opp_play_pools.entry((source, seq))
+        let evidence = self
+            .cs
+            .history
+            .opp_play_pools
+            .entry((source, seq))
             .or_insert_with(|| PlayedPoolEvidence::DeckCast {
                 source: card_id.to_owned(),
                 action,
                 revealed: IndexMap::new(),
             });
-        let PlayedPoolEvidence::DeckCast { source: recorded, action: recorded_action, revealed } = evidence else { return };
+        let PlayedPoolEvidence::DeckCast {
+            source: recorded,
+            action: recorded_action,
+            revealed,
+        } = evidence
+        else {
+            return;
+        };
         if recorded != card_id || *recorded_action != action {
             return;
         }
         if !hidden {
-            revealed.entry(ev.entity_id).or_insert_with(|| ev.card_id.to_owned());
+            revealed
+                .entry(ev.entity_id)
+                .or_insert_with(|| ev.card_id.to_owned());
         } else {
-            self.cs.secret_hand_origins.insert(ev.entity_id, super::session::SecretHandOrigin {
-                source: card_id.to_owned(),
-                entity: source,
-                controller: ev.controller,
-                proxy: None,
-                action: Some(seq),
-                candidates: Box::default(),
-                creator_conflicted: false,
-                deck_cast: true,
-                pending_direct_actor: None,
-            });
+            let mut saved =
+                super::session::SecretHandOrigin::new(card_id, source, ev.controller, Some(seq));
+            saved.deck_cast = true;
+            self.cs.secret_hand_origins.insert(ev.entity_id, saved);
         }
     }
 
     /// A publicly named discard identifies the generated card without counting it as played.
     fn note_discarded_pool_result(&mut self, ev: &ZoneEv<'_>) {
         use super::session::CreatorPoolAction;
-        if ev.synthesized_snapshot || ev.block_ctx.in_game_reset || ev.identity_changed || ev.card_id.is_empty() {
+        if ev.synthesized_snapshot
+            || ev.block_ctx.in_game_reset
+            || ev.identity_changed
+            || ev.card_id.is_empty()
+        {
             return;
         }
-        let Some(hand) = self.cs.opp_hand.get(&ev.entity_id) else { return };
-        let Some((source, seq)) = hand.generation_action else { return };
-        let Some(origin) = ev.block_ctx.origin.as_deref() else { return };
-        let Some(creator) = hand.creator_pool_actor.as_ref().and_then(|a| a.displayed_source_card_id.as_deref()) else { return };
-        let Some(actor) = self.confirmed_creator_pool_actor(hand, creator) else { return };
-        if actor.side != MatchSide::Opp || actor.displayed_source != Some(source)
+        let Some(hand) = self.cs.opp_hand.get(&ev.entity_id) else {
+            return;
+        };
+        let Some((source, seq)) = hand.generation_action else {
+            return;
+        };
+        let Some(origin) = ev.block_ctx.origin.as_deref() else {
+            return;
+        };
+        let Some(creator) = hand
+            .creator_pool_actor
+            .as_ref()
+            .and_then(|a| a.displayed_source_card_id.as_deref())
+        else {
+            return;
+        };
+        let Some(actor) = self.confirmed_creator_pool_actor(hand, creator) else {
+            return;
+        };
+        if actor.side != MatchSide::Opp
+            || actor.displayed_source != Some(source)
             || !matches!(actor.action.as_ref(), Some(action) if action.seq() == seq && match action {
                 CreatorPoolAction::Location(activation) => activation.is_confirmed(),
                 CreatorPoolAction::Play(_) | CreatorPoolAction::Trigger(_) | CreatorPoolAction::SecretTrigger { .. } => true,
             })
-            || hand.origin != OppHandOrigin::Created || hand.private_discover_draw(Some(creator))
-            || hand.forged_in_hand || hand.visible_card_id().is_some_and(|id| id != ev.card_id)
+            || hand.origin != OppHandOrigin::Created
+            || hand.private_discover_draw(Some(creator))
+            || hand.forged_in_hand
+            || hand.visible_card_id().is_some_and(|id| id != ev.card_id)
             || ev.creator_card_id.is_some_and(|id| id != creator)
-            || self.cs.displayed_hand_creators.get(&ev.entity_id).is_some_and(|id| *id != source)
-            || origin.identity_changed || origin.forged == Some(true)
-            || origin.transformed_from_card.is_some_and(|id| id > 0) || origin.transform_count.unwrap_or(0) > 0
+            || self
+                .cs
+                .displayed_hand_creators
+                .get(&ev.entity_id)
+                .is_some_and(|id| *id != source)
+            || origin.identity_changed
+            || origin.forged == Some(true)
+            || origin.transformed_from_card.is_some_and(|id| id > 0)
+            || origin.transform_count.unwrap_or(0) > 0
             || (!crate::card_id::discovers_at_remaining_mana(creator)
-                && self.observed_creator_filter(creator, ev.entity_id).is_none())
+                && self
+                    .observed_creator_filter(creator, ev.entity_id)
+                    .is_none())
         {
             return;
         }
-        let mut reported = origin.creator.iter().chain(&origin.displayed_creator).filter(|r| r.entity_id > 0);
-        if !reported.clone().any(|r| r.entity_id == source && r.card_id == creator)
-            || reported.any(|r| r.entity_id != source || (!r.card_id.is_empty() && r.card_id != creator))
+        let mut reported = origin
+            .creator
+            .iter()
+            .chain(&origin.displayed_creator)
+            .filter(|r| r.entity_id > 0);
+        if !reported
+            .clone()
+            .any(|r| r.entity_id == source && r.card_id == creator)
+            || reported
+                .any(|r| r.entity_id != source || (!r.card_id.is_empty() && r.card_id != creator))
         {
             return;
         }
-        if let Some(PlayedPoolEvidence::Creator { revealed, .. }) = self.cs.history.opp_play_pools.get_mut(&(source, seq)) {
-            revealed.entry(ev.entity_id).or_insert_with(|| ev.card_id.to_owned());
+        if let Some(PlayedPoolEvidence::Creator { revealed, .. }) =
+            self.cs.history.opp_play_pools.get_mut(&(source, seq))
+        {
+            revealed
+                .entry(ev.entity_id)
+                .or_insert_with(|| ev.card_id.to_owned());
         }
     }
 
     fn note_pillar_hand_face(&mut self, entity: i64, face: &str, creator: Option<&str>) {
-        if face.is_empty() || creator.is_some_and(|id| id != "DEEP_999t3") { return; }
-        let Some(choice) = self.cs.opp_hand.get(&entity).and_then(|hand| hand.unchosen_options.as_deref()) else { return };
-        let Some(peer) = choice.paired_entity else { return };
+        if face.is_empty() || creator.is_some_and(|id| id != "DEEP_999t3") {
+            return;
+        }
+        let Some(choice) = self
+            .cs
+            .opp_hand
+            .get(&entity)
+            .and_then(|hand| hand.unchosen_options.as_deref())
+        else {
+            return;
+        };
+        let Some(peer) = choice.paired_entity else {
+            return;
+        };
         let source = choice.source;
-        if self.cs.displayed_hand_creators.get(&entity).is_some_and(|id| *id != source) { return; }
-        let Some(other) = self.cs.opp_hand.get_mut(&peer).and_then(|slot| slot.unchosen_options.as_deref_mut()) else { return };
-        if other.paired_entity == Some(entity) && other.source == source && other.others.len() == 2 {
+        if self
+            .cs
+            .displayed_hand_creators
+            .get(&entity)
+            .is_some_and(|id| *id != source)
+        {
+            return;
+        }
+        let Some(other) = self
+            .cs
+            .opp_hand
+            .get_mut(&peer)
+            .and_then(|slot| slot.unchosen_options.as_deref_mut())
+        else {
+            return;
+        };
+        if other.paired_entity == Some(entity) && other.source == source && other.others.len() == 2
+        {
             if let Some(index) = other.others.iter().position(|id| id == face) {
                 other.others.remove(index);
             }
@@ -4071,64 +5271,105 @@ impl Tracker {
         if ev.synthesized_snapshot || ev.block_ctx.in_game_reset {
             return;
         }
-        let Some(origin) = ev.block_ctx.origin.as_deref() else { return };
+        let Some(origin) = ev.block_ctx.origin.as_deref() else {
+            return;
+        };
         if self.note_attack_pool_result(ev, origin) {
             return;
         }
-        if origin.identity_changed || origin.forged == Some(true)
+        if origin.identity_changed
+            || origin.forged == Some(true)
             || origin.transformed_from_card.is_some_and(|dbf| dbf > 0)
         {
             self.note_transformed_generation_result(ev, origin);
             return;
         }
-        if ev.from == "HAND" && ev.from_controller.is_none() && !ev.identity_changed
-            && ev.controller > 0 && ev.controller != self.cs.my_player_id {
+        if ev.from == "HAND"
+            && ev.from_controller.is_none()
+            && !ev.identity_changed
+            && ev.controller > 0
+            && ev.controller != self.cs.my_player_id
+        {
             self.note_pillar_hand_face(ev.entity_id, ev.card_id, ev.creator_card_id);
         }
         let hand = self.cs.opp_hand.get(&ev.entity_id);
-        if hand.is_some_and(|hand| hand.forged_in_hand
-            || hand.visible_card_id().is_some_and(|known| known != ev.card_id))
-        {
+        if hand.is_some_and(|hand| {
+            hand.forged_in_hand
+                || hand
+                    .visible_card_id()
+                    .is_some_and(|known| known != ev.card_id)
+        }) {
             return;
         }
-        if let Some(birth) = self.cs.history.opp_dark_gift_births.swap_remove(&ev.entity_id) {
+        if let Some(birth) = self
+            .cs
+            .history
+            .opp_dark_gift_births
+            .swap_remove(&ev.entity_id)
+        {
             if !birth.matches_origin(origin) {
                 return;
             }
-            if let Some(PlayedPoolEvidence::Creator { actor, revealed }) =
-                self.cs.history.opp_play_pools.get_mut(&(birth.source, birth.seq))
+            if let Some(PlayedPoolEvidence::Creator { actor, revealed }) = self
+                .cs
+                .history
+                .opp_play_pools
+                .get_mut(&(birth.source, birth.seq))
             {
                 if ev.creator_card_id.is_none_or(|id| {
                     actor.displayed_source_card_id.as_deref() == Some(id)
                         || (id == crate::card_id::DARK_GIFT_PROXY
-                            && origin.creator.as_ref().is_some_and(|creator| birth.matches_proxy(creator)))
+                            && origin
+                                .creator
+                                .as_ref()
+                                .is_some_and(|creator| birth.matches_proxy(creator)))
                 }) {
-                    revealed.entry(ev.entity_id).or_insert_with(|| ev.card_id.to_owned());
+                    revealed
+                        .entry(ev.entity_id)
+                        .or_insert_with(|| ev.card_id.to_owned());
                 }
             }
             return;
         }
         let Some(hand) = hand else { return };
         if let Some(pool) = self.confirmed_hand_copy_origin(hand) {
-            if let Some(seq) = pool.play_seq.filter(|_| ev.from_controller.is_none()
-                && ev.creator_card_id.is_none_or(|id| strip_set_prefix(id) == crate::card_id::DEJA_VU)
-                && origin.creator.iter().chain(origin.displayed_creator.iter()).all(|creator| {
-                    creator.entity_id <= 0 || creator.entity_id == pool.source_entity
-                }))
-            {
+            if let Some(seq) = pool.play_seq.filter(|_| {
+                ev.from_controller.is_none()
+                    && ev
+                        .creator_card_id
+                        .is_none_or(|id| strip_set_prefix(id) == crate::card_id::DEJA_VU)
+                    && origin
+                        .creator
+                        .iter()
+                        .chain(origin.displayed_creator.iter())
+                        .all(|creator| {
+                            creator.entity_id <= 0 || creator.entity_id == pool.source_entity
+                        })
+            }) {
                 self.note_hand_copy_result(pool.source_entity, seq, ev.entity_id, ev.card_id);
             }
             return;
         }
-        let Some(creator) = hand.creator_pool_actor.as_ref()
+        let Some(creator) = hand
+            .creator_pool_actor
+            .as_ref()
             .and_then(|actor| actor.displayed_source_card_id.as_deref())
-        else { return };
-        let Some(actor) = self.confirmed_creator_pool_actor(hand, creator) else { return };
-        let (Some(source), Some(action)) = (actor.displayed_source, actor.action.as_ref()) else { return };
+        else {
+            return;
+        };
+        let Some(actor) = self.confirmed_creator_pool_actor(hand, creator) else {
+            return;
+        };
+        let (Some(source), Some(action)) = (actor.displayed_source, actor.action.as_ref()) else {
+            return;
+        };
         let seq = action.seq();
         if hand.private_discover_draw(Some(creator))
             || ev.creator_card_id.is_some_and(|id| id != creator)
-            || origin.creator.iter().chain(origin.displayed_creator.iter())
+            || origin
+                .creator
+                .iter()
+                .chain(origin.displayed_creator.iter())
                 .any(|reported| reported.entity_id > 0 && reported.entity_id != source)
         {
             return;
@@ -4143,24 +5384,36 @@ impl Tracker {
         }
         let revealed = match self.cs.history.opp_play_pools.get_mut(&(source, seq)) {
             Some(PlayedPoolEvidence::Creator { revealed, .. }) => Some(revealed),
-            Some(PlayedPoolEvidence::Amalgam { revealed, .. }) if effect == Some(crate::card_id::PublicHandEffect::AmalgamTribe) =>
-                Some(revealed),
+            Some(PlayedPoolEvidence::Amalgam { revealed, .. })
+                if effect == Some(crate::card_id::PublicHandEffect::AmalgamTribe) =>
+            {
+                Some(revealed)
+            }
             _ => None,
         };
         if let Some(revealed) = revealed {
-            revealed.entry(ev.entity_id).or_insert_with(|| ev.card_id.to_owned());
+            revealed
+                .entry(ev.entity_id)
+                .or_insert_with(|| ev.card_id.to_owned());
         }
     }
 
     pub(super) fn note_hand_copy_result(
-        &mut self, source: i64, seq: std::num::NonZeroI64, entity: i64, id: &str,
+        &mut self,
+        source: i64,
+        seq: std::num::NonZeroI64,
+        entity: i64,
+        id: &str,
     ) {
         if let Some(PlayedPoolEvidence::HandCopy { pool, revealed }) =
             self.cs.history.opp_play_pools.get_mut(&(source, seq))
         {
-            if pool.unknown_count > 0 || pool.cards.values().any(|candidate| {
-                strip_set_prefix(candidate) == strip_set_prefix(id)
-            }) {
+            if pool.unknown_count > 0
+                || pool
+                    .cards
+                    .values()
+                    .any(|candidate| strip_set_prefix(candidate) == strip_set_prefix(id))
+            {
                 revealed.entry(entity).or_insert_with(|| id.to_owned());
             }
         }
@@ -4168,98 +5421,173 @@ impl Tracker {
 
     /// Handle a played product of an attack-based pool, with the original identity if proven.
     fn note_attack_pool_result(
-        &mut self, ev: &ZoneEv<'_>, origin: &crate::events::EntityOriginObservation,
+        &mut self,
+        ev: &ZoneEv<'_>,
+        origin: &crate::events::EntityOriginObservation,
     ) -> bool {
-        let Some(hand) = self.cs.opp_hand.get(&ev.entity_id) else { return false };
-        let Some((seq, pick)) = hand.attack_pool_play_seq.zip(self.confirmed_attack_pool_pick(hand))
-        else { return false };
-        if ev.from_controller.is_some() || hand.forged_in_hand || origin.forged == Some(true)
-            || hand.visible_card_id().is_some_and(|known| known != ev.card_id)
-            || ev.creator_card_id.is_some_and(|id| strip_set_prefix(id) != pick.creator)
-            || origin.creator.iter().chain(origin.displayed_creator.iter()).any(|creator| {
-                creator.entity_id > 0 && (creator.entity_id != pick.source_entity
-                    || (!creator.card_id.is_empty() && strip_set_prefix(&creator.card_id) != pick.creator))
-            })
+        let Some(hand) = self.cs.opp_hand.get(&ev.entity_id) else {
+            return false;
+        };
+        let Some((seq, pick)) = hand
+            .attack_pool_play_seq
+            .zip(self.confirmed_attack_pool_pick(hand))
+        else {
+            return false;
+        };
+        if ev.from_controller.is_some()
+            || hand.forged_in_hand
+            || origin.forged == Some(true)
+            || hand
+                .visible_card_id()
+                .is_some_and(|known| known != ev.card_id)
+            || ev
+                .creator_card_id
+                .is_some_and(|id| strip_set_prefix(id) != pick.creator)
+            || origin
+                .creator
+                .iter()
+                .chain(origin.displayed_creator.iter())
+                .any(|creator| {
+                    creator.entity_id > 0
+                        && (creator.entity_id != pick.source_entity
+                            || (!creator.card_id.is_empty()
+                                && strip_set_prefix(&creator.card_id) != pick.creator))
+                })
         {
             return true;
         }
-        let result = if origin.identity_changed || origin.transformed_from_card.is_some_and(|dbf| dbf > 0) {
-            // Titanographer Osk changes into its Titan-specific form in hand.
-            // The public original dbfId and the revealed form must both identify Osk.
-            if !ev.card_id.starts_with("TLC_452t")
-                || origin.transformed_from_card.and_then(|dbf| self.card_id_of_dbf(dbf)).as_deref() != Some("TLC_452")
-            {
-                return true;
-            }
-            "TLC_452"
-        } else {
-            ev.card_id
-        };
-        if let Some(PlayedPoolEvidence::Attacks { source, revealed, .. }) =
-            self.cs.history.opp_play_pools.get_mut(&(pick.source_entity, seq))
+        let result =
+            if origin.identity_changed || origin.transformed_from_card.is_some_and(|dbf| dbf > 0) {
+                // Titanographer Osk changes into its Titan-specific form in hand.
+                // The public original dbfId and the revealed form must both identify Osk.
+                if !ev.card_id.starts_with("TLC_452t")
+                    || origin
+                        .transformed_from_card
+                        .and_then(|dbf| self.card_id_of_dbf(dbf))
+                        .as_deref()
+                        != Some("TLC_452")
+                {
+                    return true;
+                }
+                "TLC_452"
+            } else {
+                ev.card_id
+            };
+        if let Some(PlayedPoolEvidence::Attacks {
+            source, revealed, ..
+        }) = self
+            .cs
+            .history
+            .opp_play_pools
+            .get_mut(&(pick.source_entity, seq))
         {
             if *source == pick.creator {
-                revealed.entry(ev.entity_id).or_insert_with(|| result.to_owned());
+                revealed
+                    .entry(ev.entity_id)
+                    .or_insert_with(|| result.to_owned());
             }
         }
         true
     }
 
     fn note_transformed_generation_result(
-        &mut self, ev: &ZoneEv<'_>, origin: &crate::events::EntityOriginObservation,
+        &mut self,
+        ev: &ZoneEv<'_>,
+        origin: &crate::events::EntityOriginObservation,
     ) {
         if ev.from_controller.is_some() {
             return;
         }
-        let Some(key) = self.cs.opp_hand.get(&ev.entity_id).and_then(|hand| hand.generation_action)
-        else { return };
-        let Some(original) = origin.transformed_from_card.filter(|dbf| *dbf > 0)
-            .and_then(|dbf| self.card_id_of_dbf(dbf)) else { return };
+        let Some(key) = self
+            .cs
+            .opp_hand
+            .get(&ev.entity_id)
+            .and_then(|hand| hand.generation_action)
+        else {
+            return;
+        };
+        let Some(original) = origin
+            .transformed_from_card
+            .filter(|dbf| *dbf > 0)
+            .and_then(|dbf| self.card_id_of_dbf(dbf))
+        else {
+            return;
+        };
         let Some(record @ PlayedPoolEvidence::Creator { actor, .. }) =
-            self.cs.history.opp_play_pools.get(&key) else { return };
-        let Some(source_id) = actor.displayed_source_card_id.as_deref() else { return };
+            self.cs.history.opp_play_pools.get(&key)
+        else {
+            return;
+        };
+        let Some(source_id) = actor.displayed_source_card_id.as_deref() else {
+            return;
+        };
 
         // A single confirmed Forge has a known original-to-result pair. Miraleth's
         // own shifting effect keeps its original dbfId across in-hand copies.
         let proven = if origin.forged == Some(true) {
             origin.transform_count == Some(1)
                 && crate::card_id::forged_variant(&original) == Some(ev.card_id)
-                && origin.creator.iter().chain(origin.displayed_creator.iter()).all(|creator| {
-                    creator.entity_id == 0 || creator.entity_id == key.0
-                        || actor.matches_dark_gift_proxy(creator.entity_id, &creator.card_id)
-                })
+                && origin
+                    .creator
+                    .iter()
+                    .chain(origin.displayed_creator.iter())
+                    .all(|creator| {
+                        creator.entity_id == 0
+                            || creator.entity_id == key.0
+                            || actor.matches_dark_gift_proxy(creator.entity_id, &creator.card_id)
+                    })
         } else {
-            original == "DINO_407" && origin.shifting == Some(true)
+            original == "DINO_407"
+                && origin.shifting == Some(true)
                 && origin.transform_count.is_some_and(|count| count > 0)
-                && self.cards.get_by_alias(ev.card_id).is_some_and(|card| {
-                    card.card_type.as_deref() == Some("MINION")
-                })
+                && self
+                    .cards
+                    .get_by_alias(ev.card_id)
+                    .is_some_and(|card| card.card_type.as_deref() == Some("MINION"))
         };
-        if !proven || self.played_pool_related(source_id, record).is_some_and(|pool| {
-            !pool.cards.iter().chain(pool.branches.iter().flatten().flat_map(|b| &b.cards))
-                .any(|card| crate::card_id::strip_set_prefix(&card.card_id)
-                    == crate::card_id::strip_set_prefix(&original))
-        }) {
+        if !proven
+            || self
+                .played_pool_related(source_id, record)
+                .is_some_and(|pool| {
+                    !pool
+                        .cards
+                        .iter()
+                        .chain(pool.branches.iter().flatten().flat_map(|b| &b.cards))
+                        .any(|card| {
+                            crate::card_id::strip_set_prefix(&card.card_id)
+                                == crate::card_id::strip_set_prefix(&original)
+                        })
+                })
+        {
             return;
         }
-        if let Some(PlayedPoolEvidence::Creator { revealed, .. }) = self.cs.history.opp_play_pools.get_mut(&key) {
+        if let Some(PlayedPoolEvidence::Creator { revealed, .. }) =
+            self.cs.history.opp_play_pools.get_mut(&key)
+        {
             revealed.entry(ev.entity_id).or_insert(original);
         }
     }
 
     fn note_breakout_spell_reveal(&mut self, entity: i64, id: &str, creator_entity: Option<i64>) {
-        let Some(hand) = self.cs.opp_hand.get(&entity) else { return };
-        let Some((actor, _, birth)) = self.confirmed_public_hand_birth(hand) else { return };
+        let Some(hand) = self.cs.opp_hand.get(&entity) else {
+            return;
+        };
+        let Some((actor, _, birth)) = self.confirmed_public_hand_birth(hand) else {
+            return;
+        };
         if birth.effect != crate::card_id::PublicHandEffect::BreakoutSpell
-            || !self.cards.get_by_alias(id).is_some_and(|card| {
-                card.card_type.as_deref() == Some("SPELL") && card.cost >= 5
-            })
+            || !self
+                .cards
+                .get_by_alias(id)
+                .is_some_and(|card| card.card_type.as_deref() == Some("SPELL") && card.cost >= 5)
         {
             return;
         }
         let (Some(source), Some(super::session::CreatorPoolAction::Play(seq))) =
             (actor.displayed_source, actor.action.as_ref())
-        else { return };
+        else {
+            return;
+        };
         if creator_entity.is_some_and(|creator| creator != source) {
             return;
         }
@@ -4272,21 +5600,29 @@ impl Tracker {
 
     /// Reuse the original generation context when the same unchanged card is drawn back.
     fn dark_gift_redraw(&self, ev: &ZoneEv<'_>, from_mine: bool) -> Option<CreatorPoolActor> {
-        if ev.from != "DECK" || from_mine || !ev.card_id.is_empty()
-            || ev.synthesized_snapshot || ev.identity_changed || ev.block_ctx.in_game_reset
+        if ev.from != "DECK"
+            || from_mine
+            || !ev.card_id.is_empty()
+            || ev.synthesized_snapshot
+            || ev.identity_changed
+            || ev.block_ctx.in_game_reset
         {
             return None;
         }
         let origin = ev.block_ctx.origin.as_deref()?;
         let birth = self.cs.history.opp_dark_gift_births.get(&ev.entity_id)?;
-        if origin.identity_changed || origin.forged == Some(true)
+        if origin.identity_changed
+            || origin.forged == Some(true)
             || origin.transformed_from_card.is_some_and(|dbf| dbf > 0)
             || !birth.matches_origin(origin)
         {
             return None;
         }
-        let PlayedPoolEvidence::Creator { actor, .. } =
-            self.cs.history.opp_play_pools.get(&(birth.source, birth.seq))?
+        let PlayedPoolEvidence::Creator { actor, .. } = self
+            .cs
+            .history
+            .opp_play_pools
+            .get(&(birth.source, birth.seq))?
         else {
             return None;
         };
@@ -4296,7 +5632,7 @@ impl Tracker {
         });
         (actor.confirmed_by_creator
             || self.cs.displayed_hand_creators.get(&ev.entity_id) == Some(&birth.source))
-            .then_some(actor)
+        .then_some(actor)
     }
 
     /// 对手手牌逐张追踪（入手）。
@@ -4325,7 +5661,11 @@ impl Tracker {
                 rec.arcanomicon_leyline = None;
                 if let Some(actor) = rec.creator_pool_actor.as_mut() {
                     actor.discover_mana = None;
-                    if actor.displayed_source_card_id.as_deref().is_some_and(crate::card_id::discovers_at_remaining_mana) {
+                    if actor
+                        .displayed_source_card_id
+                        .as_deref()
+                        .is_some_and(crate::card_id::discovers_at_remaining_mana)
+                    {
                         actor.action = None;
                     }
                     if actor.public_hand_birth.is_some_and(|birth| {
@@ -4367,11 +5707,22 @@ impl Tracker {
                 };
                 let created_in_hand =
                     !ev.synthesized_snapshot && matches!(ev.from, "SETASIDE" | "CREATED");
-                let excavated_treasure = ev.block_ctx.excavate_hand_birth
-                    .filter(|(_, owner, _)| created_in_hand && !ev.setup_phase && !ev.identity_changed
-                        && card_id.is_none() && *owner == ev.controller)
+                let excavated_treasure = ev
+                    .block_ctx
+                    .excavate_hand_birth
+                    .filter(|(_, owner, _)| {
+                        created_in_hand
+                            && !ev.setup_phase
+                            && !ev.identity_changed
+                            && card_id.is_none()
+                            && *owner == ev.controller
+                    })
                     .and_then(|(actor, owner, tier)| {
-                        let obtained = if tier == 0 { self.excavate_max(owner)? } else { tier };
+                        let obtained = if tier == 0 {
+                            self.highest_reachable_excavate_tier(owner)?
+                        } else {
+                            tier
+                        };
                         let cards = self.excavate_rewards(owner, obtained);
                         (!cards.is_empty()).then_some((actor, cards))
                     });
@@ -4381,194 +5732,271 @@ impl Tracker {
                 let runic_discovery = (created_in_hand && !ev.setup_phase && card_id.is_none())
                     .then(|| self.runic_discovery_at_birth(ev))
                     .flatten();
-                let (coin_birth, aya_coin) = (created_in_hand && !ev.setup_phase && card_id.is_none())
-                    .then(|| self.generated_coin_at_birth(ev))
-                    .flatten()
-                    .map_or((None, None), |(birth, replacement)| (Some(birth), replacement));
-                let dark_gift_creator = ev.block_ctx.dark_gift_creator.as_ref()
-                    .filter(|source| {
-                        !ev.synthesized_snapshot
-                            && !ev.block_ctx.in_game_reset
-                            && !ev.identity_changed
-                            && (source.card_id == "EDR_882"
-                                || (created_in_hand
-                                    && self.shared_creator_filter(&source.card_id, ev.entity_id).is_some()))
-                    });
+                let (coin_birth, aya_coin) =
+                    (created_in_hand && !ev.setup_phase && card_id.is_none())
+                        .then(|| self.generated_coin_at_birth(ev))
+                        .flatten()
+                        .map_or((None, None), |(birth, replacement)| {
+                            (Some(birth), replacement)
+                        });
+                let dark_gift_creator = ev.block_ctx.dark_gift_creator.as_ref().filter(|source| {
+                    !ev.synthesized_snapshot
+                        && !ev.block_ctx.in_game_reset
+                        && !ev.identity_changed
+                        && (source.card_id == "EDR_882"
+                            || (created_in_hand
+                                && self
+                                    .shared_creator_filter(&source.card_id, ev.entity_id)
+                                    .is_some()))
+                });
                 let dark_gift_proxy = dark_gift_creator
                     .and(ev.block_ctx.dark_gift_hand_proxy)
                     .map(|entity| entity.get());
-                let creator_pool_actor = (created_in_hand && !ev.setup_phase
+                let creator_pool_actor = (created_in_hand
+                    && !ev.setup_phase
                     && (card_id.is_none() || ev.block_ctx.astrobiologist_parent.is_some()))
-                    .then(|| {
-                        let (displayed_source, controller) = if let Some(source) = dark_gift_creator {
-                            (dark_gift_proxy.map(|_| source.entity_id), source.controller)
-                        } else if ev.creator_card_id.is_some() && ev.block_ctx.creator_controller > 0 {
-                            let source = ev.block_ctx.hidden_hand_pool_source
-                                .map(|(source, _)| source)
-                                .filter(|source| Some(*source) == ev.block_ctx.creator_entity_id.map(|id| id.get())
-                                    && ev.block_ctx.hidden_hand_pool_source_card_id.as_deref() == ev.creator_card_id);
-                            (source, ev.block_ctx.creator_controller)
-                        } else {
-                            let (source, controller) = ev.block_ctx.hidden_hand_pool_source?;
-                            (Some(source), controller)
-                        };
-                        let side = if controller == self.cs.my_player_id && controller > 0 {
-                            MatchSide::Me
-                        } else if controller == ev.controller && controller > 0 {
-                            MatchSide::Opp
-                        } else {
-                            return None;
-                        };
-                        let opposing_controller = if side == MatchSide::Me {
-                            ev.controller
-                        } else {
-                            self.cs.my_player_id
-                        };
-                        let opponent_class = self.current_pool_hero_class(opposing_controller);
-                        let opponent_class_changed = self.class_of_player(opposing_controller)
-                            .is_some_and(|initial| Some(&initial) != opponent_class.as_ref());
-                        use super::session::CreatorPoolAction;
-                        let action = displayed_source
-                            .filter(|_| !ev.synthesized_snapshot && !ev.identity_changed && !ev.block_ctx.in_game_reset)
-                            .and_then(|_| {
-                                let block = ev.block_ctx;
-                                block.location_activation.clone().map(CreatorPoolAction::Location)
-                                    .or_else(|| block.related_pool_play_seq.map(CreatorPoolAction::Play))
-                                    .or_else(|| block.related_pool_trigger_seq.map(CreatorPoolAction::Trigger))
+                .then(|| {
+                    let (displayed_source, controller) = if let Some(source) = dark_gift_creator {
+                        (dark_gift_proxy.map(|_| source.entity_id), source.controller)
+                    } else if ev.creator_card_id.is_some() && ev.block_ctx.creator_controller > 0 {
+                        let source = ev
+                            .block_ctx
+                            .hidden_hand_pool_source
+                            .map(|(source, _)| source)
+                            .filter(|source| {
+                                Some(*source) == ev.block_ctx.creator_entity_id.map(|id| id.get())
+                                    && ev.block_ctx.hidden_hand_pool_source_card_id.as_deref()
+                                        == ev.creator_card_id
                             });
-                        let displayed_source_card_id = displayed_source
-                            .and_then(|_| ev.block_ctx.hidden_hand_pool_source_card_id.clone());
-                        if displayed_source_card_id.as_deref().is_some_and(crate::card_id::discovers_at_remaining_mana)
-                            && ev.block_ctx.mana_discover.is_none() {
-                            return None;
-                        }
-                        if displayed_source_card_id.as_deref().or(ev.creator_card_id).map(crate::card_id::strip_set_prefix)
-                            == Some(crate::card_id::BLOODSCALP_STRATEGIST)
-                            && (!matches!(action, Some(CreatorPoolAction::Play(_))) || self.weapon_slot(controller).flatten().is_none()) {
-                            return None;
-                        }
-                        let deck_candidates = (action.is_some()
-                            && displayed_source_card_id.as_deref() == Some(crate::card_id::NIGHTMARE_FUEL))
-                            .then(|| self.nightmare_fuel_deck_candidates(side))
-                            .flatten();
-                        Some(CreatorPoolActor {
-                            side,
-                            hero: self.generation_hero(controller),
-                            opponent_class,
-                            opponent_class_changed,
-                            displayed_source,
-                            displayed_source_card_id,
-                            astrobiologist_play: ev.block_ctx.astrobiologist_parent.and_then(|parent| {
-                                let play = self.cs.astrobiologist_effects.get(&displayed_source?)?;
-                                (parent == play.0 && matches!(action, Some(CreatorPoolAction::Trigger(_)))).then_some(*play)
-                            }),
-                            dark_gift_proxy,
-                            deck_candidates,
-                            confirmed_by_creator: dark_gift_proxy.is_none()
-                                && ev.creator_card_id.is_some() && ev.block_ctx.creator_controller > 0,
-                            sands_of_time_rewound: action.as_ref()
-                                .and_then(|_| ev.block_ctx.sands_of_time_rewound),
-                            action,
-                            discover_mana: if ev.synthesized_snapshot || ev.identity_changed {
-                                None
-                            } else {
-                                displayed_source.and(ev.block_ctx.mana_discover).and_then(|pick| pick.mana_after_payment)
+                        (source, ev.block_ctx.creator_controller)
+                    } else {
+                        let (source, controller) = ev.block_ctx.hidden_hand_pool_source?;
+                        (Some(source), controller)
+                    };
+                    let side = if controller == self.cs.my_player_id && controller > 0 {
+                        MatchSide::Me
+                    } else if controller == ev.controller && controller > 0 {
+                        MatchSide::Opp
+                    } else {
+                        return None;
+                    };
+                    let opposing_controller = if side == MatchSide::Me {
+                        ev.controller
+                    } else {
+                        self.cs.my_player_id
+                    };
+                    let opponent_class = self.current_pool_hero_class(opposing_controller);
+                    let opponent_class_changed = self
+                        .class_of_player(opposing_controller)
+                        .is_some_and(|initial| Some(&initial) != opponent_class.as_ref());
+                    use super::session::CreatorPoolAction;
+                    let action = displayed_source
+                        .filter(|_| {
+                            !ev.synthesized_snapshot
+                                && !ev.identity_changed
+                                && !ev.block_ctx.in_game_reset
+                        })
+                        .and_then(|_| {
+                            let block = ev.block_ctx;
+                            block
+                                .location_activation
+                                .clone()
+                                .map(CreatorPoolAction::Location)
+                                .or_else(|| {
+                                    block.related_pool_play_seq.map(CreatorPoolAction::Play)
+                                })
+                                .or_else(|| {
+                                    block
+                                        .related_pool_trigger_seq
+                                        .map(CreatorPoolAction::Trigger)
+                                })
+                        });
+                    let displayed_source_card_id = displayed_source
+                        .and_then(|_| ev.block_ctx.hidden_hand_pool_source_card_id.clone());
+                    if displayed_source_card_id
+                        .as_deref()
+                        .is_some_and(crate::card_id::discovers_at_remaining_mana)
+                        && ev.block_ctx.mana_discover.is_none()
+                    {
+                        return None;
+                    }
+                    if displayed_source_card_id
+                        .as_deref()
+                        .or(ev.creator_card_id)
+                        .map(crate::card_id::strip_set_prefix)
+                        == Some(crate::card_id::BLOODSCALP_STRATEGIST)
+                        && (!matches!(action, Some(CreatorPoolAction::Play(_)))
+                            || self.weapon_slot(controller).flatten().is_none())
+                    {
+                        return None;
+                    }
+                    let deck_candidates = (action.is_some()
+                        && displayed_source_card_id.as_deref()
+                            == Some(crate::card_id::NIGHTMARE_FUEL))
+                    .then(|| self.nightmare_fuel_deck_candidates(side))
+                    .flatten();
+                    Some(CreatorPoolActor {
+                        side,
+                        hero: self.generation_hero(controller),
+                        opponent_class,
+                        opponent_class_changed,
+                        displayed_source,
+                        displayed_source_card_id,
+                        astrobiologist_play: ev.block_ctx.astrobiologist_parent.and_then(
+                            |parent| {
+                                let play =
+                                    self.cs.astrobiologist_effects.get(&displayed_source?)?;
+                                (parent == play.0
+                                    && matches!(action, Some(CreatorPoolAction::Trigger(_))))
+                                .then_some(*play)
                             },
-                            moon_blessing: ev.block_ctx.moon_blessing.map(|pick| {
-                                super::session::MoonBlessingBirth {
-                                    source_entity: pick.source_entity,
-                                    remaining_mana: pick.remaining_mana,
-                                    imbue: self.cs.imbue.get(&controller).copied(),
-                                }
-                            }),
-                            public_hand_birth: displayed_source
-                                .filter(|source| ev.block_ctx.block_source_entity == Some(*source)
-                                    && !ev.block_ctx.in_game_reset && !ev.identity_changed)
-                                .and_then(|source| {
-                                    let id = ev.block_ctx.draw_source_card_id.as_deref()?;
-                                    let gallywix = ev.block_ctx.gallywix_result.as_deref();
-                                    let mut target_dbf = gallywix.map(|birth| birth.card_id.as_str())
-                                        .or(ev.block_ctx.amalgam_target.as_deref())
-                                        .and_then(|target| self.cards.get_by_alias(target))
-                                        .map(|target| target.dbf_id);
-                                    let effect = if matches!(ev.block_ctx.public_hand_effect, Some(crate::card_id::PublicHandEffect::Assembly { .. })) {
-                                        self.rules.assemble()?.rule(id)?;
-                                        let selected_half = ev.block_ctx.assembly_donor.as_deref().and_then(|donor| {
+                        ),
+                        dark_gift_proxy,
+                        deck_candidates,
+                        confirmed_by_creator: dark_gift_proxy.is_none()
+                            && ev.creator_card_id.is_some()
+                            && ev.block_ctx.creator_controller > 0,
+                        sands_of_time_rewound: action
+                            .as_ref()
+                            .and(ev.block_ctx.sands_of_time_rewound),
+                        action,
+                        discover_mana: if ev.synthesized_snapshot || ev.identity_changed {
+                            None
+                        } else {
+                            displayed_source
+                                .and(ev.block_ctx.mana_discover)
+                                .and_then(|pick| pick.mana_after_payment)
+                        },
+                        moon_blessing: ev.block_ctx.moon_blessing.map(|pick| {
+                            super::session::MoonBlessingBirth {
+                                source_entity: pick.source_entity,
+                                remaining_mana: pick.remaining_mana,
+                                imbue: self.cs.imbue.get(&controller).copied(),
+                            }
+                        }),
+                        public_hand_birth: displayed_source
+                            .filter(|source| {
+                                ev.block_ctx.block_source_entity == Some(*source)
+                                    && !ev.block_ctx.in_game_reset
+                                    && !ev.identity_changed
+                            })
+                            .and_then(|source| {
+                                let id = ev.block_ctx.draw_source_card_id.as_deref()?;
+                                let gallywix = ev.block_ctx.gallywix_result.as_deref();
+                                let mut target_dbf = gallywix
+                                    .map(|birth| birth.card_id.as_str())
+                                    .or(ev.block_ctx.amalgam_target.as_deref())
+                                    .and_then(|target| self.cards.get_by_alias(target))
+                                    .map(|target| target.dbf_id);
+                                let effect = if matches!(
+                                    ev.block_ctx.public_hand_effect,
+                                    Some(crate::card_id::PublicHandEffect::Assembly { .. })
+                                ) {
+                                    self.rules.assemble()?.rule(id)?;
+                                    let selected_half =
+                                        ev.block_ctx.assembly_donor.as_deref().and_then(|donor| {
                                             target_dbf = Some(self.assembly_donor_dbf(donor)?);
                                             Some(donor.half)
                                         });
-                                        crate::card_id::PublicHandEffect::Assembly { selected_half }
-                                    } else if let Some(birth) = gallywix.filter(|_| target_dbf.is_some()
-                                        && crate::card_id::strip_set_prefix(id) == crate::card_id::GALLYWIX
-                                    ) {
-                                        crate::card_id::PublicHandEffect::Gallywix { copied_from: birth.copied_from }
-                                    } else if target_dbf.is_some()
-                                        && crate::card_id::strip_set_prefix(id) == crate::card_id::AMALGAM_OF_THE_DEEP
-                                    {
-                                        crate::card_id::PublicHandEffect::AmalgamTribe
-                                    } else {
-                                        ev.block_ctx.public_hand_effect
-                                            .or_else(|| crate::card_id::public_hand_effect(id))?
-                                    };
-                                    let generation_cost = match effect {
-                                        crate::card_id::PublicHandEffect::JadeGuardians { unpublished_payments } => {
-                                            let paid = self.cs.history.two_mana.opp.saturating_add(i64::from(unpublished_payments));
-                                            (!self.cs.play_timeline.has_gap() || paid >= 8).then(|| 8 - paid.clamp(0, 8))
-                                        }
-                                        crate::card_id::PublicHandEffect::MerithraDiscount => Some(1),
-                                        _ => None,
-                                    };
-                                    Some(super::session::PublicHandBirth {
-                                        pending_assembly_option: ev.block_ctx.assembly_option.filter(|_| {
-                                            matches!(effect, crate::card_id::PublicHandEffect::Assembly { selected_half: None })
-                                        }),
-                                        effect,
-                                        generation_cost,
-                                        target_dbf,
-                                        script_value: self.cs.script_data_num1.get(&source).copied(),
-                                        health_payment_turn: (
-                                            effect == crate::card_id::PublicHandEffect::OnyxiaMinion
-                                                && self.cs.game.turn > 0
-                                        ).then_some(self.cs.game.turn),
-                                    })
-                                }),
-                        })
+                                    crate::card_id::PublicHandEffect::Assembly { selected_half }
+                                } else if let Some(birth) = gallywix.filter(|_| {
+                                    target_dbf.is_some()
+                                        && crate::card_id::strip_set_prefix(id)
+                                            == crate::card_id::GALLYWIX
+                                }) {
+                                    crate::card_id::PublicHandEffect::Gallywix {
+                                        copied_from: birth.copied_from,
+                                    }
+                                } else if target_dbf.is_some()
+                                    && crate::card_id::strip_set_prefix(id)
+                                        == crate::card_id::AMALGAM_OF_THE_DEEP
+                                {
+                                    crate::card_id::PublicHandEffect::AmalgamTribe
+                                } else {
+                                    ev.block_ctx
+                                        .public_hand_effect
+                                        .or_else(|| crate::card_id::public_hand_effect(id))?
+                                };
+                                let generation_cost = match effect {
+                                    crate::card_id::PublicHandEffect::JadeGuardians {
+                                        unpublished_payments,
+                                    } => {
+                                        let paid = self
+                                            .cs
+                                            .history
+                                            .two_mana
+                                            .opp
+                                            .saturating_add(i64::from(unpublished_payments));
+                                        (!self.cs.play_timeline.has_gap() || paid >= 8)
+                                            .then(|| 8 - paid.clamp(0, 8))
+                                    }
+                                    crate::card_id::PublicHandEffect::MerithraDiscount => Some(1),
+                                    _ => None,
+                                };
+                                Some(super::session::PublicHandBirth {
+                                    pending_assembly_option: ev.block_ctx.assembly_option.filter(
+                                        |_| {
+                                            matches!(
+                                                effect,
+                                                crate::card_id::PublicHandEffect::Assembly {
+                                                    selected_half: None
+                                                }
+                                            )
+                                        },
+                                    ),
+                                    effect,
+                                    generation_cost,
+                                    target_dbf,
+                                    script_value: self.cs.script_data_num1.get(&source).copied(),
+                                    health_payment_turn: (effect
+                                        == crate::card_id::PublicHandEffect::OnyxiaMinion
+                                        && self.cs.game.turn > 0)
+                                        .then_some(self.cs.game.turn),
+                                })
+                            }),
                     })
-                    .flatten()
-                    .or_else(|| self.dark_gift_redraw(ev, from_mine))
-                    .or_else(|| self.generated_deck_origin(ev));
-                let frozen_creator = creator_pool_actor.as_ref()
+                })
+                .flatten()
+                .or_else(|| self.dark_gift_redraw(ev, from_mine))
+                .or_else(|| self.generated_deck_origin(ev));
+                let frozen_creator = creator_pool_actor
+                    .as_ref()
                     .and_then(|actor| actor.displayed_source_card_id.as_deref())
                     .filter(|_| origin == OppHandOrigin::Drawn)
                     .map(str::to_owned);
                 let mut pending_discount_source = None;
                 let recovery = ev.hand_recovery();
                 let creation_cost_delta = matches!(recovery, Some(HandRecovery::Godfrey { .. }))
-                    .then_some(-1).or_else(|| created_in_hand
-                    .then(|| {
-                        let creator = ev
-                            .creator_card_id
-                            .or_else(|| self.public_hand_creator(ev.entity_id));
-                        let (creator, pending_source) = match creator {
-                            Some(creator) => (creator, None),
-                            None => (
-                                ev.block_ctx.draw_source_card_id.as_deref()?,
-                                Some(ev.block_ctx.block_source_entity?),
-                            ),
-                        };
-                        let discount = match crate::card_id::strip_set_prefix(creator) {
-                            "JAIL_875" => self
-                                .cs
-                                .hero_atk
-                                .get(&ev.controller)
-                                .copied()
-                                .filter(|attack| *attack > 0)?,
-                            source => crate::card_id::permanent_generation_discount(source)?,
-                        };
-                        pending_discount_source = pending_source;
-                        Some(-discount)
-                    })
-                    .flatten());
+                    .then_some(-1)
+                    .or_else(|| {
+                        created_in_hand
+                            .then(|| {
+                                let creator = ev
+                                    .creator_card_id
+                                    .or_else(|| self.public_hand_creator(ev.entity_id));
+                                let (creator, pending_source) = match creator {
+                                    Some(creator) => (creator, None),
+                                    None => (
+                                        ev.block_ctx.draw_source_card_id.as_deref()?,
+                                        Some(ev.block_ctx.block_source_entity?),
+                                    ),
+                                };
+                                let discount = match crate::card_id::strip_set_prefix(creator) {
+                                    "JAIL_875" => self
+                                        .cs
+                                        .hero_atk
+                                        .get(&ev.controller)
+                                        .copied()
+                                        .filter(|attack| *attack > 0)?,
+                                    source => {
+                                        crate::card_id::permanent_generation_discount(source)?
+                                    }
+                                };
+                                pending_discount_source = pending_source;
+                                Some(-discount)
+                            })
+                            .flatten()
+                    });
                 let attack_pool_pick = (created_in_hand && !ev.block_ctx.in_game_reset)
                     .then(|| {
                         ev.block_ctx.attack_pool_pick.or_else(|| {
@@ -4601,7 +6029,11 @@ impl Tracker {
                         ivory_discovery: None,
                         trust_fall: None,
                         ascent: None,
-                        generation_hero: if created_in_hand { self.generation_hero(ev.controller) } else { Default::default() },
+                        generation_hero: if created_in_hand {
+                            self.generation_hero(ev.controller)
+                        } else {
+                            Default::default()
+                        },
                         attack_pool_play_seq,
                         scion_runes: 0,
                         creation_cost_delta,
@@ -4623,7 +6055,8 @@ impl Tracker {
                         excavated_treasure,
                         runic_discovery,
                         shatter: (created_in_hand && !ev.block_ctx.in_game_reset)
-                            .then(|| ev.block_ctx.shatter.clone()).flatten(),
+                            .then(|| ev.block_ctx.shatter.clone())
+                            .flatten(),
                         turn: self.cs.game.turn,
                         origin,
                         opening_coin,
@@ -4666,9 +6099,9 @@ impl Tracker {
         {
             return None;
         }
-        if !self.bg.bg_mode && card.is_some_and(|c| {
-            c.has_mechanic("OBJECTIVE") || c.has_mechanic("SIGIL")
-        }) {
+        if !self.bg.bg_mode
+            && card.is_some_and(|c| c.has_mechanic("OBJECTIVE") || c.has_mechanic("SIGIL"))
+        {
             Some(EffectKind::Objective)
         } else {
             is_hs_secret_zone_quest(card).then_some(EffectKind::Quest)
@@ -4790,16 +6223,31 @@ impl Tracker {
                 .creator_card_id
                 .map(str::to_owned)
                 .or_else(|| ev.creator_dbf_id.and_then(|d| self.card_id_of_dbf(d)));
-            if let Some(creator) = creator.filter(|_| !self.cs.secret_hand_origins.contains_key(&ev.entity_id)) {
+            if let Some(creator) =
+                creator.filter(|_| !self.cs.secret_hand_origins.contains_key(&ev.entity_id))
+            {
                 self.cs.secret_creators.insert(ev.entity_id, creator);
             }
         } else if ev.from == "SECRET" && ev.to != "SECRET" {
-            if !ev.synthesized_snapshot && !ev.block_ctx.in_game_reset
-                && self.cs.secret_hand_origins.get(&ev.entity_id).is_some_and(|saved| {
-                    ev.block_ctx.origin.as_deref().is_some_and(|origin| saved.matches_origin(origin))
-                })
+            if !ev.synthesized_snapshot
+                && !ev.block_ctx.in_game_reset
+                && self
+                    .cs
+                    .secret_hand_origins
+                    .get(&ev.entity_id)
+                    .is_some_and(|saved| {
+                        ev.block_ctx
+                            .origin
+                            .as_deref()
+                            .is_some_and(|origin| saved.matches_origin(origin))
+                    })
             {
-                self.note_generated_secret_reveal(ev.entity_id, ev.controller, ev.card_id, ev.creator_card_id);
+                self.note_generated_secret_reveal(
+                    ev.entity_id,
+                    ev.controller,
+                    ev.card_id,
+                    ev.creator_card_id,
+                );
             }
             // 触发揭示（TRIGGER 块内离区）；我方奥秘的触发与对手奥秘的推断无关
             if ev.secret_triggered
@@ -4824,7 +6272,10 @@ impl Tracker {
     /// 控制者记下（同实体换身份照样重记），离开 PLAY 时注销。换英雄技能 / 换英雄的新旧两条区移动不论先后，
     /// 旧实体离场只注销仍指向它的那条。月亮的祝福 `EDR_449p` 的费用上限读这个实体的 `entity_cost`。
     fn track_hero_power_zone(&mut self, ev: &ZoneEv<'_>) {
-        if ev.to == "PLAY" && ev.controller > 0 && self.zone_card_type(ev).as_deref() == Some("HERO_POWER") {
+        if ev.to == "PLAY"
+            && ev.controller > 0
+            && self.zone_card_type(ev).as_deref() == Some("HERO_POWER")
+        {
             self.register_hero_power(ev.controller, ev.entity_id, ev.card_id);
         } else if ev.from == "PLAY" {
             self.cs
@@ -4872,7 +6323,9 @@ impl Tracker {
                             (self.cs.game.turn > 0).then_some(self.cs.game.turn)
                         } else if ev.from == "PLAY" {
                             previous
-                                .filter(|m| m.card_id == ev.card_id && m.controller == ev.controller)
+                                .filter(|m| {
+                                    m.card_id == ev.card_id && m.controller == ev.controller
+                                })
                                 .and_then(|m| m.hand_play_turn)
                         } else {
                             None
@@ -4982,8 +6435,17 @@ impl Tracker {
             owner_minions_in_play: Some(owner),
             owner_board_occupancy: Some(owner_occupancy),
             actor_minions_in_play: actor,
-            owner_hand_size: self.cs.counts.hand_known.opp.then_some(self.cs.counts.hand.opp),
-            owner_hand_limit: self.cs.hand_limits.get(&self.resolve_opp_pid(None)).copied(),
+            owner_hand_size: self
+                .cs
+                .counts
+                .hand_known
+                .opp
+                .then_some(self.cs.counts.hand.opp),
+            owner_hand_limit: self
+                .cs
+                .hand_limits
+                .get(&self.resolve_opp_pid(None))
+                .copied(),
             actor_cards_played_this_turn: Some(self.cs.cards_played_this_turn.mine),
             actor_cards_drawn_this_turn: Some(self.cs.cards_drawn_this_turn.mine),
             is_actor_turn: Some(self.cs.game.my_turn),
@@ -5019,11 +6481,16 @@ impl Tracker {
     fn died_turn_after_hand_play(&self, ev: &ZoneEv<'_>) -> bool {
         Self::observed_secret_death(ev)
             && ev.block_ctx.died_in_first_turn_in_play
-            && self.cs.minions_in_play.get(&ev.entity_id).is_some_and(|minion| {
-                minion.controller == ev.controller
-                    && minion.card_id == ev.card_id
-                    && minion.hand_play_turn.and_then(|turn| turn.checked_add(1)) == Some(self.cs.game.turn)
-            })
+            && self
+                .cs
+                .minions_in_play
+                .get(&ev.entity_id)
+                .is_some_and(|minion| {
+                    minion.controller == ev.controller
+                        && minion.card_id == ev.card_id
+                        && minion.hand_play_turn.and_then(|turn| turn.checked_add(1))
+                            == Some(self.cs.game.turn)
+                })
     }
 
     fn avenge_survivor(&self, ev: &ZoneEv<'_>) -> Option<i64> {
@@ -5031,16 +6498,20 @@ impl Tracker {
             return None;
         }
         self.cs.minions_in_play.iter().find_map(|(&id, minion)| {
-            (id != ev.entity_id && minion.controller == ev.controller && self.confirmed_active_minion(id))
-                .then_some(id)
+            (id != ev.entity_id
+                && minion.controller == ev.controller
+                && self.confirmed_active_minion(id))
+            .then_some(id)
         })
     }
 
     fn confirmed_active_minion(&self, id: i64) -> bool {
-        !self.cs.keywords_unlisted(id) && self.cs.board.get(&id).is_some_and(|board| {
-            !board.flags.dormant && matches!((board.health, board.damage),
+        !self.cs.keywords_unlisted(id)
+            && self.cs.board.get(&id).is_some_and(|board| {
+                !board.flags.dormant
+                    && matches!((board.health, board.damage),
                 (Some(health), Some(damage)) if health > damage && damage >= 0)
-        })
+            })
     }
 
     /// 没有解析器结算块的事件沿用旧的动作边界。已知根块的候选等待该块封口。
@@ -5092,7 +6563,13 @@ impl Tracker {
                 || attack == Some(SecretActionState::Abandoned)
                 || matches!(
                     play,
-                    Some(PlayResolution::Abandoned | PlayResolution::Sealed { countered: true, .. })
+                    Some(
+                        PlayResolution::Abandoned
+                            | PlayResolution::Sealed {
+                                countered: true,
+                                ..
+                            }
+                    )
                 )
             {
                 continue;
@@ -5166,7 +6643,9 @@ impl Tracker {
                 actor_cards_played_this_turn: Some(ordinal),
                 ..self.secret_ctx()
             };
-            let eligible = self.rules.secrets_eliminated_by(SecretTrigger::CardPlayCount, &ctx);
+            let eligible = self
+                .rules
+                .secrets_eliminated_by(SecretTrigger::CardPlayCount, &ctx);
             p.ids.retain(|id| eligible.contains(id));
         }
         if let Some((id, seq)) = p.avenge_survivor {
@@ -5178,15 +6657,20 @@ impl Tracker {
             }
         }
         if p.ids.iter().any(|id| id == "TIME_620")
-            && self.secret_ctx().owner_board_occupancy.is_none_or(|count| count >= 7)
+            && self
+                .secret_ctx()
+                .owner_board_occupancy
+                .is_none_or(|count| count >= 7)
         {
             p.ids.retain(|id| id != "TIME_620");
         }
-        if p.ids.iter().any(|id| id == "ULD_152") && !p.pressure_plate_targets.iter().any(|&(id, seq)| {
-            self.cs.minions_in_play.get(&id).is_some_and(|minion| {
-                minion.seq == seq && minion.controller == self.cs.my_player_id
-            }) && self.confirmed_active_minion(id)
-        }) {
+        if p.ids.iter().any(|id| id == "ULD_152")
+            && !p.pressure_plate_targets.iter().any(|&(id, seq)| {
+                self.cs.minions_in_play.get(&id).is_some_and(|minion| {
+                    minion.seq == seq && minion.controller == self.cs.my_player_id
+                }) && self.confirmed_active_minion(id)
+            })
+        {
             p.ids.retain(|id| id != "ULD_152");
         }
         // 存活门：清算要摧毁造成伤害的随从。
@@ -5226,24 +6710,36 @@ impl Tracker {
         play: Option<(PlayTargetObservation, Option<i64>)>,
         action: Option<&SecretAction>,
     ) {
-        self.queue_secret_trigger(trigger, extra, require_in_play_entity_id, play, false, action, None);
+        self.queue_secret_trigger(SecretTriggerQueue {
+            trigger,
+            extra,
+            require_in_play_entity_id,
+            play,
+            require_minion_target: false,
+            action,
+            attack_resolution: None,
+        });
     }
 
-    fn queue_secret_trigger(
-        &mut self,
-        trigger: SecretTrigger,
-        extra: Option<&SecretTriggerCtx>,
-        require_in_play_entity_id: Option<i64>,
-        play: Option<(PlayTargetObservation, Option<i64>)>,
-        require_minion_target: bool,
-        action: Option<&SecretAction>,
-        attack_resolution: Option<&SecretAction>,
-    ) {
+    fn queue_secret_trigger(&mut self, req: SecretTriggerQueue<'_>) {
+        let SecretTriggerQueue {
+            trigger,
+            extra,
+            require_in_play_entity_id,
+            play,
+            require_minion_target,
+            action,
+            attack_resolution,
+        } = req;
         if attack_resolution.is_some_and(|attack| attack.state() == SecretActionState::Abandoned) {
             return;
         }
         if let Some(action) = action {
-            if self.cs.last_opp_secret_response.is_some_and(|(seq, _)| seq == action.seq) {
+            if self
+                .cs
+                .last_opp_secret_response
+                .is_some_and(|(seq, _)| seq == action.seq)
+            {
                 return;
             }
         }
@@ -5269,8 +6765,14 @@ impl Tracker {
         pending.require_minion_target = require_minion_target;
         pending.action = action.cloned();
         pending.attack_resolution = attack_resolution.cloned();
-        pending.avenge_survivor = extra.and_then(|ctx| ctx.owner_death_survivor)
-            .and_then(|id| self.cs.minions_in_play.get(&id).map(|minion| (id, minion.seq)));
+        pending.avenge_survivor = extra
+            .and_then(|ctx| ctx.owner_death_survivor)
+            .and_then(|id| {
+                self.cs
+                    .minions_in_play
+                    .get(&id)
+                    .map(|minion| (id, minion.seq))
+            });
         if trigger == SecretTrigger::CardPlayCount {
             pending.card_play_ordinal = extra.and_then(|ctx| ctx.actor_cards_played_this_turn);
         }
@@ -5305,10 +6807,14 @@ impl Tracker {
         // A deferred PLAY can arrive before its final damage or death tags.
         // Only a confirmed target in the same board stay supports exclusion.
         let pressure_plate_targets = if eliminated.iter().any(|id| id == "ULD_152") {
-            self.cs.minions_in_play.iter().filter_map(|(&id, minion)| {
-                (minion.controller == self.cs.my_player_id && self.confirmed_active_minion(id))
-                    .then_some((id, minion.seq))
-            }).collect()
+            self.cs
+                .minions_in_play
+                .iter()
+                .filter_map(|(&id, minion)| {
+                    (minion.controller == self.cs.my_player_id && self.confirmed_active_minion(id))
+                        .then_some((id, minion.seq))
+                })
+                .collect()
         } else {
             Vec::new()
         };
@@ -5677,7 +7183,12 @@ impl Tracker {
         card_id: Option<String>,
         parent_in_opp_hand: bool,
     ) {
-        if self.cs.generated_hand_cost_enchants.get(&ench_id).is_some_and(|(target, _)| *target != parent_id) {
+        if self
+            .cs
+            .generated_hand_cost_enchants
+            .get(&ench_id)
+            .is_some_and(|(target, _)| *target != parent_id)
+        {
             self.cs.generated_hand_cost_enchants.shift_remove(&ench_id);
         }
         let prev = self.cs.ench_parent.get(&ench_id).copied();
@@ -5931,7 +7442,7 @@ fn zone_event_of(ev: &ZoneEv<'_>) -> PowerEvent {
         identity_changed: ev.identity_changed,
         synthesized_snapshot: ev.synthesized_snapshot,
         secret_triggered_in_play: ev.secret_triggered_in_play,
-        block_ctx: ev.block_ctx.clone(),
+        block_ctx: Box::new(ev.block_ctx.clone()),
     }
 }
 

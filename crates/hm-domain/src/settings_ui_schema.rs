@@ -536,7 +536,9 @@ const ROWS: &[RowDef] = &[
         label_key: Some("settings.poolScrollBinding"),
         hint_key: Some("settings.poolScrollBindingHint"),
         deps: &[D_OVERLAY],
-        control: Ctl::Hotkey { clear_id: "btn-pool-scroll-clear" },
+        control: Ctl::Hotkey {
+            clear_id: "btn-pool-scroll-clear",
+        },
         mode: SettingRowMode::Both,
         ..BASE
     },

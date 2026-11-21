@@ -578,8 +578,11 @@ fn respond_with_wait<S: ArtSink + 'static>(
         }
         // The gallery and the detail panel display the same localized face at two sizes.
         if art.kind == hm_data::art::url::CardArtKind::Render && art.size == 256 {
-            return read(&hm_data::art::url::NormalizedCardArt { size: 512, ..art.clone() })
-                .map(|bytes| (bytes, "no-store"));
+            return read(&hm_data::art::url::NormalizedCardArt {
+                size: 512,
+                ..art.clone()
+            })
+            .map(|bytes| (bytes, "no-store"));
         }
         None
     };
@@ -1134,7 +1137,10 @@ mod tests {
         std::fs::write(cache.join("render_zhCN_256_EDR_100t7.png"), &small).unwrap();
         let exact = super::respond(Some(&stores), path);
         assert_eq!(exact.body(), &small);
-        assert_eq!(exact.headers()["Cache-Control"], "public, max-age=31536000, immutable");
+        assert_eq!(
+            exact.headers()["Cache-Control"],
+            "public, max-age=31536000, immutable"
+        );
     }
 
     /// HearthstoneJSON 卡图全失败时，开了国服兜底就从国服官网卡库取中文整卡图、

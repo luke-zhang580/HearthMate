@@ -35,12 +35,9 @@ use serde::Deserialize;
 
 mod slim;
 pub(crate) use slim::{
-    OvlBg, OvlBgHero, OvlBoard, OvlBoardMinion, OvlDeck, OvlGame, OvlHs, OvlOfferCard, OvlOpp,
-    OvlRedraftCard, OvlSettings,
+    OvlArenaOffer, OvlArenaRedraft, OvlBg, OvlBgHero, OvlBoard, OvlBoardMinion, OvlDeck, OvlGame,
+    OvlHs, OvlHsWindow, OvlMemReader, OvlOfferCard, OvlOpp, OvlRedraftCard, OvlSettings,
 };
-// 只有单测要按类型名构造（`arena/list.rs`）；产品代码经 `OvlHs` 的字段读
-#[cfg(test)]
-pub(crate) use slim::{OvlArenaOffer, OvlArenaRedraft};
 
 /// 悬浮层窗口要解码的顶层键（线上名）：交给合帧器只拷这些键（`state::Frame::KEYS`）。顺序 = `AppState` 声明序。
 pub(crate) const OVERLAY_FRAME_KEYS: [&str; 23] = [
@@ -683,6 +680,5 @@ mod tests {
         for (k, val) in lite {
             assert_eq!(full.get(k), Some(val), "CountersVM.{k}");
         }
-
     }
 }

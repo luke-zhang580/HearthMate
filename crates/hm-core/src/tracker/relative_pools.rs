@@ -18,37 +18,63 @@ impl Tracker {
         use std::collections::BTreeMap;
 
         let mut branches = Vec::new();
-        let public_cards: Vec<_> = revealed.values().filter_map(|face| self.cards.get_by_alias(face))
-            .map(|card| card.to_lite()).collect();
+        let public_cards: Vec<_> = revealed
+            .values()
+            .filter_map(|face| self.cards.get_by_alias(face))
+            .map(|card| card.to_lite())
+            .collect();
         if !public_cards.is_empty() {
             branches.push(DynamicRelatedBranchVM {
-                label: "handTransformRevealed".into(), cards: public_cards, ..Default::default()
+                label: "handTransformRevealed".into(),
+                cards: public_cards,
+                ..Default::default()
             });
         }
         let source = effect.card_id();
-        let pool = self.rules.gen_pool_of(source).cloned().and_then(|mut filter| {
-            let rule = filter.relative_cost.take()?;
-            let cards = self.supports_opponent_creator_pool()
-                .then(|| self.related_filter_for_hero(source, &filter, MatchSide::Opp, hero, None))??.cards;
-            Some((rule, cards))
-        });
+        let pool = self
+            .rules
+            .gen_pool_of(source)
+            .cloned()
+            .and_then(|mut filter| {
+                let rule = filter.relative_cost.take()?;
+                let cards = self
+                    .supports_opponent_creator_pool()
+                    .then(|| {
+                        self.related_filter_for_hero(source, &filter, MatchSide::Opp, hero, None)
+                    })??
+                    .cards;
+                Some((rule, cards))
+            });
         let mut by_cost = BTreeMap::<i64, i64>::new();
         let mut unresolved = 0;
         for change in targets.values() {
-            match change.previous_cost.filter(|_| self.known_hand_transform_cost(*change)) {
+            match change
+                .previous_cost
+                .filter(|_| self.known_hand_transform_cost(*change))
+            {
                 Some(cost) => *by_cost.entry(cost).or_default() += 1,
                 None => unresolved += 1,
             }
         }
         for (cost, count) in by_cost {
             let candidates = pool.as_ref().and_then(|(rule, pool)| {
-                let wanted = next_pool_cost(cost, self.transform_offset(source, rule.offset), rule.evolve)?;
-                let cards: Vec<_> = pool.iter().filter(|card| card.cost == wanted).cloned().collect();
+                let wanted = next_pool_cost(
+                    cost,
+                    self.transform_offset(source, rule.offset),
+                    rule.evolve,
+                )?;
+                let cards: Vec<_> = pool
+                    .iter()
+                    .filter(|card| card.cost == wanted)
+                    .cloned()
+                    .collect();
                 (!cards.is_empty()).then_some((wanted, cards))
             });
             if let Some((wanted, cards)) = candidates {
                 branches.push(DynamicRelatedBranchVM {
-                    label: format!("handTransformCost:{cost}:{wanted}"), cards, ..Default::default()
+                    label: format!("handTransformCost:{cost}:{wanted}"),
+                    cards,
+                    ..Default::default()
                 });
             } else {
                 unresolved += count;
@@ -56,21 +82,40 @@ impl Tracker {
         }
         if unresolved > 0 {
             branches.push(DynamicRelatedBranchVM {
-                label: "handTransformUncertain".into(), unknown_count: Some(unresolved), ..Default::default()
+                label: "handTransformUncertain".into(),
+                unknown_count: Some(unresolved),
+                ..Default::default()
             });
         }
         (!branches.is_empty()).then_some(DynamicRelatedVM {
-            kind: DynamicRelatedKind::Genpool, branches: Some(branches), ..Default::default()
+            kind: DynamicRelatedKind::Genpool,
+            branches: Some(branches),
+            ..Default::default()
         })
     }
 
     pub(super) fn transform_offset(&self, card: &str, default: i64) -> i64 {
-        if card == "RLK_545" && self.cs.meta.build_number.is_some_and(|n| n > 0 && n < 194_648) { 2 } else { default }
+        if card == "RLK_545"
+            && self
+                .cs
+                .meta
+                .build_number
+                .is_some_and(|n| n > 0 && n < 194_648)
+        {
+            2
+        } else {
+            default
+        }
     }
 
-    pub(super) fn known_hand_transform_cost(&self, change: crate::events::HandCostTransform) -> bool {
+    pub(super) fn known_hand_transform_cost(
+        &self,
+        change: crate::events::HandCostTransform,
+    ) -> bool {
         use crate::events::HandCostEffect;
-        let Some(cost) = change.previous_cost else { return false };
+        let Some(cost) = change.previous_cost else {
+            return false;
+        };
         let build = self.cs.meta.build_number.filter(|&n| n > 0);
         match change.effect {
             HandCostEffect::EnergyShaper => build.is_some(),
@@ -341,12 +386,20 @@ impl Tracker {
             let visible = if minion.controller == player {
                 Some(true)
             } else {
-                all_known([lacks("STEALTH"), lacks("IMMUNE"), lacks("CANT_BE_TARGETED_BY_OPPONENTS")])
+                all_known([
+                    lacks("STEALTH"),
+                    lacks("IMMUNE"),
+                    lacks("CANT_BE_TARGETED_BY_OPPONENTS"),
+                ])
             };
             let reachable = match kind {
                 GenPoolTargeting::Battlecry => lacks("CANT_BE_TARGETED_BY_BATTLECRIES"),
-                GenPoolTargeting::Spell => all_known([lacks("ELUSIVE"), lacks("CANT_BE_TARGETED_BY_SPELLS")]),
-                GenPoolTargeting::HeroPower => all_known([lacks("ELUSIVE"), lacks("CANT_BE_TARGETED_BY_HERO_POWERS")]),
+                GenPoolTargeting::Spell => {
+                    all_known([lacks("ELUSIVE"), lacks("CANT_BE_TARGETED_BY_SPELLS")])
+                }
+                GenPoolTargeting::HeroPower => {
+                    all_known([lacks("ELUSIVE"), lacks("CANT_BE_TARGETED_BY_HERO_POWERS")])
+                }
             };
             all_known([visible, reachable, lacks("CANT_BE_TARGETED")])
         } else {
@@ -447,7 +500,11 @@ pub(super) fn restrict_costs(
 
 pub(super) fn next_pool_cost(cost: i64, offset: i64, evolve: bool) -> Option<i64> {
     if evolve && offset > 0 {
-        Some(if cost > 10 { cost } else { cost.saturating_add(offset).min(10) })
+        Some(if cost > 10 {
+            cost
+        } else {
+            cost.saturating_add(offset).min(10)
+        })
     } else {
         cost.checked_add(offset).filter(|&n| n >= 0)
     }

@@ -12,22 +12,20 @@ use super::Tracker;
 
 const DUAL_CLASS_ARENA_SCENARIO: i64 = 5505;
 
-// Main spell and its two spell halves in reference build 256589.
-// The static related lists also contain minion tokens, which cannot be halves.
-const FAMILIES: [[&str; 3]; 5] = [
-    ["CATA_134", "CATA_134t", "CATA_134t2"],
-    ["CATA_306", "CATA_306t1", "CATA_306t2"],
-    ["CATA_479", "CATA_479t", "CATA_479t2"],
-    ["CATA_489", "CATA_489t", "CATA_489t2"],
-    ["CATA_820", "CATA_820t", "CATA_820t2"],
-];
-
 impl Tracker {
+    fn shatter_families(&self) -> &[[String; 3]] {
+        self.rules.card_families().map_or(
+            &[],
+            crate::rules::card_families::CardFamilyTables::shatter_families,
+        )
+    }
+
     pub(super) fn is_shatter_hand_card(&self, hand: &OppHandRec, visible_id: Option<&str>) -> bool {
         if let Some(id) = visible_id {
-            return FAMILIES
-                .iter()
-                .any(|family| family.contains(&strip_set_prefix(id)));
+            return self
+                .rules
+                .card_families()
+                .is_some_and(|f| f.is_shatter_member(id));
         }
         hand.shatter.is_some() || self.shattered_gate(hand.entity_id)
     }
@@ -37,6 +35,10 @@ impl Tracker {
         hand: &OppHandRec,
         displayed_creator: Option<&str>,
     ) -> Option<Vec<PossibleCardVM>> {
+        let all_families = self.shatter_families();
+        if all_families.is_empty() {
+            return None;
+        }
         let recombined = matches!(hand.shatter, Some(ShatterMove::Recombined { .. }));
         let creator = match hand.shatter.as_ref() {
             Some(ShatterMove::Split {
@@ -50,9 +52,8 @@ impl Tracker {
                 .as_deref()
                 .or(displayed_creator)
                 .and_then(|id| {
-                    FAMILIES
-                        .iter()
-                        .find(|family| family[0] == strip_set_prefix(id))
+                    let base = strip_set_prefix(id);
+                    all_families.iter().find(|family| family[0] == base)
                 }),
             Some(ShatterMove::Recombined {
                 pieces: Some(pieces),
@@ -62,7 +63,7 @@ impl Tracker {
         let families = if let Some(family) = family {
             std::slice::from_ref(family)
         } else {
-            FAMILIES.as_slice()
+            all_families
         };
         let classes = family
             .is_none()
@@ -74,7 +75,7 @@ impl Tracker {
                 .filter(|family| {
                     !filtered
                         || classes.as_ref().is_none_or(|classes| {
-                            self.cards.get_by_alias(family[0]).is_some_and(|card| {
+                            self.cards.get_by_alias(&family[0]).is_some_and(|card| {
                                 classes
                                     .iter()
                                     .any(|class| card.card_class.as_ref() == Some(class))
@@ -107,7 +108,7 @@ impl Tracker {
         })
     }
 
-    fn recombined_family(&self, pieces: [i64; 2]) -> Option<&'static [&'static str; 3]> {
+    fn recombined_family(&self, pieces: [i64; 2]) -> Option<&[String; 3]> {
         let known = pieces.map(|entity| {
             self.cs
                 .grave_entity_cards
@@ -119,12 +120,12 @@ impl Tracker {
         if known[0].is_some() && known[0] == known[1] {
             return None;
         }
-        FAMILIES.iter().find(|family| {
-            family[1..].contains(&first)
+        self.shatter_families().iter().find(|family| {
+            family[1..].iter().any(|id| id == first)
                 && known
                     .into_iter()
                     .flatten()
-                    .all(|id| family[1..].contains(&id))
+                    .all(|piece| family[1..].iter().any(|id| id == piece))
         })
     }
 
@@ -138,7 +139,14 @@ impl Tracker {
                     .map(|class| vec![class])
             }
             // Another known generator may have a cross-class pool.
-            Some(id) if !FAMILIES.iter().any(|family| family.contains(&id)) => return None,
+            Some(id)
+                if !self
+                    .rules
+                    .card_families()
+                    .is_some_and(|f| f.is_shatter_member(id)) =>
+            {
+                return None;
+            }
             _ => {}
         }
         let opp = self.related_player_id(MatchSide::Opp);
@@ -153,12 +161,18 @@ impl Tracker {
                 let power = self.cs.hero_power_entity.get(&player)?;
                 let card_id = self.cs.hero_power_cards.get(power)?;
                 let power_card = self.cards.get_by_alias(card_id)?;
-                let power_classes = power_card.classes.as_deref().filter(|classes| !classes.is_empty())
-                    .unwrap_or_else(|| power_card.card_class.as_slice());
-                classes.extend(power_classes.iter()
-                    .filter_map(|class| card_class_code(class).and_then(card_class_name))
-                    .filter(|class| *class != "NEUTRAL")
-                    .map(str::to_owned));
+                let power_classes = power_card
+                    .classes
+                    .as_deref()
+                    .filter(|classes| !classes.is_empty())
+                    .unwrap_or(power_card.card_class.as_slice());
+                classes.extend(
+                    power_classes
+                        .iter()
+                        .filter_map(|class| card_class_code(class).and_then(card_class_name))
+                        .filter(|class| *class != "NEUTRAL")
+                        .map(str::to_owned),
+                );
             }
         }
         classes.sort_unstable();

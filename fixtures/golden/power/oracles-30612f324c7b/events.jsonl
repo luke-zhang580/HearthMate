@@ -19,8 +19,10 @@
 {"currentPlayerId":0,"turn":1,"type":"turn"}
 {"currentPlayerId":1,"turn":1,"type":"turn"}
 {"blockSeq":1,"entityId":21,"type":"actionCheckpoint"}
-{"beingPlayed":true,"cardId":"CS2_074","cardType":"SPELL","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":21,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
+{"cardId":"CS2_074","cardType":"SPELL","controller":1,"entityId":21,"tag":"HM_DEFERRED_HAND_EXIT","type":"entityTag","value":1,"zone":"PLAY"}
 {"deck":{"1":0,"2":0},"hand":{"1":3,"2":0},"type":"counts"}
+{"beingPlayed":true,"cardId":"CS2_074","cardType":"SPELL","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":21,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"blockSeq":2,"entityId":23,"type":"actionCheckpoint"}
-{"beingPlayed":true,"cardId":"UNK_1","cardType":"SPELL","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":23,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
+{"cardId":"UNK_1","cardType":"SPELL","controller":1,"entityId":23,"tag":"HM_DEFERRED_HAND_EXIT","type":"entityTag","value":1,"zone":"PLAY"}
 {"deck":{"1":0,"2":0},"hand":{"1":2,"2":0},"type":"counts"}
+{"beingPlayed":true,"cardId":"UNK_1","cardType":"SPELL","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":23,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}

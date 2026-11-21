@@ -16,6 +16,7 @@
 //! | dead-pub-fns | `cargo xtask dead-pub-fns`（生产不可达 pub fn / `Result<_, String>` 棘轮） | rust.yml linux |
 //! | i18n-audit | `cargo xtask i18n-audit --check` | rust.yml golden-audit |
 //! | golden-diff | `cargo xtask golden-diff --audit --full`（push 审全部历史，同 CI push 口径） | rust.yml golden-audit |
+//! | d63-fixture | `cargo xtask d63-fixture selftest`（校验 D63 夹具输入与比对器正反控制） | cascade-smoke-rs.yml cascade-smoke-rs |
 //! | notices | `cargo xtask notices --check`（cargo metadata，不编译） | rust.yml linux |
 //! | tests | `cargo xtask min-tests --run`（根工作区 + hm-ui 原生的 cargo test，再判用例数下限） | rust.yml linux（test） |
 //! | test-hm-browser | `cargo test --locked --manifest-path crates/hm-browser/Cargo.toml`（纯函数与本地回环，不起浏览器；不进用例数下限） | cascade-smoke-rs.yml hm-browser |
@@ -145,6 +146,7 @@ pub(crate) const STEPS: &[Step] = &[
     xtask("dead-pub-fns", &["dead-pub-fns"]),
     xtask("i18n-audit", &["i18n-audit", "--check"]),
     xtask("golden-diff", &["golden-diff", "--audit", "--full"]),
+    xtask("d63-fixture", &["d63-fixture", "selftest"]),
     xtask("notices", &["notices", "--check"]),
     xtask("tests", &["min-tests", "--run"]),
     // hm-browser 是独立工作区，不在 min-tests 的两套里（用例数下限只管根工作区与 hm-ui）；排在最后，同 CI 作业的末步
@@ -350,6 +352,7 @@ mod tests {
         for (ci_pattern, step) in [
             (r"xtask i18n-audit", "i18n-audit"),
             (r"xtask golden-diff --audit", "golden-diff"),
+            (r"xtask d63-fixture", "d63-fixture"),
             (r"xtask notices --check", "notices"),
             (r"xtask lint-attrs", "lint-attrs"),
             (r"xtask mod-cycles", "mod-cycles"),
@@ -363,6 +366,10 @@ mod tests {
                 );
             }
         }
+        assert!(
+            ci.contains("cargo xtask d63-fixture selftest\n"),
+            "cascade-smoke-rs.yml 要跑 `cargo xtask d63-fixture selftest`（D63 夹具与比对器自检）"
+        );
         // 去 npm 判据（rust.yml linux 作业）：本地有对应步骤，CI 里也不许悄悄消失
         assert!(
             ci.contains("run: cargo xtask de-npm-check\n"),
@@ -409,6 +416,7 @@ mod tests {
                 "dead-pub-fns",
                 "i18n-audit",
                 "golden-diff",
+                "d63-fixture",
                 "notices",
                 "tests",
                 "test-hm-browser"
@@ -434,9 +442,10 @@ mod tests {
         );
         assert_eq!(describe(&STEPS[8]), "cargo xtask mod-cycles --check");
         assert_eq!(describe(&STEPS[9]), "cargo xtask dead-pub-fns");
-        assert_eq!(describe(&STEPS[13]), "cargo xtask min-tests --run");
+        assert_eq!(describe(&STEPS[12]), "cargo xtask d63-fixture selftest");
+        assert_eq!(describe(&STEPS[14]), "cargo xtask min-tests --run");
         assert_eq!(
-            describe(&STEPS[14]),
+            describe(&STEPS[15]),
             "cargo test --locked --manifest-path crates/hm-browser/Cargo.toml（重型，经 $HM_HEAVY）"
         );
     }

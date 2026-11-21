@@ -174,9 +174,16 @@ pub(crate) fn SpecialZoneSection(side: Side, kind: SpecialZone) -> impl IntoView
         (SpecialZone::Godfrey, Side::Mine) => OverlayFoldKey::GodfreyMine.as_str(),
         (SpecialZone::Godfrey, Side::Opp) => OverlayFoldKey::GodfreyOpp.as_str(),
     };
-    let marker = match kind { SpecialZone::Void => "void", SpecialZone::Godfrey => "godfrey" };
+    let marker = match kind {
+        SpecialZone::Void => "void",
+        SpecialZone::Godfrey => "godfrey",
+    };
     let model = Memo::new(move |_| {
-        if !ctx.frame.opp_panel.with(|p| p.as_ref().is_some_and(|p| p.sections.effects)) {
+        if !ctx
+            .frame
+            .opp_panel
+            .with(|p| p.as_ref().is_some_and(|p| p.sections.effects))
+        {
             return None;
         }
         let collapsed = ctx.ui.collapsed(key);
@@ -185,8 +192,11 @@ pub(crate) fn SpecialZoneSection(side: Side, kind: SpecialZone) -> impl IntoView
             let zone = match kind {
                 SpecialZone::Void => side.of(&effects.void_mine, &effects.void_opp),
                 SpecialZone::Godfrey => side.of(&effects.godfrey_mine, &effects.godfrey_opp),
-            }.as_ref()?;
-            let count = zone.cards.iter().fold(zone.hidden_count, |total, card| total.saturating_add(card.count));
+            }
+            .as_ref()?;
+            let count = zone.cards.iter().fold(zone.hidden_count, |total, card| {
+                total.saturating_add(card.count)
+            });
             let title_key = match kind {
                 SpecialZone::Void if zone.partial => "overlay.voidConfirmed",
                 SpecialZone::Void => "overlay.voidCount",
@@ -196,18 +206,32 @@ pub(crate) fn SpecialZoneSection(side: Side, kind: SpecialZone) -> impl IntoView
             let rows = if collapsed {
                 Vec::new()
             } else {
-                zone.cards.iter().map(|card| HudRowData {
-                    card_id: card.card_id.clone(),
-                    name: card.name.clone(),
-                    cost: card.cost,
-                    right: times(card.count),
-                    class: row_class(false, &[]),
-                    ..HudRowData::default()
-                }).collect()
+                zone.cards
+                    .iter()
+                    .map(|card| HudRowData {
+                        card_id: card.card_id.clone(),
+                        name: card.name.clone(),
+                        cost: card.cost,
+                        right: times(card.count),
+                        class: row_class(false, &[]),
+                        ..HudRowData::default()
+                    })
+                    .collect()
             };
-            let hidden = (!collapsed && zone.hidden_count > 0)
-                .then(|| tr.fmt("overlay.specialZoneHidden", &[("n", &zone.hidden_count.to_string())]));
-            Some(SpecialZoneModel { section: EffectsModel { title, collapsed, rows }, hidden })
+            let hidden = (!collapsed && zone.hidden_count > 0).then(|| {
+                tr.fmt(
+                    "overlay.specialZoneHidden",
+                    &[("n", &zone.hidden_count.to_string())],
+                )
+            });
+            Some(SpecialZoneModel {
+                section: EffectsModel {
+                    title,
+                    collapsed,
+                    rows,
+                },
+                hidden,
+            })
         })
     });
     swap_block(
@@ -215,7 +239,10 @@ pub(crate) fn SpecialZoneSection(side: Side, kind: SpecialZone) -> impl IntoView
         |m: &SpecialZoneModel| {
             rows_shape(
                 m.section.collapsed,
-                m.section.rows.iter().map(|r| r.card_id.as_str())
+                m.section
+                    .rows
+                    .iter()
+                    .map(|r| r.card_id.as_str())
                     .chain(m.hidden.as_ref().map(|_| "")),
             )
         },
@@ -229,7 +256,8 @@ pub(crate) fn SpecialZoneSection(side: Side, kind: SpecialZone) -> impl IntoView
                     {rows}
                     {m.hidden.map(|text| view! { <div class="special-zone-hidden">{text}</div> })}
                 </div>
-            }.into_any()
+            }
+            .into_any()
         },
         side.refit(),
     )

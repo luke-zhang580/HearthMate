@@ -507,7 +507,11 @@ fn row_parts(data: CardRowData, style: CardRowStyle) -> RowParts {
         tip_title,
         native,
         gem_class: gem,
-        cost: if d.cost < 0 { "?".to_owned() } else { d.cost.to_string() },
+        cost: if d.cost < 0 {
+            "?".to_owned()
+        } else {
+            d.cost.to_string()
+        },
         name: d.name,
         name_tip,
         marks,

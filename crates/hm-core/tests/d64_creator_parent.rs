@@ -113,13 +113,21 @@ fn delayed_class_on_an_unknown_starting_skin_survives_a_hero_replacement() {
     let mut parser = PowerLogParser::new();
     let mut tracker = Tracker::new(Box::new(MapCardsDb::from_cards(Vec::new())));
     tracker.feed_power_events(&ranked_header(&mut parser), false, true);
-    scenario::power(&mut parser, &mut tracker,
-        "+4 FUTURE_SKIN\n:t=H\n:p=1\n:z=PLAY\n@2 HERO_ENTITY=4", usize::MAX);
+    scenario::power(
+        &mut parser,
+        &mut tracker,
+        "+4 FUTURE_SKIN\n:t=H\n:p=1\n:z=PLAY\n@2 HERO_ENTITY=4",
+        usize::MAX,
+    );
     assert_eq!(tracker.class_of_player(1), None);
     scenario::power(&mut parser, &mut tracker, "@4 CLASS=SHAMAN", usize::MAX);
     assert_eq!(tracker.class_of_player(1).as_deref(), Some("SHAMAN"));
-    scenario::power(&mut parser, &mut tracker,
-        "+6 REPLACEMENT\n:t=H\n:p=1\n:z=PLAY\n@2 HERO_ENTITY=6\n@6 CLASS=MAGE", usize::MAX);
+    scenario::power(
+        &mut parser,
+        &mut tracker,
+        "+6 REPLACEMENT\n:t=H\n:p=1\n:z=PLAY\n@2 HERO_ENTITY=6\n@6 CLASS=MAGE",
+        usize::MAX,
+    );
     assert_eq!(tracker.class_of_player(1).as_deref(), Some("SHAMAN"));
 }
 
@@ -182,21 +190,39 @@ fn clash_discount_belongs_to_the_casters_generated_copy() {
     neptulon.mechanics = Some(vec!["COLOSSAL".into()]);
     db.push(neptulon);
     let (mut t, mut p) = start_with_cards(rules(), db);
-    t.on_power(&hm_core::events::PowerEvent::GameMeta { build_number: Some(256589),
-        game_type: Some("GT_RANKED".into()), format_type: Some("FT_WILD".into()), scenario_id: None });
+    t.on_power(&hm_core::events::PowerEvent::GameMeta {
+        build_number: Some(256589),
+        game_type: Some("GT_RANKED".into()),
+        format_type: Some("FT_WILD".into()),
+        scenario_id: None,
+    });
     scenario::power(&mut p, &mut t, "+79 TID_712\n:t=M\n:p=2\n:z=HAND\n\
         +80 TID_715\n:t=S\n:p=2\n:z=HAND\n>PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n\
         +90\n:p=2\n:CREATOR=80\n:z=HAND\n@90 DISPLAYED_CREATOR=80\n\
         +91 TID_712\n:t=M\n:p=1\n:CREATOR=80\n:z=HAND\n@91 DISPLAYED_CREATOR=80\n.\n@80 z=GRAVEYARD\n.", 1);
-    let hand = |t: &Tracker, id| t.opp_vm().hand.into_iter().find(|c| c.entity_id == id).unwrap();
-    let ctx = hm_contract::types::CardQueryContext { side: hm_contract::types::MatchSide::Opp,
-        entity_id: None, match_started_at: t.match_started_at().unwrap() };
+    let hand = |t: &Tracker, id| {
+        t.opp_vm()
+            .hand
+            .into_iter()
+            .find(|c| c.entity_id == id)
+            .unwrap()
+    };
+    let ctx = hm_contract::types::CardQueryContext {
+        side: hm_contract::types::MatchSide::Opp,
+        entity_id: None,
+        match_started_at: t.match_started_at().unwrap(),
+    };
     let before = t.opponent_row_details("TID_715", Some(&ctx));
     assert!(before.played_reveals.is_empty());
     assert_eq!(before.given_to_us.len(), 1);
     assert_eq!(before.given_to_us[0].generation_discount, None);
     assert_eq!(hand(&t, 90).visible_cost(), None);
-    scenario::power(&mut p, &mut t, "~90 TID_712\n:p=2\n:z=HAND\n:CREATOR=80\n:DISPLAYED_CREATOR=80\n@1 STEP=MAIN_ACTION", 1);
+    scenario::power(
+        &mut p,
+        &mut t,
+        "~90 TID_712\n:p=2\n:z=HAND\n:CREATOR=80\n:DISPLAYED_CREATOR=80\n@1 STEP=MAIN_ACTION",
+        1,
+    );
     assert_eq!(hand(&t, 79).visible_cost(), Some(10));
     assert_eq!(hand(&t, 90).visible_cost(), Some(8));
     scenario::power(&mut p, &mut t, "@90 COST=5", 1);
@@ -211,7 +237,10 @@ fn clash_discount_belongs_to_the_casters_generated_copy() {
 fn flame_behemoth_shows_both_zero_cost_mechs_only_after_their_reveals() {
     let mut db = cards();
     db.push(card("TTN_716", 97593, "烈焰猛兽", "MINION", 6));
-    for (id, dbf, name) in [("TTN_077", 97005, "酷冰机器人"), ("TTN_852", 98054, "崇高的迷你机")] {
+    for (id, dbf, name) in [
+        ("TTN_077", 97005, "酷冰机器人"),
+        ("TTN_852", 98054, "崇高的迷你机"),
+    ] {
         let mut mech = card(id, dbf, name, "MINION", 2);
         mech.races = Some(vec!["MECHANICAL".into()]);
         mech.mechanics = Some(vec!["MAGNETIC".into()]);
@@ -219,24 +248,47 @@ fn flame_behemoth_shows_both_zero_cost_mechs_only_after_their_reveals() {
     }
     let (mut tracker, mut parser) = start_with_cards(rules(), db);
     tracker.on_power(&hm_core::events::PowerEvent::GameMeta {
-        build_number: Some(256589), game_type: Some("GT_RANKED".into()),
-        format_type: Some("FT_WILD".into()), scenario_id: None,
+        build_number: Some(256589),
+        game_type: Some("GT_RANKED".into()),
+        format_type: Some("FT_WILD".into()),
+        scenario_id: None,
     });
     let query = scenario::ctx(MatchSide::Opp, None);
-    scenario::power(&mut parser, &mut tracker, "+80 TTN_716\n:t=M\n:p=2\n:z=HAND\n>PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n\
+    scenario::power(
+        &mut parser,
+        &mut tracker,
+        "+80 TTN_716\n:t=M\n:p=2\n:z=HAND\n>PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n\
         +90\n:p=2\n:CREATOR=80\n:z=HAND\n@90 DISPLAYED_CREATOR=80\n\
-        +91\n:p=2\n:CREATOR=80\n:z=HAND\n@91 DISPLAYED_CREATOR=80\n.\n.", 1);
-    let cost = |tracker: &Tracker, id| tracker.opp_vm().hand.into_iter()
-        .find(|card| card.entity_id == id).unwrap().visible_cost();
+        +91\n:p=2\n:CREATOR=80\n:z=HAND\n@91 DISPLAYED_CREATOR=80\n.\n.",
+        1,
+    );
+    let cost = |tracker: &Tracker, id| {
+        tracker
+            .opp_vm()
+            .hand
+            .into_iter()
+            .find(|card| card.entity_id == id)
+            .unwrap()
+            .visible_cost()
+    };
     for (entity, face) in [(90, "TTN_077"), (91, "TTN_852")] {
         assert_eq!(hand_card(&tracker, entity).visible_cost(), None);
-        scenario::power(&mut parser, &mut tracker, &format!("~{entity} {face}\n:p=2\n:z=HAND\n:CREATOR=80\n@1 STEP=MAIN_ACTION"), 1);
+        scenario::power(
+            &mut parser,
+            &mut tracker,
+            &format!("~{entity} {face}\n:p=2\n:z=HAND\n:CREATOR=80\n@1 STEP=MAIN_ACTION"),
+            1,
+        );
         assert_eq!(cost(&tracker, entity), Some(0));
     }
     scenario::power(&mut parser, &mut tracker, "@91 COST=4", 1);
     assert_eq!(cost(&tracker, 91), Some(4));
     let details = tracker.opponent_row_details("TTN_716", Some(&query));
-    let generated: Vec<_> = details.played_reveals.iter().map(|c| (c.card_id.as_str(), c.generation_discount)).collect();
+    let generated: Vec<_> = details
+        .played_reveals
+        .iter()
+        .map(|c| (c.card_id.as_str(), c.generation_discount))
+        .collect();
     assert_eq!(generated, [("TTN_077", Some(2)), ("TTN_852", Some(2))]);
 }
 
@@ -249,28 +301,59 @@ fn supernova_spells_keep_their_price_when_revealed() {
     db.push(trial);
     let (mut t, mut p) = start_with_cards(rules(), db);
     t.on_power(&hm_core::events::PowerEvent::GameMeta {
-        build_number: Some(256589), game_type: Some("GT_RANKED".into()),
-        format_type: Some("FT_WILD".into()), scenario_id: None,
+        build_number: Some(256589),
+        game_type: Some("GT_RANKED".into()),
+        format_type: Some("FT_WILD".into()),
+        scenario_id: None,
     });
-    scenario::power(&mut p, &mut t, "+80 GDB_301\n:t=S\n:p=2\n:z=HAND\n>PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n\
+    scenario::power(
+        &mut p,
+        &mut t,
+        "+80 GDB_301\n:t=S\n:p=2\n:z=HAND\n>PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n\
         +90\n:p=2\n:CREATOR=80\n:z=HAND\n@90 DISPLAYED_CREATOR=80\n\
         +91 TTN_470\n:t=S\n:p=2\n:CREATOR=80\n:z=HAND\n@91 DISPLAYED_CREATOR=80\n\
-        +92\n:p=2\n:CREATOR=80\n:z=HAND\n@92 DISPLAYED_CREATOR=5\n.\n@80 z=GRAVEYARD\n.", 1);
-    let hand = |t: &Tracker, id| t.opp_vm().hand.into_iter().find(|c| c.entity_id == id).unwrap();
+        +92\n:p=2\n:CREATOR=80\n:z=HAND\n@92 DISPLAYED_CREATOR=5\n.\n@80 z=GRAVEYARD\n.",
+        1,
+    );
+    let hand = |t: &Tracker, id| {
+        t.opp_vm()
+            .hand
+            .into_iter()
+            .find(|c| c.entity_id == id)
+            .unwrap()
+    };
     assert_eq!(hand(&t, 90).generation_cost, Some(1));
     assert_eq!(hand(&t, 91).visible_cost(), Some(1));
     let conflict = hand(&t, 92);
-    assert_eq!((conflict.generation_cost, conflict.live_creator_pool, conflict.known_card_type), (None, None, None));
-    scenario::power(&mut p, &mut t, "~90 TTN_470\n:p=2\n:t=S\n:z=HAND\n:CREATOR=80\n@1 STEP=MAIN_ACTION", 1);
+    assert_eq!(
+        (
+            conflict.generation_cost,
+            conflict.live_creator_pool,
+            conflict.known_card_type
+        ),
+        (None, None, None)
+    );
+    scenario::power(
+        &mut p,
+        &mut t,
+        "~90 TTN_470\n:p=2\n:t=S\n:z=HAND\n:CREATOR=80\n@1 STEP=MAIN_ACTION",
+        1,
+    );
     assert_eq!(hand(&t, 90).visible_cost(), Some(1));
     scenario::power(&mut p, &mut t, "@90 COST=5", 1);
     let changed = hand(&t, 90);
-    assert_eq!((changed.visible_cost(), changed.generation_cost), (Some(5), Some(1)));
+    assert_eq!(
+        (changed.visible_cost(), changed.generation_cost),
+        (Some(5), Some(1))
+    );
     assert_eq!(hand(&t, 91).visible_cost(), Some(1));
     let query = scenario::ctx(MatchSide::Opp, None);
     let detail = t.opponent_row_details("GDB_301", Some(&query));
-    let copies: Vec<_> = detail.played_reveals.iter()
-        .map(|card| (card.card_id.as_str(), card.cost, card.generation_cost)).collect();
+    let copies: Vec<_> = detail
+        .played_reveals
+        .iter()
+        .map(|card| (card.card_id.as_str(), card.cost, card.generation_cost))
+        .collect();
     assert_eq!(copies, [("TTN_470", 7, Some(1)); 2]);
 }
 
@@ -296,7 +379,11 @@ fn generated_card_discount_uses_the_confirmed_source_entity() {
         (103, None),
         (104, Some(-3)),
     ] {
-        assert_eq!(hand_card(&tracker, entity).cost_delta, expected, "entity {entity}");
+        assert_eq!(
+            hand_card(&tracker, entity).cost_delta,
+            expected,
+            "entity {entity}"
+        );
     }
 }
 
@@ -320,10 +407,16 @@ fn aya_coin_variant_requires_a_public_reveal_from_the_same_resolution() {
         text
     };
     let id_in_hand = |t: &Tracker, entity| {
-        t.opp_vm().hand.into_iter().find(|c| c.entity_id == entity).unwrap().card_id
+        t.opp_vm()
+            .hand
+            .into_iter()
+            .find(|c| c.entity_id == entity)
+            .unwrap()
+            .card_id
     };
     feed(
-        &mut parser, &mut tracker,
+        &mut parser,
+        &mut tracker,
         "+80 JAIL_504\n:t=M\n:p=2\n:z=PLAY\n\
          +100 GAME_005\n:t=S\n:p=2\n:z=HAND\n+101\n:p=2\n:z=HAND\n\
          +102\n:p=2\n:z=HAND\n+103\n:p=2\n:z=HAND\n+104\n:p=2\n:z=HAND\n\
@@ -335,7 +428,11 @@ fn aya_coin_variant_requires_a_public_reveal_from_the_same_resolution() {
     }
     assert_eq!(hand_card(&tracker, 103).coin, None);
 
-    feed(&mut parser, &mut tracker, "~100 JAIL_504t\n:p=2\n:z=HAND\n@1 STEP=MAIN_ACTION");
+    feed(
+        &mut parser,
+        &mut tracker,
+        "~100 JAIL_504t\n:p=2\n:z=HAND\n@1 STEP=MAIN_ACTION",
+    );
     assert_eq!(id_in_hand(&tracker, 101).as_deref(), Some("JAIL_504t"));
     assert_eq!(id_in_hand(&tracker, 102).as_deref(), Some("JAIL_504t"));
     assert_eq!(id_in_hand(&tracker, 103), None);
@@ -353,7 +450,11 @@ fn aya_coin_variant_requires_a_public_reveal_from_the_same_resolution() {
     feed(&mut parser, &mut tracker, &transform(&[101, 103, 104]));
     assert_eq!(id_in_hand(&tracker, 101), None);
     assert_eq!(id_in_hand(&tracker, 102).as_deref(), Some("JAIL_504t"));
-    feed(&mut parser, &mut tracker, "~101 JAIL_504t3\n:p=2\n:z=HAND\n@1 STEP=MAIN_ACTION");
+    feed(
+        &mut parser,
+        &mut tracker,
+        "~101 JAIL_504t3\n:p=2\n:z=HAND\n@1 STEP=MAIN_ACTION",
+    );
     assert_eq!(id_in_hand(&tracker, 104).as_deref(), Some("JAIL_504t3"));
     // A later public Aya resolution with no observed transform must also
     // invalidate the active replacement for future cards.
@@ -364,7 +465,11 @@ fn aya_coin_variant_requires_a_public_reveal_from_the_same_resolution() {
     );
     assert_eq!(id_in_hand(&tracker, 108), None);
     assert_eq!(id_in_hand(&tracker, 104).as_deref(), Some("JAIL_504t3"));
-    feed(&mut parser, &mut tracker, "~103 JAIL_504t2\n:p=2\n:z=HAND\n@1 STEP=MAIN_ACTION");
+    feed(
+        &mut parser,
+        &mut tracker,
+        "~103 JAIL_504t2\n:p=2\n:z=HAND\n@1 STEP=MAIN_ACTION",
+    );
     assert_eq!(hand_card(&tracker, 104).coin, Some(true));
     assert_eq!(id_in_hand(&tracker, 102).as_deref(), Some("JAIL_504t"));
     assert_eq!(id_in_hand(&tracker, 106).as_deref(), Some("JAIL_504t"));
@@ -400,7 +505,9 @@ fn hidden_creator_pool_uses_actor_at_birth() {
         format_type: Some("FT_WILD".into()),
         scenario_id: None,
     });
-    scenario::power(&mut p, &mut t,
+    scenario::power(
+        &mut p,
+        &mut t,
         "+80 LOE_003\n:t=M\n:p=2\n:z=PLAY\n+81 LOE_003\n:t=M\n:p=1\n:z=PLAY\n\
          >TRIGGER 80 0\n+90\n:p=2\n:z=HAND\n:CREATOR=80\n+91\n:p=2\n:z=HAND\n\
          +93\n:p=2\n:z=HAND\n+94\n:p=2\n:z=HAND\n.\n\
@@ -423,9 +530,21 @@ fn hidden_creator_pool_uses_actor_at_birth() {
     ] {
         let query = scenario::ctx(MatchSide::Opp, Some(entity));
         let related = t.card_related_context("LOE_003", Some(&query));
-        let pool = related.dynamic.unwrap_or_else(|| panic!("missing pool for {entity}"));
-        assert!(pool.cards.iter().any(|card| card.card_id == expected), "{entity}");
-        assert_eq!(pool.cards.iter().filter(|card| card.card_id.ends_with("_SPELL")).count(), 1, "{entity}");
+        let pool = related
+            .dynamic
+            .unwrap_or_else(|| panic!("missing pool for {entity}"));
+        assert!(
+            pool.cards.iter().any(|card| card.card_id == expected),
+            "{entity}"
+        );
+        assert_eq!(
+            pool.cards
+                .iter()
+                .filter(|card| card.card_id.ends_with("_SPELL"))
+                .count(),
+            1,
+            "{entity}"
+        );
     }
     let query = scenario::ctx(MatchSide::Opp, Some(93));
     let related = t.card_related_context("LOE_003", Some(&query));
@@ -436,15 +555,21 @@ fn hidden_creator_pool_uses_actor_at_birth() {
 #[test]
 fn public_dark_gift_result_requires_the_same_play_parent_and_proxy() {
     let mut db = cards();
-    db.iter_mut().find(|c| c.id == "HERO_09").unwrap().card_class = Some("PRIEST".into());
+    db.iter_mut()
+        .find(|c| c.id == "HERO_09")
+        .unwrap()
+        .card_class = Some("PRIEST".into());
     db.push(card("EDR_105", 113973, "疯狂生物", "MINION", 2));
     db.push(card("CHOICE", 9905, "三费随从", "MINION", 3));
     db.push(card("OTHER_CHOICE", 9906, "其他三费随从", "MINION", 3));
     let (mut t, mut p) = start_with_cards(rules(), db);
-    let feed = |p: &mut PowerLogParser, t: &mut Tracker, s: &str| scenario::power(p, t, s, usize::MAX);
+    let feed =
+        |p: &mut PowerLogParser, t: &mut Tracker, s: &str| scenario::power(p, t, s, usize::MAX);
     t.on_power(&hm_core::events::PowerEvent::GameMeta {
-        game_type: Some("GT_RANKED".into()), format_type: Some("FT_STANDARD".into()),
-        build_number: Some(256589), scenario_id: None,
+        game_type: Some("GT_RANKED".into()),
+        format_type: Some("FT_STANDARD".into()),
+        build_number: Some(256589),
+        scenario_id: None,
     });
     feed(&mut p, &mut t, "+80 EDR_105\n:t=M\n:p=2\n:z=HAND\n+81 EDR_105\n:t=M\n:p=2\n:z=PLAY\n\
         >PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n+90 EDR_102t\n:t=S\n:p=2\n:z=SETASIDE\n:CREATOR=80\n\
@@ -452,7 +577,13 @@ fn public_dark_gift_result_requires_the_same_play_parent_and_proxy() {
         @91 DISPLAYED_CREATOR=80\n@91 z=HAND\n+92 OTHER_CHOICE\n:t=M\n:p=2\n:z=SETASIDE\n:CREATOR=90\n\
         @92 DISPLAYED_CREATOR=81\n@92 z=HAND\n.\n.\n.");
     let row = t.opponent_row_details("EDR_105", Some(&scenario::ctx(MatchSide::Opp, None)));
-    assert_eq!(row.played_reveals.iter().map(|c| c.card_id.as_str()).collect::<Vec<_>>(), ["CHOICE"]);
+    assert_eq!(
+        row.played_reveals
+            .iter()
+            .map(|c| c.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["CHOICE"]
+    );
 }
 
 #[test]
@@ -462,17 +593,23 @@ fn merch_seller_binds_a_hidden_draw_to_the_cross_deck_trigger() {
     db.push(card("JAIL_436", 90001, "毒蛛噬咬", "SPELL", 2));
     let (mut t, mut p) = start_with_cards(rules(), db);
     t.on_power(&hm_core::events::PowerEvent::GameMeta {
-        game_type: Some("GT_RANKED".into()), format_type: Some("FT_STANDARD".into()),
-        build_number: Some(256589), scenario_id: None,
+        game_type: Some("GT_RANKED".into()),
+        format_type: Some("FT_STANDARD".into()),
+        build_number: Some(256589),
+        scenario_id: None,
     });
-    scenario::power(&mut p, &mut t,
+    scenario::power(
+        &mut p,
+        &mut t,
         "+80 CORE_ETC_111\n:t=M\n:p=1\n:z=PLAY\n>TRIGGER 80 0\n\
          +90\n:p=2\n:z=DECK\n@90 DISPLAYED_CREATOR=80\n\
          +91\n:p=2\n:z=DECK\n@91 DISPLAYED_CREATOR=999\n.\n\
          >POWER 80 0\n+92\n:p=2\n:z=DECK\n@92 DISPLAYED_CREATOR=80\n.\n\
          +81 CORE_ETC_111\n:t=M\n:p=2\n:z=PLAY\n>TRIGGER 81 0\n\
          +93\n:p=2\n:z=DECK\n@93 DISPLAYED_CREATOR=81\n.\n\
-         @90 z=HAND\n@91 z=HAND\n@92 z=HAND\n@93 z=HAND", usize::MAX);
+         @90 z=HAND\n@91 z=HAND\n@92 z=HAND\n@93 z=HAND",
+        usize::MAX,
+    );
     let hand = t.opp_vm().hand;
     for entity in [90, 91, 92, 93] {
         let slot = hand.iter().find(|card| card.entity_id == entity).unwrap();
@@ -493,54 +630,114 @@ fn shuffled_sunwell_spells_are_identified_only_after_a_matching_public_reveal() 
     ]);
     let (mut t, mut parser) = start_with_cards(rules(), db);
     t.on_power(&hm_core::events::PowerEvent::GameMeta {
-        game_type: Some("GT_RANKED".into()), format_type: Some("FT_WILD".into()),
-        build_number: Some(256589), scenario_id: None,
+        game_type: Some("GT_RANKED".into()),
+        format_type: Some("FT_WILD".into()),
+        build_number: Some(256589),
+        scenario_id: None,
     });
-    let feed = |p: &mut PowerLogParser, t: &mut Tracker, s: &str| scenario::power(p, t, s, usize::MAX);
-    feed(&mut parser, &mut t, "+80 RLK_590\n:t=S\n:p=2\n:z=HAND\n+81 RLK_590\n:t=S\n:p=2\n:z=HAND\n\
+    let feed =
+        |p: &mut PowerLogParser, t: &mut Tracker, s: &str| scenario::power(p, t, s, usize::MAX);
+    feed(
+        &mut parser,
+        &mut t,
+        "+80 RLK_590\n:t=S\n:p=2\n:z=HAND\n+81 RLK_590\n:t=S\n:p=2\n:z=HAND\n\
         >PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n\
         +90\n:p=2\n:z=HAND\n@90 DISPLAYED_CREATOR=80\n\
-        +91\n:p=2\n:z=HAND\n@91 DISPLAYED_CREATOR=80\n.\n.\n@90 z=DECK\n@91 z=DECK");
-    let revealed = |t: &Tracker| t.opponent_row_details("RLK_590",
-        Some(&scenario::ctx(MatchSide::Opp, None))).played_reveals;
+        +91\n:p=2\n:z=HAND\n@91 DISPLAYED_CREATOR=80\n.\n.\n@90 z=DECK\n@91 z=DECK",
+    );
+    let revealed = |t: &Tracker| {
+        t.opponent_row_details("RLK_590", Some(&scenario::ctx(MatchSide::Opp, None)))
+            .played_reveals
+    };
     assert!(revealed(&t).is_empty());
-    feed(&mut parser, &mut t, "@91 CREATOR=81\n~91 CORE_SCH_512\n:p=2\n:z=GRAVEYARD\n:CREATOR=81\n@1 TURN=4");
+    feed(
+        &mut parser,
+        &mut t,
+        "@91 CREATOR=81\n~91 CORE_SCH_512\n:p=2\n:z=GRAVEYARD\n:CREATOR=81\n@1 TURN=4",
+    );
     assert!(revealed(&t).is_empty());
-    feed(&mut parser, &mut t, "~90 CORE_SCH_512\n:p=2\n:z=GRAVEYARD\n:CREATOR=80\n@1 TURN=5");
-    assert_eq!(revealed(&t).iter().map(|card| card.card_id.as_str()).collect::<Vec<_>>(), ["CORE_SCH_512"]);
+    feed(
+        &mut parser,
+        &mut t,
+        "~90 CORE_SCH_512\n:p=2\n:z=GRAVEYARD\n:CREATOR=80\n@1 TURN=5",
+    );
+    assert_eq!(
+        revealed(&t)
+            .iter()
+            .map(|card| card.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["CORE_SCH_512"]
+    );
 }
 
 #[test]
 fn named_discards_keep_the_discovery_play_and_reject_a_different_creator_entity() {
     let mut db = cards();
-    db.iter_mut().find(|c| c.id == "HERO_09").unwrap().card_class = Some("PRIEST".into());
+    db.iter_mut()
+        .find(|c| c.id == "HERO_09")
+        .unwrap()
+        .card_class = Some("PRIEST".into());
     db.extend([
         card("TRL_349", 100001, "血顶战略家", "MINION", 3),
         card("EX1_567", 100002, "毁灭之锤", "WEAPON", 5),
-        CardData { card_class: Some("PRIEST".into()), ..card("CS2_004", 613, "真言术：盾", "SPELL", 1) },
+        CardData {
+            card_class: Some("PRIEST".into()),
+            ..card("CS2_004", 613, "真言术：盾", "SPELL", 1)
+        },
     ]);
     let (mut t, mut p) = start_with_cards(rules(), db);
     t.on_power(&hm_core::events::PowerEvent::GameMeta {
-        game_type: Some("GT_RANKED".into()), format_type: Some("FT_WILD".into()),
-        build_number: Some(256589), scenario_id: None,
+        game_type: Some("GT_RANKED".into()),
+        format_type: Some("FT_WILD".into()),
+        build_number: Some(256589),
+        scenario_id: None,
     });
-    let feed = |p: &mut PowerLogParser, t: &mut Tracker, s: &str| scenario::power(p, t, s, usize::MAX);
-    feed(&mut p, &mut t, "+79 EX1_567\n:t=WEAPON\n:p=2\n:z=HAND\n@79 z=PLAY\n\
+    let feed =
+        |p: &mut PowerLogParser, t: &mut Tracker, s: &str| scenario::power(p, t, s, usize::MAX);
+    feed(
+        &mut p,
+        &mut t,
+        "+79 EX1_567\n:t=WEAPON\n:p=2\n:z=HAND\n@79 z=PLAY\n\
         +80 TRL_349\n:t=M\n:p=2\n:z=HAND\n+81 TRL_349\n:t=M\n:p=2\n:z=HAND\n\
         >PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n\
         +90\n:p=2\n:z=SETASIDE\n@90 CREATOR=80\n@90 DISPLAYED_CREATOR=80\n@90 z=HAND\n\
-        +91\n:p=2\n:z=SETASIDE\n@91 CREATOR=80\n@91 DISPLAYED_CREATOR=80\n@91 z=HAND\n.\n.");
-    assert!(t.card_related_context("TRL_349", Some(&scenario::ctx(MatchSide::Opp, Some(90)))).dynamic.is_some(),
-        "{:?}", t.cs.opp_hand.get(&90));
-    feed(&mut p, &mut t, "@91 DISPLAYED_CREATOR=81\n~91 CS2_004\n:p=2\n:z=HAND\n@91 z=GRAVEYARD\n\
-        ~90 CS2_004\n:p=2\n:z=HAND\n@90 z=GRAVEYARD");
-    let detail = |t: &Tracker| t.opponent_row_details("TRL_349", Some(&scenario::ctx(MatchSide::Opp, None)));
+        +91\n:p=2\n:z=SETASIDE\n@91 CREATOR=80\n@91 DISPLAYED_CREATOR=80\n@91 z=HAND\n.\n.",
+    );
+    assert!(
+        t.card_related_context("TRL_349", Some(&scenario::ctx(MatchSide::Opp, Some(90))))
+            .dynamic
+            .is_some(),
+        "{:?}",
+        t.cs.opp_hand.get(&90)
+    );
+    feed(
+        &mut p,
+        &mut t,
+        "@91 DISPLAYED_CREATOR=81\n~91 CS2_004\n:p=2\n:z=HAND\n@91 z=GRAVEYARD\n\
+        ~90 CS2_004\n:p=2\n:z=HAND\n@90 z=GRAVEYARD",
+    );
+    let detail =
+        |t: &Tracker| t.opponent_row_details("TRL_349", Some(&scenario::ctx(MatchSide::Opp, None)));
     let result = detail(&t);
-    assert_eq!(result.played_reveals.iter().map(|card| card.card_id.as_str()).collect::<Vec<_>>(), ["CS2_004"]);
+    assert_eq!(
+        result
+            .played_reveals
+            .iter()
+            .map(|card| card.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["CS2_004"]
+    );
     feed(&mut p, &mut t, "@79 z=GRAVEYARD\n>PLAY 81 0\n@81 z=PLAY\n.");
     let result = detail(&t);
     assert!(result.played_reveals.is_empty());
-    assert_eq!(result.earlier_play_reveals.iter().map(|card| card.card_id.as_str()).collect::<Vec<_>>(), ["CS2_004"]);
+    assert_eq!(
+        result
+            .earlier_play_reveals
+            .iter()
+            .map(|card| card.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["CS2_004"]
+    );
 }
 
 #[test]
@@ -549,36 +746,94 @@ fn scion_replayed_from_hand_keeps_runes_and_reveals_with_each_pick() {
     let mut source = card("BE_298", 171000, "洞见之子", "MINION", 3);
     source.card_class = Some("DEATHKNIGHT".into());
     db.push(source);
-    for (i, (id, frost, unholy)) in [("FROST", 1, 0), ("UNHOLY", 0, 1), ("DUAL", 1, 1)].into_iter().enumerate() {
+    for (i, (id, frost, unholy)) in [("FROST", 1, 0), ("UNHOLY", 0, 1), ("DUAL", 1, 1)]
+        .into_iter()
+        .enumerate()
+    {
         let mut c = card(id, 171001 + i as i64, id, "SPELL", 2);
         c.card_class = Some("DEATHKNIGHT".into());
-        c.rune_cost = Some(hm_core::cards_db::RuneCost { blood: 0, frost, unholy });
+        c.rune_cost = Some(hm_core::cards_db::RuneCost {
+            blood: 0,
+            frost,
+            unholy,
+        });
         db.push(c);
     }
     let (mut t, mut p) = start_with_cards(rules(), db);
-    let feed = |p: &mut PowerLogParser, t: &mut Tracker, s: &str| scenario::power(p, t, s, usize::MAX);
-    let keyword = |rune: &str| format!(
+    let feed =
+        |p: &mut PowerLogParser, t: &mut Tracker, s: &str| scenario::power(p, t, s, usize::MAX);
+    let keyword = |rune: &str| {
+        format!(
         "SUB_SPELL_START - SpellPrefabGUID={rune}:abc Source=80 TargetCount=1\n\
          Targets[0] = [entityName=洞见之子 id=80 zone=PLAY zonePos=1 cardId=BE_298 player=2]\nSUB_SPELL_END"
-    );
+    )
+    };
     let frost = keyword("ReuseFX_Frost_BuffImpact_Small_Super");
     let unholy = keyword("ReuseFX_Necrotic_DeathKnight_BuffImpact_Small_Super");
-    let detail = |t: &Tracker| t.card_related_context("BE_298", Some(&scenario::ctx(MatchSide::Opp, None)));
-    let ids = |t: &Tracker| detail(t).dynamic.unwrap().cards.into_iter().map(|c| c.card_id).collect::<Vec<_>>();
-    feed(&mut p, &mut t, &format!("+80 BE_298\n:t=M\n:p=2\n:z=HAND\n>PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n\
-        +90\n:p=2\n:z=HAND\n:CREATOR=80\n@90 DISPLAYED_CREATOR=80\n{frost}\n.\n."));
+    let detail =
+        |t: &Tracker| t.card_related_context("BE_298", Some(&scenario::ctx(MatchSide::Opp, None)));
+    let ids = |t: &Tracker| {
+        detail(t)
+            .dynamic
+            .unwrap()
+            .cards
+            .into_iter()
+            .map(|c| c.card_id)
+            .collect::<Vec<_>>()
+    };
+    feed(
+        &mut p,
+        &mut t,
+        &format!(
+            "+80 BE_298\n:t=M\n:p=2\n:z=HAND\n>PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n\
+        +90\n:p=2\n:z=HAND\n:CREATOR=80\n@90 DISPLAYED_CREATOR=80\n{frost}\n.\n."
+        ),
+    );
     assert_eq!(ids(&t), ["FROST"]);
-    feed(&mut p, &mut t, &format!("@80 z=HAND\n>PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n\
-        +91\n:p=2\n:z=HAND\n:CREATOR=80\n@91 DISPLAYED_CREATOR=80\n{frost}\n{unholy}\n.\n."));
+    feed(
+        &mut p,
+        &mut t,
+        &format!(
+            "@80 z=HAND\n>PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n\
+        +91\n:p=2\n:z=HAND\n:CREATOR=80\n@91 DISPLAYED_CREATOR=80\n{frost}\n{unholy}\n.\n."
+        ),
+    );
     assert_eq!(ids(&t), ["DUAL"]);
-    feed(&mut p, &mut t, "~90 FROST\n:p=2\n:z=HAND\n~91 DUAL\n:p=2\n:z=HAND\n@1 STEP=MAIN_ACTION");
+    feed(
+        &mut p,
+        &mut t,
+        "~90 FROST\n:p=2\n:z=HAND\n~91 DUAL\n:p=2\n:z=HAND\n@1 STEP=MAIN_ACTION",
+    );
     let shown = detail(&t);
     let groups = shown.dynamic.unwrap().branches.unwrap();
-    assert_eq!(groups.iter().map(|g| (g.label.as_str(), g.cards[0].card_id.as_str())).collect::<Vec<_>>(),
-        [("latestRunes:6", "DUAL"), ("earlierRunes:2", "FROST")]);
-    assert_eq!(shown.played_reveals.iter().map(|c| c.card_id.as_str()).collect::<Vec<_>>(), ["DUAL"]);
-    assert_eq!(shown.earlier_play_reveals.iter().map(|c| c.card_id.as_str()).collect::<Vec<_>>(), ["FROST"]);
-    feed(&mut p, &mut t, "+81 BE_298\n:t=M\n:p=2\n:z=PLAY\n@91 DISPLAYED_CREATOR=81");
+    assert_eq!(
+        groups
+            .iter()
+            .map(|g| (g.label.as_str(), g.cards[0].card_id.as_str()))
+            .collect::<Vec<_>>(),
+        [("latestRunes:6", "DUAL"), ("earlierRunes:2", "FROST")]
+    );
+    assert_eq!(
+        shown
+            .played_reveals
+            .iter()
+            .map(|c| c.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["DUAL"]
+    );
+    assert_eq!(
+        shown
+            .earlier_play_reveals
+            .iter()
+            .map(|c| c.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["FROST"]
+    );
+    feed(
+        &mut p,
+        &mut t,
+        "+81 BE_298\n:t=M\n:p=2\n:z=PLAY\n@91 DISPLAYED_CREATOR=81",
+    );
     assert!(detail(&t).played_reveals.is_empty());
     assert_eq!(detail(&t).earlier_play_reveals.len(), 1);
 }
@@ -586,40 +841,74 @@ fn scion_replayed_from_hand_keeps_runes_and_reveals_with_each_pick() {
 #[test]
 fn madness_keeps_the_generating_hero_class_after_a_hero_change_and_replay() {
     let mut db = cards();
-    db.iter_mut().find(|card| card.id == "HERO_09").unwrap().card_class = Some("PRIEST".into());
+    db.iter_mut()
+        .find(|card| card.id == "HERO_09")
+        .unwrap()
+        .card_class = Some("PRIEST".into());
     db.extend([
         card("BE_870", 170011, "癫狂元素", "MINION", 3),
         card("CS2_024", 170012, "寒冰箭", "SPELL", 2),
         card("CATA_561", 170013, "能量仪式", "SPELL", 2),
     ]);
     let (mut t, mut p) = start_with_cards(rules(), db);
-    scenario::power(&mut p, &mut t,
+    scenario::power(
+        &mut p,
+        &mut t,
         "+80 BE_870\n:t=M\n:p=2\n:z=HAND\n:ATK=2\n>PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n\
-         +90\n:p=2\n:z=HAND\n:CREATOR=80\n.\n.\n@90 DISPLAYED_CREATOR=80", usize::MAX);
-    let pool = |t: &Tracker| t.card_related_context("BE_870",
-        Some(&scenario::ctx(MatchSide::Opp, None))).dynamic.expect("opponent played row");
-    let herald = |cards: &[hm_contract::types::CardLiteVM]| cards.iter().any(|c| c.card_id == "CATA_561");
+         +90\n:p=2\n:z=HAND\n:CREATOR=80\n.\n.\n@90 DISPLAYED_CREATOR=80",
+        usize::MAX,
+    );
+    let pool = |t: &Tracker| {
+        t.card_related_context("BE_870", Some(&scenario::ctx(MatchSide::Opp, None)))
+            .dynamic
+            .expect("opponent played row")
+    };
+    let herald =
+        |cards: &[hm_contract::types::CardLiteVM]| cards.iter().any(|c| c.card_id == "CATA_561");
     let priest = pool(&t);
     assert!(priest.cards.iter().any(|c| c.card_id == "CS2_024"));
     assert!(!herald(&priest.cards));
     t.on_power(&hm_core::events::PowerEvent::CurrentHero {
         keep_prior_class: false,
-        player_id: 2, hero_card_id: "HERO_02".into(), card_class: Some("SHAMAN".into()),
+        player_id: 2,
+        hero_card_id: "HERO_02".into(),
+        card_class: Some("SHAMAN".into()),
     });
-    assert_eq!(pool(&t).cards, priest.cards, "played row after the hero change");
-    let original_slot = hand_card(&t, 90).possible_cards.expect("generated hand card");
+    assert_eq!(
+        pool(&t).cards,
+        priest.cards,
+        "played row after the hero change"
+    );
+    let original_slot = hand_card(&t, 90)
+        .possible_cards
+        .expect("generated hand card");
     assert!(original_slot.iter().any(|c| c.card_id == "CS2_024"));
     assert!(!original_slot.iter().any(|c| c.card_id == "CATA_561"));
-    scenario::power(&mut p, &mut t,
+    scenario::power(
+        &mut p,
+        &mut t,
         "@80 z=HAND\n>PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n\
-         +91\n:p=2\n:z=HAND\n:CREATOR=80\n.\n.\n@91 DISPLAYED_CREATOR=80", usize::MAX);
+         +91\n:p=2\n:z=HAND\n:CREATOR=80\n.\n.\n@91 DISPLAYED_CREATOR=80",
+        usize::MAX,
+    );
     let replay = pool(&t);
     assert!(herald(&replay.cards));
     let branches = replay.branches.unwrap();
-    assert!(branches.iter().any(|b| b.label == "latestAttack:2" && herald(&b.cards)));
-    assert!(branches.iter().any(|b| b.label == "earlierAttack:2" && b.cards == priest.cards));
-    assert_eq!(hand_card(&t, 90).possible_cards.as_ref(), Some(&original_slot));
-    assert!(hand_card(&t, 91).possible_cards.unwrap().iter().any(|c| c.card_id == "CATA_561"));
+    assert!(branches
+        .iter()
+        .any(|b| b.label == "latestAttack:2" && herald(&b.cards)));
+    assert!(branches
+        .iter()
+        .any(|b| b.label == "earlierAttack:2" && b.cards == priest.cards));
+    assert_eq!(
+        hand_card(&t, 90).possible_cards.as_ref(),
+        Some(&original_slot)
+    );
+    assert!(hand_card(&t, 91)
+        .possible_cards
+        .unwrap()
+        .iter()
+        .any(|c| c.card_id == "CATA_561"));
 }
 
 #[test]
@@ -627,45 +916,78 @@ fn generated_spell_keeps_the_active_starcraft_hero_at_the_time_of_its_battlecry(
     use hm_core::deckstring::{encode_deckstring, DeckDefinition};
     let mut db = cards();
     for (n, (id, kind)) in [
-        ("BE_870", "MINION"), ("SC_015", "SPELL"), ("SC_410", "SPELL"),
-        ("SC_760", "SPELL"), ("SC_004", "HERO"), ("SC_400", "HERO"),
-        ("SC_754", "HERO"), ("WW_0700", "HERO"),
-    ].into_iter().enumerate() {
+        ("BE_870", "MINION"),
+        ("SC_015", "SPELL"),
+        ("SC_410", "SPELL"),
+        ("SC_760", "SPELL"),
+        ("SC_004", "HERO"),
+        ("SC_400", "HERO"),
+        ("SC_754", "HERO"),
+        ("WW_0700", "HERO"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         db.push(card(id, 175_000 + n as i64, id, kind, 3));
     }
     let (mut tracker, mut parser) = start_with_cards(rules(), db);
     let deck = DeckDefinition {
-        format: 2, heroes: vec![813], cards: vec![(175_000, 2)], sideboards: vec![],
+        format: 2,
+        heroes: vec![813],
+        cards: vec![(175_000, 2)],
+        sideboards: vec![],
     };
-    tracker.import_opponent_deck(&encode_deckstring(&deck).unwrap()).unwrap();
+    tracker
+        .import_opponent_deck(&encode_deckstring(&deck).unwrap())
+        .unwrap();
     fn faction_spells<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<String> {
-        ids.filter(|id| id.starts_with("SC_")).map(str::to_owned).collect()
+        ids.filter(|id| id.starts_with("SC_"))
+            .map(str::to_owned)
+            .collect()
     }
     let mut slots = Vec::new();
     for (turn, (hero, spell)) in [
-        ("HERO_09", None), ("SC_004", Some("SC_015")), ("SC_400", Some("SC_410")),
-        ("SC_754", Some("SC_760")), ("WW_0700", None),
-    ].into_iter().enumerate() {
+        ("HERO_09", None),
+        ("SC_004", Some("SC_015")),
+        ("SC_400", Some("SC_410")),
+        ("SC_754", Some("SC_760")),
+        ("WW_0700", None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let face = 100 + turn * 3;
         let source = face + 1;
         let slot = (source + 1) as i64;
         if turn > 0 {
-            scenario::power(&mut parser, &mut tracker, &format!(
-                "+{face} {hero}\n:t=H\n:p=2\n:z=PLAY\n@3 HERO_ENTITY={face}"
-            ), usize::MAX);
+            scenario::power(
+                &mut parser,
+                &mut tracker,
+                &format!("+{face} {hero}\n:t=H\n:p=2\n:z=PLAY\n@3 HERO_ENTITY={face}"),
+                usize::MAX,
+            );
         }
         scenario::power(&mut parser, &mut tracker, &format!(
             "+{source} BE_870\n:t=M\n:p=2\n:z=HAND\n:ATK=3\n>PLAY {source} 0\n@{source} z=PLAY\n>POWER {source} 0\n\
              +{slot}\n:p=2\n:z=HAND\n:CREATOR={source}\n.\n.\n@{slot} DISPLAYED_CREATOR={source}"
         ), usize::MAX);
         let expected: Vec<_> = spell.into_iter().map(str::to_owned).collect();
-        let row = tracker.card_related_context("BE_870", Some(&scenario::ctx(MatchSide::Opp, None)));
+        let row =
+            tracker.card_related_context("BE_870", Some(&scenario::ctx(MatchSide::Opp, None)));
         let pool = row.dynamic.unwrap();
-        assert_eq!(faction_spells(pool.cards.iter().map(|c| c.card_id.as_str())), expected, "{hero} played row");
+        assert_eq!(
+            faction_spells(pool.cards.iter().map(|c| c.card_id.as_str())),
+            expected,
+            "{hero} played row"
+        );
         slots.push((slot, expected));
         for (prior, expected) in &slots {
             let cards = hand_card(&tracker, *prior).possible_cards.unwrap();
-            assert_eq!(&faction_spells(cards.iter().map(|c| c.card_id.as_str())), expected, "{hero} hand entity {prior}");
+            assert_eq!(
+                &faction_spells(cards.iter().map(|c| c.card_id.as_str())),
+                expected,
+                "{hero} hand entity {prior}"
+            );
         }
     }
 }
@@ -674,14 +996,24 @@ fn generated_spell_keeps_the_active_starcraft_hero_at_the_time_of_its_battlecry(
 fn murozond_infers_only_unrevealed_members_of_the_same_battlecry() {
     let mut db = cards();
     for (i, (id, kind)) in [
-        ("TOT_332", "MINION"), ("TIME_211", "MINION"), ("TIME_211t1", "LOCATION"),
-        ("TIME_211t2", "LOCATION"), ("TIME_211b", "SPELL"), ("TIME_020", "MINION"),
-        ("TIME_875t1", "WEAPON"), ("TIME_609", "MINION"),
-    ].into_iter().enumerate() {
+        ("TOT_332", "MINION"),
+        ("TIME_211", "MINION"),
+        ("TIME_211t1", "LOCATION"),
+        ("TIME_211t2", "LOCATION"),
+        ("TIME_211b", "SPELL"),
+        ("TIME_020", "MINION"),
+        ("TIME_875t1", "WEAPON"),
+        ("TIME_609", "MINION"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         db.push(card(id, 170000 + i as i64, id, kind, 2));
     }
     let (mut t, mut p) = start_with_cards(rules(), db);
-    scenario::power(&mut p, &mut t,
+    scenario::power(
+        &mut p,
+        &mut t,
         "+80 TOT_332\n:t=M\n:p=2\n:z=HAND\n>PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n\
          +90\n:p=2\n:z=HAND\n:CREATOR=80\n+91\n:p=2\n:z=HAND\n:CREATOR=80\n\
          +92\n:p=2\n:z=HAND\n:CREATOR=80\n.\n>POWER 80 0\n\
@@ -690,31 +1022,78 @@ fn murozond_infers_only_unrevealed_members_of_the_same_battlecry() {
          +95\n:p=2\n:z=HAND\n:CREATOR=80\n.\n\
          >POWER 80 0\n+96 TIME_211t1\n:t=LOCATION\n:p=2\n:z=HAND\n:CREATOR=80\n\
          +97\n:p=2\n:z=HAND\n:CREATOR=80\n+98\n:p=2\n:z=HAND\n:CREATOR=80\n\
-         +99\n:p=2\n:z=HAND\n:CREATOR=80\n.\n.\n@90 DISPLAYED_CREATOR=80", usize::MAX);
+         +99\n:p=2\n:z=HAND\n:CREATOR=80\n.\n.\n@90 DISPLAYED_CREATOR=80",
+        usize::MAX,
+    );
     let _ = hand_card(&t, 90);
     let result = t.card_related_context("TOT_332", Some(&scenario::ctx(MatchSide::Opp, Some(90))));
     assert!(result.entity_pool_confirmed);
-    let ids: Vec<_> = result.dynamic.unwrap().cards.into_iter().map(|c| c.card_id).collect();
+    let ids: Vec<_> = result
+        .dynamic
+        .unwrap()
+        .cards
+        .into_iter()
+        .map(|c| c.card_id)
+        .collect();
     assert_eq!(ids, ["TIME_211", "TIME_211t1", "TIME_211t2", "TIME_609"]);
-    scenario::power(&mut p, &mut t, "~90 TIME_211\n:p=2\n:z=HAND\n>PLAY 90 0\n@90 z=PLAY\n.", usize::MAX);
+    scenario::power(
+        &mut p,
+        &mut t,
+        "~90 TIME_211\n:p=2\n:z=HAND\n>PLAY 90 0\n@90 z=PLAY\n.",
+        usize::MAX,
+    );
     let candidates = |t: &Tracker, entity| {
-        t.card_related_context("TOT_332", Some(&scenario::ctx(MatchSide::Opp, Some(entity))))
-            .dynamic.unwrap().cards.into_iter().map(|c| c.card_id).collect::<Vec<_>>()
+        t.card_related_context(
+            "TOT_332",
+            Some(&scenario::ctx(MatchSide::Opp, Some(entity))),
+        )
+        .dynamic
+        .unwrap()
+        .cards
+        .into_iter()
+        .map(|c| c.card_id)
+        .collect::<Vec<_>>()
     };
     assert_eq!(candidates(&t, 91), ["TIME_211t1", "TIME_211t2"]);
     assert_eq!(candidates(&t, 92), ["TIME_211t1", "TIME_211t2"]);
     assert_eq!(candidates(&t, 93), ids, "separate POWER in the same PLAY");
-    scenario::power(&mut p, &mut t, "~91 TIME_211t2\n:p=2\n:z=HAND\n@1 STEP=MAIN_ACTION", usize::MAX);
+    scenario::power(
+        &mut p,
+        &mut t,
+        "~91 TIME_211t2\n:p=2\n:z=HAND\n@1 STEP=MAIN_ACTION",
+        usize::MAX,
+    );
     let view = t.opp_vm();
     let last = view.hand.iter().find(|c| c.entity_id == 92).unwrap();
     assert_eq!(last.card_id.as_deref(), Some("TIME_211t1"));
     assert_eq!(candidates(&t, 93), ids);
-    assert_eq!(candidates(&t, 97), ids, "too many siblings for the revealed group");
+    assert_eq!(
+        candidates(&t, 97),
+        ids,
+        "too many siblings for the revealed group"
+    );
     scenario::power(&mut p, &mut t, "@99 z=DECK", usize::MAX);
-    assert_eq!(candidates(&t, 97), ids, "moving a hidden extra member cannot validate the group");
-    assert_eq!(candidates(&t, 95), ["TIME_211", "TIME_211t2"], "a location already public at birth");
-    scenario::power(&mut p, &mut t, "+81 TOT_332\n:t=M\n:p=2\n:z=PLAY\n@91 DISPLAYED_CREATOR=81", usize::MAX);
-    assert_eq!(candidates(&t, 92), ["TIME_211t1", "TIME_211t2"], "conflicting creator retracts the deduction");
+    assert_eq!(
+        candidates(&t, 97),
+        ids,
+        "moving a hidden extra member cannot validate the group"
+    );
+    assert_eq!(
+        candidates(&t, 95),
+        ["TIME_211", "TIME_211t2"],
+        "a location already public at birth"
+    );
+    scenario::power(
+        &mut p,
+        &mut t,
+        "+81 TOT_332\n:t=M\n:p=2\n:z=PLAY\n@91 DISPLAYED_CREATOR=81",
+        usize::MAX,
+    );
+    assert_eq!(
+        candidates(&t, 92),
+        ["TIME_211t1", "TIME_211t2"],
+        "conflicting creator retracts the deduction"
+    );
 }
 
 fn pool_ids(t: &Tracker, query: &str) -> Option<Vec<String>> {
@@ -804,23 +1183,49 @@ fn a_public_coin_tag_updates_only_its_slot_in_a_crowded_hand() {
 
     let (mut t, mut p) = start();
     for entity in 90..98 {
-        scenario::power(&mut p, &mut t, &format!("+{entity}\n:p=2\n:z=HAND"), usize::MAX);
+        scenario::power(
+            &mut p,
+            &mut t,
+            &format!("+{entity}\n:p=2\n:z=HAND"),
+            usize::MAX,
+        );
     }
     let tag = |value| PowerEvent::EntityTag {
-        entity_id: 94, controller: 2, card_id: "GAME_005".into(),
-        tag: "COIN_CARD".into(), value, card_type: Some("SPELL".into()),
-        zone: Some("HAND".into()), pending_two_mana_cancelled: false,
+        entity_id: 94,
+        controller: 2,
+        card_id: "GAME_005".into(),
+        tag: "COIN_CARD".into(),
+        value,
+        card_type: Some("SPELL".into()),
+        zone: Some("HAND".into()),
+        pending_two_mana_cancelled: false,
     };
     assert_eq!(hand_card(&t, 94).card_id, None);
     t.on_power(&tag(1));
     let opp = t.opp_vm();
     let index = opp.hand.iter().position(|c| c.entity_id == 94).unwrap();
     assert_eq!(opp.hand[index].card_id.as_deref(), Some("GAME_005"));
-    assert_eq!(opp.hand.iter().filter(|card| card.coin == Some(true)).count(), 1);
+    assert_eq!(
+        opp.hand
+            .iter()
+            .filter(|card| card.coin == Some(true))
+            .count(),
+        1
+    );
     let overlay = overlay_vm(&OverlayInput {
-        game: &t.game_vm(), hs: &Default::default(), deck: None, opp: &opp,
-        has_bg: false, arena_draft_ui: false, client_table: ClientTable::Ready,
-        flags: OverlayFlags { overlay_enabled: true, show_opp_hand_markers: true, ..Default::default() },
+        game: &t.game_vm(),
+        hs: &Default::default(),
+        deck: None,
+        opp: &opp,
+        has_bg: false,
+        arena_draft_ui: false,
+        client_table: ClientTable::Ready,
+        trackers_in_background: false,
+        flags: OverlayFlags {
+            overlay_enabled: true,
+            show_opp_hand_markers: true,
+            ..Default::default()
+        },
     });
     let markers = overlay.hand_markers.unwrap();
     assert!(markers.compact);
@@ -1199,36 +1604,88 @@ fn quest_reward_uses_the_creator_card_id_at_the_reward_step() {
 /// it only establishes a floor, and a healing modifier invalidates the inference.
 #[test]
 fn ivory_knight_public_heal_narrows_only_its_own_spell() {
-    for (damage, modifier, source) in [(16, 0, "KAR_057"), (2, 0, "CORE_KAR_057"), (16, 1, "WON_045"), (16, 2, "KAR_057")] {
+    for (damage, modifier, source) in [
+        (16, 0, "KAR_057"),
+        (2, 0, "CORE_KAR_057"),
+        (16, 1, "WON_045"),
+        (16, 2, "KAR_057"),
+    ] {
         let mut db = cards();
-        db.iter_mut().find(|c| c.id == "HERO_09").unwrap().card_class = Some("PRIEST".into());
+        db.iter_mut()
+            .find(|c| c.id == "HERO_09")
+            .unwrap()
+            .card_class = Some("PRIEST".into());
         db.push(card(source, 9800, "象牙骑士", "MINION", 6));
         for (id, cost) in [("CS2_004", 1), ("EX1_622", 2), ("CS1_112", 4)] {
-            db.push(CardData { card_class: Some("PRIEST".into()), ..card(id, 9800 + cost, id, "SPELL", cost) });
+            db.push(CardData {
+                card_class: Some("PRIEST".into()),
+                ..card(id, 9800 + cost, id, "SPELL", cost)
+            });
         }
         let (mut t, mut p) = start_with_cards(rules(), db);
         t.on_power(&hm_core::events::PowerEvent::GameMeta {
-            game_type: Some("GT_RANKED".into()), format_type: Some("FT_WILD".into()),
-            build_number: Some(256589), scenario_id: None,
+            game_type: Some("GT_RANKED".into()),
+            format_type: Some("FT_WILD".into()),
+            build_number: Some(256589),
+            scenario_id: None,
         });
         if modifier == 2 {
-            scenario::power(&mut p, &mut t, "+70 BOT_236\n:t=M\n:p=2\n:z=PLAY", usize::MAX);
+            scenario::power(
+                &mut p,
+                &mut t,
+                "+70 BOT_236\n:t=M\n:p=2\n:z=PLAY",
+                usize::MAX,
+            );
         }
         let player_modifier = i64::from(modifier == 1);
         scenario::power(&mut p, &mut t, &format!("@5 DAMAGE={damage}\n@3 ALL_HEALING_DOUBLE={player_modifier}\n+61 {source}\n:p=2\n:t=M\n:z=HAND\n>PLAY 61 0\n@61 z=PLAY\n>POWER 61 0\n+88\n:p=2\n:z=SETASIDE\n:CREATOR=61\n@88 z=HAND"), usize::MAX);
         let mut events = Vec::new();
-        scenario::parse(&mut p, &mut events, "Power", "META_DATA - Meta=HEALING Data=2 InfoCount=1");
+        scenario::parse(
+            &mut p,
+            &mut events,
+            "Power",
+            "META_DATA - Meta=HEALING Data=2 InfoCount=1",
+        );
         scenario::parse(&mut p, &mut events, "Power", "Info[0] = 5");
-        events.extend(scenario::lines(&mut p, &format!("@5 DAMAGE={}\n.\n.", damage - 2)));
-        assert_eq!(events.iter().any(|event| matches!(event, hm_core::events::PowerEvent::IvoryDiscoveryCost { .. })), modifier == 0);
+        events.extend(scenario::lines(
+            &mut p,
+            &format!("@5 DAMAGE={}\n.\n.", damage - 2),
+        ));
+        assert_eq!(
+            events.iter().any(|event| matches!(
+                event,
+                hm_core::events::PowerEvent::IvoryDiscoveryCost { .. }
+            )),
+            modifier == 0
+        );
         t.feed_power_events(&events, false, true);
-        let hand = t.opp_vm().hand.into_iter().find(|h| h.entity_id == 88).unwrap();
-        assert_eq!(hand.discovered_printed_cost, (damage > 2 && modifier == 0).then_some(2));
-        assert_eq!(hand.minimum_discovered_cost, (damage == 2 && modifier == 0).then_some(2));
+        let hand = t
+            .opp_vm()
+            .hand
+            .into_iter()
+            .find(|h| h.entity_id == 88)
+            .unwrap();
+        assert_eq!(
+            hand.discovered_printed_cost,
+            (damage > 2 && modifier == 0).then_some(2)
+        );
+        assert_eq!(
+            hand.minimum_discovered_cost,
+            (damage == 2 && modifier == 0).then_some(2)
+        );
         if modifier == 0 {
-            let slot = t.card_related_context(source, Some(&scenario::ctx(hm_contract::types::MatchSide::Opp, Some(88))));
+            let slot = t.card_related_context(
+                source,
+                Some(&scenario::ctx(hm_contract::types::MatchSide::Opp, Some(88))),
+            );
             assert!(slot.entity_pool_confirmed);
-            let costs: Vec<_> = slot.dynamic.unwrap().cards.into_iter().map(|c| c.cost).collect();
+            let costs: Vec<_> = slot
+                .dynamic
+                .unwrap()
+                .cards
+                .into_iter()
+                .map(|c| c.cost)
+                .collect();
             assert!(costs.contains(&2));
             assert_eq!(costs.contains(&4), damage == 2, "{source}: {costs:?}");
             assert!(!costs.contains(&1));
@@ -1240,13 +1697,23 @@ fn ivory_knight_public_heal_narrows_only_its_own_spell() {
 fn ivory_rook_requires_its_own_armor_subspell_and_hand_entity() {
     for (sub_source, creator, expected) in [(61, 61, Some(3)), (70, 61, None), (61, 70, None)] {
         let (mut t, mut p) = start();
-        scenario::power(&mut p, &mut t, &format!(
+        scenario::power(
+            &mut p,
+            &mut t,
+            &format!(
             "@5 ARMOR=2\n+61 WON_116\n:p=2\n:t=M\n:z=HAND\n>PLAY 61 0\n@61 z=PLAY\n>POWER 61 0\n\
              +88\n:p=2\n:z=HAND\n:CREATOR={creator}\n\
              SUB_SPELL_START - SpellPrefabGUID=TestArmor Source={sub_source} TargetCount=0\n\
              @5 ARMOR=5\nSUB_SPELL_END\n.\n."
-        ), usize::MAX);
-        let row = t.opp_vm().hand.into_iter().find(|card| card.entity_id == 88).unwrap();
+        ),
+            usize::MAX,
+        );
+        let row = t
+            .opp_vm()
+            .hand
+            .into_iter()
+            .find(|card| card.entity_id == 88)
+            .unwrap();
         assert_eq!(row.discovered_printed_cost, expected);
         assert_eq!(row.minimum_discovered_cost, None);
     }
@@ -1256,40 +1723,84 @@ fn ivory_rook_requires_its_own_armor_subspell_and_hand_entity() {
 fn trust_fall_only_uses_stats_of_the_two_original_hand_entities() {
     use hm_contract::types::MatchSide;
     for (extra_buff, bounce, board_reveal, expected_bonus, expected_filter) in [
-        (false, false, false, true, true), (true, false, false, true, false),
-        (false, true, false, false, false), (false, false, true, true, true),
-        (true, false, true, true, false)
+        (false, false, false, true, true),
+        (true, false, false, true, false),
+        (false, true, false, false, false),
+        (false, false, true, true, true),
+        (true, false, true, true, false),
     ] {
         let mut db = cards();
-        db.iter_mut().find(|c| c.id == "HERO_09").unwrap().card_class = Some("PRIEST".into());
+        db.iter_mut()
+            .find(|c| c.id == "HERO_09")
+            .unwrap()
+            .card_class = Some("PRIEST".into());
         db.push(card("WORK_001", 9800, "Trust Fall", "SPELL", 3));
         for (id, n, atk, hp) in [("TEST_FIRST", 9801, 2, 3), ("TEST_SECOND", 9802, 3, 4)] {
-            db.push(CardData { attack: Some(atk), health: Some(hp), ..card(id, n, id, "MINION", 3) });
+            db.push(CardData {
+                attack: Some(atk),
+                health: Some(hp),
+                ..card(id, n, id, "MINION", 3)
+            });
         }
         let (mut t, mut p) = start_with_cards(rules(), db);
         t.on_power(&hm_core::events::PowerEvent::GameMeta {
-            game_type: Some("GT_RANKED".into()), format_type: Some("FT_WILD".into()),
-            build_number: Some(256589), scenario_id: None,
+            game_type: Some("GT_RANKED".into()),
+            format_type: Some("FT_WILD".into()),
+            build_number: Some(256589),
+            scenario_id: None,
         });
-        let feed = |p: &mut PowerLogParser, t: &mut Tracker, s: &str| scenario::power(p, t, s, usize::MAX);
-        feed(&mut p, &mut t, "+61 WORK_001\n:p=2\n:t=S\n:z=HAND\n>PLAY 61 0\n@61 z=PLAY\n>POWER 61 0\n\
+        let feed =
+            |p: &mut PowerLogParser, t: &mut Tracker, s: &str| scenario::power(p, t, s, usize::MAX);
+        feed(
+            &mut p,
+            &mut t,
+            "+61 WORK_001\n:p=2\n:t=S\n:z=HAND\n>PLAY 61 0\n@61 z=PLAY\n>POWER 61 0\n\
             +88\n:p=2\n:z=SETASIDE\n:CREATOR=61\n@88 z=HAND\n+89\n:p=2\n:z=HAND\n:CREATOR=61\n\
-            +91 WORK_001e\n:p=2\n:t=ENCHANTMENT\n:z=PLAY\n:ATTACHED=88\n:CREATOR=61\n.\n.");
-        if extra_buff { feed(&mut p,&mut t,"+93 OTHER_BUFF\n:p=2\n:t=ENCHANTMENT\n:z=PLAY\n:ATTACHED=88"); }
-        if bounce { feed(&mut p,&mut t,"@88 z=DECK\n@88 z=HAND"); }
+            +91 WORK_001e\n:p=2\n:t=ENCHANTMENT\n:z=PLAY\n:ATTACHED=88\n:CREATOR=61\n.\n.",
+        );
+        if extra_buff {
+            feed(
+                &mut p,
+                &mut t,
+                "+93 OTHER_BUFF\n:p=2\n:t=ENCHANTMENT\n:z=PLAY\n:ATTACHED=88",
+            );
+        }
+        if bounce {
+            feed(&mut p, &mut t, "@88 z=DECK\n@88 z=HAND");
+        }
         if board_reveal {
             feed(&mut p, &mut t, "@88 ATK=5\n@88 HEALTH=7\n>PLAY 88 0\n@88 z=PLAY\n~88 TEST_FIRST\n:p=2\n:t=M\n:z=PLAY\n:ATK=6\n:HEALTH=8\n.");
         } else {
-            feed(&mut p, &mut t, ">PLAY 88 0\n~88 TEST_FIRST\n:p=2\n:t=M\n:z=HAND\n:ATK=5\n:HEALTH=7\n@88 z=PLAY\n.");
+            feed(
+                &mut p,
+                &mut t,
+                ">PLAY 88 0\n~88 TEST_FIRST\n:p=2\n:t=M\n:z=HAND\n:ATK=5\n:HEALTH=7\n@88 z=PLAY\n.",
+            );
         }
-        let hand = t.opp_vm().hand.into_iter().find(|c| c.entity_id == 89).unwrap();
+        let hand = t
+            .opp_vm()
+            .hand
+            .into_iter()
+            .find(|c| c.entity_id == 89)
+            .unwrap();
         assert_eq!(hand.generation_stat_bonus, expected_bonus.then_some([2, 3]));
         assert_eq!(hand.creator_card_id.as_deref(), Some("WORK_001"));
         assert_eq!(hand.live_creator_pool, Some(true));
-        let detail = t.card_related_context("WORK_001", Some(&scenario::ctx(MatchSide::Opp, Some(89))));
-        let ids: Vec<_> = detail.dynamic.unwrap().cards.into_iter().map(|c| c.card_id).collect();
+        let detail =
+            t.card_related_context("WORK_001", Some(&scenario::ctx(MatchSide::Opp, Some(89))));
+        let ids: Vec<_> = detail
+            .dynamic
+            .unwrap()
+            .cards
+            .into_iter()
+            .map(|c| c.card_id)
+            .collect();
         assert!(ids.iter().any(|id| id == "TEST_SECOND"));
-        assert_eq!(ids.iter().any(|id| id == "TEST_FIRST"), !expected_filter, "{ids:?}");
+        assert_eq!(
+            ids.iter().any(|id| id == "TEST_FIRST"),
+            !expected_filter,
+            "{ids:?}"
+        );
     }
 }
 
@@ -1301,28 +1812,48 @@ fn deck_transform_forgets_old_faces_and_links_only_the_public_replacement() {
     db.push(card("CS2_189", 389, "精灵弓箭手", "MINION", 1));
     db.push(card("EX1_128", 990, "隐藏", "SPELL", 1));
     let (mut t, mut p) = start_with_cards(rules(), db);
-    let feed = |p: &mut PowerLogParser, t: &mut Tracker, s: &str| scenario::power(p, t, s, usize::MAX);
-    let row = |t: &Tracker| t.opponent_row_details("DRG_062", Some(&scenario::ctx(MatchSide::Opp, None)));
+    let feed =
+        |p: &mut PowerLogParser, t: &mut Tracker, s: &str| scenario::power(p, t, s, usize::MAX);
+    let row =
+        |t: &Tracker| t.opponent_row_details("DRG_062", Some(&scenario::ctx(MatchSide::Opp, None)));
     feed(&mut p, &mut t, "~20 CS2_189\n:p=2\n:t=M\n:z=DECK");
     t.note_deck_known(20, 2, "CS2_189", DeckKnownSource::Reveal, None);
     t.note_deck_known(21, 2, "CS2_189", DeckKnownSource::Reveal, None);
     feed(&mut p, &mut t, "+61 DRG_062\n:p=2\n:t=M\n:z=HAND\n>PLAY 61 0\n@61 z=PLAY\n>POWER 61 0\n@20 DISPLAYED_CREATOR=61\n.\n.");
     // A later position-only update must never restore the cached pre-transform face.
     feed(&mut p, &mut t, "@20 ZONE_POSITION=1");
-    assert_eq!(t.opp_vm().deck_known.iter().map(|c| c.entity_id).collect::<Vec<_>>(), [Some(21)]);
+    assert_eq!(
+        t.opp_vm()
+            .deck_known
+            .iter()
+            .map(|c| c.entity_id)
+            .collect::<Vec<_>>(),
+        [Some(21)]
+    );
     feed(&mut p, &mut t, "@20 z=HAND\n+62 DRG_062\n:p=2\n:t=M\n:z=HAND\n>PLAY 62 0\n@62 z=PLAY\n>POWER 62 0\n@21 DISPLAYED_CREATOR=62\n.\n.");
     assert!(row(&t).played_reveals.is_empty() && row(&t).earlier_play_reveals.is_empty());
     feed(&mut p, &mut t, ">PLAY 20 0\n~20 EX1_128\n:p=2\n:t=S\n:z=PLAY\n:CREATOR=61\n:DISPLAYED_CREATOR=61\n@20 z=GRAVEYARD\n.");
     let details = row(&t);
     assert!(details.played_reveals.is_empty());
-    assert_eq!(details.earlier_play_reveals.iter().map(|c| c.card_id.as_str()).collect::<Vec<_>>(), ["EX1_128"]);
+    assert_eq!(
+        details
+            .earlier_play_reveals
+            .iter()
+            .map(|c| c.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["EX1_128"]
+    );
     // The displayed creator alone cannot confirm a new, subsequently revealed face.
     feed(&mut p, &mut t, "@21 z=HAND\n>PLAY 21 0\n~21 EX1_128\n:p=2\n:t=S\n:z=PLAY\n:CREATOR=61\n:DISPLAYED_CREATOR=62\n@21 z=GRAVEYARD\n.");
     assert!(row(&t).played_reveals.is_empty());
     // An explicit reveal followed by a repeated marker within the same effect is still known.
     feed(&mut p, &mut t, "+22 CS2_189\n:p=2\n:t=M\n:z=DECK\n@61 z=HAND\n>PLAY 61 0\n@61 z=PLAY\n>POWER 61 0\n\
         @22 DISPLAYED_CREATOR=61\n~22 EX1_128\n:p=2\n:t=S\n:z=DECK\n@22 DISPLAYED_CREATOR=61\n@22 ZONE_POSITION=1\n.\n.");
-    assert!(t.opp_vm().deck_known.iter().any(|c| c.entity_id == Some(22) && c.card_id == "EX1_128"));
+    assert!(t
+        .opp_vm()
+        .deck_known
+        .iter()
+        .any(|c| c.entity_id == Some(22) && c.card_id == "EX1_128"));
 }
 
 #[test]
@@ -1331,17 +1862,32 @@ fn summoned_copy_links_to_its_parent_from_the_same_play() {
     db.push(card("VAC_702t", 114400, "扎罗格的王冠", "SPELL", 3));
     db.push(card("END_037", 121203, "末世的姆诺兹多", "MINION", 9));
     let (mut tracker, mut parser) = start_with_cards(rules(), db);
-    let row = |tracker: &Tracker| tracker.opponent_row_details(
-        "VAC_702t", Some(&scenario::ctx(MatchSide::Opp, None)),
-    );
-    scenario::power(&mut parser, &mut tracker,
+    let row = |tracker: &Tracker| {
+        tracker.opponent_row_details("VAC_702t", Some(&scenario::ctx(MatchSide::Opp, None)))
+    };
+    scenario::power(
+        &mut parser,
+        &mut tracker,
         "+70 VAC_702t\n:p=2\n:t=S\n:z=HAND\n>PLAY 70 0\n@70 z=PLAY\n>POWER 70 0\n\
          +80 END_037\n:p=2\n:t=M\n:z=PLAY\n:CREATOR=70\n\
-         +81 END_037\n:p=2\n:t=M\n:z=PLAY\n:CREATOR=80\n.\n.", usize::MAX);
-    assert_eq!(row(&tracker).played_summons.iter().map(|card| card.card_id.as_str()).collect::<Vec<_>>(), ["END_037", "END_037"]);
-    scenario::power(&mut parser, &mut tracker,
+         +81 END_037\n:p=2\n:t=M\n:z=PLAY\n:CREATOR=80\n.\n.",
+        usize::MAX,
+    );
+    assert_eq!(
+        row(&tracker)
+            .played_summons
+            .iter()
+            .map(|card| card.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["END_037", "END_037"]
+    );
+    scenario::power(
+        &mut parser,
+        &mut tracker,
         "+71 VAC_702t\n:p=2\n:t=S\n:z=HAND\n>PLAY 71 0\n@71 z=PLAY\n>POWER 71 0\n\
-         +82 END_037\n:p=2\n:t=M\n:z=PLAY\n:CREATOR=80\n.\n.", usize::MAX);
+         +82 END_037\n:p=2\n:t=M\n:z=PLAY\n:CREATOR=80\n.\n.",
+        usize::MAX,
+    );
     let second = row(&tracker);
     assert!(second.played_summons.is_empty());
     assert_eq!(second.earlier_play_summons.len(), 2);
@@ -1362,52 +1908,92 @@ fn brawl_shows_brightwings_public_result_without_a_ranked_wild_pool() {
         build_number: None,
         scenario_id: None,
     });
-    let row = |tracker: &Tracker| tracker.opponent_row_details(
-        "EX1_189", Some(&scenario::ctx(MatchSide::Opp, None)),
-    );
-    scenario::power(&mut parser, &mut tracker,
+    let row = |tracker: &Tracker| {
+        tracker.opponent_row_details("EX1_189", Some(&scenario::ctx(MatchSide::Opp, None)))
+    };
+    scenario::power(
+        &mut parser,
+        &mut tracker,
         "+61 EX1_189\n:p=2\n:t=M\n:z=HAND\n>PLAY 61 0\n@61 z=PLAY\n>POWER 61 0\n\
-         +88\n:z=HAND\n:p=2\n@88 DISPLAYED_CREATOR=61\n.\n.", usize::MAX);
+         +88\n:z=HAND\n:p=2\n@88 DISPLAYED_CREATOR=61\n.\n.",
+        usize::MAX,
+    );
     let hidden = row(&tracker);
     assert_eq!(hidden.query_side, Some(MatchSide::Opp));
     assert!(hidden.dynamic.is_none() && hidden.played_reveals.is_empty());
-    scenario::power(&mut parser, &mut tracker,
-        ">PLAY 88 0\n~88 ULD_173\n:p=2\n:t=M\n:z=PLAY\n:CREATOR=61\n:DISPLAYED_CREATOR=61\n.", usize::MAX);
+    scenario::power(
+        &mut parser,
+        &mut tracker,
+        ">PLAY 88 0\n~88 ULD_173\n:p=2\n:t=M\n:z=PLAY\n:CREATOR=61\n:DISPLAYED_CREATOR=61\n.",
+        usize::MAX,
+    );
     let public = row(&tracker);
     assert!(public.dynamic.is_none());
-    assert_eq!(public.played_reveals.iter().map(|card| card.card_id.as_str()).collect::<Vec<_>>(), ["ULD_173"]);
+    assert_eq!(
+        public
+            .played_reveals
+            .iter()
+            .map(|card| card.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["ULD_173"]
+    );
 }
 
 #[test]
 fn astrobiologist_delayed_discovery_uses_the_spells_of_the_triggering_player() {
     use hm_contract::types::MatchSide;
     let mut db = cards();
-    db.iter_mut().find(|c| c.id == "HERO_09").unwrap().card_class = Some("PRIEST".into());
+    db.iter_mut()
+        .find(|c| c.id == "HERO_09")
+        .unwrap()
+        .card_class = Some("PRIEST".into());
     db.push(card("GDB_874", 9800, "Astrobiologist", "MINION", 2));
     db.push(card("GDB_874e", 9801, "Astrobiologist", "ENCHANTMENT", 0));
     for (id, dbf, cost) in [("CS2_004", 613, 1), ("EX1_622", 1363, 2)] {
-        db.push(CardData { card_class: Some("PRIEST".into()), ..card(id, dbf, id, "SPELL", cost) });
+        db.push(CardData {
+            card_class: Some("PRIEST".into()),
+            ..card(id, dbf, id, "SPELL", cost)
+        });
     }
     let (mut t, mut p) = start_with_cards(rules(), db);
     t.on_power(&hm_core::events::PowerEvent::GameMeta {
-        game_type: Some("GT_RANKED".into()), format_type: Some("FT_WILD".into()),
-        build_number: Some(256589), scenario_id: None,
+        game_type: Some("GT_RANKED".into()),
+        format_type: Some("FT_WILD".into()),
+        build_number: Some(256589),
+        scenario_id: None,
     });
     scenario::power(&mut p, &mut t, "+61 GDB_874\n:p=2\n:t=M\n:z=HAND\n>PLAY 61 0\n@61 z=PLAY\n>POWER 61 0\n\
         +70 GDB_874e\n:p=2\n:t=ENCHANTMENT\n:z=SETASIDE\n:ATTACHED=3\n:CREATOR=61\n@70 z=PLAY\n.\n.\n>TRIGGER 70 0\n\
         +88\n:p=2\n:z=SETASIDE\n:CREATOR=70\n@88 z=HAND\n@88 DISPLAYED_CREATOR=70\n.", usize::MAX);
-    let hand = t.opp_vm().hand.into_iter().find(|c| c.entity_id == 88).unwrap();
+    let hand = t
+        .opp_vm()
+        .hand
+        .into_iter()
+        .find(|c| c.entity_id == 88)
+        .unwrap();
     assert_eq!(hand.creator_card_id.as_deref(), Some("GDB_874"));
     assert_eq!(hand.live_creator_pool, Some(true));
     let detail = t.card_related_context("GDB_874", Some(&scenario::ctx(MatchSide::Opp, Some(88))));
-    let pool = detail.dynamic.expect("spell candidates for this hand entity");
+    let pool = detail
+        .dynamic
+        .expect("spell candidates for this hand entity");
     assert!(!pool.cards.is_empty());
-    assert!(pool.cards.iter().all(|c| c.card_type.as_deref() == Some("SPELL")));
-    let row = |tracker: &Tracker| tracker.opponent_row_details("GDB_874", Some(&scenario::ctx(MatchSide::Opp, None)));
-    let feed = |p: &mut PowerLogParser, t: &mut Tracker, input: &str| { scenario::power(p, t, input, usize::MAX); };
+    assert!(pool
+        .cards
+        .iter()
+        .all(|c| c.card_type.as_deref() == Some("SPELL")));
+    let row = |tracker: &Tracker| {
+        tracker.opponent_row_details("GDB_874", Some(&scenario::ctx(MatchSide::Opp, None)))
+    };
+    let feed = |p: &mut PowerLogParser, t: &mut Tracker, input: &str| {
+        scenario::power(p, t, input, usize::MAX);
+    };
     assert!(row(&t).played_reveals.is_empty());
     feed(&mut p, &mut t, "@88 DISPLAYED_CREATOR=71");
-    assert!(t.card_related_context("GDB_874", Some(&scenario::ctx(MatchSide::Opp, Some(88)))).dynamic.is_none());
+    assert!(t
+        .card_related_context("GDB_874", Some(&scenario::ctx(MatchSide::Opp, Some(88))))
+        .dynamic
+        .is_none());
     feed(&mut p, &mut t, "@88 DISPLAYED_CREATOR=70");
     // A second physical copy is played while the first result is still hidden.
     feed(&mut p, &mut t, "+62 GDB_874\n:p=2\n:t=M\n:z=HAND\n>PLAY 62 0\n@62 z=PLAY\n>POWER 62 0\n\
@@ -1415,8 +2001,22 @@ fn astrobiologist_delayed_discovery_uses_the_spells_of_the_triggering_player() {
         >TRIGGER 71 0\n+89\n:p=2\n:z=SETASIDE\n:CREATOR=71\n@89 z=HAND\n.\n\
         ~89 CS2_004\n:p=2\n:z=HAND\n~88 EX1_622\n:p=2\n:z=HAND\n@88 COST=2");
     let details = row(&t);
-    assert_eq!(details.played_reveals.iter().map(|c| c.card_id.as_str()).collect::<Vec<_>>(), ["CS2_004"]);
-    assert_eq!(details.earlier_play_reveals.iter().map(|c| c.card_id.as_str()).collect::<Vec<_>>(), ["EX1_622"]);
+    assert_eq!(
+        details
+            .played_reveals
+            .iter()
+            .map(|c| c.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["CS2_004"]
+    );
+    assert_eq!(
+        details
+            .earlier_play_reveals
+            .iter()
+            .map(|c| c.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["EX1_622"]
+    );
     feed(&mut p, &mut t, "@88 DISPLAYED_CREATOR=71");
     assert!(row(&t).earlier_play_reveals.is_empty());
     assert_eq!(row(&t).played_reveals.len(), 1);
@@ -1426,8 +2026,24 @@ fn astrobiologist_delayed_discovery_uses_the_spells_of_the_triggering_player() {
         +72 GDB_874e\n:p=2\n:t=ENCHANTMENT\n:z=SETASIDE\n:ATTACHED=3\n:CREATOR=62\n@72 z=PLAY\n.\n.\n\
         >TRIGGER 72 0\n+90 EX1_622\n:p=2\n:t=S\n:z=SETASIDE\n:CREATOR=72\n@90 z=HAND\n.");
     let details = row(&t);
-    assert_eq!(details.played_reveals.iter().map(|c| c.card_id.as_str()).collect::<Vec<_>>(), ["EX1_622"], "{:?}", t.cs.opp_hand.get(&90));
-    assert_eq!(details.earlier_play_reveals.iter().map(|c| c.card_id.as_str()).collect::<Vec<_>>(), ["CS2_004"]);
+    assert_eq!(
+        details
+            .played_reveals
+            .iter()
+            .map(|c| c.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["EX1_622"],
+        "{:?}",
+        t.cs.opp_hand.get(&90)
+    );
+    assert_eq!(
+        details
+            .earlier_play_reveals
+            .iter()
+            .map(|c| c.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["CS2_004"]
+    );
 }
 
 #[test]
@@ -1439,18 +2055,49 @@ fn opponent_play_keeps_our_gift_apart_from_the_opponents_hidden_card() {
     let (mut t, mut p) = start_with_cards(rules(), db);
     let query = scenario::ctx(MatchSide::Opp, None);
     let row = |t: &Tracker| t.opponent_row_details("ULD_289", Some(&query));
-    scenario::power(&mut p, &mut t, "+70 ULD_289\n:p=2\n:t=M\n:z=HAND\n>PLAY 70 0\n@70 z=PLAY\n>POWER 70 0\n\
+    scenario::power(
+        &mut p,
+        &mut t,
+        "+70 ULD_289\n:p=2\n:t=M\n:z=HAND\n>PLAY 70 0\n@70 z=PLAY\n>POWER 70 0\n\
         +90\n:p=2\n:z=HAND\n:CREATOR=70\n+91 DAL_433\n:p=1\n:t=M\n:z=HAND\n:CREATOR=70\n\
-        +92 DAL_433\n:p=1\n:t=M\n:z=SETASIDE\n:CREATOR=70\n.\n.", usize::MAX);
+        +92 DAL_433\n:p=1\n:t=M\n:z=SETASIDE\n:CREATOR=70\n.\n.",
+        usize::MAX,
+    );
     let first = row(&t);
-    assert_eq!(first.given_to_us.iter().map(|c| c.card_id.as_str()).collect::<Vec<_>>(), ["DAL_433"]);
+    assert_eq!(
+        first
+            .given_to_us
+            .iter()
+            .map(|c| c.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["DAL_433"]
+    );
     assert!(first.played_reveals.is_empty());
-    scenario::power(&mut p, &mut t, "@70 z=HAND\n>PLAY 70 0\n@70 z=PLAY\n>POWER 70 0\n\
+    scenario::power(
+        &mut p,
+        &mut t,
+        "@70 z=HAND\n>PLAY 70 0\n@70 z=PLAY\n>POWER 70 0\n\
         @92 z=HAND\n+93 GVG_064\n:p=1\n:t=M\n:z=SETASIDE\n:CREATOR=70\n@93 z=HAND\n\
-        +94 DAL_433\n:p=1\n:t=M\n:z=HAND\n:CREATOR=71\n.\n.", usize::MAX);
+        +94 DAL_433\n:p=1\n:t=M\n:z=HAND\n:CREATOR=71\n.\n.",
+        usize::MAX,
+    );
     let second = row(&t);
-    assert_eq!(second.given_to_us.iter().map(|c| c.card_id.as_str()).collect::<Vec<_>>(), ["GVG_064"]);
-    assert_eq!(second.earlier_given_to_us.iter().map(|c| c.card_id.as_str()).collect::<Vec<_>>(), ["DAL_433"]);
+    assert_eq!(
+        second
+            .given_to_us
+            .iter()
+            .map(|c| c.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["GVG_064"]
+    );
+    assert_eq!(
+        second
+            .earlier_given_to_us
+            .iter()
+            .map(|c| c.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["DAL_433"]
+    );
     assert!(second.played_reveals.is_empty());
 }
 
@@ -1467,13 +2114,46 @@ fn opponent_blingtron_keeps_equips_by_hero_and_by_play() {
     scenario::power(&mut p, &mut t, "+72 GVG_119\n:p=2\n:t=M\n:z=HAND\n>PLAY 72 0\n@72 z=PLAY\n>POWER 72 0\n\
         +131 GVG_043\n:p=2\n:t=WEAPON\n:z=PLAY\n:CREATOR=72\n+132 CS2_097\n:p=1\n:t=WEAPON\n:z=PLAY\n:CREATOR=72\n.\n.", usize::MAX);
     let first = row(&t);
-    assert_eq!(first.played_equips.iter().map(|c| c.card_id.as_str()).collect::<Vec<_>>(), ["GVG_043"]);
-    assert_eq!(first.equipped_for_us.iter().map(|c| c.card_id.as_str()).collect::<Vec<_>>(), ["CS2_097"]);
-    scenario::power(&mut p, &mut t, "@72 z=HAND\n>PLAY 72 0\n@72 z=PLAY\n>POWER 72 0\n\
+    assert_eq!(
+        first
+            .played_equips
+            .iter()
+            .map(|c| c.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["GVG_043"]
+    );
+    assert_eq!(
+        first
+            .equipped_for_us
+            .iter()
+            .map(|c| c.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["CS2_097"]
+    );
+    scenario::power(
+        &mut p,
+        &mut t,
+        "@72 z=HAND\n>PLAY 72 0\n@72 z=PLAY\n>POWER 72 0\n\
         +143 LOE_118\n:p=1\n:t=WEAPON\n:z=SETASIDE\n:CREATOR=72\n@143 z=PLAY\n\
-        +144 GVG_043\n:p=1\n:t=WEAPON\n:z=PLAY\n:CREATOR=73\n.\n.", usize::MAX);
+        +144 GVG_043\n:p=1\n:t=WEAPON\n:z=PLAY\n:CREATOR=73\n.\n.",
+        usize::MAX,
+    );
     let second = row(&t);
-    assert_eq!(second.equipped_for_us.iter().map(|c| c.card_id.as_str()).collect::<Vec<_>>(), ["LOE_118"]);
-    assert_eq!(second.earlier_equipped_for_us.iter().map(|c| c.card_id.as_str()).collect::<Vec<_>>(), ["CS2_097"]);
+    assert_eq!(
+        second
+            .equipped_for_us
+            .iter()
+            .map(|c| c.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["LOE_118"]
+    );
+    assert_eq!(
+        second
+            .earlier_equipped_for_us
+            .iter()
+            .map(|c| c.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["CS2_097"]
+    );
     assert!(second.played_equips.is_empty() && second.given_to_us.is_empty());
 }

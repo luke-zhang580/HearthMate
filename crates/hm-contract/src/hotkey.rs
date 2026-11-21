@@ -238,20 +238,37 @@ impl PoolHoldBinding {
             "Mouse5" => Self::Mouse(0x06),
             accel => {
                 let modifiers = parse_accel(accel)?;
-                Self::Key { key: pool_virtual_key(modifiers.code)?, modifiers }
+                Self::Key {
+                    key: pool_virtual_key(modifiers.code)?,
+                    modifiers,
+                }
             }
         })
     }
 
     pub fn held(self, alt: bool, down: impl Fn(i32) -> bool) -> bool {
         let matches_modifiers = |ctrl, want_alt, shift, meta| {
-            alt == want_alt && down(Self::CTRL) == ctrl && down(Self::SHIFT) == shift
+            alt == want_alt
+                && down(Self::CTRL) == ctrl
+                && down(Self::SHIFT) == shift
                 && (down(0x5b) || down(0x5c)) == meta
         };
         match self {
-            Self::Modifier(key) => matches_modifiers(key == Self::CTRL, key == Self::ALT, key == Self::SHIFT, false),
-            Self::Key { key, modifiers } => down(key)
-                && matches_modifiers(modifiers.ctrl, modifiers.alt, modifiers.shift, modifiers.super_key),
+            Self::Modifier(key) => matches_modifiers(
+                key == Self::CTRL,
+                key == Self::ALT,
+                key == Self::SHIFT,
+                false,
+            ),
+            Self::Key { key, modifiers } => {
+                down(key)
+                    && matches_modifiers(
+                        modifiers.ctrl,
+                        modifiers.alt,
+                        modifiers.shift,
+                        modifiers.super_key,
+                    )
+            }
             Self::Mouse(key) => down(key),
         }
     }
@@ -259,7 +276,10 @@ impl PoolHoldBinding {
 
 fn pool_virtual_key(code: &str) -> Option<i32> {
     let byte = |s: &str| (s.len() == 1).then(|| i32::from(s.as_bytes()[0]));
-    if let Some(key) = code.strip_prefix("Key").or_else(|| code.strip_prefix("Digit")) {
+    if let Some(key) = code
+        .strip_prefix("Key")
+        .or_else(|| code.strip_prefix("Digit"))
+    {
         return byte(key);
     }
     if let Some(key) = code.strip_prefix("Numpad").and_then(byte) {
@@ -269,12 +289,29 @@ fn pool_virtual_key(code: &str) -> Option<i32> {
         return Some(0x70 + number - 1);
     }
     Some(match code {
-        "Tab" => 0x09, "Enter" => 0x0d, "Space" => 0x20,
-        "PageUp" => 0x21, "PageDown" => 0x22, "End" => 0x23, "Home" => 0x24,
-        "ArrowLeft" => 0x25, "ArrowUp" => 0x26, "ArrowRight" => 0x27, "ArrowDown" => 0x28,
-        "Insert" => 0x2d, "Semicolon" => 0xba, "Equal" => 0xbb, "Comma" => 0xbc,
-        "Minus" => 0xbd, "Period" => 0xbe, "Slash" => 0xbf, "Backquote" => 0xc0,
-        "BracketLeft" => 0xdb, "Backslash" => 0xdc, "BracketRight" => 0xdd, "Quote" => 0xde,
+        "Tab" => 0x09,
+        "Enter" => 0x0d,
+        "Space" => 0x20,
+        "PageUp" => 0x21,
+        "PageDown" => 0x22,
+        "End" => 0x23,
+        "Home" => 0x24,
+        "ArrowLeft" => 0x25,
+        "ArrowUp" => 0x26,
+        "ArrowRight" => 0x27,
+        "ArrowDown" => 0x28,
+        "Insert" => 0x2d,
+        "Semicolon" => 0xba,
+        "Equal" => 0xbb,
+        "Comma" => 0xbc,
+        "Minus" => 0xbd,
+        "Period" => 0xbe,
+        "Slash" => 0xbf,
+        "Backquote" => 0xc0,
+        "BracketLeft" => 0xdb,
+        "Backslash" => 0xdc,
+        "BracketRight" => 0xdd,
+        "Quote" => 0xde,
         _ => return None,
     })
 }

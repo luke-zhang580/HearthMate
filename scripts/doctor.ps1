@@ -150,6 +150,9 @@ function Invoke-HearthMateDoctor {
         $head = Measure-Command 'head' 'git' @('rev-parse', 'HEAD')
         $status = Measure-Command 'workingTree' 'git' @('status', '--porcelain')
         Add-Check 'git-baseline' ($head.ExitCode -eq 0 -and $status.ExitCode -eq 0) $head.Output 'Run from a Git checkout with git on PATH.'
+        $hooksPath = Measure-Command 'gitHooksPath' 'git' @('config', '--get', 'core.hooksPath')
+        $hooksConfigured = ($hooksPath.ExitCode -eq 0 -and ($hooksPath.Output -replace '\\', '/').Trim().TrimEnd('/') -eq 'scripts/githooks')
+        Add-Check 'git-hooks-path' $hooksConfigured $(if ($hooksPath.Output) { $hooksPath.Output } else { 'unset' }) 'Enable local pre-push gates with: git config core.hooksPath scripts/githooks' -Warning
         $report.head = $head.Output
         $report.workingTree = $status.Output
         $files = Measure-Command 'sourceFiles' 'git' @('-c', 'core.quotepath=false', 'ls-files', '--cached', '--others', '--exclude-standard')

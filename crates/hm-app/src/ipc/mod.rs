@@ -287,7 +287,13 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
     ChannelPolicy {
         channel: "get-card-details",
         roles: ALL_WINDOWS,
-        args: &["cardId", "premium", "context", "opponentRow", "excavateCounter"],
+        args: &[
+            "cardId",
+            "premium",
+            "context",
+            "opponentRow",
+            "excavateCounter",
+        ],
     },
     ChannelPolicy {
         channel: "toggle-secret",
@@ -1179,7 +1185,16 @@ mod tests {
     #[test]
     fn policy_lookup_reports_args() {
         let p = policy_of("get-card-details").expect("已登记");
-        assert_eq!(p.args, &["cardId", "premium", "context", "opponentRow", "excavateCounter"]);
+        assert_eq!(
+            p.args,
+            &[
+                "cardId",
+                "premium",
+                "context",
+                "opponentRow",
+                "excavateCounter"
+            ]
+        );
         assert_eq!(p.command(), "get_card_details");
         assert!(policy_of("nope").is_none());
     }

@@ -412,7 +412,10 @@ mod tests {
     #[test]
     fn locked_rect_selector_is_the_whitelist_minus_drag_handles() {
         let all: Vec<&str> = OVERLAY_IGNORE_CLOSEST_SEL.split(", ").collect();
-        assert_eq!(OVERLAY_DRAG_HANDLE_SELS, &[".arena-draft-handle", ".mulligan-handle"]);
+        assert_eq!(
+            OVERLAY_DRAG_HANDLE_SELS,
+            &[".arena-draft-handle", ".mulligan-handle"]
+        );
         for h in OVERLAY_DRAG_HANDLE_SELS {
             assert!(all.contains(h), "{h} 不在白名单里");
         }

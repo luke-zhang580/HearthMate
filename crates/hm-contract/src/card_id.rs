@@ -66,6 +66,16 @@ pub fn card_id_lookup_keys(card_id: &str) -> Vec<String> {
     keys
 }
 
+/// 上游云统计偶发的混写核心前缀 `Core_<基础 id>`（独立核心卡与空 id 不生成此别名）。
+#[must_use]
+pub fn mixed_case_core_alias(card_id: &str) -> Option<String> {
+    if card_id.is_empty() || is_independent_set_card(card_id) {
+        return None;
+    }
+    let alt = format!("Core_{}", strip_set_prefix(card_id));
+    (!is_independent_set_card(&alt)).then_some(alt)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{card_id_lookup_keys, strip_set_prefix};
@@ -123,5 +133,20 @@ mod tests {
                 assert!(keys.iter().any(|k| k == b), "{a} 的键集缺 {b}：{keys:?}");
             }
         }
+    }
+
+    #[test]
+    fn mixed_case_core_alias_respects_independent_cards() {
+        assert_eq!(
+            super::mixed_case_core_alias("CS2_029").as_deref(),
+            Some("Core_CS2_029")
+        );
+        assert_eq!(
+            super::mixed_case_core_alias("CORE_CS2_029").as_deref(),
+            Some("Core_CS2_029")
+        );
+        assert_eq!(super::mixed_case_core_alias("CORE_EDR_001"), None);
+        assert_eq!(super::mixed_case_core_alias("EDR_001"), None);
+        assert_eq!(super::mixed_case_core_alias(""), None);
     }
 }

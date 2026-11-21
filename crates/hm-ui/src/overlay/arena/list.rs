@@ -76,7 +76,10 @@ pub(super) enum ListBody {
     #[default]
     Empty,
     /// 等待卡（`.waiting-card`）：标题 + 五档原因
-    Waiting { title: String, state: String },
+    Waiting {
+        title: String,
+        state: String,
+    },
     /// 候选行：统计全缺时顶上一行说明，重抽中尾部接重抽参考
     Offer {
         stats_miss: Option<String>,
@@ -282,7 +285,8 @@ pub(super) fn list_model(
 /* ───────────────────────── 视图 ───────────────────────── */
 
 /// 卡牌行的槽位顺序为 `[.shade][.gem][.name > span][.marks][.cnt][.pct]`，随后接两枚尾部 span。
-fn row_view(r: ListRow) -> impl IntoView {
+#[inline(never)]
+fn row_view(r: ListRow) -> AnyView {
     let ListRow {
         class: row_class,
         card_id,
@@ -340,6 +344,7 @@ fn row_view(r: ListRow) -> impl IntoView {
         },
         RowRef::default(),
     )
+    .into_any()
 }
 
 #[derive(Clone, Default)]
@@ -368,7 +373,8 @@ struct DraftHover {
     tr: Tr,
 }
 
-fn linked_row(mut row: ListRow, link: DraftLink, hover: DraftHover) -> impl IntoView {
+#[inline(never)]
+fn linked_row(mut row: ListRow, link: DraftLink, hover: DraftHover) -> AnyView {
     let id = row.card_id.clone();
     let drafted = !link.drafted;
     let mut notes = Vec::new();
@@ -378,19 +384,41 @@ fn linked_row(mut row: ListRow, link: DraftLink, hover: DraftHover) -> impl Into
     for (condition, key) in [
         (ArenaDraftCondition::WeaponSlot, "arena.weaponSlotLink"),
         (ArenaDraftCondition::HeroAttackBonus, "arena.heroAttackLink"),
-        (ArenaDraftCondition::DiscoverThenCast, "arena.discoverThenCastLink"),
+        (
+            ArenaDraftCondition::DiscoverThenCast,
+            "arena.discoverThenCastLink",
+        ),
         (ArenaDraftCondition::ObtainCoin, "arena.obtainCoinLink"),
         (ArenaDraftCondition::HoldCoin, "arena.holdCoinLink"),
         (ArenaDraftCondition::UpgradeCoin, "arena.upgradeCoinLink"),
-        (ArenaDraftCondition::GenerateOutcast, "arena.generateOutcastLink"),
+        (
+            ArenaDraftCondition::GenerateOutcast,
+            "arena.generateOutcastLink",
+        ),
         (ArenaDraftCondition::DrawOutcast, "arena.drawOutcastLink"),
-        (ArenaDraftCondition::ProvideTreant, "arena.provideTreantLink"),
+        (
+            ArenaDraftCondition::ProvideTreant,
+            "arena.provideTreantLink",
+        ),
         (ArenaDraftCondition::RandomPirate, "arena.randomPirateLink"),
-        (ArenaDraftCondition::ObtainEnemyTargetSpell, "arena.macawSpellLink"),
-        (ArenaDraftCondition::TargetEnemyWithQuickdraw, "arena.macawWithQuickdrawLink"),
-        (ArenaDraftCondition::TargetEnemyWithoutQuickdraw, "arena.macawWithoutQuickdrawLink"),
+        (
+            ArenaDraftCondition::ObtainEnemyTargetSpell,
+            "arena.macawSpellLink",
+        ),
+        (
+            ArenaDraftCondition::TargetEnemyWithQuickdraw,
+            "arena.macawWithQuickdrawLink",
+        ),
+        (
+            ArenaDraftCondition::TargetEnemyWithoutQuickdraw,
+            "arena.macawWithoutQuickdrawLink",
+        ),
     ] {
-        if link.conditional.iter().any(|option| option.condition == condition) {
+        if link
+            .conditional
+            .iter()
+            .any(|option| option.condition == condition)
+        {
             notes.push(hover.tr.get(key));
         }
     }
@@ -400,33 +428,45 @@ fn linked_row(mut row: ListRow, link: DraftLink, hover: DraftHover) -> impl Into
         }
         row.tip = Some(notes.join(" · "));
     }
-    let link = (!link.ids.is_empty() || !link.discard_ids.is_empty() || !link.conditional.is_empty())
-        .then_some(link);
+    let link =
+        (!link.ids.is_empty() || !link.discard_ids.is_empty() || !link.conditional.is_empty())
+            .then_some(link);
     let focus = link.clone();
     let tab = link.is_some().then_some("0");
-    let marks = Memo::new(move |_| {
-        hover.pointer.with(|pointer| hover.focus.with(|focus| {
-            pointer.as_ref().or(focus.as_ref())
-                .filter(|link| link.drafted == drafted)
-                .zip(id.as_ref())
-                .map_or((false, false, false, false), |(link, id)| {
-                    let condition = link.conditional.iter().find(|option| &option.card_id == id);
-                    let slot_conflict = condition.is_some_and(|option| {
-                        option.condition == ArenaDraftCondition::WeaponSlot
-                    });
-                    let supports = link.ids.contains(id);
-                    (supports, link.discard_ids.contains(id), slot_conflict,
-                        condition.is_some() && !slot_conflict && !supports)
-                })
-        }))
-    });
+    let class = move || {
+        hover.pointer.with(|pointer| {
+            hover.focus.with(|focus| {
+                let mut cls = String::from("arena-draft-link");
+                if let Some((active, id)) = pointer
+                    .as_ref()
+                    .or(focus.as_ref())
+                    .filter(|l| l.drafted == drafted)
+                    .zip(id.as_ref())
+                {
+                    let condition = active.conditional.iter().find(|o| &o.card_id == id);
+                    let slot_conflict =
+                        condition.is_some_and(|o| o.condition == ArenaDraftCondition::WeaponSlot);
+                    let supports = active.ids.contains(id);
+                    if supports {
+                        cls.push_str(" arena-draft-linked");
+                    }
+                    if active.discard_ids.contains(id) {
+                        cls.push_str(" arena-draft-discard");
+                    }
+                    if slot_conflict {
+                        cls.push_str(" arena-draft-weapon-slot");
+                    }
+                    if condition.is_some() && !slot_conflict && !supports {
+                        cls.push_str(" arena-draft-conditional");
+                    }
+                }
+                cls
+            })
+        })
+    };
     view! {
         <div
-            class="arena-draft-link"
-            class:arena-draft-linked=move || marks.get().0
-            class:arena-draft-discard=move || marks.get().1
-            class:arena-draft-weapon-slot=move || marks.get().2
-            class:arena-draft-conditional=move || marks.get().3
+            class=class
             tabindex=tab
             on:pointerenter=move |_| hover.pointer.set(link.clone())
             on:pointerleave=move |_| hover.pointer.set(None)
@@ -436,6 +476,7 @@ fn linked_row(mut row: ListRow, link: DraftLink, hover: DraftHover) -> impl Into
             {row_view(row)}
         </div>
     }
+    .into_any()
 }
 
 fn drafted_row(card: ArenaDraftedCardVM) -> ListRow {
@@ -464,6 +505,32 @@ enum ReadySort {
     Impact,
 }
 
+#[inline(never)]
+fn ready_sort_button(
+    column: ReadySort,
+    label: String,
+    order: ReadySort,
+    descending: bool,
+    sort: RwSignal<(ReadySort, bool)>,
+) -> AnyView {
+    let direction = if column != order {
+        "↕"
+    } else if descending {
+        "↓"
+    } else {
+        "↑"
+    };
+    view! {
+        <button type="button" aria-pressed=(column == order).to_string()
+            on:click=move |_| sort.update(|(active, descending)| {
+                *descending = if *active == column { !*descending } else { column != ReadySort::Card };
+                *active = column;
+            })>{label}<span aria-hidden="true">{direction}</span></button>
+    }
+    .into_any()
+}
+
+#[inline(never)]
 fn ready_deck_view(
     tr: Tr,
     mut drafted: Vec<ArenaDraftedCardVM>,
@@ -496,63 +563,76 @@ fn ready_deck_view(
             (None, None) => std::cmp::Ordering::Equal,
         });
     }
-    let sort_button = move |column: ReadySort, label: String| {
-        let direction = if column != order { "↕" } else if descending { "↓" } else { "↑" };
-        view! {
-            <button type="button" aria-pressed=(column == order).to_string()
-                on:click=move |_| sort.update(|(active, descending)| {
-                    *descending = if *active == column { !*descending } else { column != ReadySort::Card };
-                    *active = column;
-                })>{label}<span aria-hidden="true">{direction}</span></button>
-        }
-    };
-    let rows = drafted.into_iter().map(|card| {
-        let pick = card.pick_rate.map_or_else(|| "—".to_owned(), |v| format!("{v:.1}%"));
-        let impact = card.deck_impact.map_or_else(|| "—".to_owned(), |v| format!("{v:+.2}"));
-        let impact_tip = text_opt(tr, "", card.deck_impact_tip.as_ref())
-            .or_else(|| card.deck_impact.map(|_| tr.get("arena.readyDeckImpactTip")));
-        let impact_title = impact_tip.clone();
-        let tail = view! {
-            <div class="arena-ready-stats">
-                <span>{pick}</span>
-                <span class:wr-high=card.deck_impact.is_some_and(|v| v >= 1.0)
-                      class:wr-low=card.deck_impact.is_some_and(|v| v <= -1.0)
-                      data-tip=impact_tip title=impact_title>{impact}</span>
-            </div>
-        };
-        let count = (complete && card.count > 1).then(|| ("cnt".to_owned(), format!("×{}", card.count)));
-        let row = drafted_row(card);
-        let name_tip = Some(row.name.clone());
-        row_shell(
-            RowAttrs { class: "row arena-ready-card".to_owned(), card_id: row.card_id, ..Default::default() },
-            RowSlots {
-                gem_class: row.gem,
-                gem: Some(row.cost),
-                after_gem: None,
-                name: row.name,
-                name_tip,
-                marks: None,
-                before_cnt: None,
-                cnt: count,
-                tail: Some(tail.into_any()),
-            },
-            RowRef::default(),
-        )
-    }).collect_view();
+    let rows = drafted
+        .into_iter()
+        .map(|card| {
+            let pick = card.pick_rate.map_or_else(
+                || "—".to_owned(),
+                |v| format!("{}%", crate::pages::to_fixed(v, 1)),
+            );
+            let impact = card.deck_impact.map_or_else(
+                || "—".to_owned(),
+                |v| {
+                    let body = crate::pages::to_fixed(v, 2);
+                    if body.starts_with('-') {
+                        body
+                    } else {
+                        format!("+{body}")
+                    }
+                },
+            );
+            let impact_tip = text_opt(tr, "", card.deck_impact_tip.as_ref())
+                .or_else(|| card.deck_impact.map(|_| tr.get("arena.readyDeckImpactTip")));
+            let impact_title = impact_tip.clone();
+            let tail = view! {
+                <div class="arena-ready-stats">
+                    <span>{pick}</span>
+                    <span class:wr-high=card.deck_impact.is_some_and(|v| v >= 1.0)
+                          class:wr-low=card.deck_impact.is_some_and(|v| v <= -1.0)
+                          data-tip=impact_tip title=impact_title>{impact}</span>
+                </div>
+            };
+            let count = (complete && card.count > 1)
+                .then(|| ("cnt".to_owned(), format!("×{}", card.count)));
+            let row = drafted_row(card);
+            let name_tip = Some(row.name.clone());
+            row_shell(
+                RowAttrs {
+                    class: "row arena-ready-card".to_owned(),
+                    card_id: row.card_id,
+                    ..Default::default()
+                },
+                RowSlots {
+                    gem_class: row.gem,
+                    gem: Some(row.cost),
+                    after_gem: None,
+                    name: row.name,
+                    name_tip,
+                    marks: None,
+                    before_cnt: None,
+                    cnt: count,
+                    tail: Some(tail.into_any()),
+                },
+                RowRef::default(),
+            )
+        })
+        .collect_view();
     view! {
         <div class="sep arena-ready-heading">
-            {sort_button(ReadySort::Card, heading)}
+            {ready_sort_button(ReadySort::Card, heading, order, descending, sort)}
             <div class="arena-ready-stats">
-                {sort_button(ReadySort::PickRate, pick_label)}
-                {sort_button(ReadySort::Impact, impact_label)}
+                {ready_sort_button(ReadySort::PickRate, pick_label, order, descending, sort)}
+                {ready_sort_button(ReadySort::Impact, impact_label, order, descending, sort)}
             </div>
         </div>
         {rows}
-    }.into_any()
+    }
+    .into_any()
 }
 
 /// 重抽参考分节。
-fn section_view(s: RedraftSection, drafted: &[ArenaDraftedCardVM], hover: DraftHover) -> impl IntoView {
+#[inline(never)]
+fn section_view(s: RedraftSection, drafted: &[ArenaDraftedCardVM], hover: DraftHover) -> AnyView {
     let RedraftSection {
         title,
         tip,
@@ -563,9 +643,11 @@ fn section_view(s: RedraftSection, drafted: &[ArenaDraftedCardVM], hover: DraftH
     let rows = rows
         .into_iter()
         .map(|row| {
-            let link = drafted.iter().find(|card| Some(&card.card_id) == row.card_id.as_ref())
+            let link = drafted
+                .iter()
+                .find(|card| Some(&card.card_id) == row.card_id.as_ref())
                 .map_or_else(DraftLink::default, DraftLink::from_drafted);
-            linked_row(row, link, hover).into_any()
+            linked_row(row, link, hover)
         })
         .collect_view();
     (
@@ -573,6 +655,7 @@ fn section_view(s: RedraftSection, drafted: &[ArenaDraftedCardVM], hover: DraftH
         view! { <div class="arena-redraft-sub">{sub}</div> },
         rows,
     )
+        .into_any()
 }
 
 /// `#arena-draft-body` 的内容（四支在这里汇合，各支 `.into_any()`）。
@@ -583,7 +666,14 @@ fn list_body_view(
     hover: DraftHover,
     ready_sort: RwSignal<(ReadySort, bool)>,
 ) -> AnyView {
-    let has_redraft = matches!(&body, ListBody::Redraft(_) | ListBody::Offer { redraft: Some(_), .. });
+    let has_redraft = matches!(
+        &body,
+        ListBody::Redraft(_)
+            | ListBody::Offer {
+                redraft: Some(_),
+                ..
+            }
+    );
     let options = match body {
         ListBody::Ready => return ready_deck_view(hover.tr, drafted, ready_sort),
         ListBody::Empty => ().into_any(),
@@ -610,7 +700,10 @@ fn list_body_view(
             let rows = rows
                 .into_iter()
                 .map(|row| {
-                    let mut link = DraftLink { drafted: true, ..DraftLink::default() };
+                    let mut link = DraftLink {
+                        drafted: true,
+                        ..DraftLink::default()
+                    };
                     if let Some(id) = &row.card_id {
                         for card in &drafted {
                             if card.linked_options.contains(id) {
@@ -619,27 +712,38 @@ fn list_body_view(
                             if card.discard_options.contains(id) {
                                 link.discard_ids.push(card.card_id.clone());
                             }
-                            link.conditional.extend(card.conditional_options.iter()
-                                .filter(|option| &option.card_id == id)
-                                .map(|option| ArenaDraftConditionalOption {
-                                    card_id: card.card_id.clone(),
-                                    condition: option.condition,
-                                }));
+                            link.conditional.extend(
+                                card.conditional_options
+                                    .iter()
+                                    .filter(|option| &option.card_id == id)
+                                    .map(|option| ArenaDraftConditionalOption {
+                                        card_id: card.card_id.clone(),
+                                        condition: option.condition,
+                                    }),
+                            );
                         }
                     }
-                    linked_row(row, link, hover).into_any()
+                    linked_row(row, link, hover)
                 })
                 .collect_view();
-            (note, rows, redraft.map(|section| section_view(section, &drafted, hover))).into_any()
+            (
+                note,
+                rows,
+                redraft.map(|section| section_view(section, &drafted, hover)),
+            )
+                .into_any()
         }
-        ListBody::Redraft(section) => section_view(section, &drafted, hover).into_any(),
+        ListBody::Redraft(section) => section_view(section, &drafted, hover),
     };
     let deck = (!has_redraft && !drafted.is_empty()).then(|| {
         let total: i64 = drafted.iter().map(|card| card.count).sum();
-        let rows = drafted.into_iter().map(|card| {
-            let link = DraftLink::from_drafted(&card);
-            linked_row(drafted_row(card), link, hover)
-        }).collect_view();
+        let rows = drafted
+            .into_iter()
+            .map(|card| {
+                let link = DraftLink::from_drafted(&card);
+                linked_row(drafted_row(card), link, hover)
+            })
+            .collect_view();
         view! {
             <div class="sep arena-drafted-heading">{heading}<span>{total}</span></div>
             {rows}
@@ -665,9 +769,15 @@ pub(super) fn list_root() -> impl IntoView {
         if !ctx.panel_live(PanelName::Arena) {
             return Vec::new();
         }
-        frame.arena_draft.with(|vm| vm.as_ref().map_or_else(Vec::new, |vm| vm.drafted.clone()))
+        frame
+            .arena_draft
+            .with(|vm| vm.as_ref().map_or_else(Vec::new, |vm| vm.drafted.clone()))
     });
-    let hover = DraftHover { pointer: RwSignal::new(None), focus: RwSignal::new(None), tr };
+    let hover = DraftHover {
+        pointer: RwSignal::new(None),
+        focus: RwSignal::new(None),
+        tr,
+    };
     let ready_sort = RwSignal::new((ReadySort::Card, false));
     // 宿主判定面板可见时更新内容，隐藏时保留上一份。
     let model = Memo::new(move |prev: Option<&Option<ListModel>>| {
@@ -690,7 +800,12 @@ pub(super) fn list_root() -> impl IntoView {
     });
     let title = move || model.with(|m| m.as_ref().map(|m| m.title.clone()).unwrap_or_default());
     let sub = move || model.with(|m| m.as_ref().map(|m| m.sub.clone()).unwrap_or_default());
-    let ready = move || model.with(|m| m.as_ref().is_some_and(|m| matches!(m.body, ListBody::Ready)));
+    let ready = move || {
+        model.with(|m| {
+            m.as_ref()
+                .is_some_and(|m| matches!(m.body, ListBody::Ready))
+        })
+    };
     Effect::new(move |_| {
         model.with(|_| ());
         drafted.with(|_| ());

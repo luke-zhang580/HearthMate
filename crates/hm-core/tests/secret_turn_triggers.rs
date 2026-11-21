@@ -136,12 +136,18 @@ fn hero_power_on_my_turn_excludes_dart_trap() {
         "    BLOCK_END",
         "    TAG_CHANGE Entity=2 tag=NUM_TIMES_HERO_POWER_USED_THIS_GAME value=1",
     ] {
-        p.handle_line_into(&format!("D 10:00:00.0000000 GameState.DebugPrintPower() - {command}"), &mut events);
+        p.handle_line_into(
+            &format!("D 10:00:00.0000000 GameState.DebugPrintPower() - {command}"),
+            &mut events,
+        );
     }
     feed_parsed(&mut t, &events);
     assert!(!excluded(&t, "LOE_021"));
     events.clear();
-    p.handle_line_into("D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_END", &mut events);
+    p.handle_line_into(
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_END",
+        &mut events,
+    );
     feed_parsed(&mut t, &events);
     assert!(excluded(&t, "LOE_021"), "{:?}", t.cs.active_secrets[&50]);
 

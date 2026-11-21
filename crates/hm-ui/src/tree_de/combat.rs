@@ -3,7 +3,8 @@
 use hm_contract::badges::CounterBadgeVM;
 use hm_contract::types::{
     DiscoverCardVM, DiscoverGiftVM, DiscoverVM, EffectVM, EffectsVM, GraveCardVM, GravePoolBadgeVM,
-    GravePoolCardVM, GravePoolsVM, GraveVM, SecretCardVM, SecretVM, SpecialZoneCardVM, SpecialZoneVM,
+    GravePoolCardVM, GravePoolsVM, GraveVM, SecretCardVM, SecretVM, SpecialZoneCardVM,
+    SpecialZoneVM,
 };
 use serde_json::{Error, Value};
 
@@ -19,11 +20,11 @@ pub(super) fn counter_badges(v: &Value) -> Result<Vec<CounterBadgeVM>, Error> {
 struct_readers! {
     fn counter_badge -> CounterBadgeVM {
         req id,
-        req side,
-        req tone,
-        req label,
-        req text,
-        req tip,
+        req side: super::enums::counter_side,
+        req tone: super::enums::counter_badge_tone,
+        req label: super::overlay_frame::ui_text,
+        req text: super::overlay_frame::ui_text,
+        req tip: super::overlay_frame::ui_text,
         req visible,
         opt danger,
         opt zero,
@@ -184,9 +185,9 @@ struct_readers! {
         opt atk,
         opt cooldown,
         opt uses,
-        opt atk_durability,
+        opt atk_durability: super::overlay_frame::ui_text,
         opt done,
-        opt keywords,
+        opt keywords: super::overlay_frame::ui_texts,
     }
 }
 

@@ -9,19 +9,32 @@ impl Tracker {
             "DECK" => Some(BoardCopyZone::Deck),
             _ => None,
         };
-        if self.cs.pending_board_copies.get(&ev.entity_id).is_some_and(|copy| {
-            zone != Some(copy.zone) || ev.controller != copy.controller
-                || ev.synthesized_snapshot || ev.identity_changed || ev.block_ctx.in_game_reset
-        }) {
+        if self
+            .cs
+            .pending_board_copies
+            .get(&ev.entity_id)
+            .is_some_and(|copy| {
+                zone != Some(copy.zone)
+                    || ev.controller != copy.controller
+                    || ev.synthesized_snapshot
+                    || ev.identity_changed
+                    || ev.block_ctx.in_game_reset
+            })
+        {
             self.cs.pending_board_copies.swap_remove(&ev.entity_id);
         }
-        if ev.from != "CREATED" || ev.synthesized_snapshot || ev.identity_changed
-            || ev.setup_phase || ev.controller == self.cs.my_player_id
+        if ev.from != "CREATED"
+            || ev.synthesized_snapshot
+            || ev.identity_changed
+            || ev.setup_phase
+            || ev.controller == self.cs.my_player_id
             || self.cs.my_player_id <= 0
         {
             return;
         }
-        let (Some(zone), Some(birth)) = (zone, ev.block_ctx.board_copy.as_deref()) else { return };
+        let (Some(zone), Some(birth)) = (zone, ev.block_ctx.board_copy.as_deref()) else {
+            return;
+        };
         if !ev.card_id.is_empty() && ev.card_id != birth.card_id {
             return;
         }
@@ -34,16 +47,21 @@ impl Tracker {
                 confirmed = true;
             }
         }
-        self.cs.pending_board_copies.entry(ev.entity_id).or_insert_with(|| PendingBoardCopy {
-            birth: birth.clone(),
-            controller: ev.controller,
-            zone,
-            confirmed,
-        });
+        self.cs
+            .pending_board_copies
+            .entry(ev.entity_id)
+            .or_insert_with(|| PendingBoardCopy {
+                birth: birth.clone(),
+                controller: ev.controller,
+                zone,
+                confirmed,
+            });
     }
 
     pub(super) fn note_board_copy_creator(&mut self, entity: i64, controller: i64, source: i64) {
-        let Some(copy) = self.cs.pending_board_copies.get_mut(&entity) else { return };
+        let Some(copy) = self.cs.pending_board_copies.get_mut(&entity) else {
+            return;
+        };
         if copy.controller == controller && copy.birth.source == source {
             copy.confirmed = true;
         } else {
@@ -57,7 +75,9 @@ impl Tracker {
         if strip_set_prefix(ev.card_id) != SHATTERED_REFLECTIONS {
             return;
         }
-        let Some(seq) = ev.block_ctx.first_play_zone_seq else { return };
+        let Some(seq) = ev.block_ctx.first_play_zone_seq else {
+            return;
+        };
         let mut copies = Vec::new();
         self.cs.pending_board_copies.retain(|&entity, copy| {
             if copy.birth.source != ev.entity_id || copy.birth.play_seq != seq {
@@ -72,26 +92,46 @@ impl Tracker {
         for (entity, zone, card_id) in copies {
             match zone {
                 BoardCopyZone::Hand => {
-                    let Some(hand) = self.cs.opp_hand.get_mut(&entity) else { continue };
-                    if hand.card_id.as_deref().is_some_and(|id| !id.is_empty() && id != card_id) {
+                    let Some(hand) = self.cs.opp_hand.get_mut(&entity) else {
+                        continue;
+                    };
+                    if hand
+                        .card_id
+                        .as_deref()
+                        .is_some_and(|id| !id.is_empty() && id != card_id)
+                    {
                         continue;
                     }
                     hand.card_id = Some(card_id.clone());
                     hand.creator_card_id = Some(ev.card_id.to_owned());
                 }
                 BoardCopyZone::Deck => {
-                    if self.cs.history.deck_known.opp.get(&entity)
+                    if self
+                        .cs
+                        .history
+                        .deck_known
+                        .opp
+                        .get(&entity)
                         .is_some_and(|known| known.card_id != card_id)
                     {
                         continue;
                     }
-                    self.note_deck_known(entity, ev.controller, &card_id, DeckKnownSource::Copied, None);
+                    self.note_deck_known(
+                        entity,
+                        ev.controller,
+                        &card_id,
+                        DeckKnownSource::Copied,
+                        None,
+                    );
                 }
             }
             confirmed.push((zone, card_id));
         }
         if !confirmed.is_empty() {
-            self.cs.history.opp_play_pools.insert((ev.entity_id, seq), PlayedPoolEvidence::BoardCopies(confirmed));
+            self.cs.history.opp_play_pools.insert(
+                (ev.entity_id, seq),
+                PlayedPoolEvidence::BoardCopies(confirmed),
+            );
         }
     }
 }

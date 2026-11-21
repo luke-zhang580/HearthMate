@@ -70,6 +70,29 @@ fn overlay_css_has_no_bare_px_font_size() {
     );
 }
 
+/// 悬浮层 CSS 禁止新增硬编码十六进制颜色（UI-04：除两处既有历史例外 `#000b` / `#fff` 外，全部走 `tokens.css` 令牌）。
+#[test]
+fn ui_04_overlay_css_has_no_new_raw_hex_colors() {
+    let css = blank_comments(&read(OVERLAY));
+    let hex = js_re(r"(?i)#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})\b");
+    let mut bad = Vec::new();
+    for (idx, line) in css.split('\n').enumerate() {
+        let trimmed = line.trim();
+        // 既有两处历史特例：行阴影 `box-shadow: 0 1px 4px #000b;` 与高对比白字 `color: #fff;`
+        if trimmed == "box-shadow: 0 1px 4px #000b;" || trimmed == "color: #fff;" {
+            continue;
+        }
+        if hex.is_match(line) {
+            bad.push(format!("{OVERLAY}:{}: {trimmed}", idx + 1));
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "overlay.css 出现未令牌化的硬编码十六进制颜色（请收敛到 tokens.css）：\n{}",
+        bad.join("\n")
+    );
+}
+
 /* ───────────────────────── 窗口底色 ───────────────────────── */
 
 /// 窗口底色与 --hm-base 同值（消首屏闪色）。

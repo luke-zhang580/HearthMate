@@ -720,8 +720,16 @@ impl Tracker {
             opp_fatigue: opp_of(&cs.fatigue),
             my_minions_died: cs.history.minions_died.mine,
             opp_minions_died: cs.history.minions_died.opp,
-            my_minions_died_this_turn: cs.reported_turn_deaths.get(&me).copied().unwrap_or(cs.minions_died_this_turn.mine),
-            opp_minions_died_this_turn: cs.reported_turn_deaths.get(&opp_pid).copied().unwrap_or(cs.minions_died_this_turn.opp),
+            my_minions_died_this_turn: cs
+                .reported_turn_deaths
+                .get(&me)
+                .copied()
+                .unwrap_or(cs.minions_died_this_turn.mine),
+            opp_minions_died_this_turn: cs
+                .reported_turn_deaths
+                .get(&opp_pid)
+                .copied()
+                .unwrap_or(cs.minions_died_this_turn.opp),
             my_spell_schools: schools_to_list(&cs.history.spell_schools.mine),
             opp_spell_schools: schools_to_list(&cs.history.spell_schools.opp),
             my_cards_drawn: cs.history.cards_drawn.mine,
@@ -738,8 +746,8 @@ impl Tracker {
             opp_corpses_spent: opp_of(&cs.corpses_spent),
             my_excavate: self.excavate_progress(me).unwrap_or(0),
             opp_excavate: self.excavate_progress(opp_pid).unwrap_or(0),
-            my_excavate_max: self.excavate_max(me),
-            opp_excavate_max: self.excavate_max(opp_pid),
+            my_excavate_max: self.highest_reachable_excavate_tier(me),
+            opp_excavate_max: self.highest_reachable_excavate_tier(opp_pid),
             my_dragons_played: cs.history.dragons_played.mine,
             opp_dragons_played: cs.history.dragons_played.opp,
             my_class_played: cs.history.class_played.mine,
@@ -1154,7 +1162,11 @@ impl Tracker {
         use hm_contract::ipc::CounterSide;
         let mut out = Vec::new();
         for (side, mine) in [(CounterSide::Mine, true), (CounterSide::Opp, false)] {
-            let owner = if mine { self.cs.my_player_id } else { self.resolve_opp_pid(None) };
+            let owner = if mine {
+                self.cs.my_player_id
+            } else {
+                self.resolve_opp_pid(None)
+            };
             if self.cs.game.in_game && !self.bg.bg_mode && self.excavate_progress(owner).is_none() {
                 out.push((C::Excavate, side));
             }

@@ -498,6 +498,33 @@ pub trait RulesProvider: Send + Sync {
         None
     }
 
+    /// 带外置 `highlights.json` 虚拟机制集合（`mechanicSets`）的高亮过滤器三值匹配。
+    fn highlight_filter_matches(
+        &self,
+        db: &dyn crate::cards_db::CardsDb,
+        card: &CardData,
+        filter: &GenPoolFilter,
+    ) -> Option<bool> {
+        crate::rules::highlights::highlight_filter_matches(db, card, filter)
+    }
+
+    /// 卡牌是否为经核实可指向敌方目标的法术（`highlights.json` 的 `enemyTargetSpells`）。
+    fn is_enemy_target_spell(&self, card: &CardData) -> bool {
+        let _ = card;
+        false
+    }
+
+    /// 精确或剥前缀后的创建者卡号是否在对手手牌创建者候选池白名单内（`opponentCreatorPools.json`）。
+    fn is_opponent_creator_pool(&self, card_id: &str) -> bool {
+        let _ = card_id;
+        false
+    }
+
+    /// 固定卡牌家族表（碎裂家族 / 发掘宝藏与传说，`cardFamilies.json`）。
+    fn card_families(&self) -> Option<&crate::rules::card_families::CardFamilyTables> {
+        None
+    }
+
     fn player_effect_of(
         &self,
         card_id: &str,

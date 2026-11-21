@@ -28,7 +28,8 @@ use crate::deck_panel::{sort_alerts, IngestAlertFlags, PanelAlertVM};
 use crate::game_turn::game_round;
 use hm_contract::bg::{
     BgBoardSnapVM, BgCardRefVM, BgHeroVM, BgHpCurvePointVM, BgOfferCandidateVM, BgOfferKind,
-    BgOfferVM, BgPoolMinionVM, BgPoolVM, BgShopSlotVM, BgTierUpVM, SessionBgBucket, BG_POOL_MECHANICS,
+    BgOfferVM, BgPoolMinionVM, BgPoolVM, BgShopSlotVM, BgTierUpVM, SessionBgBucket,
+    BG_POOL_MECHANICS,
 };
 use hm_contract::jsfmt::{js_number_to_string, js_round, js_to_fixed, js_trim};
 use hm_contract::presentation::UiText;
@@ -62,7 +63,12 @@ pub struct BgPins {
     pub mechanics: Vec<String>,
 }
 
-const PIN_KINDS: [BgPinKind; 4] = [BgPinKind::Minion, BgPinKind::Race, BgPinKind::Tier, BgPinKind::Mechanic];
+const PIN_KINDS: [BgPinKind; 4] = [
+    BgPinKind::Minion,
+    BgPinKind::Race,
+    BgPinKind::Tier,
+    BgPinKind::Mechanic,
+];
 
 impl BgPins {
     fn list(&self, kind: BgPinKind) -> &[String] {
@@ -155,9 +161,14 @@ impl BgPanelSettings {
             pinned_races: list("bgPinnedRaces"),
             pinned_tiers: list("bgPinnedTiers"),
             pinned_mechanics: list("bgPinnedMechanics"),
-            highlight_golden: settings.get("bgShopHighlightGolden").and_then(Value::as_bool) == Some(true),
-            suggest_cards: settings.get("bgShopSuggestCards").and_then(Value::as_bool) == Some(true),
-            suggest_tribes: settings.get("bgShopSuggestTribes").and_then(Value::as_bool) == Some(true),
+            highlight_golden: settings
+                .get("bgShopHighlightGolden")
+                .and_then(Value::as_bool)
+                == Some(true),
+            suggest_cards: settings.get("bgShopSuggestCards").and_then(Value::as_bool)
+                == Some(true),
+            suggest_tribes: settings.get("bgShopSuggestTribes").and_then(Value::as_bool)
+                == Some(true),
         }
     }
 
@@ -206,8 +217,10 @@ pub fn bg_panel_vm(i: &BgPanelInput<'_>) -> BgPanelVM {
     } else {
         None
     };
-    let shop_pool = i.pool.filter(|_| (!pins.races.is_empty() || !pins.tiers.is_empty() || !pins.mechanics.is_empty())
-        && (bg.shop.is_some() || bg.shop_slots.is_some()));
+    let shop_pool = i.pool.filter(|_| {
+        (!pins.races.is_empty() || !pins.tiers.is_empty() || !pins.mechanics.is_empty())
+            && (bg.shop.is_some() || bg.shop_slots.is_some())
+    });
     let shop_cards = shop_cards(shop_pool);
     BgPanelVM {
         sub: sub_chips(bg, i.turn),
@@ -353,11 +366,18 @@ fn pin_key(kind: BgPinKind, id: &str) -> String {
     match kind {
         BgPinKind::Minion => bg_base_minion_id(js_trim(id)).to_string(),
         BgPinKind::Race => bg_pin_race(id),
-        BgPinKind::Tier => js_trim(id).parse::<i64>().ok()
+        BgPinKind::Tier => js_trim(id)
+            .parse::<i64>()
+            .ok()
             .filter(|tier| (1..=BG_POOL_MAX_TIER).contains(tier))
-            .map(|tier| tier.to_string()).unwrap_or_default(),
-        BgPinKind::Mechanic => BG_POOL_MECHANICS.iter().map(|(tag, _)| *tag)
-            .find(|tag| tag.eq_ignore_ascii_case(js_trim(id))).unwrap_or_default().to_owned(),
+            .map(|tier| tier.to_string())
+            .unwrap_or_default(),
+        BgPinKind::Mechanic => BG_POOL_MECHANICS
+            .iter()
+            .map(|(tag, _)| *tag)
+            .find(|tag| tag.eq_ignore_ascii_case(js_trim(id)))
+            .unwrap_or_default()
+            .to_owned(),
     }
 }
 
@@ -499,7 +519,10 @@ pub fn bg_pin_plan(
                 });
             }
             let mut patch = Map::new();
-            patch.insert(pin_setting(kind).to_string(), Value::from(next.list(kind).to_vec()));
+            patch.insert(
+                pin_setting(kind).to_string(),
+                Value::from(next.list(kind).to_vec()),
+            );
             Some(BgPinPlan {
                 session: None,
                 patch,
@@ -519,7 +542,10 @@ pub fn bg_pin_plan(
             if on {
                 // 打开：本局这份带进设置（跨局）
                 for kind in PIN_KINDS {
-                    patch.insert(pin_setting(kind).to_string(), Value::from(session.list(kind).to_vec()));
+                    patch.insert(
+                        pin_setting(kind).to_string(),
+                        Value::from(session.list(kind).to_vec()),
+                    );
                 }
                 Some(BgPinPlan {
                     session: None,
@@ -672,8 +698,14 @@ fn shop_chip(
     }
     let suggested = advice.iter().any(Option::is_some);
     let [card, tribe] = advice;
-    for source in card.into_iter().chain(tribe.filter(|source| Some(*source) != card)) {
-        tips.push(UiText::with_vars("bg.pin.shopSuggestedBy", [("name", UiText::raw(&source.name))]));
+    for source in card
+        .into_iter()
+        .chain(tribe.filter(|source| Some(*source) != card))
+    {
+        tips.push(UiText::with_vars(
+            "bg.pin.shopSuggestedBy",
+            [("name", UiText::raw(&source.name))],
+        ));
     }
     BgShopChipVM {
         card_id: card_id.to_owned(),
@@ -690,17 +722,28 @@ type ShopCards<'a> = HashMap<&'a str, (i64, &'a BgPoolMinionVM)>;
 
 /// Use the tavern pool for supplementary mechanic tags and normal versions.
 fn shop_cards(pool: Option<&BgPoolVM>) -> ShopCards<'_> {
-    pool.into_iter().flat_map(|p| &p.tiers).flat_map(|tier| {
-        tier.minions.iter().map(|card| (bg_base_minion_id(&card.card_id), (tier.tier, card)))
-    }).collect()
+    pool.into_iter()
+        .flat_map(|p| &p.tiers)
+        .flat_map(|tier| {
+            tier.minions
+                .iter()
+                .map(|card| (bg_base_minion_id(&card.card_id), (tier.tier, card)))
+        })
+        .collect()
 }
 
 fn tier_pinned(tier: i64, pins: &BgPins) -> bool {
-    pins.tiers.iter().any(|id| js_trim(id).parse::<i64>() == Ok(tier))
+    pins.tiers
+        .iter()
+        .any(|id| js_trim(id).parse::<i64>() == Ok(tier))
 }
 
 fn mechanic_pinned(mechanics: &[String], pins: &BgPins) -> bool {
-    mechanics.iter().any(|tag| pins.mechanics.iter().any(|id| tag.eq_ignore_ascii_case(js_trim(id))))
+    mechanics.iter().any(|tag| {
+        pins.mechanics
+            .iter()
+            .any(|id| tag.eq_ignore_ascii_case(js_trim(id)))
+    })
 }
 
 fn shop_highlight(
@@ -710,17 +753,28 @@ fn shop_highlight(
     pins: &BgPins,
     allow_golden: bool,
 ) -> (Option<BgPinKind>, bool) {
-    let base = slot.and_then(|slot| slot.normal_card_id.as_deref()).or(card_id);
+    let base = slot
+        .and_then(|slot| slot.normal_card_id.as_deref())
+        .or(card_id);
     let pooled = base.and_then(|id| cards.get(bg_base_minion_id(id)));
-    let races = pooled.map(|(_, card)| card.races.as_slice())
+    let races = pooled
+        .map(|(_, card)| card.races.as_slice())
         .or_else(|| slot.map(|slot| slot.races.as_slice()));
-    let pin = base.and_then(|id| bg_shop_pin_mark(id, races, pins))
-        .or_else(|| slot.and_then(|slot| slot.tier).or_else(|| pooled.map(|(tier, _)| *tier))
-            .filter(|tier| tier_pinned(*tier, pins)).map(|_| BgPinKind::Tier))
-        .or_else(|| (slot.is_some_and(|slot| mechanic_pinned(&slot.mechanics, pins))
-            || pooled.is_some_and(|(_, card)| mechanic_pinned(&card.mechanics, pins)))
-            .then_some(BgPinKind::Mechanic));
-    let golden = allow_golden && base.is_some_and(|id| bg_base_minion_id(id) != "BG32_236")
+    let pin = base
+        .and_then(|id| bg_shop_pin_mark(id, races, pins))
+        .or_else(|| {
+            slot.and_then(|slot| slot.tier)
+                .or_else(|| pooled.map(|(tier, _)| *tier))
+                .filter(|tier| tier_pinned(*tier, pins))
+                .map(|_| BgPinKind::Tier)
+        })
+        .or_else(|| {
+            (slot.is_some_and(|slot| mechanic_pinned(&slot.mechanics, pins))
+                || pooled.is_some_and(|(_, card)| mechanic_pinned(&card.mechanics, pins)))
+            .then_some(BgPinKind::Mechanic)
+        });
+    let golden = allow_golden
+        && base.is_some_and(|id| bg_base_minion_id(id) != "BG32_236")
         && shop_is_golden(card_id, slot);
     (pin, golden)
 }
@@ -731,7 +785,11 @@ fn shop_is_golden(card_id: Option<&str>, slot: Option<&BgShopSlotVM>) -> bool {
 }
 
 fn allow_shop_golden(bg: &BgVM, enabled: bool) -> bool {
-    enabled && bg.anomaly.as_ref().is_none_or(|card| card.card_id != "BG27_Anomaly_801")
+    enabled
+        && bg
+            .anomaly
+            .as_ref()
+            .is_none_or(|card| card.card_id != "BG27_Anomaly_801")
 }
 
 fn active_shop_advice<'a>(
@@ -739,25 +797,44 @@ fn active_shop_advice<'a>(
     settings: &BgPanelSettings,
 ) -> [Option<&'a BgCardRefVM>; 2] {
     [
-        slot.filter(|_| settings.suggest_cards).and_then(|slot| slot.card_advice.as_ref()),
-        slot.filter(|_| settings.suggest_tribes).and_then(|slot| slot.tribe_advice.as_ref()),
+        slot.filter(|_| settings.suggest_cards)
+            .and_then(|slot| slot.card_advice.as_ref()),
+        slot.filter(|_| settings.suggest_tribes)
+            .and_then(|slot| slot.tribe_advice.as_ref()),
     ]
 }
 
 /// 商店 chips（与 `bg.shop` 逐下标对齐）。
-fn shop_chips(bg: &BgVM, cards: &ShopCards<'_>, pins: &BgPins, settings: &BgPanelSettings) -> Vec<BgShopChipVM> {
+fn shop_chips(
+    bg: &BgVM,
+    cards: &ShopCards<'_>,
+    pins: &BgPins,
+    settings: &BgPanelSettings,
+) -> Vec<BgShopChipVM> {
     let near = bg.triples_near.as_deref();
     let allow_golden = allow_shop_golden(bg, settings.highlight_golden);
     let mut slots: Vec<_> = bg.shop_slots.iter().flatten().collect();
-    let mut chips: Vec<_> = bg.shop.as_deref().unwrap_or_default().iter()
+    let mut chips: Vec<_> = bg
+        .shop
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
         .map(|m| {
-            let slot = slots.iter()
+            let slot = slots
+                .iter()
                 .position(|slot| slot.minion_card_id.as_deref() == Some(m.card_id.as_str()))
                 .map(|position| slots.remove(position));
             let (pin, golden) = shop_highlight(Some(&m.card_id), slot, cards, pins, allow_golden);
             let want = !shop_is_golden(Some(&m.card_id), slot)
                 && bg_shop_completes_triple(&m.card_id, near);
-            shop_chip(&m.card_id, &m.name, want, pin, golden, active_shop_advice(slot, settings))
+            shop_chip(
+                &m.card_id,
+                &m.name,
+                want,
+                pin,
+                golden,
+                active_shop_advice(slot, settings),
+            )
         })
         .collect();
     // The minion summary may come from memory. Public spell entities still have their own advice.
@@ -780,18 +857,33 @@ fn shop_marks(
 ) -> Option<Vec<BgShopMarkVM>> {
     let near = bg.triples_near.as_deref();
     let allow_golden = allow_shop_golden(bg, settings.highlight_golden);
-    let marks: Vec<_> = bg.shop_slots.as_ref()?.iter().map(|slot| {
-        let card_id = slot.minion_card_id.as_deref();
-        let (pin, golden) = shop_highlight(card_id, Some(slot), cards, pins, allow_golden);
-        BgShopMarkVM {
-            entity_id: slot.entity_id,
-            pinned: pin.is_some() || golden,
-            suggested: active_shop_advice(Some(slot), settings).iter().any(Option::is_some).then_some(true),
-            triple: !shop_is_golden(card_id, Some(slot)) && slot.normal_card_id.as_deref().or(card_id)
-                .is_some_and(|id| bg_shop_completes_triple(id, near)),
-        }
-    }).collect();
-    marks.iter().any(|m| m.pinned || m.triple || m.suggested == Some(true)).then_some(marks)
+    let marks: Vec<_> = bg
+        .shop_slots
+        .as_ref()?
+        .iter()
+        .map(|slot| {
+            let card_id = slot.minion_card_id.as_deref();
+            let (pin, golden) = shop_highlight(card_id, Some(slot), cards, pins, allow_golden);
+            BgShopMarkVM {
+                entity_id: slot.entity_id,
+                pinned: pin.is_some() || golden,
+                suggested: active_shop_advice(Some(slot), settings)
+                    .iter()
+                    .any(Option::is_some)
+                    .then_some(true),
+                triple: !shop_is_golden(card_id, Some(slot))
+                    && slot
+                        .normal_card_id
+                        .as_deref()
+                        .or(card_id)
+                        .is_some_and(|id| bg_shop_completes_triple(id, near)),
+            }
+        })
+        .collect();
+    marks
+        .iter()
+        .any(|m| m.pinned || m.triple || m.suggested == Some(true))
+        .then_some(marks)
 }
 
 /// 对手 MMR 一行：宿主只给昵称唯一匹配上的分数（[`crate::bg::leaderboard::lookup_opp_mmr`]），这里逐个列出。
@@ -814,7 +906,12 @@ fn opp_mmr_text(bg: &BgVM) -> Option<UiText> {
 
 /// 环境区：异常 / 饰品 / 部落 / 三连 / 血线 / 商店 / MMR 任一有才出。
 /// 金币不在这里（在头部胶囊）。
-fn env_vm(bg: &BgVM, cards: &ShopCards<'_>, pins: &BgPins, settings: &BgPanelSettings) -> Option<BgEnvVM> {
+fn env_vm(
+    bg: &BgVM,
+    cards: &ShopCards<'_>,
+    pins: &BgPins,
+    settings: &BgPanelSettings,
+) -> Option<BgEnvVM> {
     let non_empty = |list: Option<&Vec<BgCardRefVM>>| list.is_some_and(|l| !l.is_empty());
     let tribes = tribes_vm(bg.available_races.as_deref(), bg.seen_races.as_deref());
     let shop = shop_chips(bg, cards, pins, settings);
@@ -1350,8 +1447,10 @@ fn pool_vm(pool: &BgPoolVM, pins: &BgPins) -> BgPoolPanelVM {
             if minion_pinned {
                 pinned_minions.push(m.card_id.clone());
             }
-            if minion_pinned || m.races.iter().any(|r| bg_race_pinned(r, pins))
-                || tier_pinned(tier.tier, pins) || mechanic_pinned(&m.mechanics, pins)
+            if minion_pinned
+                || m.races.iter().any(|r| bg_race_pinned(r, pins))
+                || tier_pinned(tier.tier, pins)
+                || mechanic_pinned(&m.mechanics, pins)
             {
                 pinned_rows.push(m.card_id.clone());
             }

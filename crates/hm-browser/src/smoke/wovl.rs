@@ -878,7 +878,11 @@ impl Smoke {
                 .unwrap_or_else(|e| jobj! { "error" => e });
             let tag = format!(
                 "{stage}{}",
-                if echo { "（回显）" } else { "（不回显）" }
+                if echo {
+                    "（回显）"
+                } else {
+                    "（不回显）"
+                }
             );
             let errs = judge_drag(&row, echo);
             bad.extend(errs.into_iter().map(|e| format!("{tag}：{e}")));

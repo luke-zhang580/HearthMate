@@ -557,7 +557,8 @@ fn arena_discover_pool_reaches_engine_tracker() {
     crate::store_tasks::sync_engine_arena_discover(&stores, &mut engine);
     assert_eq!(engine.tracker().arena_discover_pool_size(), 3);
 
-    let log = include_str!("../../../fixtures/golden/power/real-arena-underground-2026-09-10/input.log");
+    let log =
+        include_str!("../../../fixtures/golden/power/real-arena-underground-2026-09-10/input.log");
     let mut parser = PowerLogParser::new();
     let mut events = Vec::new();
     let mut seen = None;
@@ -566,14 +567,20 @@ fn arena_discover_pool_reaches_engine_tracker() {
         parser.handle_line_into(line, &mut events);
         for event in events.drain(..) {
             tracker.on_power(&event);
-            if matches!(&event, PowerEvent::Discover { choice_id: 4, cards, .. } if cards.len() == 3) {
+            if matches!(&event, PowerEvent::Discover { choice_id: 4, cards, .. } if cards.len() == 3)
+            {
                 seen = tracker.discover_vm();
             }
         }
     }
     let seen = seen.expect("三张旧地下竞技场实际选项");
-    assert_eq!(seen.cards.iter().map(|card| card.card_id.as_str()).collect::<Vec<_>>(),
-        ["CAP_104", "CAP_107", "TIME_054"]);
+    assert_eq!(
+        seen.cards
+            .iter()
+            .map(|card| card.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["CAP_104", "CAP_107", "TIME_054"]
+    );
     assert_eq!(seen.cards[2].arena_discover_sample_patch, Some(255130));
     assert_eq!(seen.cards[0].in_arena_pool, None);
 
@@ -584,8 +591,14 @@ fn arena_discover_pool_reaches_engine_tracker() {
         source_entity_id: None,
         originating_card_id: None,
         originating_entity_id: None,
-        cards: ["CORE_EDR_001", "EDR_001", "CORE_CS1_112", "VAN_CS1_112"].into_iter().enumerate()
-            .map(|(i, card_id)| DiscoverChoice { card_id: card_id.into(), entity_id: 100 + i as i64, ..Default::default() })
+        cards: ["CORE_EDR_001", "EDR_001", "CORE_CS1_112", "VAN_CS1_112"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, card_id)| DiscoverChoice {
+                card_id: card_id.into(),
+                entity_id: 100 + i as i64,
+                ..Default::default()
+            })
             .collect(),
     });
     let prints = tracker.discover_vm().expect("分别核对核心版和其他版本");
@@ -594,7 +607,12 @@ fn arena_discover_pool_reaches_engine_tracker() {
     assert_eq!(prints.cards[2].arena_discover_sample_patch, Some(255130));
     assert_eq!(prints.cards[3].in_arena_pool, None);
     stores.apply_cloud_settings(&SettingsSnapshot::default());
-    assert_eq!(stores.arena_discover_samples().and_then(|samples| samples.patch), Some(255130));
+    assert_eq!(
+        stores
+            .arena_discover_samples()
+            .and_then(|samples| samples.patch),
+        Some(255130)
+    );
 }
 
 /// 手动填 socks5 代理时，出网真的走 SOCKS5 握手（而不是把它当 HTTP 代理）。
@@ -1699,22 +1717,33 @@ fn recovery_pending_rejections_do_not_exhaust_the_match_write() {
     }
     let vm = s.pending_match_writes_vm().expect("有挂起");
     assert_eq!((vm.retrying, vm.failed), (1, 0), "拒写不耗尽重试：{vm:?}");
-    assert_eq!(
-        read_spill(ud)["pending"][0]["attempts"],
-        json!(0),
-        "拒写不计次"
+    assert!(vm.spill_error.is_some(), "回滚未完成时应报告 spill 拒写");
+    assert!(
+        !ud.join("pending-matches.json").exists(),
+        "回滚未完成时不能写出新 spill 覆盖待还原的队列"
     );
     std::fs::set_permissions(&wal_backup, std::fs::Permissions::from_mode(0o644)).expect("chmod");
     std::thread::sleep(std::time::Duration::from_millis(1_100)); // 还原重试节流 1 s
     assert_eq!(s.retry_pending_matches(), 1);
-    let mut keys: Vec<String> = s.with_matches(|m| {
-        m.list()
-            .iter()
-            .filter_map(|r| r.source_key.clone())
-            .collect()
-    });
-    keys.sort();
-    assert_eq!(keys, vec!["test:1", "test:2", "test:3"]);
+    let keys = |stores: &Stores| -> Vec<String> {
+        let mut keys: Vec<String> = stores.with_matches(|m| {
+            m.list()
+                .iter()
+                .filter_map(|r| r.source_key.clone())
+                .collect()
+        });
+        keys.sort();
+        keys
+    };
+    assert_eq!(keys(&s), vec!["test:1", "test:2", "test:3"]);
+    drop(s);
+    let reopened = open(ud);
+    assert_eq!(reopened.replay_pending_matches(), 0);
+    assert_eq!(
+        keys(&reopened),
+        vec!["test:1", "test:2", "test:3"],
+        "恢复后成功补写的记录重开仍在，且不会重复投递"
+    );
 }
 
 /// 换入没成功要常驻一条存档问题，并经 `hs.restoreNotice` 首帧提示（成功也提示一次）。
@@ -2582,12 +2611,14 @@ fn mulligan_advice_snapshot_follows_meta_trust() {
         preferred_card_ids: vec!["CS2_029".into(), "EX1_066".into()],
         format: "standard".into(),
         hero_class: "MAGE".into(),
-        deck_fingerprint: hm_core::deckstring::deck_list_fingerprint(Some(&deck_code(vec![(315, 2), (906, 2)]))),
+        deck_fingerprint: hm_core::deckstring::deck_list_fingerprint(Some(&deck_code(vec![
+            (315, 2),
+            (906, 2),
+        ]))),
         mulligan: hm_data::cloud::parse::constructed_mulligan_slice_from(
             Some("play"),
             Some("ROGUE"),
         ),
-        ..ConstructedInput::default()
     };
     let stat = |keep: f64| hm_data::meta::MetaCardStats {
         mull_keep: Some(keep),
@@ -3793,7 +3824,10 @@ fn arena_offer_is_memoized_for_identical_inputs() {
     let _ = s.build_arena_offer(&other, true);
     assert_eq!(s.arena_offer_builds(), 2, "候选换了重算一次");
     s.with_arena(|a| a.add_pick("CS2_032", "x", None));
-    assert!(s.build_arena_offer(&other, true).is_none(), "上一抓的内存帧仍在，不能再评分");
+    assert!(
+        s.build_arena_offer(&other, true).is_none(),
+        "上一抓的内存帧仍在，不能再评分"
+    );
     let next = ArenaOfferInput {
         choices: Some(vec!["CS2_032".into(), "CS2_029".into(), "CS2_033".into()]),
         ..input.clone()

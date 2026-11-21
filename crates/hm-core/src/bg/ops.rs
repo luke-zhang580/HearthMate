@@ -763,8 +763,14 @@ impl BgOps {
         if is_minion || kind == Some("BATTLEGROUND_SPELL") {
             self.session.bg_shop_slots.insert(
                 *entity_id,
-                bg_shop_slot(*entity_id, block_ctx.bg_play_position.map_or(0, |pos| pos.get()),
-                    card_id, is_minion, *premium == 1, ctx.cards),
+                bg_shop_slot(
+                    *entity_id,
+                    block_ctx.bg_play_position.map_or(0, |pos| pos.get()),
+                    card_id,
+                    is_minion,
+                    *premium == 1,
+                    ctx.cards,
+                ),
             );
         }
         if !is_minion {
@@ -2344,15 +2350,28 @@ impl BgOps {
             // A purchase and the positions of its neighbours can arrive on separate lines.
             // Wait for a complete ordering before putting pins back on the board.
             if !slots.is_empty()
-                && slots.iter().map(|slot| slot.position).eq(1..=slots.len() as i64)
+                && slots
+                    .iter()
+                    .map(|slot| slot.position)
+                    .eq(1..=slots.len() as i64)
             {
-                let tier = out.heroes.iter().find(|hero| hero.is_mine == Some(true))
+                let tier = out
+                    .heroes
+                    .iter()
+                    .find(|hero| hero.is_mine == Some(true))
                     .and_then(|hero| hero.tech_level);
-                let advice = crate::bg::shop_advice::ShopAdvice::new(&self.session, ctx.my_player_id, tier);
-                out.shop_slots = Some(slots.into_iter().cloned().map(|mut slot| {
-                    advice.apply(&mut slot, ctx.cards);
-                    slot
-                }).collect());
+                let advice =
+                    crate::bg::shop_advice::ShopAdvice::new(&self.session, ctx.my_player_id, tier);
+                out.shop_slots = Some(
+                    slots
+                        .into_iter()
+                        .cloned()
+                        .map(|mut slot| {
+                            advice.apply(&mut slot, ctx.cards);
+                            slot
+                        })
+                        .collect(),
+                );
             }
         }
         if self.session.my_combat_board.is_some() {

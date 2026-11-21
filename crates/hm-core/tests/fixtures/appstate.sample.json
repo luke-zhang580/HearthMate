@@ -1088,7 +1088,10 @@
           "TAUNT",
           "DEATHRATTLE"
         ],
-        "pos": 2
+        "pos": 2,
+        "retainedCost": 3,
+        "generationCost": 1,
+        "generationDiscount": 2
       }
     ],
     "runes": {
@@ -1489,7 +1492,10 @@
               "TAUNT",
               "DEATHRATTLE"
             ],
-            "pos": 2
+            "pos": 2,
+            "generationCost": 1,
+            "generationDiscount": 2,
+            "retainedCost": 3
           }
         ],
         "unchosenOptions": [
@@ -1505,7 +1511,10 @@
               "TAUNT",
               "DEATHRATTLE"
             ],
-            "pos": 2
+            "pos": 2,
+            "generationCost": 1,
+            "generationDiscount": 2,
+            "retainedCost": 3
           }
         ],
         "choiceSourceName": "命源",
@@ -1746,7 +1755,10 @@
             "TAUNT",
             "DEATHRATTLE"
           ],
-          "pos": 2
+          "pos": 2,
+          "retainedCost": 2,
+          "generationCost": 3,
+          "generationDiscount": 1
         },
         "played": [
           {
@@ -1761,7 +1773,10 @@
               "TAUNT",
               "DEATHRATTLE"
             ],
-            "pos": 2
+            "pos": 2,
+            "retainedCost": 3,
+            "generationCost": 1,
+            "generationDiscount": 2
           }
         ],
         "rest": [
@@ -1777,7 +1792,10 @@
               "TAUNT",
               "DEATHRATTLE"
             ],
-            "pos": 2
+            "pos": 2,
+            "retainedCost": 2,
+            "generationCost": 3,
+            "generationDiscount": 1
           }
         ]
       }
@@ -1899,7 +1917,10 @@
           "TAUNT",
           "DEATHRATTLE"
         ],
-        "pos": 2
+        "pos": 2,
+        "retainedCost": 2,
+        "generationCost": 3,
+        "generationDiscount": 1
       }
     ],
     "possibleCount": 1
@@ -2972,7 +2993,10 @@
           "TAUNT",
           "DEATHRATTLE"
         ],
-        "pos": 2
+        "pos": 2,
+        "retainedCost": 2,
+        "generationCost": 3,
+        "generationDiscount": 1
       }
     ],
     "oppMmr": [

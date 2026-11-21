@@ -30,8 +30,8 @@ use tauri::{
 };
 
 use crate::context::AppContext;
-use hm_domain::policy::{self, EXTRA_PANELS};
 use hm_contract::hotkey::{PoolHoldBinding, POOL_HOLD_SETTING};
+use hm_domain::policy::{self, EXTRA_PANELS};
 
 /// 跟窗目标矩形：跟窗成功就贴炉石客户区，否则回落主显示器工作区。
 #[must_use]
@@ -77,9 +77,12 @@ fn overlay_show_facts<R: tauri::Runtime>(app: &AppHandle<R>) -> OverlayShowFacts
             facts.arena_has_draft_choices,
             draft_mode.as_deref(),
         );
-        let arena_drafting = arena_drafting || hm_core::log::arena::arena_ready_deck(
-            facts.scene.as_deref(), draft_mode.as_deref(), facts.in_game,
-        );
+        let arena_drafting = arena_drafting
+            || hm_core::log::arena::arena_ready_deck(
+                facts.scene.as_deref(),
+                draft_mode.as_deref(),
+                facts.in_game,
+            );
         // 战棋判定读发布事实里的本局 `game_type`，不在 Ctx 锁内取引擎
         let battlegrounds =
             hm_contract::game_type::is_battlegrounds_type(facts.game_type.as_deref());
@@ -283,13 +286,9 @@ fn extra_panel_visibility(facts: OverlayShowFacts) -> [(policy::ExtraPanel, bool
         overlay_show: facts.show,
         battlegrounds: facts.battlegrounds,
         arena_drafting: facts.arena_drafting,
+        trackers_in_background: facts.trackers_in_background,
     };
-    EXTRA_PANELS.map(|panel| {
-        let is_tracker = matches!(panel, policy::ExtraPanel::Deck | policy::ExtraPanel::Opp);
-        let show = !(is_tracker && facts.trackers_in_background)
-            && policy::extra_panel_should_show(panel, &panels);
-        (panel, show)
-    })
+    EXTRA_PANELS.map(|panel| (panel, policy::extra_panel_should_show(panel, &panels)))
 }
 
 fn is_quitting(app: &AppHandle) -> bool {
@@ -544,19 +543,25 @@ fn click_through_tick<R: tauri::Runtime>(
     binding: &mut (String, Option<PoolHoldBinding>),
     dismiss_sample: &mut Option<(u64, [i16; 2])>,
 ) {
-    let (played_pool, outside) = click_through_tick_with(handle, alt_key_down, cursor_position, |raw, alt| {
-        if binding.0 != raw {
-            raw.clone_into(&mut binding.0);
-            binding.1 = PoolHoldBinding::parse(raw);
-        }
-        binding.1.is_some_and(|binding| binding.held(alt, physical_key_down))
-    });
+    let (played_pool, outside) =
+        click_through_tick_with(handle, alt_key_down, cursor_position, |raw, alt| {
+            if binding.0 != raw {
+                raw.clone_into(&mut binding.0);
+                binding.1 = PoolHoldBinding::parse(raw);
+            }
+            binding
+                .1
+                .is_some_and(|binding| binding.held(alt, physical_key_down))
+        });
     let Some(request) = played_pool else {
         *dismiss_sample = None;
         return;
     };
     const ESCAPE: i32 = 0x1b;
-    let sample = [physical_key_state(primary_mouse_button()), physical_key_state(ESCAPE)];
+    let sample = [
+        physical_key_state(primary_mouse_button()),
+        physical_key_state(ESCAPE),
+    ];
     let Some((previous_request, previous)) = dismiss_sample.replace((request, sample)) else {
         return;
     };
@@ -570,9 +575,9 @@ fn click_through_tick<R: tauri::Runtime>(
     // game normally. Clicks delivered to the overlay already have a DOM handler.
     if (outside && just_pressed(0)) || just_pressed(1) {
         let event = hm_contract::ipc::events::OVERLAY_PLAYED_POOL_DISMISS;
-        if let Err(err) = crate::bus::emit_to_window(
-            handle, hm_domain::labels::OVERLAY_LABEL, event, request,
-        ) {
+        if let Err(err) =
+            crate::bus::emit_to_window(handle, hm_domain::labels::OVERLAY_LABEL, event, request)
+        {
             tracing::debug!("[overlay] {event} 投递失败：{err}");
         }
     }
@@ -591,10 +596,12 @@ fn click_through_tick_with<R: tauri::Runtime>(
     let geom = ctx.overlay_geom();
     let visible = geom.is_some_and(|g| g.visible);
     let alt = visible && read_alt();
-    let (locked, held) = ctx.read_settings(|c| (
-        c.settings.click_through_locked(),
-        visible && read_pool_hold(c.settings.text(POOL_HOLD_SETTING), alt),
-    ));
+    let (locked, held) = ctx.read_settings(|c| {
+        (
+            c.settings.click_through_locked(),
+            visible && read_pool_hold(c.settings.text(POOL_HOLD_SETTING), alt),
+        )
+    });
     if ctx.set_overlay_pool_held(held) {
         notify_pool_hold(handle, held);
     }
@@ -605,8 +612,15 @@ fn click_through_tick_with<R: tauri::Runtime>(
     let has_targets = !direct_only || ctx.with(|c| !c.overlay_direct_rects.is_empty());
     let cursor = if has_targets { read_cursor() } else { None };
     let (decision, played_pool) = ctx.with(|c| {
-        let rects = if direct_only { &c.overlay_direct_rects } else { &c.overlay_rects };
-        (policy::click_through_decision(geom.as_ref(), false, alt, rects, cursor), c.overlay_played_pool)
+        let rects = if direct_only {
+            &c.overlay_direct_rects
+        } else {
+            &c.overlay_rects
+        };
+        (
+            policy::click_through_decision(geom.as_ref(), false, alt, rects, cursor),
+            c.overlay_played_pool,
+        )
     });
     let Some(ignore) = decision else {
         return (None, false);
@@ -623,12 +637,8 @@ fn click_through_tick_with<R: tauri::Runtime>(
 
 /// The click-through window cannot reliably receive its own key-up or mouse-out events.
 fn notify_overlay_state<R: tauri::Runtime>(app: &AppHandle<R>, event: &str, active: bool) {
-    if let Err(e) = crate::bus::emit_to_window(
-        app,
-        hm_domain::labels::OVERLAY_LABEL,
-        event,
-        active,
-    ) {
+    if let Err(e) = crate::bus::emit_to_window(app, hm_domain::labels::OVERLAY_LABEL, event, active)
+    {
         tracing::debug!("[overlay] {event} 投递失败：{e}");
     }
 }
@@ -723,7 +733,11 @@ fn physical_key_state(key: i32) -> i16 {
 fn primary_mouse_button() -> i32 {
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
     // SAFETY: SM_SWAPBUTTON only reads the current mouse button mapping.
-    if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 { 0x02 } else { 0x01 }
+    if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 {
+        0x02
+    } else {
+        0x01
+    }
 }
 
 /// Linux 占位：恒「没按」——Linux 上锁定态本来就恒穿透（读不到光标），Alt 没有意义。

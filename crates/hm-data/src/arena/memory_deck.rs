@@ -67,10 +67,7 @@ pub fn pick_arena_memory_deck(
         Some(ArenaMode::Normal) => decks.draft.as_ref(),
         _ if redraft_slot => decks.underground_redraft.as_ref(),
         Some(ArenaMode::Underground) => decks.underground_draft.as_ref(),
-        None => decks
-            .draft
-            .as_ref()
-            .or(decks.underground_draft.as_ref()),
+        None => decks.draft.as_ref().or(decks.underground_draft.as_ref()),
     }
 }
 
@@ -161,12 +158,20 @@ impl ArenaMemoryDeckApply {
             });
         let mut outcome = ArenaMemoryApplyOutcome::default();
         let selected_mode = draft.underground_active.map(|underground| {
-            if underground { ArenaMode::Underground } else { ArenaMode::Normal }
+            if underground {
+                ArenaMode::Underground
+            } else {
+                ArenaMode::Normal
+            }
         });
-        if run_mode.zip(selected_mode).is_some_and(|(run, selected)| run != selected) {
+        if run_mode
+            .zip(selected_mode)
+            .is_some_and(|(run, selected)| run != selected)
+        {
             return outcome;
         }
-        let redraft_slot = (redrafting || redrafted) && run_mode.or(selected_mode) != Some(ArenaMode::Normal);
+        let redraft_slot =
+            (redrafting || redrafted) && run_mode.or(selected_mode) != Some(ArenaMode::Normal);
         let picked = draft.decks.as_ref().and_then(|decks| {
             pick_arena_memory_deck(decks, draft.underground_active, redraft_slot, run_mode)
         });
@@ -179,13 +184,17 @@ impl ArenaMemoryDeckApply {
         // 无进行中轮次只计数，不建幽灵轮。
         let Some(run_id) = run_id else { return outcome };
         let mut identified = false;
-        if let (Some(run), Some(deck_id)) = (arena.current(), picked.and_then(|deck| deck.deck_id)) {
+        if let (Some(run), Some(deck_id)) = (arena.current(), picked.and_then(|deck| deck.deck_id))
+        {
             let matches = |id| ArenaStore::has_run_key(run, &format!("draft:{id}"));
             identified = matches(deck_id)
-                || (redraft_slot && draft.decks.as_ref()
-                    .and_then(|decks| decks.underground_draft.as_ref())
-                    .and_then(|deck| deck.deck_id)
-                    .is_some_and(matches));
+                || (redraft_slot
+                    && draft
+                        .decks
+                        .as_ref()
+                        .and_then(|decks| decks.underground_draft.as_ref())
+                        .and_then(|deck| deck.deck_id)
+                        .is_some_and(matches));
             if run.run_key.is_some() && !identified {
                 return outcome;
             }
@@ -199,7 +208,9 @@ impl ArenaMemoryDeckApply {
                 outcome.store_changed |= arena.set_current_hero_power(power);
             }
         }
-        let Some(slots) = slots.filter(|d| !d.is_empty()) else { return outcome };
+        let Some(slots) = slots.filter(|d| !d.is_empty()) else {
+            return outcome;
+        };
         if self.last_run_id != run_id {
             self.last_run_id.clone_from(&run_id);
             self.last_fp.clear();
@@ -333,7 +344,10 @@ mod tests {
 
     fn slots(tag: &str) -> ArenaMemoryDeck {
         ArenaMemoryDeck {
-            cards: vec![ArenaDeckEntry { card_id: tag.to_string(), count: 2 }],
+            cards: vec![ArenaDeckEntry {
+                card_id: tag.to_string(),
+                count: 2,
+            }],
             ..ArenaMemoryDeck::default()
         }
     }

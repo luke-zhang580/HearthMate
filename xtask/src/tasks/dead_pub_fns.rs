@@ -39,14 +39,14 @@
 //! 扫描范围与名字解析规则是棘轮口径的一部分；调整口径后必须重新核对实物，
 //! 不得通过遗漏定义方或引用来源让测量静默变绿。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::lint_attrs::{list_rust_files, mask_cfg_test_source, mask_rust_source};
+use super::lint_attrs::{list_rust_files, mask_cfg_test_source, mask_rust_source, masked_span_at};
 use crate::util;
 
 /// 生产不可达的 `pub fn` 上限（零引用 + 仅测试引用）。清理后实测为零，只许下调。
@@ -54,6 +54,9 @@ const DEAD_PUB_FN_MAX: usize = 0;
 
 /// `Result<_, String>` 的棘轮上限，只许减少；错误类型迁移后需核对实仓计数。
 const STRING_ERROR_RESULT_MAX: usize = 14;
+
+/// 生产源码中硬编码卡牌 ID 唯一值棘轮上限（AR-01），只降不升；新逐卡规则一律进 `data/rules/`。
+const HARDCODED_CARD_ID_MAX: usize = 591;
 
 /// 扫描自检：定义方 crate 里扫到的 `pub fn` 不超过这个数就说明扫描坏了（路径 / 正则失灵时棘轮会空转变绿）。
 const MIN_DEFS: usize = 500;
@@ -96,6 +99,12 @@ static DEF_RE: LazyLock<Regex> = LazyLock::new(|| {
 /// 任意可见性的 `fn 名字`（掩码后的整份源码上找，用来定函数体范围与「本文件自己定义了同名 fn」）。
 static FN_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"(?-u:\b)fn<ws>+([a-z_][a-z_0-9]*)"));
 static RESULT_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"(?-u:\b)Result<"));
+/// 生产源码中的卡牌 ID 字符串字面量（如 `EX1_001`、`CORE_CS2_029`、`BG28_100_G`、`WORK_001e2`）。
+static CARD_ID_LITERAL_RE: LazyLock<Regex> = LazyLock::new(|| {
+    util::js_re(
+        r"^(?:CORE_|VAN_|BG[0-9]*_|TB_|TUT_|HERO_|PROLOGUE_)?[A-Z]{2,8}[0-9]?_[0-9]{2,4}[a-z0-9_]*$",
+    )
+});
 
 /// 定义方：这五个 crate 的生产 `pub fn`。hm-domain：从 hm-app 下沉的 `pub fn` 不登记就静默漏数。
 /// hm-app：它是 `[lib]` + 薄 `main.rs`，模块全是 `pub mod`，rustc 不对 `pub` 条目报死代码。
@@ -733,6 +742,51 @@ fn scan_string_error_results(root: &Path) -> crate::Result<Vec<(String, usize)>>
     Ok(out)
 }
 
+/// 从单份 Rust 源码的非测试字符串字面量中提取命中的卡牌 ID（注释与 `#[cfg(test)]` 均跳过）。
+fn hardcoded_card_ids_in(src: &str) -> BTreeSet<String> {
+    let mask = cfg_test_line_mask(src);
+    let chars: Vec<char> = src.chars().collect();
+    let mut ids = BTreeSet::new();
+    let mut i = 0;
+    let mut line = 0usize;
+    while i < chars.len() {
+        if let Some((from, to)) = masked_span_at(&chars, i) {
+            if chars[from] == '"'
+                && to >= from + 2
+                && chars[to - 1] == '"'
+                && !mask.get(line).copied().unwrap_or(false)
+            {
+                let inner: String = chars[from + 1..to - 1].iter().collect();
+                if CARD_ID_LITERAL_RE.is_match(&inner) {
+                    ids.insert(inner);
+                }
+            }
+            line += chars[from..to].iter().filter(|&&c| c == '\n').count();
+            i = to.max(i + 1);
+        } else {
+            if chars[i] == '\n' {
+                line += 1;
+            }
+            i += 1;
+        }
+    }
+    ids
+}
+
+/// 扫五个生产 crate 非测试源码里的硬编码卡牌 ID 唯一值集合（AR-01 棘轮）。
+fn scan_hardcoded_card_ids(root: &Path) -> crate::Result<BTreeSet<String>> {
+    let mut ids = BTreeSet::new();
+    for rel in list_rust_files(root)? {
+        let crate_name = rel.split('/').nth(1).unwrap_or("");
+        if !is_def_crate(crate_name) || is_test_file(&rel) {
+            continue;
+        }
+        let src = util::read_text(&root.join(&rel))?;
+        ids.extend(hardcoded_card_ids_in(&src));
+    }
+    Ok(ids)
+}
+
 pub fn run(_args: &[String]) -> crate::Result<ExitCode> {
     let root = util::repo_root()?;
     let scan = scan_dead_pub_fns(&root)?;
@@ -789,6 +843,17 @@ pub fn run(_args: &[String]) -> crate::Result<ExitCode> {
     );
     if string_errors.len() > STRING_ERROR_RESULT_MAX {
         eprintln!("string-error-results：超过上限——新代码请用错误枚举");
+        failed = true;
+    }
+    let card_ids = scan_hardcoded_card_ids(&root)?;
+    println!(
+        "hardcoded-card-ids：{} 个唯一卡号，上限 {HARDCODED_CARD_ID_MAX}（AR-01）",
+        card_ids.len()
+    );
+    if card_ids.len() > HARDCODED_CARD_ID_MAX {
+        eprintln!(
+            "hardcoded-card-ids：超过上限——新增逐卡规则请迁入 data/rules/，勿硬编码到生产 Rust"
+        );
         failed = true;
     }
     Ok(if failed {
@@ -1306,5 +1371,22 @@ mod tests {
             .map(|d| format!("{}:{} {}", d.file, d.line, d.name))
             .collect();
         assert!(back.is_empty(), "回流：{back:?}");
+    }
+
+    #[test]
+    fn hardcoded_card_ids_skips_comments_and_cfg_test() {
+        let src = [
+            "// \"EX1_001\" 注释里的不算",
+            "const A: &str = \"CORE_CS2_029\";",
+            "const B: &str = \"WORK_001e2\";",
+            "const NOT_ID: &str = \"UTF_8\";",
+            "#[cfg(test)]",
+            "mod tests {",
+            "    const T: &str = \"BG28_100_G\";",
+            "}",
+        ]
+        .join("\n");
+        let got: Vec<String> = hardcoded_card_ids_in(&src).into_iter().collect();
+        assert_eq!(got, ["CORE_CS2_029", "WORK_001e2"]);
     }
 }

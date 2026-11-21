@@ -362,6 +362,7 @@ fn golden_overlay(vm: &Value) -> Result<Value, String> {
         has_bg: !vm["bg"].is_null(),
         arena_draft_ui: false,
         client_table: ClientTable::Unknown,
+        trackers_in_background: false,
         flags: OverlayFlags {
             overlay_enabled: d.overlay_enabled,
             overlay_preview: d.overlay_preview,

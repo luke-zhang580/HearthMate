@@ -433,31 +433,31 @@ macro_rules! slim_schema {
             /// 「调整」弹层：`tools_pop`
             pub overlay_opacity: f64 => [req];
             /// 落位：`layout`、`arena/stage`
-            pub overlay_pos_arena: OverlayPixelPos => [req];
+            pub overlay_pos_arena: OverlayPixelPos => [req: overlay_pixel_pos];
             #[serde(default)]
-            pub overlay_pos_arena_deck: OverlayPixelPos => [opt];
+            pub overlay_pos_arena_deck: OverlayPixelPos => [default: overlay_pixel_pos];
             /// 落位：`layout`
-            pub overlay_pos_bg: OverlayPixelPos => [req];
+            pub overlay_pos_bg: OverlayPixelPos => [req: overlay_pixel_pos];
             /// 落位：`layout`
-            pub overlay_pos_deck: OverlayPixelPos => [req];
+            pub overlay_pos_deck: OverlayPixelPos => [req: overlay_pixel_pos];
             /// 落位：`layout`、`stage/mulligan`
-            pub overlay_pos_mulligan: OverlayPixelPos => [req];
+            pub overlay_pos_mulligan: OverlayPixelPos => [req: overlay_pixel_pos];
             /// 落位：`layout`
-            pub overlay_pos_opp: OverlayPixelPos => [req];
+            pub overlay_pos_opp: OverlayPixelPos => [req: overlay_pixel_pos];
             /// 落位：`layout`、`stage/hand_markers`
-            pub overlay_pos_opp_hand_markers: OverlayPixelPos => [req];
+            pub overlay_pos_opp_hand_markers: OverlayPixelPos => [req: overlay_pixel_pos];
             /// 主播遮罩位置：`streamer`
-            pub overlay_pos_streamer_mask: OverlayRatioPos => [req];
+            pub overlay_pos_streamer_mask: OverlayRatioPos => [req: overlay_ratio_pos];
             /// 主播遮罩（战棋）位置：`streamer`
-            pub overlay_pos_streamer_mask_bg: OverlayRatioPos => [req];
+            pub overlay_pos_streamer_mask_bg: OverlayRatioPos => [req: overlay_ratio_pos];
             /// 预览模式：`layout`、`phase`、`streamer`
             pub overlay_preview: bool => [req];
             /// 缩放：`layout`、`phase`、`arena/stage`、`stage/{mulligan, hand_markers}`
             pub overlay_scale: f64 => [req];
             /// 卡组面板尺寸：`layout`、`tools_pop`、`deck/header`
-            pub overlay_size_deck: OverlaySize => [req];
+            pub overlay_size_deck: OverlaySize => [req: overlay_size];
             /// 对手面板尺寸：`layout`、`tools_pop`、`opp/header`
-            pub overlay_size_opp: OverlaySize => [req];
+            pub overlay_size_opp: OverlaySize => [req: overlay_size];
             /// 发现区块：`hud/discover`
             pub show_discover: bool => [req];
             /// 回合秒表：`deck/turn`
@@ -471,7 +471,7 @@ macro_rules! slim_schema {
             /// 回合提示音音量：`chime`
             pub turn_sound_volume: f64 => [req];
             /// 专家模式：`ctx`（`frame.expert`）
-            pub ui_mode: UiMode => [req];
+            pub ui_mode: UiMode => [req: super::enums::ui_mode];
             }
         );
     };
@@ -486,19 +486,19 @@ macro_rules! slim_schema {
             [pub struct OvlHs]
             {
             /// 等待卡的状态行：`deck/waiting`
-            pub scene: Option<String> => [derive];
+            pub scene: Option<String> => [opt];
             /// 等待卡的状态行：`deck/waiting`
-            pub process_running: bool => [derive];
+            pub process_running: bool => [req];
             /// 独立卡组窗就绪（谁放回合提示音）：`chime`
-            pub extra_deck_window_ready: Option<bool> => [derive];
+            pub extra_deck_window_ready: Option<bool> => [opt];
             /// 内存读卡悬停卡：`zoom`
-            pub mem_reader: Option<OvlMemReader> => [derive];
+            pub mem_reader: Option<OvlMemReader> => [opt: mem_reader];
             /// 有无炉石窗口矩形：`stage/hand_markers`
-            pub hs_window: Option<OvlHsWindow> => [derive];
+            pub hs_window: Option<OvlHsWindow> => [opt: hs_window];
             /// 独立竞技场窗三选一候选卡表：`arena/list`（只读 `cards`，见 [`OvlArenaOffer`]）
-            pub arena_offer: Option<OvlArenaOffer> => [derive];
+            pub arena_offer: Option<OvlArenaOffer> => [opt: arena_offer];
             /// 独立竞技场窗重抽参考卡表：`arena/list`（只读 `cards`，见 [`OvlArenaRedraft`]）
-            pub arena_redraft: Option<OvlArenaRedraft> => [derive];
+            pub arena_redraft: Option<OvlArenaRedraft> => [opt: arena_redraft];
             }
         );
     };
@@ -513,9 +513,9 @@ macro_rules! slim_schema {
             [pub struct OvlMemReader]
             {
             /// 炉石窗口当前悬停卡：`zoom`（内存读卡悬停协同高亮）
-            pub hover_card_id: Option<String> => [derive];
-            pub hover_context: Option<hm_contract::types::CardQueryContext> => [derive];
-            pub hover_anchor: Option<[f64; 2]> => [derive];
+            pub hover_card_id: Option<String> => [opt];
+            pub hover_context: Option<hm_contract::types::CardQueryContext> => [opt: card_query_context];
+            pub hover_anchor: Option<[f64; 2]> => [opt];
             }
         );
     };
@@ -561,7 +561,7 @@ macro_rules! slim_schema {
             /// 回合秒表：`deck/turn`
             pub turn_started_at: Option<i64> => [opt];
             /// 先后手：`deck/header`
-            pub coin_play: Option<CoinPlay> => [opt];
+            pub coin_play: Option<CoinPlay> => [opt: super::enums::coin_play];
             /// 血量胶囊：`hud/hp`（以下 16 项同）
             pub my_hero_hp: Option<i64> => [opt];
             pub my_hero_max_hp: Option<i64> => [opt];
@@ -569,8 +569,8 @@ macro_rules! slim_schema {
             pub opp_hero_hp: Option<i64> => [opt];
             pub opp_hero_max_hp: Option<i64> => [opt];
             pub opp_hero_armor: Option<i64> => [opt];
-            pub my_hero_keywords: Option<Vec<hm_contract::types::UiText>> => [opt];
-            pub opp_hero_keywords: Option<Vec<hm_contract::types::UiText>> => [opt];
+            pub my_hero_keywords: Option<Vec<hm_contract::types::UiText>> => [opt: ui_texts];
+            pub opp_hero_keywords: Option<Vec<hm_contract::types::UiText>> => [opt: ui_texts];
             pub my_mana: Option<i64> => [opt];
             pub opp_mana: Option<i64> => [opt];
             pub my_mana_max: Option<i64> => [opt];
@@ -647,7 +647,7 @@ macro_rules! slim_schema {
             pub total_remaining: i64 => [req];
             /// 底栏和手牌分区的当前手牌总数。
             pub hand_size: i64 => [req];
-            pub hand: Option<Vec<hm_contract::types::OwnHandCardVM>> => [opt];
+            pub hand: Option<Vec<hm_contract::types::OwnHandCardVM>> => [opt: super::cards::own_hand_cards];
             /// 主列表：`deck`、`deck/rows`、`deck/footer`
             pub cards: Vec<CardVM> => [req: super::cards::cards];
             /// 衍生行：`deck`、`deck/rows`
@@ -657,9 +657,9 @@ macro_rules! slim_schema {
             /// 备牌区：`deck`、`deck/rows`
             pub sideboards: Vec<SideboardGroupVM> => [req: super::cards::sideboards];
             /// DK 符文：`deck/header`
-            pub runes: Option<DeckRunes> => [opt];
+            pub runes: Option<DeckRunes> => [opt: deck_runes];
             /// 战绩 chip：`deck/header`
-            pub record: Option<DeckRecord> => [opt];
+            pub record: Option<DeckRecord> => [opt: deck_record];
             /// 牌库顶已知：`deck`、`deck/known`
             pub top_known: Vec<DeckKnownCardVM> => [req: super::cards::deck_known_cards];
             /// 牌库底已知：`deck`、`deck/known`
@@ -670,7 +670,7 @@ macro_rules! slim_schema {
             /// 概率列：`deck/rows`
             pub odds_column: Option<bool> => [opt];
             /// meta 提示：`deck/rows`
-            pub meta_notes: Option<MetaNotesVM> => [opt];
+            pub meta_notes: Option<MetaNotesVM> => [opt: meta_notes];
             /// 选卡组弹层「当前那套」：`tools_pop`
             #[serde(default)]
             pub lib_deck_id: Option<String> => [opt];
@@ -688,17 +688,17 @@ macro_rules! slim_schema {
             [pub struct OvlBg]
             {
             /// 英雄表：`bg`、`bg/heroes`（见 [`OvlBgHero`]）
-            pub heroes: Vec<OvlBgHero> => [derive];
+            pub heroes: Vec<OvlBgHero> => [req: bg_heroes];
             /// 畸变：`bg/env`
-            pub anomaly: Option<BgCardRefVM> => [derive];
+            pub anomaly: Option<BgCardRefVM> => [opt: bg_card_ref];
             /// 我方饰品：`bg/env`
-            pub my_trinkets: Option<Vec<BgCardRefVM>> => [derive];
+            pub my_trinkets: Option<Vec<BgCardRefVM>> => [opt: bg_card_refs];
             /// 将成三连：`bg/env`
-            pub triples_near: Option<Vec<BgCardRefVM>> => [derive];
+            pub triples_near: Option<Vec<BgCardRefVM>> => [opt: bg_card_refs];
             /// 上一场战斗我方盘面：`bg/combat`
-            pub my_combat_board: Option<BgBoardSnapVM> => [derive];
+            pub my_combat_board: Option<BgBoardSnapVM> => [opt: bg_board_snap];
             /// 双打两队盘面：`bg/combat`
-            pub duo_boards: Option<BgDuoBoardsVM> => [derive];
+            pub duo_boards: Option<BgDuoBoardsVM> => [opt: bg_duo_boards];
             }
         );
     };
@@ -712,7 +712,7 @@ macro_rules! slim_schema {
             ]
             [pub struct OvlArenaOffer]
             {
-            pub cards: Vec<OvlOfferCard> => [derive];
+            pub cards: Vec<OvlOfferCard> => [req: ovl_offer_cards];
             }
         );
     };
@@ -726,14 +726,14 @@ macro_rules! slim_schema {
             ]
             [pub struct OvlOfferCard]
             {
-            pub card_id: String => [derive];
-            pub name: String => [derive];
-            pub cost: i64 => [derive];
-            pub rarity: Option<String> => [derive];
-            pub wr: Option<f64> => [derive];
-            pub wr_tone: Option<WrTone> => [derive];
-            pub recommended: Option<bool> => [derive];
-            pub is_package_card: Option<bool> => [derive];
+            pub card_id: String => [req];
+            pub name: String => [req];
+            pub cost: i64 => [req];
+            pub rarity: Option<String> => [opt];
+            pub wr: Option<f64> => [opt];
+            pub wr_tone: Option<WrTone> => [opt: super::enums::wr_tone];
+            pub recommended: Option<bool> => [opt];
+            pub is_package_card: Option<bool> => [opt];
             }
         );
     };
@@ -747,7 +747,7 @@ macro_rules! slim_schema {
             ]
             [pub struct OvlArenaRedraft]
             {
-            pub cards: Vec<OvlRedraftCard> => [derive];
+            pub cards: Vec<OvlRedraftCard> => [req: ovl_redraft_cards];
             }
         );
     };
@@ -761,10 +761,10 @@ macro_rules! slim_schema {
             ]
             [pub struct OvlRedraftCard]
             {
-            pub card_id: String => [derive];
-            pub name: String => [derive];
-            pub cost: i64 => [derive];
-            pub replace_count: Option<i64> => [derive];
+            pub card_id: String => [req];
+            pub name: String => [req];
+            pub cost: i64 => [req];
+            pub replace_count: Option<i64> => [opt];
             }
         );
     };
@@ -779,15 +779,15 @@ macro_rules! slim_schema {
             ]
             [pub struct OvlBgHero]
             {
-            pub hero_card_id: String => [derive];
-            pub name: String => [derive];
-            pub tech_level: Option<i64> => [derive];
-            pub place: Option<i64> => [derive];
-            pub is_mine: Option<bool> => [derive];
-            pub is_next_opponent: Option<bool> => [derive];
-            pub last_board: Option<Vec<BgBoardCardVM>> => [derive];
-            pub boards: Option<Vec<BgBoardSnapVM>> => [derive];
-            pub is_teammate: Option<bool> => [derive];
+            pub hero_card_id: String => [req];
+            pub name: String => [req];
+            pub tech_level: Option<i64> => [opt];
+            pub place: Option<i64> => [opt];
+            pub is_mine: Option<bool> => [opt];
+            pub is_next_opponent: Option<bool> => [opt];
+            pub last_board: Option<Vec<BgBoardCardVM>> => [opt: bg_board_cards];
+            pub boards: Option<Vec<BgBoardSnapVM>> => [opt: bg_board_snaps];
+            pub is_teammate: Option<bool> => [opt];
             }
         );
     };
@@ -832,7 +832,7 @@ macro_rules! slim_schema {
             #[serde(default)]
             pub atk_hp: Option<String> => [opt];
             #[serde(default)]
-            pub keywords: Option<Vec<hm_contract::types::UiText>> => [opt];
+            pub keywords: Option<Vec<hm_contract::types::UiText>> => [opt: super::overlay_frame::ui_texts];
             }
         );
     };

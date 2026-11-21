@@ -21,7 +21,7 @@ use hm_contract::ipc::{
     DeckStatsBatchReply, DeckStatsReply, HeroDbfReply, IpcErrorCode, IpcReply, SearchCardRow,
     SearchCardsReply,
 };
-use hm_contract::types::{CardDetailVM, CardLiteVM, DynamicRelatedVM};
+use hm_contract::types::{CardDetailVM, CardLiteVM};
 use hm_core::tracker::card_details::CardRelatedContext;
 use hm_domain::ipc_validate as validate;
 use serde_json::Value;
@@ -127,9 +127,15 @@ pub async fn get_card_details(
         let Some(query) = validate::parse_card_query_context(context.as_ref()) else {
             return Ok(IpcReply::Data(None));
         };
-        let detail = app.state::<AppContext>().engine().excavate_preview_async(query).await;
+        let detail = app
+            .state::<AppContext>()
+            .engine()
+            .excavate_preview_async(query)
+            .await;
         return Ok(IpcReply::Data(detail.query_side.map(|side| CardDetailVM {
-            query_side: Some(side), condition: detail.condition, dynamic: detail.dynamic,
+            query_side: Some(side),
+            condition: detail.condition,
+            dynamic: detail.dynamic,
             ..Default::default()
         })));
     }
@@ -139,7 +145,13 @@ pub async fn get_card_details(
         return Ok(IpcReply::Data(None));
     }
     let ctx = app.state::<AppContext>();
-    let resolved = resolve_card_context(ctx.engine(), &id, context.as_ref(), opponent_row == Some(true)).await;
+    let resolved = resolve_card_context(
+        ctx.engine(),
+        &id,
+        context.as_ref(),
+        opponent_row == Some(true),
+    )
+    .await;
     // 卡库关系投影仍在阻塞池；等待引擎队列只占一个挂起的 async future。
     crate::ipc::blocking(app, move |app| {
         let stores = app.state::<AppContext>().stores();
@@ -156,10 +168,15 @@ async fn resolve_card_context(
     opponent_row: bool,
 ) -> CardRelatedContext {
     let context = validate::parse_card_query_context(context);
-    engine.card_related_async(id.to_owned(), context, opponent_row).await
+    engine
+        .card_related_async(id.to_owned(), context, opponent_row)
+        .await
 }
 
 /// 组装卡面详情：卡面与静态关系取本地卡库，对局相关的几项（含 tracker 接受的查询阵营）照搬引擎的解析结果。
+///
+/// 全字段解构 [`CardRelatedContext`] 并显式构造 [`CardDetailVM`]（不写 `..`），
+/// 任一侧新增字段时由编译器强制检查映射关系（见 AR-08）。
 fn card_detail(
     db: &hm_data::cards::CardsDb,
     id: &str,
@@ -176,50 +193,96 @@ fn card_detail(
     }
     let (parents, related) = static_relations(db, id, &resolved);
     let card = db.get(id).map(|c| c.to_lite());
-    let mut detail = details_payload(card, parents, related, None, None, resolved.dynamic);
-    detail.assemble = resolved.assemble;
-    detail.dynamic_parts = resolved.dynamic_parts;
-    detail.discover_selected = resolved.discover_selected;
-    detail.discover_shuffled = resolved.discover_shuffled;
-    detail.earlier_discover_selected = resolved.earlier_discover_selected;
-    detail.earlier_discover_shuffled = resolved.earlier_discover_shuffled;
-    detail.played_summons = resolved.played_summons;
-    detail.earlier_play_summons = resolved.earlier_play_summons;
-    detail.played_equips = resolved.played_equips;
-    detail.earlier_play_equips = resolved.earlier_play_equips;
-    detail.equipped_for_us = resolved.equipped_for_us;
-    detail.earlier_equipped_for_us = resolved.earlier_equipped_for_us;
-    detail.given_to_us = resolved.given_to_us;
-    detail.earlier_given_to_us = resolved.earlier_given_to_us;
-    detail.later_summons = resolved.later_summons;
-    detail.deck_casts = resolved.deck_casts;
-    detail.earlier_deck_casts = resolved.earlier_deck_casts;
-    detail.triggered_deck_casts = resolved.triggered_deck_casts;
-    detail.played_reveals = resolved.played_reveals;
-    detail.earlier_play_reveals = resolved.earlier_play_reveals;
-    detail.location_reveals = resolved.location_reveals;
-    detail.trigger_reveals = resolved.trigger_reveals;
-    detail.observed_choices = resolved.observed_choices;
-    detail.played_choice = resolved.played_choice;
-    detail.followup_discovers = resolved.followup_discovers;
-    detail.next_hand_form = resolved.next_hand_form;
-    detail.condition = resolved.condition;
-    detail.condition_note = resolved.condition_note;
-    detail.highlight = resolved.highlight.filter(|highlight| {
-        !resolved.suppress_creator_relations && match resolved.query_side {
-            Some(hm_contract::types::MatchSide::Me) => true,
-            Some(hm_contract::types::MatchSide::Opp) => highlight.scoped_only,
-            None => false,
-        }
+    let CardRelatedContext {
+        suppress_creator_relations,
+        entity_pool_confirmed: _,
+        suppress_static_tokens: _,
+        suppressed_token_ids: _,
+        effect_id: _,
+        query_side,
+        assemble,
+        dynamic,
+        dynamic_parts,
+        observed_choices,
+        played_choice,
+        followup_discovers,
+        next_hand_form,
+        discover_selected,
+        discover_shuffled,
+        earlier_discover_selected,
+        earlier_discover_shuffled,
+        played_summons,
+        earlier_play_summons,
+        played_equips,
+        earlier_play_equips,
+        equipped_for_us,
+        earlier_equipped_for_us,
+        given_to_us,
+        earlier_given_to_us,
+        later_summons,
+        deck_casts,
+        earlier_deck_casts,
+        triggered_deck_casts,
+        played_reveals,
+        earlier_play_reveals,
+        location_reveals,
+        trigger_reveals,
+        condition,
+        condition_note,
+        highlight,
+    } = resolved;
+    let highlight = highlight.filter(|highlight| {
+        !suppress_creator_relations
+            && match query_side {
+                Some(hm_contract::types::MatchSide::Me) => true,
+                Some(hm_contract::types::MatchSide::Opp) => highlight.scoped_only,
+                None => false,
+            }
     });
-    detail.query_side = resolved.query_side;
-    detail
+    CardDetailVM {
+        assemble,
+        dynamic_parts,
+        discover_selected,
+        discover_shuffled,
+        earlier_discover_selected,
+        earlier_discover_shuffled,
+        played_summons,
+        earlier_play_summons,
+        played_equips,
+        earlier_play_equips,
+        equipped_for_us,
+        earlier_equipped_for_us,
+        given_to_us,
+        earlier_given_to_us,
+        later_summons,
+        deck_casts,
+        earlier_deck_casts,
+        triggered_deck_casts,
+        played_reveals,
+        earlier_play_reveals,
+        location_reveals,
+        trigger_reveals,
+        observed_choices,
+        played_choice,
+        followup_discovers,
+        next_hand_form,
+        query_side,
+        card,
+        parents,
+        related,
+        gold_image: None,
+        premium_image: None,
+        dynamic,
+        condition,
+        condition_note,
+        highlight,
+    }
 }
 
-/// 静态母卡 / 衍生物。母卡恒按所查的卡 `id` 取；衍生物也按 `id`，例外两种：引擎确认的效果来源
-/// `effect_id` 是另一张卡（拼装牌的静态半段）时换成那张卡的；拼装牌的静态半段未确认（`effect_id` 为 `None`
-/// 且带分半结果）时留空，印刷卡的衍生物说明不了它的效果。其余 `effect_id` 为 `None` 的情形（引擎不可用、
-/// 上下文被拒）只是没有对局信息，照印刷卡给。
+/// 静态母卡 / 衍生物。母卡恒按所查的卡 `id` 取；衍生物也按 `id`，例外三种：引擎已给出完全替代的动态形态
+/// （`suppress_static_tokens`）时留空；引擎确认的效果来源 `effect_id` 是另一张卡（拼装牌的静态半段）时
+/// 换成那张卡的；拼装牌的静态半段未确认（`effect_id` 为 `None` 且带分半结果）时留空，印刷卡的衍生物说明不了
+/// 它的效果。其余 `effect_id` 为 `None` 的情形（引擎不可用、上下文被拒）只是没有对局信息，照印刷卡给。
 fn static_relations(
     db: &hm_data::cards::CardsDb,
     id: &str,
@@ -229,19 +292,22 @@ fn static_relations(
         return (Vec::new(), Vec::new());
     }
     let groups = db.related_groups(id);
-    let mut tokens = match resolved.effect_id.as_deref() {
-        Some("VAC_449") if resolved.dynamic.is_some() => Vec::new(),
-        Some(effect) if effect != id => db
-            .related_groups(effect)
-            .tokens
-            .into_iter()
-            .filter(|t| groups.parents.iter().all(|p| p.id != t.id))
-            .collect(),
-        None if resolved.dynamic_parts.is_some() => Vec::new(),
-        _ => groups.tokens,
+    let mut tokens = if resolved.suppress_static_tokens {
+        Vec::new()
+    } else {
+        match resolved.effect_id.as_deref() {
+            Some(effect) if effect != id => db
+                .related_groups(effect)
+                .tokens
+                .into_iter()
+                .filter(|t| groups.parents.iter().all(|p| p.id != t.id))
+                .collect(),
+            None if resolved.dynamic_parts.is_some() => Vec::new(),
+            _ => groups.tokens,
+        }
     };
-    if resolved.live_excavate_rewards {
-        tokens.retain(|card| !hm_core::tracker::Tracker::is_excavate_reward(&card.id));
+    if !resolved.suppressed_token_ids.is_empty() {
+        tokens.retain(|card| !resolved.suppressed_token_ids.contains(&card.id));
     }
     if let Some(selected) = &resolved.played_choice {
         tokens.retain(|card| card.id != selected.card_id);
@@ -259,13 +325,14 @@ fn lite_list(cards: &[hm_core::cards_db::CardData]) -> Vec<CardLiteVM> {
 /// 卡牌详情基础载荷（契约 `CardDetailVM`）：填卡面、静态关系、品质图与 `dynamic`，`querySide` / `assemble` /
 /// `dynamicParts` / `condition` 由调用方补。`dynamic` 来自对局态（`Tracker::card_related_context`）；`card` / `dynamic` 为 `None`
 /// 时写出 `null`，其余可选字段为 `None` 时不写。
+#[cfg(test)]
 fn details_payload(
     card: Option<CardLiteVM>,
     parents: Vec<CardLiteVM>,
     related: Vec<CardLiteVM>,
     gold_image: Option<String>,
     premium_image: Option<String>,
-    dynamic: Option<DynamicRelatedVM>,
+    dynamic: Option<hm_contract::types::DynamicRelatedVM>,
 ) -> CardDetailVM {
     CardDetailVM {
         assemble: None,
@@ -1077,21 +1144,43 @@ mod tests {
     fn live_excavation_replaces_only_the_printed_treasures() {
         let dir = tempfile::tempdir().unwrap();
         let stores = test_stores(dir.path());
-        test_load_cards(&stores, &json!([
-            {"id":"DEEP_009","dbfId":1,"name":"Excavator","cost":1,"type":"SPELL"},
-            {"id":"DEEP_999t5","dbfId":2,"name":"Treasure","cost":4,"type":"MINION"},
-            {"id":"TST_001t","dbfId":3,"name":"Other token","cost":1,"type":"MINION"}
-        ]));
-        stores.with_cards_mut(|db| db.set_related(hm_data::cards::related::RelatedData {
-            children: indexmap::IndexMap::from([("1".to_owned(), vec![2, 3])]),
-            ..Default::default()
-        }));
+        test_load_cards(
+            &stores,
+            &json!([
+                {"id":"DEEP_009","dbfId":1,"name":"Excavator","cost":1,"type":"SPELL"},
+                {"id":"DEEP_999t5","dbfId":2,"name":"Treasure","cost":4,"type":"MINION"},
+                {"id":"TST_001t","dbfId":3,"name":"Other token","cost":1,"type":"MINION"}
+            ]),
+        );
+        stores.with_cards_mut(|db| {
+            db.set_related(hm_data::cards::related::RelatedData {
+                children: indexmap::IndexMap::from([("1".to_owned(), vec![2, 3])]),
+                ..Default::default()
+            })
+        });
         for live in [false, true] {
-            let detail = stores.with_cards(|db| super::card_detail(db, "DEEP_009", CardRelatedContext {
-                live_excavate_rewards: live, ..Default::default()
-            }));
+            let detail = stores.with_cards(|db| {
+                super::card_detail(
+                    db,
+                    "DEEP_009",
+                    CardRelatedContext {
+                        suppressed_token_ids: if live {
+                            vec!["DEEP_999t5".to_owned()]
+                        } else {
+                            Vec::new()
+                        },
+                        ..Default::default()
+                    },
+                )
+            });
             assert!(detail.related.iter().any(|card| card.card_id == "TST_001t"));
-            assert_eq!(detail.related.iter().any(|card| card.card_id == "DEEP_999t5"), !live);
+            assert_eq!(
+                detail
+                    .related
+                    .iter()
+                    .any(|card| card.card_id == "DEEP_999t5"),
+                !live
+            );
         }
     }
 
@@ -1100,30 +1189,28 @@ mod tests {
         let dir = tempfile::tempdir().expect("temporary directory");
         let stores = related_stores(dir.path());
         for side in [None, Some(MatchSide::Me), Some(MatchSide::Opp)] {
-            for (suppress, scoped) in [(false,false), (false,true), (true,false), (true,true)] {
-                let expected = !suppress && (side == Some(MatchSide::Me) || side == Some(MatchSide::Opp) && scoped);
+            for (suppress, scoped) in [(false, false), (false, true), (true, false), (true, true)] {
+                let expected = !suppress
+                    && (side == Some(MatchSide::Me) || side == Some(MatchSide::Opp) && scoped);
                 let resolved = CardRelatedContext {
                     query_side: side,
                     suppress_creator_relations: suppress,
                     dynamic: Some(DynamicRelatedVM::default()),
                     dynamic_parts: Some(Vec::new()),
                     condition: Some(DynamicRelatedVM::default()),
-                    highlight: Some(hm_contract::types::HighlightVM { scoped_only: scoped, ..Default::default() }),
+                    highlight: Some(hm_contract::types::HighlightVM {
+                        scoped_only: scoped,
+                        ..Default::default()
+                    }),
                     ..CardRelatedContext::default()
                 };
                 let detail = stores.with_cards(|db| super::card_detail(db, "TST_700", resolved));
-                assert_eq!(
-                    detail.highlight.is_some(),
-                    expected
-                );
+                assert_eq!(detail.highlight.is_some(), expected);
                 assert_eq!(detail.dynamic.is_some(), !suppress);
                 assert_eq!(detail.dynamic_parts.is_some(), !suppress);
                 assert_eq!(detail.condition.is_some(), !suppress);
                 let body = wire(&IpcReply::Data(Some(detail)));
-                assert_eq!(
-                    body.get("highlight").is_some(),
-                    expected
-                );
+                assert_eq!(body.get("highlight").is_some(), expected);
             }
         }
     }
@@ -1133,7 +1220,10 @@ mod tests {
         let dir = tempfile::tempdir().expect("temporary directory");
         let stores = related_stores(dir.path());
         let pool = DynamicRelatedVM {
-            cards: vec![CardLiteVM { card_id: "TST_700t".into(), ..Default::default() }],
+            cards: vec![CardLiteVM {
+                card_id: "TST_700t".into(),
+                ..Default::default()
+            }],
             ..Default::default()
         };
         let resolved = CardRelatedContext {
@@ -1345,7 +1435,8 @@ mod tests {
             snapshot["build"].as_i64(),
         );
         if input["bundledRelations"] == true {
-            let candidates = hm_data::data_files::firestone_pack_candidates(cache.path(), &root.join("data"));
+            let candidates =
+                hm_data::data_files::firestone_pack_candidates(cache.path(), &root.join("data"));
             let pack = hm_data::cards::firestone::pick_best_firestone_pack(&candidates);
             db.load_firestone_pack(Some(&pack));
         }
@@ -1372,7 +1463,9 @@ mod tests {
             .with(|e| {
                 e.tracker_mut().set_now(Box::new(|| CAPTURE_NOW_MS));
                 if let Some(code) = &code {
-                    e.tracker_mut().set_active_deck(code).expect("production deck code");
+                    e.tracker_mut()
+                        .set_active_deck(code)
+                        .expect("production deck code");
                 }
                 let loading: Vec<String> =
                     serde_json::from_value(input["loading"].clone()).unwrap();
@@ -1392,7 +1485,10 @@ mod tests {
                 .expect("parser started match");
             let use_log_match = input["useLogMatch"] == true;
             if !use_log_match {
-                assert_eq!(started, MATCH_START_MS, "capture uses the frozen match date");
+                assert_eq!(
+                    started, MATCH_START_MS,
+                    "capture uses the frozen match date"
+                );
             }
             let mut replies = Vec::new();
             for query in phase["queries"].as_array().unwrap() {
@@ -1414,11 +1510,15 @@ mod tests {
                     out.join("last-query.json"),
                     serde_json::to_vec_pretty(&json!({"phase":phase["name"],"query":query,"context":context,"reply":value})).unwrap(),
                 ).unwrap();
+                let target_matches = |actual: &serde_json::Value, spec: &serde_json::Value| {
+                    spec.as_object()
+                        .is_some_and(|want| want.iter().all(|(k, v)| actual.get(k) == Some(v)))
+                };
                 for expected in query["mustContain"].as_array().unwrap() {
                     assert!(
-                        value["highlight"]["targets"]
-                            .as_array()
-                            .is_some_and(|v| v.contains(expected)),
+                        value["highlight"]["targets"].as_array().is_some_and(|v| v
+                            .iter()
+                            .any(|actual| target_matches(actual, expected))),
                         "{}: missing {expected}, actual {}",
                         query["name"],
                         value["highlight"]
@@ -1426,19 +1526,24 @@ mod tests {
                 }
                 for forbidden in query["mustNotContain"].as_array().unwrap() {
                     assert!(
-                        !value["highlight"]["targets"]
-                            .as_array()
-                            .is_some_and(|v| v.contains(forbidden)),
+                        !value["highlight"]["targets"].as_array().is_some_and(|v| v
+                            .iter()
+                            .any(|actual| target_matches(actual, forbidden))),
                         "{}: unexpected {forbidden}",
                         query["name"]
                     );
                 }
                 if query["highlightAbsent"] == true {
-                    assert!(
-                        value.get("highlight").is_none(),
-                        "{}: {value}",
-                        query["name"]
-                    );
+                    let empty_or_absent = match value.get("highlight") {
+                        None => true,
+                        Some(h) => {
+                            query["side"] == "opp"
+                                && h["scopedOnly"] == true
+                                && h["cards"].as_array().is_some_and(Vec::is_empty)
+                                && h["targets"].as_array().is_some_and(Vec::is_empty)
+                        }
+                    };
+                    assert!(empty_or_absent, "{}: {value}", query["name"]);
                 }
                 replies.push(json!({"name":query["name"],"request":{"cardId":id,"context":context},"reply":value}));
             }

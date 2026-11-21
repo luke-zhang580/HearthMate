@@ -48,9 +48,10 @@
 {"cardId":"BT_020","cardType":"MINION","controller":1,"entityId":70,"tag":"COST","type":"entityTag","value":1,"zone":"HAND"}
 {"cardId":"BT_020","cardType":"MINION","controller":1,"entityId":70,"tag":"ATK","type":"entityTag","value":1,"zone":"HAND"}
 {"blockSeq":1,"entityId":70,"type":"actionCheckpoint"}
+{"cardId":"BT_020","cardType":"MINION","controller":1,"entityId":70,"tag":"HM_DEFERRED_HAND_EXIT","type":"entityTag","value":1,"zone":"PLAY"}
+{"deck":{"1":1,"2":0},"hand":{"1":1,"2":1},"type":"counts"}
 {"cardId":"BT_020","cardType":"MINION","controller":1,"entityId":70,"tag":"COST","type":"entityTag","value":1,"zone":"PLAY"}
 {"beingPlayed":true,"cardId":"BT_020","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":70,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
-{"deck":{"1":1,"2":0},"hand":{"1":1,"2":1},"type":"counts"}
 {"cardId":"BT_020","cardType":"MINION","controller":1,"entityId":70,"tag":"COST","type":"entityTag","value":1,"zone":"PLAY"}
 {"cardId":"BT_020","cardType":"MINION","controller":1,"entityId":70,"tag":"ATK","type":"entityTag","value":1,"zone":"PLAY"}
 {"beingPlayed":false,"cardId":"BT_026","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":71,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
@@ -58,9 +59,10 @@
 {"cardId":"BT_026","cardType":"MINION","controller":1,"entityId":71,"tag":"COST","type":"entityTag","value":5,"zone":"HAND"}
 {"cardId":"BT_026","cardType":"MINION","controller":1,"entityId":71,"tag":"ATK","type":"entityTag","value":4,"zone":"HAND"}
 {"blockSeq":2,"entityId":71,"type":"actionCheckpoint"}
+{"cardId":"BT_026","cardType":"MINION","controller":1,"entityId":71,"tag":"HM_DEFERRED_HAND_EXIT","type":"entityTag","value":1,"zone":"PLAY"}
+{"deck":{"1":1,"2":0},"hand":{"1":1,"2":1},"type":"counts"}
 {"cardId":"BT_026","cardType":"MINION","controller":1,"entityId":71,"tag":"COST","type":"entityTag","value":5,"zone":"PLAY"}
 {"beingPlayed":true,"cardId":"BT_026","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":71,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
-{"deck":{"1":1,"2":0},"hand":{"1":1,"2":1},"type":"counts"}
 {"cardId":"BT_026","cardType":"MINION","controller":1,"entityId":71,"tag":"COST","type":"entityTag","value":5,"zone":"PLAY"}
 {"cardId":"BT_026","cardType":"MINION","controller":1,"entityId":71,"tag":"ATK","type":"entityTag","value":4,"zone":"PLAY"}
 {"beingPlayed":false,"cardId":"GDB_721","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":72,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
@@ -68,9 +70,10 @@
 {"cardId":"GDB_721","cardType":"MINION","controller":1,"entityId":72,"tag":"COST","type":"entityTag","value":4,"zone":"HAND"}
 {"cardId":"GDB_721","cardType":"MINION","controller":1,"entityId":72,"tag":"ATK","type":"entityTag","value":4,"zone":"HAND"}
 {"blockSeq":3,"entityId":72,"type":"actionCheckpoint"}
+{"cardId":"GDB_721","cardType":"MINION","controller":1,"entityId":72,"tag":"HM_DEFERRED_HAND_EXIT","type":"entityTag","value":1,"zone":"PLAY"}
+{"deck":{"1":1,"2":0},"hand":{"1":1,"2":1},"type":"counts"}
 {"cardId":"GDB_721","cardType":"MINION","controller":1,"entityId":72,"tag":"COST","type":"entityTag","value":4,"zone":"PLAY"}
 {"beingPlayed":true,"cardId":"GDB_721","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":72,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
-{"deck":{"1":1,"2":0},"hand":{"1":1,"2":1},"type":"counts"}
 {"cardId":"GDB_721","cardType":"MINION","controller":1,"entityId":72,"tag":"COST","type":"entityTag","value":4,"zone":"PLAY"}
 {"cardId":"GDB_721","cardType":"MINION","controller":1,"entityId":72,"tag":"ATK","type":"entityTag","value":4,"zone":"PLAY"}
 {"beingPlayed":false,"cardId":"TST_DRAGON","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":80,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
@@ -79,8 +82,9 @@
 {"cardId":"TST_DRAGON","cardType":"MINION","controller":1,"entityId":80,"tag":"ATK","type":"entityTag","value":0,"zone":"HAND"}
 {"beingPlayed":false,"cardId":"GDB_721","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":72,"from":"PLAY","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"GRAVEYARD","type":"zone"}
 {"blockSeq":4,"entityId":80,"type":"actionCheckpoint"}
+{"cardId":"TST_DRAGON","cardType":"MINION","controller":1,"entityId":80,"tag":"HM_DEFERRED_HAND_EXIT","type":"entityTag","value":1,"zone":"PLAY"}
+{"deck":{"1":1,"2":0},"hand":{"1":1,"2":1},"type":"counts"}
 {"cardId":"TST_DRAGON","cardType":"MINION","controller":1,"entityId":80,"tag":"COST","type":"entityTag","value":3,"zone":"PLAY"}
 {"beingPlayed":true,"cardId":"TST_DRAGON","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":80,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
-{"deck":{"1":1,"2":0},"hand":{"1":1,"2":1},"type":"counts"}
 {"cardId":"TST_DRAGON","cardType":"MINION","controller":1,"entityId":80,"tag":"COST","type":"entityTag","value":3,"zone":"PLAY"}
 {"cardId":"TST_DRAGON","cardType":"MINION","controller":1,"entityId":80,"tag":"ATK","type":"entityTag","value":0,"zone":"PLAY"}

@@ -61,7 +61,8 @@ use crate::overlay::frame::OvlOpp as OppVM;
 
 /// 公开的抽牌或取回效果。
 pub(super) fn hand_drawer_tip(tr: Tr, card: &OppHandCardVM) -> Option<(String, String)> {
-    let name = card.drawer_name
+    let name = card
+        .drawer_name
         .as_deref()
         .filter(|name| !name.is_empty())
         .or_else(|| card.drawer_card_id.as_deref().filter(|id| !id.is_empty()))?;
@@ -377,11 +378,10 @@ where
     T: Clone + PartialEq + Send + Sync + 'static,
     V: IntoView + 'static,
 {
-    view! {
-        <For
-            each={move || keys.get()}
-            key={|k: &RowKey| k.clone()}
-            children={move |k: RowKey| {
+    move || {
+        keys.get()
+            .into_iter()
+            .map(move |k| {
                 let data = Memo::new(move |_| {
                     let ix = keys.with(|ks| ks.iter().position(|x| *x == k))?;
                     pick(ix)
@@ -390,9 +390,9 @@ where
                     let _dict = tr.tracked();
                     data.with(|d| d.as_ref().map(|d| row(tr, d)))
                 })
-                    .into_any()
-            }}
-        />
+                .into_any()
+            })
+            .collect::<Vec<AnyView>>()
     }
 }
 

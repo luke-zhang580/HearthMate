@@ -48,7 +48,12 @@ const FRAME_JITTER_MS: f64 = 4.0;
 const PANEL_SEL: &str = ".panel";
 /// 观察的属性：`data-locked` 翻转时拖柄进出上报集合，必须重采一次。
 const OBSERVED_ATTRS: [&str; 6] = [
-    "class", "style", "hidden", "data-locked", "data-scroll", "data-played-request",
+    "class",
+    "style",
+    "hidden",
+    "data-locked",
+    "data-scroll",
+    "data-played-request",
 ];
 
 /// 穿透：壳根组件里调用一次，启动「指针命中 → setIgnore」与命中矩形上报（矩形集合变化才发 `overlay-set-ignore`）。
@@ -394,13 +399,23 @@ fn collect_rects() -> HitRects {
                 continue;
             }
             let rect = el.get_bounding_client_rect();
-            let (mut l, mut t, mut r, mut b) = (rect.left(), rect.top(), rect.right(), rect.bottom());
+            let (mut l, mut t, mut r, mut b) =
+                (rect.left(), rect.top(), rect.right(), rect.bottom());
             if detail_rows {
-                let Some(body) = el.closest("#opp-body").ok().flatten() else { continue };
+                let Some(body) = el.closest("#opp-body").ok().flatten() else {
+                    continue;
+                };
                 let clip = body.get_bounding_client_rect();
-                (l, t, r, b) = (l.max(clip.left()), t.max(clip.top()), r.min(clip.right()), b.min(clip.bottom()));
+                (l, t, r, b) = (
+                    l.max(clip.left()),
+                    t.max(clip.top()),
+                    r.min(clip.right()),
+                    b.min(clip.bottom()),
+                );
             }
-            let Some([x, y, w, h]) = rounded_rect(l, t, r - l, b - t) else { continue };
+            let Some([x, y, w, h]) = rounded_rect(l, t, r - l, b - t) else {
+                continue;
+            };
             let rect = OverlayRectVM { x, y, w, h };
             if id == PLAYED_GRID_ID {
                 hit.played_pool = el
@@ -436,10 +451,15 @@ fn requery(doc: &Document) {
             .collect(),
         Err(_) => Vec::new(),
     };
-    nodes.extend(OPP_DETAIL_ROWS.into_iter().filter_map(|id| doc.get_element_by_id(id)));
+    nodes.extend(
+        OPP_DETAIL_ROWS
+            .into_iter()
+            .filter_map(|id| doc.get_element_by_id(id)),
+    );
     let nested = nodes.iter().any(|n| {
-        !OPP_DETAIL_ROWS.contains(&n.id().as_str()) && n.parent_element()
-            .is_some_and(|p| matches!(p.closest(PANEL_SEL), Ok(Some(_))))
+        !OPP_DETAIL_ROWS.contains(&n.id().as_str())
+            && n.parent_element()
+                .is_some_and(|p| matches!(p.closest(PANEL_SEL), Ok(Some(_))))
     });
     HIT.with_borrow_mut(|h| {
         if let Some(sizes) = &h.sizes {
@@ -629,7 +649,8 @@ fn has_hit(el: &Element) -> bool {
 }
 
 fn is_hit(el: &Element) -> bool {
-    OPP_DETAIL_ROWS.contains(&el.id().as_str()) || el.matches(OVERLAY_IGNORE_CLOSEST_SEL).unwrap_or(true)
+    OPP_DETAIL_ROWS.contains(&el.id().as_str())
+        || el.matches(OVERLAY_IGNORE_CLOSEST_SEL).unwrap_or(true)
 }
 
 impl RecFacts for DomRec<'_> {
@@ -658,9 +679,8 @@ impl RecFacts for DomRec<'_> {
         let added = self.rec.added_nodes();
         (0..added.length()).any(|i| {
             added.item(i).is_some_and(|n| {
-                n.dyn_ref::<Element>().is_some_and(|el| {
-                    is_hit(el) || has_hit(el)
-                })
+                n.dyn_ref::<Element>()
+                    .is_some_and(|el| is_hit(el) || has_hit(el))
             })
         })
     }
@@ -690,7 +710,9 @@ fn style_moves_rects(el: &Element) -> bool {
         return true;
     }
     match el.query_selector(OVERLAY_IGNORE_CLOSEST_SEL) {
-        Ok(found) => found.is_some() || matches!(el.query_selector(OPP_DETAIL_ROWS_SEL), Ok(Some(_))),
+        Ok(found) => {
+            found.is_some() || matches!(el.query_selector(OPP_DETAIL_ROWS_SEL), Ok(Some(_)))
+        }
         Err(_) => true,
     }
 }
@@ -760,7 +782,14 @@ mod tests {
     fn observed_attributes_match_ts_filter() {
         assert_eq!(
             OBSERVED_ATTRS,
-            ["class", "style", "hidden", "data-locked", "data-scroll", "data-played-request"]
+            [
+                "class",
+                "style",
+                "hidden",
+                "data-locked",
+                "data-scroll",
+                "data-played-request"
+            ]
         );
     }
 

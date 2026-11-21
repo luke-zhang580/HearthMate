@@ -1,0 +1,5 @@
+# 机械格式化 / 批量搬迁测试 / 注释清理提交（供 `git blame --ignore-revs-file .git-blame-ignore-revs` 使用）
+# e36 机械清理注释里的 TS 来源指针、评审编号与批次标签
+c3d2d01c56f20af9819e303b5307ba4516857394
+# refactor(app): move test modules to dedicated files
+020f282e57b75afb3362385c98dd92819d44265f

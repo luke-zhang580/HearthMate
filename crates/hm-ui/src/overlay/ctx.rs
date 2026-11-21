@@ -642,16 +642,25 @@ pub(crate) fn overlay_card_row_at(
         tip,
         possible_pool,
     } = extra;
-    let opens_played_pool = matches!(flag_key, "data-opp-played" | "data-opp-summoned")
-        && flag_value == Some("1");
+    let opens_played_pool =
+        matches!(flag_key, "data-opp-played" | "data-opp-summoned") && flag_value == Some("1");
     let attrs = (
-        custom_attribute("data-entity-id", entity_id.map(|n| n.to_string())),
-        custom_attribute("data-hand-position", hand_position.map(|n| n.to_string())),
+        custom_attribute(
+            super::synergy::attrs::ENTITY_ID,
+            entity_id.map(|n| n.to_string()),
+        ),
+        custom_attribute(
+            super::synergy::attrs::HAND_POSITION,
+            hand_position.map(|n| n.to_string()),
+        ),
         custom_attribute(flag_key, flag_value),
-        custom_attribute("data-possible-pool", possible_pool),
+        custom_attribute(super::synergy::attrs::POSSIBLE_POOL, possible_pool),
         custom_attribute("data-tip", tip),
         custom_attribute("role", opens_played_pool.then_some("button")),
-        custom_attribute("aria-controls", opens_played_pool.then_some("hm-played-pool")),
+        custom_attribute(
+            "aria-controls",
+            opens_played_pool.then_some("hm-played-pool"),
+        ),
         custom_attribute("aria-expanded", opens_played_pool.then_some("false")),
         inline_style(("order", order)),
     );

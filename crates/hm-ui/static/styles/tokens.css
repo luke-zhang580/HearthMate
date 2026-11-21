@@ -190,6 +190,8 @@
   --z-streamer-mask: 30;
   --z-legend-pop: 50;
   --z-tip: 60;
+  --z-pool-tooltip: 90;
+  --z-played-pool: 91;
   --z-fatal: 1100;
   /* 这里提供几何变量默认值；hm-ui 的皮肤、悬浮层布局与舞台组件按设置和视口更新变量。--overlay-scale 是面板实际缩放，--overlay-user-scale 为用户倍率。 */
 
@@ -231,6 +233,41 @@
   --hm-rune-blood: #d32f2f;
   --hm-rune-frost: #3b8de0;
   --hm-rune-unholy: #1e9e5a;
+
+  /* ---- 法术派系协同描边（悬浮层，不随基底变） ---- */
+  --hm-school-holy: #f4cf71;
+  --hm-school-frost: #81d7fa;
+  --hm-school-arcane: #dc94ff;
+  --hm-school-shadow: #9184db;
+  --hm-school-nature: #75d985;
+  --hm-school-fire: #ff926b;
+  --hm-school-fel: #bef04e;
+
+  /* ---- 悬浮层候选池 / 已打出关联面板与记牌器行底令牌（UI-04） ---- */
+  --hm-pool-header-bg: #101621;
+  --hm-pool-head-bg: #17233a;
+  --hm-pool-surface: #0d1320;
+  --hm-pool-btn-bg: #243246;
+  --hm-pool-btn-border: #53667e;
+  --hm-pool-border: #4c5c76;
+  --hm-pool-text: #f5f6f8;
+  --hm-pool-text-muted: #d9e1ec;
+  --hm-pool-card-glow: rgb(155 180 214 / 0.65);
+  --hm-pool-back-border: #a48759;
+  --hm-pool-back-inner: #594965;
+  --hm-pool-back-outer: #292337;
+  --hm-tracker-tint-common: 40 49 62;
+  --hm-tracker-tint-rare: 23 61 108;
+  --hm-tracker-tint-epic: 74 39 107;
+  --hm-tracker-tint-legendary: 98 55 22;
+  --hm-tracker-rarity-common: #dee4ee;
+  --hm-tracker-rarity-rare: #79b8ff;
+  --hm-tracker-rarity-epic: #d2a6fb;
+  --hm-tracker-rarity-legendary: #ffca7c;
+  --hm-tracker-gem-ink: #0d1520;
+  --hm-tracker-name: #ffefd9;
+  --hm-tracker-name-muted: #c4c7cf;
+  --hm-tracker-stroke: #080a11;
 }
 
 /* 依赖 --hm-surface-rgb / --panel-alpha 的面积色公式：在这些宿主元素上重算，
@@ -241,6 +278,8 @@ body.solo-panel,
 #legend-pop,
 .tools-pop,
 #hm-tip,
+#hm-pool-tooltip,
+#hm-played-pool,
 #arena-draft-stage,
 .arena-draft-stage,
 #mulligan-stage,

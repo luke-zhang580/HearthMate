@@ -89,13 +89,7 @@ impl Tracker {
         }
         let filter = self.rules.gen_pool_of(pick.component_id)?;
         pick.hero.class.as_ref()?;
-        self.related_filter_for_hero(
-            pick.component_id,
-            filter,
-            MatchSide::Opp,
-            &pick.hero,
-            None,
-        )
+        self.related_filter_for_hero(pick.component_id, filter, MatchSide::Opp, &pick.hero, None)
     }
 
     pub(super) fn elise_location_related(

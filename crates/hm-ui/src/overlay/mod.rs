@@ -71,7 +71,9 @@ use web_sys::{Element, MutationObserver, MutationObserverInit, MutationRecord, N
 
 use self::ctx::{OverlayCtx, OverlayFrame, OverlayUi};
 pub(crate) use self::frame::{
-    OverlayState, OvlBoard, OvlBoardMinion, OvlDeck, OvlGame, OvlOpp, OvlSettings,
+    CardsRevision, CountersLite, OverlayState, OvlArenaOffer, OvlArenaRedraft, OvlBg, OvlBgHero,
+    OvlBoard, OvlBoardMinion, OvlDeck, OvlGame, OvlHs, OvlHsWindow, OvlMemReader, OvlOfferCard,
+    OvlOpp, OvlRedraftCard, OvlSettings,
 };
 use crate::boot::{Params, Ready};
 use crate::i18n::Tr;
@@ -105,7 +107,9 @@ fn install_synergy_repaint(ctx: OverlayCtx) {
         })
     });
     let power_revision = Memo::new(move |_| {
-        ctx.frame.overlay.with(|overlay| overlay.as_ref().and_then(|vm| vm.power_revision))
+        ctx.frame
+            .overlay
+            .with(|overlay| overlay.as_ref().and_then(|vm| vm.power_revision))
     });
     Effect::new(move |previous: Option<()>| {
         crate::state::track_value(&power_revision);

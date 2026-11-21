@@ -116,11 +116,21 @@ pub struct LoadedEndpoint {
     pub source_updated_at: Option<f64>,
 }
 
-/// [`CloudStatsService::get_constructed_card_stats`] 的完整产出。
+/// 完整卡组在原型库里命中的最小云端身份（供 `cloud` 查询明细而不反向依赖 `archetypes` 模块）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompleteDeckArchetype {
+    pub cloud_id: i64,
+    pub cloud_key: String,
+    pub klass: String,
+    pub matched_cards: usize,
+}
+
+/// [`CloudStatsService::get_constructed_card_stats_with_archetype`] 的完整产出。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ConstructedStatsOutcome {
     pub stats: Option<IndexMap<String, ConstructedCardCloudStat>>,
-    pub mulligan_observations: IndexMap<String, hm_core::overlay_stage::ConstructedMulliganStageStat>,
+    pub mulligan_observations:
+        IndexMap<String, hm_core::overlay_stage::ConstructedMulliganStageStat>,
     /// 本轮命中的是单一原型还是跨原型聚合。
     pub selection: Option<ConstructedSelection>,
     /// 本轮构筑数据对应的本地抓取 / 缓存时间。
@@ -859,7 +869,10 @@ impl CloudStatsService {
         let ids = parse::parse_arena_discover_pool(&json);
         (!ids.is_empty()).then_some(ArenaDiscoverSamples {
             card_ids: ids,
-            patch: json.get("patch").and_then(Value::as_i64).filter(|patch| *patch > 0),
+            patch: json
+                .get("patch")
+                .and_then(Value::as_i64)
+                .filter(|patch| *patch > 0),
         })
     }
 
@@ -881,7 +894,7 @@ impl CloudStatsService {
         )
     }
 
-    /// 构筑原型胜率（与 [`Self::get_constructed_card_stats`] 同切片、同缓存键）。
+    /// 构筑原型胜率（与 [`Self::get_constructed_card_stats_with_archetype`] 同切片、同缓存键）。
     pub fn constructed_archetypes(
         &mut self,
         http: &dyn HttpClient,
@@ -993,24 +1006,6 @@ impl CloudStatsService {
     ///
     /// 概览与明细均取当前 format/rank/time 同一切片；概览复用同一缓存键避免重复拉取。
     /// 结构不可用时 `stats` 为 `None`。
-    pub fn get_constructed_card_stats(
-        &mut self,
-        http: &dyn HttpClient,
-        preferred_card_ids: &[String],
-        slice: Option<&ConstructedMulliganSlice>,
-        hero_class: Option<&str>,
-        deck_fingerprint: Option<&str>,
-    ) -> ConstructedStatsOutcome {
-        self.get_constructed_card_stats_with_archetype(
-            http,
-            preferred_card_ids,
-            slice,
-            hero_class,
-            deck_fingerprint,
-            None,
-        )
-    }
-
     pub(super) fn get_constructed_card_stats_with_archetype(
         &mut self,
         http: &dyn HttpClient,
@@ -1018,7 +1013,7 @@ impl CloudStatsService {
         slice: Option<&ConstructedMulliganSlice>,
         hero_class: Option<&str>,
         deck_fingerprint: Option<&str>,
-        complete_deck_match: Option<(&crate::archetypes::db::Archetype, usize)>,
+        complete_deck_match: Option<&CompleteDeckArchetype>,
     ) -> ConstructedStatsOutcome {
         if !self.enabled {
             return ConstructedStatsOutcome::default();
@@ -1067,7 +1062,13 @@ impl CloudStatsService {
             .then_some(detail)
         });
         if let Some(outcome) = catalog_detail.as_ref().and_then(|detail| {
-            constructed_archetype_outcome(detail, preferred.len() as i64, slice, None)
+            let matched = count_detail_overlap(&detail.rows, &preferred);
+            let matched = if matched > 0 {
+                matched
+            } else {
+                preferred.len() as i64
+            };
+            constructed_archetype_outcome(detail, matched, slice, None)
         }) {
             return outcome;
         }
@@ -1093,14 +1094,15 @@ impl CloudStatsService {
         };
         if let Some(outcome) = complete_deck_match
             .filter(|_| catalog_match.is_none())
-            .and_then(|(archetype, count)| {
+            .and_then(|archetype| {
                 let detail = self.load_complete_deck_archetype(http, list, &format, archetype)?;
-                constructed_archetype_outcome(
-                    &detail,
-                    count as i64,
-                    slice,
-                    overview.source_updated_at,
-                )
+                let overlap = count_detail_overlap(&detail.rows, &preferred);
+                let matched = if overlap > 0 {
+                    overlap
+                } else {
+                    archetype.matched_cards as i64
+                };
+                constructed_archetype_outcome(&detail, matched, slice, overview.source_updated_at)
             })
         {
             return outcome;
@@ -1213,10 +1215,13 @@ impl CloudStatsService {
         http: &dyn HttpClient,
         overview: &[Value],
         format: &str,
-        archetype: &crate::archetypes::db::Archetype,
+        archetype: &CompleteDeckArchetype,
     ) -> Option<ConstructedArchetypeDetail> {
-        let id = archetype.cloud_id.filter(|id| *id > 0)?;
-        let name = crate::archetypes::db::archetype_cloud_key(archetype)?;
+        let id = archetype.cloud_id;
+        if id <= 0 || archetype.cloud_key.is_empty() {
+            return None;
+        }
+        let name = &archetype.cloud_key;
         let class = parse::normalize_constructed_class_key(&archetype.klass);
         let agrees = |row: &Value| {
             row.get("id").and_then(Value::as_i64) == Some(id)
@@ -1466,6 +1471,33 @@ fn decode_constructed_aggregate(
     (stats, source_updated_at)
 }
 
+/// 统计原型明细 `rows` 与 `preferred` 去重卡号集合的实际命中张数。
+fn count_detail_overlap(
+    rows: &[parse::ConstructedCardDataRow],
+    preferred: &IndexSet<String>,
+) -> i64 {
+    let mut seen: IndexSet<&str> = IndexSet::new();
+    let mut matched = 0i64;
+    for row in rows {
+        let Some(id) = row
+            .card_id
+            .as_deref()
+            .map(crate::cards::strip_set_prefix)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        if seen.contains(id) {
+            continue;
+        }
+        seen.insert(id);
+        if preferred.contains(id) {
+            matched += 1;
+        }
+    }
+    matched
+}
+
 /// 当前卡组最像哪个原型。
 ///
 /// 按命中卡数排序，命中 ≥ `max(5, 卡组卡数一半)` 且领先第二名 ≥ 2 才算可信；
@@ -1476,28 +1508,7 @@ fn pick_preferred_constructed_archetype<'a>(
 ) -> Option<(&'a ConstructedArchetypeDetail, i64)> {
     let mut ranked: Vec<(&ConstructedArchetypeDetail, i64)> = details
         .iter()
-        .map(|detail| {
-            let mut seen: IndexSet<&str> = IndexSet::new();
-            let mut matched = 0i64;
-            for row in &detail.rows {
-                let Some(id) = row
-                    .card_id
-                    .as_deref()
-                    .map(crate::cards::strip_set_prefix)
-                    .filter(|s| !s.is_empty())
-                else {
-                    continue;
-                };
-                if seen.contains(id) {
-                    continue;
-                }
-                seen.insert(id);
-                if preferred.contains(id) {
-                    matched += 1;
-                }
-            }
-            (detail, matched)
-        })
+        .map(|detail| (detail, count_detail_overlap(&detail.rows, preferred)))
         .collect();
     ranked.sort_by_key(|r| std::cmp::Reverse(r.1));
     let selected = ranked.first()?;

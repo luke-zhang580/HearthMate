@@ -1,10 +1,12 @@
 //! 大卡牌子树共用字段读取器；保持契约声明顺序与缺字段规则。
 
+use hm_contract::deck_panel::{CardMetaVM, DrawOddsVM, DrawWithinVM};
 use hm_contract::types::{
-    ArenaOfferCard, ArenaOfferVM, ArenaPackageHintVM, ArenaPowerSample, AssembleComponentVM, AssemblePoolVM,
-    CardDetailVM, CardDynamicPartVM, CardLiteVM, CardVM, CreatedCardVM, DeckKnownCardVM,
-    DeckPosition, DeckPositionNamed, DynamicRelatedBranchVM, DynamicRelatedVM, HighlightVM,
-    OppCardVM, OppGuessCardVM, OppHandCardVM, OppSummonedVM, PossibleCardVM, SideboardGroupVM,
+    ArenaOfferCard, ArenaOfferVM, ArenaPackageHintVM, ArenaPowerSample, AssembleComponentVM,
+    AssemblePoolVM, CardDetailVM, CardDynamicPartVM, CardLiteVM, CardVM, CreatedCardVM,
+    DeckKnownCardVM, DeckPosition, DeckPositionNamed, DynamicRelatedBranchVM, DynamicRelatedVM,
+    HighlightTargetVM, HighlightVM, OppCardVM, OppGuessCardVM, OppHandCardVM, OppSummonedVM,
+    OwnHandCardVM, PossibleCardVM, SideboardGroupVM,
 };
 use serde_json::{Error, Value};
 
@@ -74,8 +76,36 @@ struct_readers! {
     }
 }
 
+#[inline(never)]
 pub(super) fn card_lites(v: &Value) -> Result<Vec<CardLiteVM>, Error> {
     seq_with(v, card_lite)
+}
+
+#[inline(never)]
+fn opt_card_lites(f: &Fields<'_>, key: &'static str) -> Result<Vec<CardLiteVM>, Error> {
+    Ok(f.opt_with(key, card_lites)?.unwrap_or_default())
+}
+
+#[inline(never)]
+pub(super) fn own_hand_cards(v: &Value) -> Result<Vec<OwnHandCardVM>, Error> {
+    seq_with(v, own_hand_card)
+}
+
+struct_readers! {
+    fn own_hand_card -> OwnHandCardVM {
+        opt condition_met: super::overlay_frame::ui_text,
+        req entity_id,
+        req card_id,
+        req name,
+        opt cost,
+        opt base_cost,
+        opt rarity,
+        opt pos,
+        opt creator_name,
+        opt acquired,
+        opt forged,
+        opt temporary,
+    }
 }
 
 pub(super) fn arena_packages(v: &Value) -> Result<Vec<ArenaPackageHintVM>, Error> {
@@ -110,8 +140,8 @@ pub(super) fn deck_known_card(v: &Value) -> Result<DeckKnownCardVM, Error> {
         pos: lite.pos,
         source: f.req("source")?,
         position: f.opt_with("position", deck_position)?,
-        source_text: f.opt("sourceText")?,
-        position_text: f.opt("positionText")?,
+        source_text: f.opt_with("sourceText", super::overlay_frame::ui_text)?,
+        position_text: f.opt_with("positionText", super::overlay_frame::ui_text)?,
     })
 }
 
@@ -129,58 +159,103 @@ fn deck_position(v: &Value) -> Result<DeckPosition, Error> {
     }
 }
 
+fn fill_card_detail(f: &Fields<'_>, out: &mut CardDetailVM) -> Result<(), Error> {
+    out.query_side = f.opt_with("querySide", enums::match_side)?;
+    out.assemble = f.opt_with("assemble", assemble_component)?;
+    out.dynamic_parts = f.opt_with("dynamicParts", |v| seq_with(v, dynamic_part))?;
+    let mut slots: [(&'static str, &mut Vec<CardLiteVM>); 20] = [
+        ("discoverSelected", &mut out.discover_selected),
+        ("discoverShuffled", &mut out.discover_shuffled),
+        (
+            "earlierDiscoverSelected",
+            &mut out.earlier_discover_selected,
+        ),
+        (
+            "earlierDiscoverShuffled",
+            &mut out.earlier_discover_shuffled,
+        ),
+        ("playedSummons", &mut out.played_summons),
+        ("earlierPlaySummons", &mut out.earlier_play_summons),
+        ("playedEquips", &mut out.played_equips),
+        ("earlierPlayEquips", &mut out.earlier_play_equips),
+        ("equippedForUs", &mut out.equipped_for_us),
+        ("earlierEquippedForUs", &mut out.earlier_equipped_for_us),
+        ("givenToUs", &mut out.given_to_us),
+        ("earlierGivenToUs", &mut out.earlier_given_to_us),
+        ("laterSummons", &mut out.later_summons),
+        ("deckCasts", &mut out.deck_casts),
+        ("earlierDeckCasts", &mut out.earlier_deck_casts),
+        ("triggeredDeckCasts", &mut out.triggered_deck_casts),
+        ("playedReveals", &mut out.played_reveals),
+        ("earlierPlayReveals", &mut out.earlier_play_reveals),
+        ("locationReveals", &mut out.location_reveals),
+        ("triggerReveals", &mut out.trigger_reveals),
+    ];
+    for (key, dst) in &mut slots {
+        **dst = opt_card_lites(f, key)?;
+    }
+    out.observed_choices = f.opt_with("observedChoices", dynamic_related)?;
+    out.played_choice = f.opt_with("playedChoice", card_lite)?;
+    out.followup_discovers = f
+        .opt_with("followupDiscovers", |v| seq_with(v, dynamic_related))?
+        .unwrap_or_default();
+    out.next_hand_form = f.opt_with("nextHandForm", dynamic_related)?;
+    out.card = f.opt_with("card", card_lite)?;
+    out.parents = f.req_with("parents", card_lites)?;
+    out.related = f.req_with("related", card_lites)?;
+    out.gold_image = f.opt("goldImage")?;
+    out.premium_image = f.opt("premiumImage")?;
+    out.dynamic = f.opt_with("dynamic", dynamic_related)?;
+    out.condition = f.opt_with("condition", dynamic_related)?;
+    out.condition_note = f.opt_with("conditionNote", super::overlay_frame::ui_text)?;
+    out.highlight = f.opt_with("highlight", highlight)?;
+    Ok(())
+}
+
+#[inline(never)]
 pub(crate) fn card_detail(v: &Value) -> Result<Option<CardDetailVM>, Error> {
     if v.is_null() {
         return Ok(None);
     }
     let f = Fields::of(v, "CardDetailVM")?;
-    Ok(Some(CardDetailVM {
-        query_side: f.opt_with("querySide", enums::match_side)?,
-        assemble: f.opt_with("assemble", assemble_component)?,
-        dynamic_parts: f.opt_with("dynamicParts", |v| seq_with(v, dynamic_part))?,
-        discover_selected: f.opt_with("discoverSelected", card_lites)?.unwrap_or_default(),
-        discover_shuffled: f.opt_with("discoverShuffled", card_lites)?.unwrap_or_default(),
-        earlier_discover_selected: f.opt_with("earlierDiscoverSelected", card_lites)?.unwrap_or_default(),
-        earlier_discover_shuffled: f.opt_with("earlierDiscoverShuffled", card_lites)?.unwrap_or_default(),
-        played_summons: f.opt_with("playedSummons", card_lites)?.unwrap_or_default(),
-        earlier_play_summons: f.opt_with("earlierPlaySummons", card_lites)?.unwrap_or_default(),
-        played_equips: f.opt_with("playedEquips", card_lites)?.unwrap_or_default(),
-        earlier_play_equips: f.opt_with("earlierPlayEquips", card_lites)?.unwrap_or_default(),
-        equipped_for_us: f.opt_with("equippedForUs", card_lites)?.unwrap_or_default(),
-        earlier_equipped_for_us: f.opt_with("earlierEquippedForUs", card_lites)?.unwrap_or_default(),
-        given_to_us: f.opt_with("givenToUs", card_lites)?.unwrap_or_default(),
-        earlier_given_to_us: f.opt_with("earlierGivenToUs", card_lites)?.unwrap_or_default(),
-        later_summons: f.opt_with("laterSummons", card_lites)?.unwrap_or_default(),
-        deck_casts: f.opt_with("deckCasts", card_lites)?.unwrap_or_default(),
-        earlier_deck_casts: f.opt_with("earlierDeckCasts", card_lites)?.unwrap_or_default(),
-        triggered_deck_casts: f.opt_with("triggeredDeckCasts", card_lites)?.unwrap_or_default(),
-        played_reveals: f.opt_with("playedReveals", card_lites)?.unwrap_or_default(),
-        earlier_play_reveals: f.opt_with("earlierPlayReveals", card_lites)?.unwrap_or_default(),
-        location_reveals: f.opt_with("locationReveals", card_lites)?.unwrap_or_default(),
-        trigger_reveals: f.opt_with("triggerReveals", card_lites)?.unwrap_or_default(),
-        observed_choices: f.opt_with("observedChoices", dynamic_related)?,
-        played_choice: f.opt_with("playedChoice", card_lite)?,
-        followup_discovers: f.opt_with("followupDiscovers", |v| seq_with(v, dynamic_related))?.unwrap_or_default(),
-        next_hand_form: f.opt_with("nextHandForm", dynamic_related)?,
-        card: f.opt_with("card", card_lite)?,
-        parents: f.req_with("parents", card_lites)?,
-        related: f.req_with("related", card_lites)?,
-        gold_image: f.opt("goldImage")?,
-        premium_image: f.opt("premiumImage")?,
-        dynamic: f.opt_with("dynamic", dynamic_related)?,
-        condition: f.opt_with("condition", dynamic_related)?,
-        condition_note: f.opt("conditionNote")?,
-        highlight: f.opt_with("highlight", highlight)?,
-    }))
+    // 顺序写进同一个 Default 实例，避免 36 个 `?` 展开成 O(N^2) 份 Vec 析构梯子
+    let mut out = CardDetailVM::default();
+    fill_card_detail(&f, &mut out)?;
+    Ok(Some(out))
+}
+
+#[inline(never)]
+fn highlight_targets(v: &Value) -> Result<Vec<HighlightTargetVM>, Error> {
+    seq_with(v, highlight_target)
+}
+
+#[inline(never)]
+fn highlight_target(v: &Value) -> Result<HighlightTargetVM, Error> {
+    let f = Fields::of(v, "HighlightTargetVM")?;
+    Ok(HighlightTargetVM {
+        card_id: f.req("cardId")?,
+        spell_school: f.opt("spellSchool")?,
+        zone: f.req_with("zone", enums::highlight_target_zone)?,
+        side: f.default_with("side", enums::match_side)?,
+        hand_position: f.opt("handPosition")?,
+        entity_id: f.opt("entityId")?,
+        known_deck_only: f.opt("knownDeckOnly")?,
+        secondary: f.opt("secondary")?,
+    })
+}
+
+#[inline(never)]
+fn highlight(v: &Value) -> Result<HighlightVM, Error> {
+    let f = Fields::of(v, "HighlightVM")?;
+    Ok(HighlightVM {
+        excludes_source: f.opt("excludesSource")?,
+        scoped_only: f.opt("scopedOnly")?,
+        cards: f.req_with("cards", card_lites)?,
+        targets: f.default_with("targets", highlight_targets)?,
+    })
 }
 
 struct_readers! {
-    fn highlight -> HighlightVM {
-        opt excludes_source,
-        opt scoped_only,
-        req cards: card_lites,
-        opt targets,
-    }
 
     pub(super) fn dynamic_related -> DynamicRelatedVM {
         req kind: enums::dynamic_related_kind,
@@ -267,6 +342,22 @@ struct_readers! {
         opt class_wr,
     }
 
+    fn draw_within -> DrawWithinVM {
+        req draws,
+        req pct,
+    }
+
+    fn draw_odds -> DrawOddsVM {
+        req pct,
+        req within: |v| seq_with(v, draw_within),
+    }
+
+    fn card_meta -> CardMetaVM {
+        req line: super::overlay_frame::ui_text,
+        opt note: enums::meta_note_kind,
+        opt sample_n,
+    }
+
     pub(super) fn card -> CardVM {
         req card_id,
         req dbf_id,
@@ -276,12 +367,12 @@ struct_readers! {
         req initial,
         req remaining,
         opt premium,
-        opt draw_odds,
-        opt meta,
+        opt draw_odds: draw_odds,
+        opt meta: card_meta,
         opt linked,
         opt hidden,
         opt depleted,
-        opt condition_met,
+        opt condition_met: super::overlay_frame::ui_text,
     }
 }
 
@@ -289,57 +380,65 @@ pub(super) fn cards(v: &Value) -> Result<Vec<CardVM>, Error> {
     seq_with(v, card)
 }
 
-struct_readers! {
-    pub(super) fn opp_hand -> OppHandCardVM {
-        opt assemble: assemble_component,
-        req entity_id,
-        req turn,
-        req origin,
-        opt opening_coin,
-        opt live_creator_pool,
-        opt shifting_source_card_id,
-        opt transform_class,
-        opt transform_faction_hero,
-        opt mirror_roll,
-        opt coin,
-        opt known_card_type,
-        opt known_rarity,
-        opt icebelt_draw,
-        opt health_payment,
-        opt temporary,
-        opt pos,
-        opt card_id,
-        opt name,
-        opt cost,
-        opt generation_cost,
-        opt discovered_printed_cost,
-        opt minimum_discovered_cost,
-        opt previous_printed_cost,
-        opt generation_stats,
-        opt generation_stat_bonus,
-        opt creator_card_id,
-        opt creator_name,
-        opt drawer_card_id,
-        opt drawer_name,
-        opt turns_in_hand,
-        opt forged,
-        opt stolen,
-        opt possible_cards: possible_cards,
-        opt gift,
-        opt markers,
-        opt buffs,
-        opt selected_dark_gifts: card_lites,
-        opt unchosen_options: card_lites,
-        opt choice_source_name,
-        opt pool_key,
-        opt prepared,
-        opt prepare_discount,
-        opt cost_delta,
-        req source_kind,
-        opt known,
-        opt aged,
-        opt turn_label,
-    }
+fn fill_opp_hand(f: &Fields<'_>, out: &mut OppHandCardVM) -> Result<(), Error> {
+    out.assemble = f.opt_with("assemble", assemble_component)?;
+    out.entity_id = f.req("entityId")?;
+    out.turn = f.req("turn")?;
+    out.origin = f.req("origin")?;
+    out.opening_coin = f.opt("openingCoin")?;
+    out.live_creator_pool = f.opt("liveCreatorPool")?;
+    out.shifting_source_card_id = f.opt("shiftingSourceCardId")?;
+    out.transform_class = f.opt("transformClass")?;
+    out.transform_faction_hero = f.opt("transformFactionHero")?;
+    out.mirror_roll = f.opt("mirrorRoll")?;
+    out.coin = f.opt("coin")?;
+    out.known_card_type = f.opt("knownCardType")?;
+    out.known_rarity = f.opt("knownRarity")?;
+    out.icebelt_draw = f.opt("icebeltDraw")?;
+    out.health_payment = f.opt("healthPayment")?;
+    out.temporary = f.opt("temporary")?;
+    out.pos = f.opt("pos")?;
+    out.card_id = f.opt("cardId")?;
+    out.name = f.opt("name")?;
+    out.cost = f.opt("cost")?;
+    out.generation_cost = f.opt("generationCost")?;
+    out.discovered_printed_cost = f.opt("discoveredPrintedCost")?;
+    out.minimum_discovered_cost = f.opt("minimumDiscoveredCost")?;
+    out.previous_printed_cost = f.opt("previousPrintedCost")?;
+    out.generation_stats = f.opt("generationStats")?;
+    out.generation_stat_bonus = f.opt("generationStatBonus")?;
+    out.creator_card_id = f.opt("creatorCardId")?;
+    out.creator_name = f.opt("creatorName")?;
+    out.drawer_card_id = f.opt("drawerCardId")?;
+    out.drawer_name = f.opt("drawerName")?;
+    out.turns_in_hand = f.opt("turnsInHand")?;
+    out.forged = f.opt("forged")?;
+    out.stolen = f.opt("stolen")?;
+    out.possible_cards = f.opt_with("possibleCards", possible_cards)?;
+    out.gift = f.opt("gift")?;
+    out.markers = f.opt("markers")?;
+    out.buffs = f.opt("buffs")?;
+    out.selected_dark_gifts = f.opt_with("selectedDarkGifts", card_lites)?;
+    out.unchosen_options = f.opt_with("unchosenOptions", card_lites)?;
+    out.choice_source_name = f.opt("choiceSourceName")?;
+    out.pool_key = f.opt("poolKey")?;
+    out.prepared = f.opt("prepared")?;
+    out.prepare_discount = f.opt("prepareDiscount")?;
+    out.cost_delta = f.opt("costDelta")?;
+    out.source_kind = f.req("sourceKind")?;
+    out.known = f.opt("known")?;
+    out.aged = f.opt("aged")?;
+    out.turn_label = f.opt("turnLabel")?;
+    Ok(())
+}
+
+/// 顺序写进 `Default` 实例，消除 48 字段 `?` 展开的 O(N^2) 析构代码。
+#[inline(never)]
+pub(super) fn opp_hand(v: &Value) -> Result<OppHandCardVM, Error> {
+    let f = Fields::of(v, "OppHandCardVM")?;
+    let mut out = OppHandCardVM::default();
+    fill_opp_hand(&f, &mut out)?;
+    Ok(out)
 }
 
 pub(super) fn opp_hands(v: &Value) -> Result<Vec<OppHandCardVM>, Error> {

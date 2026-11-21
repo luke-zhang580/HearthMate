@@ -265,13 +265,14 @@ impl HsWindow {
     }
 }
 
-/// 快照帧。字段顺序 = HmReader.cs `Snapshot.Capture` 的拼接顺序。
+/// 当前悬停到的卡牌实体（仅用于进程内识别，不随帧 JSON 序列化）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HoverEntity {
     pub id: i32,
     pub controller: i32,
 }
 
+/// 快照帧。字段顺序 = HmReader.cs `Snapshot.Capture` 的拼接顺序。
 #[derive(Serialize, Clone, PartialEq, Eq, Debug)]
 pub struct Frame {
     pub ok: bool,

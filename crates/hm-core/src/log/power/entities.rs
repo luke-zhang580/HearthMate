@@ -14,16 +14,32 @@ fn forget_hand_face_tags(entity: &mut HsEntity, keep_displayed_creator: bool) {
 }
 
 fn forget_transformed_tags(entity: &mut HsEntity) {
-    for tag in ["COIN_CARD", "ADDITIONAL_PLAY_REQS_1", "CARD_ALTERNATE_COST", crate::card_id::TEMPORARY_TAG] {
+    for tag in [
+        "COIN_CARD",
+        "ADDITIONAL_PLAY_REQS_1",
+        "CARD_ALTERNATE_COST",
+        crate::card_id::TEMPORARY_TAG,
+    ] {
         entity.tags.shift_remove(tag);
     }
-    for tag in CRAFTABLE_HALF_TAGS { entity.tags.shift_remove(tag); }
+    for tag in CRAFTABLE_HALF_TAGS {
+        entity.tags.shift_remove(tag);
+    }
 }
 
 impl PowerLogParser {
     /// A public hand-shift trigger can have no CHANGE_ENTITY in the opponent's log.
-    pub(super) fn record_shifting_roll(&mut self, hand: i64, controller: i64, source: i64, effect: Option<&str>, seq: i64) {
-        let Some(entity) = self.entity_mut(hand) else { return };
+    pub(super) fn record_shifting_roll(
+        &mut self,
+        hand: i64,
+        controller: i64,
+        source: i64,
+        effect: Option<&str>,
+        seq: i64,
+    ) {
+        let Some(entity) = self.entity_mut(hand) else {
+            return;
+        };
         entity.card_id.clear();
         entity.origin.identity_changed = true;
         entity.concealed_face = true;
@@ -31,9 +47,11 @@ impl PowerLogParser {
         forget_hand_face_tags(entity, false);
         forget_transformed_tags(entity);
         self.emit(PowerEvent::HiddenHandTransform {
-            entity_id: hand, controller,
+            entity_id: hand,
+            controller,
             cause: Some(crate::events::HandTransformCause::HandTrigger {
-                source, mirror: Self::mirror_roll(effect, seq),
+                source,
+                mirror: Self::mirror_roll(effect, seq),
             }),
         });
     }
@@ -46,28 +64,50 @@ impl PowerLogParser {
     }
 
     pub(super) fn opponent_hand_can_transform(&self, id: i64, controller: i64) -> bool {
-        !self.is_bg() && !self.setup_phase && !self.mulligan_phase && !self.synthesized_snapshot_active
-            && controller > 0 && self.local_player_id > 0 && controller != self.local_player_id
+        !self.is_bg()
+            && !self.setup_phase
+            && !self.mulligan_phase
+            && !self.synthesized_snapshot_active
+            && controller > 0
+            && self.local_player_id > 0
+            && controller != self.local_player_id
             && self.tag_of(id, "ZONE") == Some("HAND")
-            && !self.play_stack.iter().any(|frame| frame.block_type == "GAME_RESET")
+            && !self.in_game_reset()
     }
 
-    fn known_shifting_trigger(&self, hand: i64, controller: i64) -> Option<crate::events::HandTransformCause> {
+    fn known_shifting_trigger(
+        &self,
+        hand: i64,
+        controller: i64,
+    ) -> Option<crate::events::HandTransformCause> {
         let frame = self.play_stack.last()?;
         let source = frame.entity_id;
-        if frame.block_type != "TRIGGER" || frame.actor_controller != controller { return None; }
-        let starting_effect = frame.hand_shift.filter(|(target, _)| *target == hand).map(|(_, effect)| effect);
+        if frame.block_type != "TRIGGER" || frame.actor_controller != controller {
+            return None;
+        }
+        let starting_effect = frame
+            .card()
+            .hand_shift
+            .filter(|(target, _)| *target == hand)
+            .map(|(_, effect)| effect);
         let effect = if source == hand {
-            let mut effects = starting_effect.into_iter().chain(self.entities.keys().filter_map(|&id| {
-                (self.tag_of(id, "ZONE") == Some("PLAY") && self.tag_int(id, "ATTACHED") == hand)
-                    .then(|| crate::card_id::hand_shift_enchantment(self.card_id_str(id))).flatten()
-            }));
+            let mut effects = starting_effect
+                .into_iter()
+                .chain(self.entities.keys().filter_map(|&id| {
+                    (self.tag_of(id, "ZONE") == Some("PLAY")
+                        && self.tag_int(id, "ATTACHED") == hand)
+                        .then(|| crate::card_id::hand_shift_enchantment(self.card_id_str(id)))
+                        .flatten()
+                }));
             let first = effects.next()?;
             effects.all(|id| id == first).then_some(first)
         } else {
             Some(starting_effect?)
         };
-        Some(crate::events::HandTransformCause::HandTrigger { source, mirror: Self::mirror_roll(effect, frame.seq) })
+        Some(crate::events::HandTransformCause::HandTrigger {
+            source,
+            mirror: Self::mirror_roll(effect, frame.seq),
+        })
     }
 
     pub(super) fn ensure_entity(&mut self, id: i64) {
@@ -135,7 +175,8 @@ impl PowerLogParser {
             let mut new_ref_evidence = false;
             if let Some(cm) = RE_REF_BRACKET_CARD.captures(r) {
                 let card = &cm[1];
-                if !card.is_empty() && self.card_id_str(id).is_empty()
+                if !card.is_empty()
+                    && self.card_id_str(id).is_empty()
                     && !self.is_discarded_rewind_identity(id, card)
                     && self.entities.get(&id).is_none_or(|e| !e.concealed_face)
                 {
@@ -159,7 +200,12 @@ impl PowerLogParser {
                 }
             }
             // The same line can change the creator, owner, zone, or identity.
-            if new_ref_evidence && self.entities.get(&id).is_some_and(|e| e.pending_assembly.is_some()) {
+            if new_ref_evidence
+                && self
+                    .entities
+                    .get(&id)
+                    .is_some_and(|e| e.pending_assembly.is_some())
+            {
                 self.assembly_refs_to_publish.push(id);
             }
             if count_changed {
@@ -318,19 +364,31 @@ impl PowerLogParser {
             return;
         };
         let controller = self.controller_of(id);
-        if !new_card.is_empty() && self.tag_of(id, "ZONE") == Some("DECK")
+        if !new_card.is_empty()
+            && self.tag_of(id, "ZONE") == Some("DECK")
             && (changes_identity || self.entities.get(&id).is_some_and(|e| e.concealed_face))
         {
-            if let Some(reveals) = self.play_stack.last_mut().and_then(|f| f.deck_transform_reveals.as_mut()) {
+            if let Some(reveals) = self
+                .play_stack
+                .last_mut()
+                .and_then(PlayFrame::card_opt_mut)
+                .and_then(|c| c.deck_transform_reveals.as_mut())
+            {
                 reveals.push(id);
             }
         }
         let opposing_hand = self.opponent_hand_can_transform(id, controller);
         use crate::events::{HandCostEffect, HandCostTransform, HandTransformCause};
-        let transformation = self.play_stack.last().filter(|frame| opposing_hand
-            && frame.entity_id != id && frame.actor_controller == controller
-            && matches!(frame.block_type.as_str(), "PLAY" | "POWER")
-            && self.controller_of(frame.entity_id) == controller)
+        let transformation = self
+            .play_stack
+            .last()
+            .filter(|frame| {
+                opposing_hand
+                    && frame.entity_id != id
+                    && frame.actor_controller == controller
+                    && matches!(frame.block_type.as_str(), "PLAY" | "POWER")
+                    && self.controller_of(frame.entity_id) == controller
+            })
             .and_then(|frame| {
                 let source = frame.entity_id;
                 let card = self.card_id_str(source);
@@ -344,23 +402,43 @@ impl PowerLogParser {
                 Some(match effect {
                     None => HandTransformCause::Alarashi { source, play_seq },
                     Some(effect) => HandTransformCause::RelativeCost(HandCostTransform {
-                        source, play_seq, effect,
-                        previous_cost: self.tag_of(id, "COST").and_then(|v| v.parse().ok()).filter(|&n| n >= 0),
+                        source,
+                        play_seq,
+                        effect,
+                        previous_cost: self
+                            .tag_of(id, "COST")
+                            .and_then(|v| v.parse().ok())
+                            .filter(|&n| n >= 0),
                     }),
                 })
-            }).or_else(|| opposing_hand.then(|| self.known_shifting_trigger(id, controller)).flatten());
+            })
+            .or_else(|| {
+                opposing_hand
+                    .then(|| self.known_shifting_trigger(id, controller))
+                    .flatten()
+            });
         // The log may name a private transformation result inside the enclosing effect.
-        let new_card = if transformation.is_some() { "" } else { new_card };
+        let new_card = if transformation.is_some() {
+            ""
+        } else {
+            new_card
+        };
         let revealed = !new_card.is_empty() && self.card_id_str(id) != new_card;
-        let hidden_hand_change = opposing_hand && changes_identity && new_card.is_empty() && (full || transformation.is_some());
+        let hidden_hand_change = opposing_hand
+            && changes_identity
+            && new_card.is_empty()
+            && (full || transformation.is_some());
         if changes_identity {
             let depth = self.play_stack.len();
             for (index, frame) in self.play_stack.iter_mut().enumerate() {
-                if let Some(target) = &mut frame.transmogrifier_target {
-                    if frame.entity_id == id || (target.entity == id && index + 1 != depth) {
-                        frame.transmogrifier_target = None;
-                    } else if full && target.entity == id {
-                        target.changed = true;
+                let frame_entity = frame.entity_id;
+                if let Some(card) = frame.card_opt_mut() {
+                    if let Some(target) = &mut card.transmogrifier_target {
+                        if frame_entity == id || (target.entity == id && index + 1 != depth) {
+                            card.transmogrifier_target = None;
+                        } else if full && target.entity == id {
+                            target.changed = true;
+                        }
                     }
                 }
             }
@@ -369,10 +447,15 @@ impl PowerLogParser {
             // 本实体挂起的打出以旧身份入场：Zone 与旧身份的揭示必须先于新身份发出
             self.flush_pending_play_zone_for(id);
         }
-        let displayed_for_new_face = hidden_hand_change && self.play_stack.last()
-            .and_then(|frame| frame.transmogrifier_target.as_ref())
-            .is_some_and(|target| target.entity == id && target.displayed);
-        let clear_coin = (revealed || hidden_hand_change) && changes_identity && self.tag_of(id, "COIN_CARD") == Some("1");
+        let displayed_for_new_face = hidden_hand_change
+            && self
+                .play_stack
+                .last()
+                .and_then(|frame| frame.card().transmogrifier_target.as_ref())
+                .is_some_and(|target| target.entity == id && target.displayed);
+        let clear_coin = (revealed || hidden_hand_change)
+            && changes_identity
+            && self.tag_of(id, "COIN_CARD") == Some("1");
         let entity = if changes_identity || revealed {
             self.entity_mut(id)
         } else {
@@ -382,7 +465,8 @@ impl PowerLogParser {
             e.origin.identity_changed |= changes_identity;
             if revealed || hidden_hand_change {
                 e.card_id = new_card.to_owned();
-                e.concealed_face = hidden_hand_change && (transformation.is_some() || e.concealed_face);
+                e.concealed_face =
+                    hidden_hand_change && (transformation.is_some() || e.concealed_face);
                 e.rewind_discarded_card_id = None;
                 if hidden_hand_change {
                     forget_hand_face_tags(e, displayed_for_new_face);
@@ -393,24 +477,39 @@ impl PowerLogParser {
             }
         }
         if hidden_hand_change {
-            let cause = transformation.or_else(|| self.play_stack.last().and_then(|frame| {
-                let source = frame.entity_id;
-                if frame.actor_controller != controller || self.controller_of(source) != controller {
-                    return None;
-                }
-                if frame.block_type == "TRIGGER" && (source == id || self.tag_int(source, "ATTACHED") == id) {
-                    Some(HandTransformCause::HandTrigger { source, mirror: None })
-                } else {
-                    None
-                }
-            }));
-            self.emit(PowerEvent::HiddenHandTransform { entity_id: id, controller, cause });
+            let cause = transformation.or_else(|| {
+                self.play_stack.last().and_then(|frame| {
+                    let source = frame.entity_id;
+                    if frame.actor_controller != controller
+                        || self.controller_of(source) != controller
+                    {
+                        return None;
+                    }
+                    if frame.block_type == "TRIGGER"
+                        && (source == id || self.tag_int(source, "ATTACHED") == id)
+                    {
+                        Some(HandTransformCause::HandTrigger {
+                            source,
+                            mirror: None,
+                        })
+                    } else {
+                        None
+                    }
+                })
+            });
+            self.emit(PowerEvent::HiddenHandTransform {
+                entity_id: id,
+                controller,
+                cause,
+            });
         }
         self.pending_entity = Some(PendingEntityDefinition {
             id,
             revealed,
             identity_changed: revealed && changes_identity,
-            rewind_hidden_option: full && new_card.is_empty() && !changes_identity
+            rewind_hidden_option: full
+                && new_card.is_empty()
+                && !changes_identity
                 && self.rewound_play_power().is_some(),
             synthesized_snapshot: self.synthesized_snapshot_active,
             live_deck_reveal: !new_card.is_empty()
@@ -458,8 +557,11 @@ impl PowerLogParser {
             .then(|| int_or_none(value))
             .flatten()
             .filter(|creator| *creator > 0);
-        if creator_card_id.is_some() || creator_dbf_id.is_some()
-            || (creator_entity_id.is_some() && !self.is_bg() && self.tag_of(id, "ZONE") == Some("SECRET"))
+        if creator_card_id.is_some()
+            || creator_dbf_id.is_some()
+            || (creator_entity_id.is_some()
+                && !self.is_bg()
+                && self.tag_of(id, "ZONE") == Some("SECRET"))
         {
             let ev = PowerEvent::CreatorUpdate {
                 entity_id: id,
@@ -515,19 +617,37 @@ impl PowerLogParser {
     ) {
         let source = self.tag_int(id, "CREATOR");
         let creator = self.card_id_str(source);
-        if source > 0 && matches!(creator, crate::card_id::CHAINBREAKER_HOGGER | crate::card_id::COMMANDER_BEATRIX)
-            && !identity_changed && !self.synthesized_snapshot_active && !self.is_bg()
-            && !self.play_stack.iter().any(|frame| frame.block_type == "GAME_RESET")
-            && !self.card_id_str(id).is_empty() && self.tag_int(id, "TRANSFORMED_FROM_CARD") == 0
+        if source > 0
+            && matches!(
+                creator,
+                crate::card_id::CHAINBREAKER_HOGGER | crate::card_id::COMMANDER_BEATRIX
+            )
+            && !identity_changed
+            && !self.synthesized_snapshot_active
+            && !self.is_bg()
+            && !self.in_game_reset()
+            && !self.card_id_str(id).is_empty()
+            && self.tag_int(id, "TRANSFORMED_FROM_CARD") == 0
             && matches!(self.tag_int(id, "DISPLAYED_CREATOR"), other if other == 0 || other == source)
-            && self.controller_of(id) > 0 && self.controller_of(id) == self.controller_of(source)
+            && self.controller_of(id) > 0
+            && self.controller_of(id) == self.controller_of(source)
         {
             let controller = self.controller_of(id);
             let card_id = self.card_id_of(id);
             let event = if creator == crate::card_id::COMMANDER_BEATRIX {
-                PowerEvent::BeatrixCopyRevealed { source, controller, entity: id, card_id }
+                PowerEvent::BeatrixCopyRevealed {
+                    source,
+                    controller,
+                    entity: id,
+                    card_id,
+                }
             } else {
-                PowerEvent::HoggerCopyRevealed { source, controller, entity: id, card_id }
+                PowerEvent::HoggerCopyRevealed {
+                    source,
+                    controller,
+                    entity: id,
+                    card_id,
+                }
             };
             self.emit(event);
         }

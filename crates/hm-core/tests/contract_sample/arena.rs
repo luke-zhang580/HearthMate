@@ -1,9 +1,10 @@
 //! 竞技场选秀悬浮层。
 
 use hm_contract::arena_draft::{
-    ArenaDraftCondition, ArenaDraftConditionalOption, ArenaDraftedCardVM, ArenaDraftListKind, ArenaDraftListVM, ArenaDraftRedraftRowVM, ArenaDraftRedraftVM,
-    ArenaDraftRowVM, ArenaDraftStageKind, ArenaDraftStageVM, ArenaDraftStatVM, ArenaDraftVM,
-    ArenaDraftWidgetVM, ArenaStatTone,
+    ArenaDraftCondition, ArenaDraftConditionalOption, ArenaDraftListKind, ArenaDraftListVM,
+    ArenaDraftRedraftRowVM, ArenaDraftRedraftVM, ArenaDraftRowVM, ArenaDraftStageKind,
+    ArenaDraftStageVM, ArenaDraftStatVM, ArenaDraftVM, ArenaDraftWidgetVM, ArenaDraftedCardVM,
+    ArenaStatTone,
 };
 
 use super::ui_text;

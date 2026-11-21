@@ -123,11 +123,11 @@ pub(crate) fn OppHandMarkers() -> AnyView {
             node_ref=stage_ref
         >
             <div class="ohm-chips" id="opp-hand-markers-chips" node_ref=chips_ref>
-                <For
-                    each={move || 0..count.get()}
-                    key={|i: &usize| *i}
-                    children={move |i: usize| marker_chip(i, count, vm, layout).into_any()}
-                />
+                {move || {
+                    (0..count.get())
+                        .map(move |i| marker_chip(i, count, vm, layout).into_any())
+                        .collect::<Vec<AnyView>>()
+                }}
             </div>
         </div>
     }
@@ -361,11 +361,15 @@ fn size_keys(ctx: OverlayCtx, vm: Memo<Option<OppHandMarkersVM>>) -> Memo<Vec<St
                 let chips = v.as_ref().map(|v| v.chips.as_slice()).unwrap_or_default();
                 let n = chips.len();
                 ctx.frame.opp.with(|opp| {
-                    chips.iter().enumerate().map(|(ix, chip)| {
-                        let slot = Slot { ix, n, drop: None };
-                        let card = opp.as_ref().and_then(|opp| opp.hand.get(ix));
-                        size_key(&chip_box_row(tr, lang, slot, chip, card))
-                    }).collect::<Vec<_>>()
+                    chips
+                        .iter()
+                        .enumerate()
+                        .map(|(ix, chip)| {
+                            let slot = Slot { ix, n, drop: None };
+                            let card = opp.as_ref().and_then(|opp| opp.hand.get(ix));
+                            size_key(&chip_box_row(tr, lang, slot, chip, card))
+                        })
+                        .collect::<Vec<_>>()
                 })
             })
         })
@@ -570,14 +574,21 @@ fn pop_anchor_id(c: &OppHandCardVM) -> Option<String> {
 /// 候选池锚点：宿主允许实时查询、未知生成牌有创建者，或帧已带候选列表时挂 `data-possible-pool`。
 /// 候选本身不进 DOM，联动描边按 `data-entity-id` 回查当前帧。
 fn possible_pool(c: &OppHandCardVM) -> bool {
-    let unknown_created = c.live_creator_pool != Some(false) && c.icebelt_draw.is_none() && c.known_card_type.is_none() && c.known_rarity.is_none()
+    let unknown_created = c.live_creator_pool != Some(false)
+        && c.icebelt_draw.is_none()
+        && c.known_card_type.is_none()
+        && c.known_rarity.is_none()
         && c.card_id.as_deref().is_none_or(str::is_empty)
         && c.creator_card_id
             .as_deref()
             .is_some_and(|id| !id.is_empty());
     c.live_creator_pool == Some(true)
-        || c.selected_dark_gifts.as_ref().is_some_and(|g| !g.is_empty())
-        || c.unchosen_options.as_ref().is_some_and(|cards| !cards.is_empty())
+        || c.selected_dark_gifts
+            .as_ref()
+            .is_some_and(|g| !g.is_empty())
+        || c.unchosen_options
+            .as_ref()
+            .is_some_and(|cards| !cards.is_empty())
         || unknown_created
         || c.possible_cards.as_deref().is_some_and(|l| !l.is_empty())
 }
@@ -631,10 +642,16 @@ fn chip_tip_rows(tr: Tr, c: &OppHandCardVM, chip: &OppHandMarkerChipVM) -> Vec<(
     rows.extend(crate::overlay::opp::hand_cost_tip(tr, c));
     rows.extend(crate::overlay::opp::hand_generation_stats_tip(tr, c));
     if c.health_payment == Some(true) {
-        rows.push((tr.get("overlay.oppHandPayment"), tr.get("overlay.oppHandHealthPayment")));
+        rows.push((
+            tr.get("overlay.oppHandPayment"),
+            tr.get("overlay.oppHandHealthPayment"),
+        ));
     }
     if c.temporary == Some(true) {
-        rows.push((tr.get("overlay.handTemporary"), tr.get("overlay.handTemporaryExpiry")));
+        rows.push((
+            tr.get("overlay.handTemporary"),
+            tr.get("overlay.handTemporaryExpiry"),
+        ));
     }
     if let Some(held) = c.turns_in_hand.filter(|&n| n > 0) {
         rows.push((
@@ -648,7 +665,12 @@ fn chip_tip_rows(tr: Tr, c: &OppHandCardVM, chip: &OppHandMarkerChipVM) -> Vec<(
             tr.get("legend.mark.prepared"),
             c.prepare_discount.map_or_else(
                 || tr.get("overlay.oppHandPrepared"),
-                |amount| tr.fmt("overlay.oppHandPreparedDiscount", &[("n", &amount.to_string())]),
+                |amount| {
+                    tr.fmt(
+                        "overlay.oppHandPreparedDiscount",
+                        &[("n", &amount.to_string())],
+                    )
+                },
             ),
         ));
     }

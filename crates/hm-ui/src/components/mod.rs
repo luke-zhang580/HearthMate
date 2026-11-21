@@ -9,8 +9,8 @@
 //! `art_origin`（读宿主注入的 `card-art` 协议根）。主窗页面（竞技场两行候选行 / 参考榜 `<img>` 回退链）也只用
 //! 这里的 card_art_tile_css / card_art_tile_urls，避免各页重复定义白名单和协议根。
 
-pub mod card_row;
 pub(crate) mod card_details;
+pub mod card_row;
 
 use std::cell::OnceCell;
 
@@ -116,7 +116,11 @@ fn tile_urls_with(origin: &str, card_id: &str) -> Vec<String> {
 
 pub(crate) fn card_art_pool_face(card_id: &str, lang: &str) -> Option<String> {
     let id = card_art_id(card_id)?;
-    let locale = if lang.starts_with("zh") { "zhCN" } else { "enUS" };
+    let locale = if lang.starts_with("zh") {
+        "zhCN"
+    } else {
+        "enUS"
+    };
     Some(format!("{}render/{locale}/256/{id}.png", art_origin()))
 }
 

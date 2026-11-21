@@ -15,7 +15,9 @@
 //! 行内错误挂在 `.ctl` 之外（行根的最后一个子节点），组件自己的视图够不着，用 DOM 接口就地增删（锚点是捕获框，
 //! `closest('.setting-row, .row')`）。
 
-use hm_contract::hotkey::{capture_keydown, hotkey_clash, main_key_of, HotkeyCapture, HotkeyKeydown, POOL_HOLD_SETTING};
+use hm_contract::hotkey::{
+    capture_keydown, hotkey_clash, main_key_of, HotkeyCapture, HotkeyKeydown, POOL_HOLD_SETTING,
+};
 use hm_contract::settings_ui::{SettingControl, SettingRowSchema};
 use hm_contract::types::HotkeyFailureReason;
 use leptos::prelude::*;
@@ -275,7 +277,13 @@ impl Cap {
         };
         let mut verdict = capture_keydown(&input);
         if self.key == POOL_HOLD_SETTING && !ev.repeat() {
-            let bare = match (input.key, input.ctrl_key, input.alt_key, input.shift_key, input.meta_key) {
+            let bare = match (
+                input.key,
+                input.ctrl_key,
+                input.alt_key,
+                input.shift_key,
+                input.meta_key,
+            ) {
                 ("Control", true, false, false, false) => Some("Ctrl"),
                 ("Alt", false, true, false, false) => Some("Alt"),
                 ("Shift", false, false, true, false) => Some("Shift"),
@@ -283,7 +291,10 @@ impl Cap {
             };
             self.bare_modifier.set(bare);
             if matches!(verdict, HotkeyCapture::Ignore)
-                && !input.ctrl_key && !input.alt_key && !input.shift_key && !input.meta_key
+                && !input.ctrl_key
+                && !input.alt_key
+                && !input.shift_key
+                && !input.meta_key
             {
                 if let Some(key) = main_key_of(input.code) {
                     verdict = HotkeyCapture::Accel(key.to_owned());
@@ -310,7 +321,9 @@ impl Cap {
     }
 
     fn on_key_up(self, ev: &web_sys::KeyboardEvent) {
-        let Some(bare) = self.bare_modifier.get_untracked() else { return };
+        let Some(bare) = self.bare_modifier.get_untracked() else {
+            return;
+        };
         let released = ev.key();
         if bare == released || (bare == "Ctrl" && released == "Control") {
             ev.prevent_default();

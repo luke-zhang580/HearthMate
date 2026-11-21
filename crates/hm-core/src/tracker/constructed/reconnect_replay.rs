@@ -159,9 +159,11 @@ impl Tracker {
         let replay = &mut self.cs.reconnect_board_replay;
         let minion = replay.minions.shift_remove(&eid);
         let effect = replay.effects.shift_remove(&eid);
-        if let Some(mut card) = replay.void_cards.shift_remove(&eid).filter(|_| {
-            ev.to == "SETASIDE" && ev.controller > 0
-        }) {
+        if let Some(mut card) = replay
+            .void_cards
+            .shift_remove(&eid)
+            .filter(|_| ev.to == "SETASIDE" && ev.controller > 0)
+        {
             card.controller = ev.controller;
             if !ev.card_id.is_empty() {
                 card.card_id = ev.card_id.to_owned();
@@ -171,10 +173,14 @@ impl Tracker {
         let in_hand_before = replay.hand_baseline.as_ref().map(|b| b.contains_key(&eid));
         // A slot previously tracked on the opponent's side cannot carry its
         // exclusions or source to our side after a disconnected transfer.
-        let returned_to_same_side = !replay.secrets.contains_key(&eid)
-            || (ev.controller > 0 && !mine);
-        if ev.to == "SECRET" && returned_to_same_side
-            && replay.secret_hand_origins.get(&eid).is_none_or(|origin| origin.controller == ev.controller)
+        let returned_to_same_side =
+            !replay.secrets.contains_key(&eid) || (ev.controller > 0 && !mine);
+        if ev.to == "SECRET"
+            && returned_to_same_side
+            && replay
+                .secret_hand_origins
+                .get(&eid)
+                .is_none_or(|origin| origin.controller == ev.controller)
         {
             self.restore_replayed_secret(eid);
         } else {

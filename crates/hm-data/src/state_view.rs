@@ -140,9 +140,11 @@ pub fn attach_store_lookups(snapshot: &mut hm_contract::types::AppState, lk: &St
 
     // `discover.cards[].wr`：发现助手的抽到胜率。样本库与 `wrReliable === false` 在
     // 预取时就已经被 `discover_wr_from_stats` 挡掉了，这里查到什么就是什么。
-    if let Some(discover) = snapshot.discover.as_mut().filter(|_| {
-        !hm_contract::game_type::is_arena_type(snapshot.game.game_type.as_deref())
-    }) {
+    if let Some(discover) = snapshot
+        .discover
+        .as_mut()
+        .filter(|_| !hm_contract::game_type::is_arena_type(snapshot.game.game_type.as_deref()))
+    {
         for card in &mut discover.cards {
             if card.assemble_half.is_some() {
                 continue;

@@ -98,7 +98,7 @@ fn d1_10_counted_nouns_have_one_variant() {
     // `{名}` 之后（可隔一个词）跟以 s 结尾的词，不分大小写；\w 取 ASCII 口径
     let noun_after_count =
         js_re(r"(?i)\{([A-Za-z0-9_]+)\}<ws>+(?:[A-Za-z0-9_]+<ws>+)?([a-z]+s)(?-u:\b)");
-    let not_noun = js_re("(?i)^(is|was|has|its|this|plus|vs|as|us)$");
+    let not_noun = js_re("(?i)^(is|was|has|its|this|plus|less|vs|as|us)$");
     let mut need = Vec::new();
     for (k, v) in &en {
         if k.ends_with(".one") || en.contains_key(&format!("{k}.one")) {

@@ -260,9 +260,10 @@ jobs:
         shell: bash
         run: |
           out="$RUNNER_TEMP/d63-host-export"
-          python3 scripts/d63-host-fixture.py prepare --out "$out"
+          cargo xtask d63-fixture selftest
+          cargo xtask d63-fixture prepare --out "$out"
           HM_D63_EXPORT_DIR="$out" cargo test --locked -p hm-app --all-features --lib export_highlight_host_projection -- --ignored --nocapture
-          python3 scripts/d63-host-fixture.py verify --out "$out"
+          cargo xtask d63-fixture verify --out "$out"
       - name: Export settings UI schema (hm-app, ignored test)
         id: schema
         shell: bash

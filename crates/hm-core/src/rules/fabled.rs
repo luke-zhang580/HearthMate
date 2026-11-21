@@ -30,5 +30,8 @@ pub const FABLED_GROUPS: &[&[&str]] = &[
 
 pub(crate) fn murozond_bundles() -> impl Iterator<Item = &'static [&'static str]> {
     // Firestone 19.3.2 excludes Garona and Broxigar from Murozond's battlecry.
-    FABLED_GROUPS.iter().copied().filter(|group| !matches!(group[0], "TIME_875" | "TIME_020"))
+    FABLED_GROUPS
+        .iter()
+        .copied()
+        .filter(|group| !matches!(group[0], "TIME_875" | "TIME_020"))
 }

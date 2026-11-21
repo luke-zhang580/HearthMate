@@ -393,7 +393,14 @@ fn hotkey_and_secret_rows_cover_the_host_key_sets() {
         .filter(|r| matches!(r.control, SettingControl::Hotkey { .. }))
         .filter_map(|r| r.key.as_deref())
         .collect();
-    assert_eq!(hotkeys.iter().filter(|&&key| key != hm_contract::hotkey::POOL_HOLD_SETTING).copied().collect::<Vec<_>>(), SETTINGS_HOTKEY_KEYS.to_vec());
+    assert_eq!(
+        hotkeys
+            .iter()
+            .filter(|&&key| key != hm_contract::hotkey::POOL_HOLD_SETTING)
+            .copied()
+            .collect::<Vec<_>>(),
+        SETTINGS_HOTKEY_KEYS.to_vec()
+    );
     assert!(hotkeys.contains(&hm_contract::hotkey::POOL_HOLD_SETTING));
     let secrets: Vec<&str> = schema
         .rows

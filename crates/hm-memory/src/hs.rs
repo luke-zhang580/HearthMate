@@ -100,7 +100,9 @@ pub fn looks_like_card_id(s: &str) -> bool {
 fn is_hero_power_id(id: &str) -> bool {
     let lower = id.to_ascii_lowercase();
     lower.starts_with("hero_")
-        && lower.rsplit_once("bp").is_some_and(|(_, suffix)| suffix.bytes().all(|b| b.is_ascii_digit()))
+        && lower
+            .rsplit_once("bp")
+            .is_some_and(|(_, suffix)| suffix.bytes().all(|b| b.is_ascii_digit()))
 }
 
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
@@ -775,8 +777,10 @@ impl<'a, M: Mem> Reader<'a, M> {
             }
         }
         let hero_powers = ids.iter().filter(|id| is_hero_power_id(id)).count();
-        if hero_powers > 0 && (!allow_hero_powers || hero_powers != ids.len()
-            || pkgs.iter().any(|group| !group.is_empty()))
+        if hero_powers > 0
+            && (!allow_hero_powers
+                || hero_powers != ids.len()
+                || pkgs.iter().any(|group| !group.is_empty()))
         {
             return ChoiceBundle::fail(c.size, "heroPower");
         }
@@ -861,8 +865,10 @@ impl<'a, M: Mem> Reader<'a, M> {
         // Current clients keep the DraftManager instance on DraftDisplay.
         if let Some(display) = self.classes.get("DraftDisplay") {
             mono::ensure_vtable(self.mem, &display, &self.off);
-            if let Some(inst) = mono::read_singleton(self.mem, &display, &self.off)
-                .and_then(|obj| mono::read_instance_ptr_nz(self.mem, obj, &display, "m_draftManager"))
+            if let Some(inst) =
+                mono::read_singleton(self.mem, &display, &self.off).and_then(|obj| {
+                    mono::read_instance_ptr_nz(self.mem, obj, &display, "m_draftManager")
+                })
             {
                 if let Some(ci) = self.classes.class_of(self.mem, inst, &self.off) {
                     self.read_draft_manager_decks(inst, &ci, &mut out);
@@ -909,9 +915,16 @@ impl<'a, M: Mem> Reader<'a, M> {
     }
 
     fn read_draft_manager_decks(&self, inst: u64, ci: &mono::ClassInfo, out: &mut DraftDecks) {
-        if let Some(flag) = ci.field("m_undergroundActive").filter(|field| !field.is_static) {
+        if let Some(flag) = ci
+            .field("m_undergroundActive")
+            .filter(|field| !field.is_static)
+        {
             let mut value = [0];
-            if self.mem.read_into(inst.wrapping_add_signed(flag.offset), &mut value) && value[0] <= 1 {
+            if self
+                .mem
+                .read_into(inst.wrapping_add_signed(flag.offset), &mut value)
+                && value[0] <= 1
+            {
                 out.underground_active = Some(value[0] == 1);
             }
         }
@@ -935,13 +948,25 @@ impl<'a, M: Mem> Reader<'a, M> {
     ) -> Option<DeckSlots> {
         let deck = mono::read_instance_ptr_nz(self.mem, manager, manager_ci, deck_field)?;
         let deck_ci = self.classes.class_of(self.mem, deck, &self.off)?;
-        let deck_id = deck_ci.field("ID").filter(|field| !field.is_static)
-            .and_then(|field| self.mem.read_ptr(deck.wrapping_add_signed(field.offset)))
-            .and_then(|id| i64::try_from(id).ok()).filter(|id| *id > 0);
-        let hero_power_card_id = mono::read_instance_ptr_nz(self.mem, deck, &deck_ci, "HeroPowerCardID")
-            .and_then(|ptr| mono::read_mono_string(self.mem, ptr))
-            .filter(|id| is_hero_power_id(id));
-        let mut result = DeckSlots { deck_id, hero_power_card_id, ..DeckSlots::default() };
+        // System.Int64 在 Mono 类型表里的编码是 MONO_TYPE_I8 (0x0a)；
+        // 非 64 位整数字段直接放弃读取，防止把 32 位字段后的相邻字节拼进来。
+        const MONO_TYPE_I8: u8 = 0x0a;
+        let deck_id = deck_ci
+            .field("ID")
+            .filter(|field| {
+                !field.is_static && (field.type_code == 0 || field.type_code == MONO_TYPE_I8)
+            })
+            .and_then(|field| self.mem.read_i64(deck.wrapping_add_signed(field.offset)))
+            .filter(|id| *id > 0);
+        let hero_power_card_id =
+            mono::read_instance_ptr_nz(self.mem, deck, &deck_ci, "HeroPowerCardID")
+                .and_then(|ptr| mono::read_mono_string(self.mem, ptr))
+                .filter(|id| is_hero_power_id(id));
+        let mut result = DeckSlots {
+            deck_id,
+            hero_power_card_id,
+            ..DeckSlots::default()
+        };
         let Some(slots_list) = mono::read_instance_ptr_nz(self.mem, deck, &deck_ci, "m_slots")
         else {
             return Some(result);

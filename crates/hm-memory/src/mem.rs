@@ -41,6 +41,15 @@ pub trait Mem {
         }
     }
 
+    fn read_i64(&self, addr: u64) -> Option<i64> {
+        let mut b = [0u8; 8];
+        if self.read_into(addr, &mut b) {
+            Some(i64::from_le_bytes(b))
+        } else {
+            None
+        }
+    }
+
     /// 读指针；读失败返回 None，读到空指针返回 Some(0)——调用方按 v1 的写法自行判零。
     fn read_ptr(&self, addr: u64) -> Option<u64> {
         let mut b = [0u8; 8];

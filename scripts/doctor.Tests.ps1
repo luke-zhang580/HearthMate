@@ -67,6 +67,7 @@ function Invoke-DoctorCommand {
             switch ($Arguments[0]) {
                 'rev-parse' { $output = '0123456789012345678901234567890123456789' }
                 'status' { $output = ' M README.md' }
+                'config' { $output = 'scripts/githooks' }
                 '-c' { $output = 'README.md' }
                 default { throw "Unexpected git command: $Arguments" }
             }

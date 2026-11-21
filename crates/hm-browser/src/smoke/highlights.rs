@@ -668,7 +668,15 @@ mod tests {
             .expect("opponent case");
         let (_, q) = select(&capture, opponent).expect("opponent capture");
         assert_eq!(q["request"]["context"]["entityId"].as_f64(), Some(73.0));
-        assert!(q["reply"].get("highlight").is_none());
+        assert!(
+            q["reply"].get("highlight").is_none_or(|h| {
+                h["scopedOnly"] == true
+                    && h["cards"].as_array().is_some_and(Vec::is_empty)
+                    && h["targets"].as_array().is_some_and(Vec::is_empty)
+            }),
+            "opponent-denied must have no highlight targets: {}",
+            q["reply"]
+        );
         let assembled = CASES.iter().find(|c| c.parts).expect("parts case");
         let (_, q) = select(&capture, assembled).expect("assembled capture");
         assert_eq!(q["request"]["context"]["entityId"].as_f64(), Some(100.0));

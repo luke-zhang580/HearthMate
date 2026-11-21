@@ -469,7 +469,10 @@ impl std::fmt::Debug for ScoreArenaOfferInput<'_> {
 fn arena_offer_samples<'a>(
     card_id: &str,
     input: &ScoreArenaOfferInput<'a>,
-) -> (Option<&'a ArenaCardCloudStat>, Option<&'a ArenaCardCloudStat>) {
+) -> (
+    Option<&'a ArenaCardCloudStat>,
+    Option<&'a ArenaCardCloudStat>,
+) {
     let (row, from_global) = lookup_arena_stat_for_offer(card_id, input.stats, input.global_stats);
     let performance = if !from_global
         && row.is_some_and(|row| {
@@ -480,9 +483,10 @@ fn arena_offer_samples<'a>(
                 && row.in_starting_deck.is_none()
                 && row.mulligan.is_none()
                 && row.mulligan_matchups.is_empty()
-        })
-    {
-        input.global_stats.and_then(|stats| lookup_arena_stat(stats, card_id))
+        }) {
+        input
+            .global_stats
+            .and_then(|stats| lookup_arena_stat(stats, card_id))
     } else {
         row
     };
@@ -931,7 +935,9 @@ fn arena_id_shape(id: &str) -> bool {
 pub(crate) fn is_arena_hero_power_id(id: &str) -> bool {
     let upper = id.to_ascii_uppercase();
     upper.starts_with("HERO_")
-        && upper.rsplit_once("BP").is_some_and(|(_, suffix)| suffix.bytes().all(|b| b.is_ascii_digit()))
+        && upper
+            .rsplit_once("BP")
+            .is_some_and(|(_, suffix)| suffix.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// 全有或全无：任一项不是合法竞技场卡 id 就整表否决。
@@ -952,7 +958,11 @@ pub fn sanitize_arena_draft_choices(ids: &[String]) -> Option<Vec<String>> {
     if ids.len() != 3 {
         return None;
     }
-    if ids.iter().map(|id| id.trim()).all(|id| arena_id_shape(id) && is_arena_hero_power_id(id)) {
+    if ids
+        .iter()
+        .map(|id| id.trim())
+        .all(|id| arena_id_shape(id) && is_arena_hero_power_id(id))
+    {
         return Some(ids.iter().map(|id| id.trim().to_owned()).collect());
     }
     arena_id_list_strict(ids)
@@ -1296,10 +1306,12 @@ mod tests {
 
     #[test]
     fn arena_draft_offer_preserves_local_pick_rate_and_global_winrate() {
-        let mut draft = ArenaCardCloudStat::default();
-        draft.offered_n = Some(82.0);
-        draft.picked_n = Some(0.0);
-        draft.pick_rate = Some(0.0);
+        let draft = ArenaCardCloudStat {
+            offered_n: Some(82.0),
+            picked_n: Some(0.0),
+            pick_rate: Some(0.0),
+            ..ArenaCardCloudStat::default()
+        };
         let stats = stats_of(&[("A", draft.clone()), ("B", draft)]);
         let mut global = stat(55.0, 5000.0);
         global.pick_rate = Some(48.0);

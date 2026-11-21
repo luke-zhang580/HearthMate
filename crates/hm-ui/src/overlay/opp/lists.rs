@@ -57,7 +57,7 @@ pub(super) fn KnownSection() -> impl IntoView {
 /// 不用。
 fn known_row_view(tr: Tr, c: &DeckKnownCardVM) -> impl IntoView {
     let extra = RowExtra {
-        flag: ("data-deck-known", Some("opp")),
+        flag: (crate::overlay::synergy::attrs::DECK_KNOWN, Some("opp")),
         entity_id: c.entity_id,
         order: order::DECK_KNOWN,
         ..RowExtra::default()
@@ -270,8 +270,13 @@ pub(super) fn summoned_row(tr: Tr, c: &OppSummonedVM) -> SummonedRow {
     } else {
         String::new()
     };
-    let summon_count = (c.count > 0).then(|| times(c.count)).unwrap_or_default();
-    let transform_count = c.transformed_count
+    let summon_count = if c.count > 0 {
+        times(c.count)
+    } else {
+        String::new()
+    };
+    let transform_count = c
+        .transformed_count
         .map(|count| tr.fmt("overlay.transformedCount", &[("count", &count.to_string())]))
         .unwrap_or_default();
     let right = [gift_text, summary, summon_count, transform_count]

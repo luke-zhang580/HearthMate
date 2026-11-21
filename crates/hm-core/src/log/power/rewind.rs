@@ -29,18 +29,23 @@ pub(super) struct ActionCheckpoint {
 
 impl PowerLogParser {
     pub(super) fn is_discarded_rewind_identity(&self, id: i64, card_id: &str) -> bool {
-        self.entities.get(&id).and_then(|e| e.rewind_discarded_card_id.as_deref()) == Some(card_id)
+        self.entities
+            .get(&id)
+            .and_then(|e| e.rewind_discarded_card_id.as_deref())
+            == Some(card_id)
     }
 
     pub(super) fn rewound_play_power(&self) -> Option<i64> {
         let effect = self.play_stack.last()?;
         if effect.block_type != "POWER"
             || self.tag_int(effect.entity_id, "USED_REWIND") <= 0
-            || self.play_stack.iter().any(|block| block.block_type == "GAME_RESET")
+            || self.in_game_reset()
         {
             return None;
         }
-        self.play_stack.iter().rfind(|block| block.block_type == "PLAY")
+        self.play_stack
+            .iter()
+            .rfind(|block| block.block_type == "PLAY")
             .filter(|play| play.entity_id == effect.entity_id)
             .map(|play| play.entity_id)
     }

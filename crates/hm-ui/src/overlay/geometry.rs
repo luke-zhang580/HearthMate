@@ -894,7 +894,10 @@ mod tests {
     fn d8_locked_rect_selector_drops_the_stage_drag_handles() {
         assert_eq!(overlay_rect_selector(false), OVERLAY_IGNORE_CLOSEST_SEL);
         let locked = selectors(overlay_rect_selector(true));
-        assert_eq!(OVERLAY_DRAG_HANDLE_SELS, &[".arena-draft-handle", ".mulligan-handle"]);
+        assert_eq!(
+            OVERLAY_DRAG_HANDLE_SELS,
+            &[".arena-draft-handle", ".mulligan-handle"]
+        );
         for h in OVERLAY_DRAG_HANDLE_SELS {
             assert!(!locked.contains(h), "锁定态仍上报 {h}");
         }

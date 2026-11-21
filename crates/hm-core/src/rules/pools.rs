@@ -773,16 +773,24 @@ pub enum HandCondition {
     PlayedThisGame,
     /// 本回合施放过该学派（大写）的法术（怨毒焰魔 `CATA_EVENT_002`）。装表目前只收
     /// [`SCHOOL_THIS_TURN_SCHOOLS`] 里的学派，见那里的说明。
-    SchoolThisTurn { school: String },
+    SchoolThisTurn {
+        school: String,
+    },
     /// 上回合没有打出随从（年迈的荒语者 `MEND_041` / 根心之石 `MEND_043`）。
     LastTurnNoMinion,
     LastTurnSpell,
     /// 牌库有 `min` 张或以上（顽强的防御者 `JAIL_311` / P1CK-P0K3T `JAIL_456`）。
-    DeckAtLeast { min: i64 },
+    DeckAtLeast {
+        min: i64,
+    },
     /// 起始卡组里随从的费用之和恰为 `total`（威拉诺兹 `CATA_213`）。
-    StartMinionCost { total: i64 },
+    StartMinionCost {
+        total: i64,
+    },
     /// 起始卡组至少有 `min` 种费用（导航员伊莉斯 `TLC_100`）。
-    StartDistinctCosts { min: i64 },
+    StartDistinctCosts {
+        min: i64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -866,13 +874,25 @@ impl HandConditionRaw {
             total,
         } = self;
         match (condition_kind, school, min, total) {
-            (HandConditionKind::ExcavatedTwice, None, None, None) => Some(HandCondition::ExcavatedTwice),
+            (HandConditionKind::ExcavatedTwice, None, None, None) => {
+                Some(HandCondition::ExcavatedTwice)
+            }
             (HandConditionKind::FiveCorpses, None, None, None) => Some(HandCondition::FiveCorpses),
-            (HandConditionKind::TenManaCrystals, None, None, None) => Some(HandCondition::TenManaCrystals),
-            (HandConditionKind::EquippedWeapon, None, None, None) => Some(HandCondition::EquippedWeapon),
-            (HandConditionKind::FriendlyMurloc, None, None, None) => Some(HandCondition::FriendlyMinion(BoardAlly::Murloc)),
-            (HandConditionKind::FriendlyMech, None, None, None) => Some(HandCondition::FriendlyMinion(BoardAlly::Mech)),
-            (HandConditionKind::FriendlyTreant, None, None, None) => Some(HandCondition::FriendlyMinion(BoardAlly::Treant)),
+            (HandConditionKind::TenManaCrystals, None, None, None) => {
+                Some(HandCondition::TenManaCrystals)
+            }
+            (HandConditionKind::EquippedWeapon, None, None, None) => {
+                Some(HandCondition::EquippedWeapon)
+            }
+            (HandConditionKind::FriendlyMurloc, None, None, None) => {
+                Some(HandCondition::FriendlyMinion(BoardAlly::Murloc))
+            }
+            (HandConditionKind::FriendlyMech, None, None, None) => {
+                Some(HandCondition::FriendlyMinion(BoardAlly::Mech))
+            }
+            (HandConditionKind::FriendlyTreant, None, None, None) => {
+                Some(HandCondition::FriendlyMinion(BoardAlly::Treant))
+            }
             (HandConditionKind::PlayedThisGame, None, None, None) => {
                 Some(HandCondition::PlayedThisGame)
             }
@@ -885,7 +905,9 @@ impl HandConditionRaw {
                     school: school.to_uppercase(),
                 })
             }
-            (HandConditionKind::LastTurnSpell, None, None, None) => Some(HandCondition::LastTurnSpell),
+            (HandConditionKind::LastTurnSpell, None, None, None) => {
+                Some(HandCondition::LastTurnSpell)
+            }
             (HandConditionKind::LastTurnNoMinion, None, None, None) => {
                 Some(HandCondition::LastTurnNoMinion)
             }

@@ -371,7 +371,11 @@ fn sands_of_time_created_cards_need_shattered_for_candidates() {
             .as_ref()
             .map(|p| p.iter().map(|c| c.card_id.clone()).collect())
     };
-    assert_eq!(possible(61), want(&["CATA_479t", "CATA_479t2"]), "碎裂标记只给可能入手的碎片");
+    assert_eq!(
+        possible(61),
+        want(&["CATA_479t", "CATA_479t2"]),
+        "碎裂标记只给可能入手的碎片"
+    );
     assert_eq!(possible(62), None, "没有 SHATTERED 的不给");
     assert_eq!(
         possible(63),

@@ -11,18 +11,26 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-pub use hm_contract::card_id::{card_id_lookup_keys, strip_set_prefix};
+pub use hm_contract::card_id::{card_id_lookup_keys, mixed_case_core_alias, strip_set_prefix};
 
 /// Public enchantments that identify a recurring hand transformation.
 /// The Imposters' separate keyword enchantments do not establish a new form.
 pub(crate) const HAND_SHIFTS: [(&str, &str); 8] = [
-    ("OG_123e", "OG_123"), ("LOOT_104e", "LOOT_104"), ("UNG_929e", "UNG_929"),
-    ("WON_026e", "WON_026"), ("WON_039e", "WON_039"), ("WON_077e", "WON_077"),
-    ("GIL_142e", "GIL_142"), ("TTN_741e", "TTN_741"),
+    ("OG_123e", "OG_123"),
+    ("LOOT_104e", "LOOT_104"),
+    ("UNG_929e", "UNG_929"),
+    ("WON_026e", "WON_026"),
+    ("WON_039e", "WON_039"),
+    ("WON_077e", "WON_077"),
+    ("GIL_142e", "GIL_142"),
+    ("TTN_741e", "TTN_741"),
 ];
 
 pub(crate) fn hand_shift_enchantment(buff: &str) -> Option<&'static str> {
-    HAND_SHIFTS.iter().find(|(enchantment, _)| *enchantment == buff).map(|(_, card)| *card)
+    HAND_SHIFTS
+        .iter()
+        .find(|(enchantment, _)| *enchantment == buff)
+        .map(|(_, card)| *card)
 }
 
 /// A StarCraft hero currently in play unlocks its faction even in a deck without faction cards.
@@ -63,7 +71,10 @@ pub(crate) fn trigger_generates_for_opponent(id: &str) -> bool {
 
 /// Every card received directly from these effects is temporary.
 pub(crate) fn creates_temporary_hand_card(id: &str) -> bool {
-    matches!(strip_set_prefix(id), "BT_006" | "GDB_723" | "MIS_104" | "TID_707" | "TLC_449")
+    matches!(
+        strip_set_prefix(id),
+        "BT_006" | "GDB_723" | "MIS_104" | "TID_707" | "TLC_449"
+    )
 }
 pub(crate) const SANDS_OF_TIME: &str = "TIME_EVENT_999";
 pub(crate) const SANDS_OF_TIME_REWIND: &str = "TIME_EVENT_999t";
@@ -78,15 +89,18 @@ pub(crate) const CLASH_OF_THE_COLOSSALS: &str = "TID_715";
 pub(crate) fn permanent_generation_discount(source: &str) -> Option<i64> {
     match strip_set_prefix(source) {
         "GDB_136" | "GIL_836" | "LOE_006" | "TIME_613" | "WON_056" => Some(1),
-        "AV_710" | "EDR_270" | "END_015" | "GDB_844" | "JAIL_328" | "JAIL_407"
-        | "JAIL_458t4" | "JAIL_706" | "MEND_045" | "RLK_215" | "TTN_716" | "UNG_941" => Some(2),
+        "AV_710" | "EDR_270" | "END_015" | "GDB_844" | "JAIL_328" | "JAIL_407" | "JAIL_458t4"
+        | "JAIL_706" | "MEND_045" | "RLK_215" | "TTN_716" | "UNG_941" => Some(2),
         "GDB_862" | "GVG_003" | "TIME_000" | "TTN_076t" => Some(3),
         _ => None,
     }
 }
 
 pub(crate) fn discounts_only_casters_gift(source: &str) -> bool {
-    matches!(strip_set_prefix(source), CLASH_OF_THE_COLOSSALS | "AT_007" | "WON_344")
+    matches!(
+        strip_set_prefix(source),
+        CLASH_OF_THE_COLOSSALS | "AT_007" | "WON_344"
+    )
 }
 pub(crate) const ORION_MANSION_MANAGER: &str = "REV_515";
 pub(crate) const VIOLET_TREASUREGILL: &str = "TLC_438";
@@ -100,11 +114,17 @@ pub(crate) const CHRONO_LORD_EPOCH: &str = "TIME_714";
 pub(crate) const RAITH_VAN_GEIST: &str = "CAP_806";
 
 pub(crate) fn casts_secret_from_deck(id: &str) -> bool {
-    matches!(strip_set_prefix(id), "AV_224" | "REV_826" | "DMF_079" | "BAR_875" | "DRG_252")
+    matches!(
+        strip_set_prefix(id),
+        "AV_224" | "REV_826" | "DMF_079" | "BAR_875" | "DRG_252"
+    )
 }
 
 pub(crate) fn casts_from_deck_on_trigger(id: &str) -> bool {
-    matches!(strip_set_prefix(id), "BAR_875" | "DRG_252" | "AV_290" | "LOOT_414" | "SCH_141")
+    matches!(
+        strip_set_prefix(id),
+        "BAR_875" | "DRG_252" | "AV_290" | "LOOT_414" | "SCH_141"
+    )
 }
 
 pub(crate) fn casts_shred_of_time_from_deck(id: &str) -> bool {
@@ -128,11 +148,17 @@ pub(crate) fn tripwire_product(source: &str) -> Option<&'static str> {
 pub(crate) const KALDOREI_CULTIVATOR: &str = "TIME_730";
 
 pub(crate) fn transforms_cards_in_own_deck(id: &str) -> bool {
-    matches!(strip_set_prefix(id), "DRG_062" | "EDR_873" | "GIL_694" | "SW_078" | "DMF_108" | "VAC_941")
+    matches!(
+        strip_set_prefix(id),
+        "DRG_062" | "EDR_873" | "GIL_694" | "SW_078" | "DMF_108" | "VAC_941"
+    )
 }
 
 pub(crate) fn is_deck_generation_source(card_id: &str) -> bool {
-    matches!(card_id, ACADEMIC_ESPIONAGE | AGENCY_ESPIONAGE | COSMIC_MANIFESTATIONS)
+    matches!(
+        card_id,
+        ACADEMIC_ESPIONAGE | AGENCY_ESPIONAGE | COSMIC_MANIFESTATIONS
+    )
 }
 pub const IRIDA_VOID: &str = "JAIL_719e2";
 pub(crate) const NOXIOUS_BRIBE: &str = "JAIL_861";
@@ -156,8 +182,18 @@ pub(crate) fn sets_discovered_card_free(id: &str) -> bool {
 }
 
 pub(crate) fn generates_one_mana_cards(id: &str) -> bool {
-    matches!(strip_set_prefix(id), "BE_090t2" | "CATA_153" | "CATA_527t2" | "GDB_301"
-        | "TLC_334" | "TOY_037" | "WW_415" | ACADEMIC_ESPIONAGE | AGENCY_ESPIONAGE)
+    matches!(
+        strip_set_prefix(id),
+        "BE_090t2"
+            | "CATA_153"
+            | "CATA_527t2"
+            | "GDB_301"
+            | "TLC_334"
+            | "TOY_037"
+            | "WW_415"
+            | ACADEMIC_ESPIONAGE
+            | AGENCY_ESPIONAGE
+    )
 }
 
 pub(crate) const FLAMESPITTER: &str = "BE_552";
@@ -197,7 +233,9 @@ pub(crate) const ZEPHRYS_TOURS: [(&str, &str); 3] = [
 ];
 
 pub(crate) fn zephrys_tour_id(id: &str) -> Option<&'static str> {
-    ZEPHRYS_TOURS.into_iter().find_map(|(tour, _)| (tour == id).then_some(tour))
+    ZEPHRYS_TOURS
+        .into_iter()
+        .find_map(|(tour, _)| (tour == id).then_some(tour))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -205,17 +243,23 @@ pub(crate) enum PublicHandEffect {
     Fixed,
     OnyxiaMinion,
     SinestraSpell,
-    Assembly { selected_half: Option<u8> },
+    Assembly {
+        selected_half: Option<u8>,
+    },
     FabledBundle(Option<std::num::NonZeroI64>),
     Overdrive,
     BreakoutSpell,
     MerithraDiscount,
     /// Two-mana plays already paid for but still awaiting their first Zone publication.
-    JadeGuardians { unpublished_payments: u8 },
+    JadeGuardians {
+        unpublished_payments: u8,
+    },
     FixedDiscount(i64),
     RepeatableSpell,
     AmalgamTribe,
-    Gallywix { copied_from: Option<std::num::NonZeroI64> },
+    Gallywix {
+        copied_from: Option<std::num::NonZeroI64>,
+    },
 }
 
 pub(crate) fn public_hand_effect(id: &str) -> Option<PublicHandEffect> {
@@ -337,6 +381,23 @@ pub(crate) fn forged_variant(card_id: &str) -> Option<&'static str> {
     })
 }
 
+/// Al’Akir, Lord of Storms.
+pub const ALAKIR_LORD_OF_STORMS: &str = "CATA_153";
+/// Scion of Insight.
+pub const SCION_OF_INSIGHT: &str = "BE_298";
+
+pub(crate) fn attack_pool_creator(id: &str) -> Option<&'static str> {
+    match strip_set_prefix(id) {
+        ELEMENTAL_OF_MADNESS => Some(ELEMENTAL_OF_MADNESS),
+        ALAKIR_LORD_OF_STORMS => Some(ALAKIR_LORD_OF_STORMS),
+        _ => None,
+    }
+}
+
+pub(crate) fn is_ivory_knight(id: &str) -> bool {
+    matches!(id, "KAR_057" | "CORE_KAR_057" | "WON_045")
+}
+
 #[cfg(test)]
 mod tests {
     // `strip_set_prefix` / `card_id_lookup_keys` 经 `super` 取的是重导出（定义在 hm-contract）：这两条锁的是
@@ -381,20 +442,4 @@ mod tests {
         );
         assert!(card_id_lookup_keys("").is_empty());
     }
-}
-
-/// Al’Akir, Lord of Storms.
-pub const ALAKIR_LORD_OF_STORMS: &str = "CATA_153";
-/// Scion of Insight.
-pub const SCION_OF_INSIGHT: &str = "BE_298";
-
-pub(crate) fn attack_pool_creator(id: &str) -> Option<&'static str> {
-    match strip_set_prefix(id) {
-        ELEMENTAL_OF_MADNESS => Some(ELEMENTAL_OF_MADNESS),
-        ALAKIR_LORD_OF_STORMS => Some(ALAKIR_LORD_OF_STORMS),
-        _ => None,
-    }
-}
-pub(crate) fn is_ivory_knight(id: &str) -> bool {
-    matches!(id, "KAR_057" | "CORE_KAR_057" | "WON_045")
 }

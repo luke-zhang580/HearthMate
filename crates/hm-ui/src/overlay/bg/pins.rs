@@ -103,9 +103,11 @@ fn shop_setting_button(
     label: &'static str,
     selected: fn(&BgPanelVM) -> Option<bool>,
 ) -> impl IntoView {
-    let active = Memo::new(move |_| ctx.frame.bg_panel.with(|p| {
-        p.as_ref().and_then(selected) == Some(true)
-    }));
+    let active = Memo::new(move |_| {
+        ctx.frame
+            .bg_panel
+            .with(|p| p.as_ref().and_then(selected) == Some(true))
+    });
     view! {
         <button type="button"
             data-bg-shop-setting=key
@@ -130,16 +132,20 @@ pub(super) fn shop_pin_button(
     icon_only: bool,
 ) -> impl IntoView {
     let check_id = id.clone();
-    let enabled = Memo::new(move |_| ctx.frame.bg_panel.with(|panel| {
-        let Some(p) = panel else { return false; };
-        let list = match kind {
-            BgPinKind::Tier => &p.pins.tiers,
-            BgPinKind::Mechanic => &p.pins.mechanics,
-            BgPinKind::Minion => &p.pins.minions,
-            BgPinKind::Race => &p.pins.races,
-        };
-        list.contains(&check_id)
-    }));
+    let enabled = Memo::new(move |_| {
+        ctx.frame.bg_panel.with(|panel| {
+            let Some(p) = panel else {
+                return false;
+            };
+            let list = match kind {
+                BgPinKind::Tier => &p.pins.tiers,
+                BgPinKind::Mechanic => &p.pins.mechanics,
+                BgPinKind::Minion => &p.pins.minions,
+                BgPinKind::Race => &p.pins.races,
+            };
+            list.contains(&check_id)
+        })
+    });
     let label_id = id.clone();
     let label = move || {
         let name = if kind == BgPinKind::Tier {
@@ -148,13 +154,21 @@ pub(super) fn shop_pin_button(
             ctx.tr.get(name_key)
         };
         ctx.tr.fmt(
-            if enabled.get() { "bg.pin.shopOff" } else { "bg.pin.shopOn" },
+            if enabled.get() {
+                "bg.pin.shopOff"
+            } else {
+                "bg.pin.shopOn"
+            },
             &[("name", name.as_str())],
         )
     };
     let title = label.clone();
     let aria = label.clone();
-    let selector = if kind == BgPinKind::Tier { "tier" } else { "mechanic" };
+    let selector = if kind == BgPinKind::Tier {
+        "tier"
+    } else {
+        "mechanic"
+    };
     view! {
         <button type="button"
             class=move || race_button_class(enabled.get())

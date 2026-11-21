@@ -44,7 +44,7 @@ def inputs():
     require(sha(packed) == metadata["cards"]["gzip_sha256"], "bundled card gzip SHA differs")
     cards = gzip.decompress(packed)
     require(sha(cards) == metadata["cards"]["json_sha256"], "unpacked card SHA differs")
-    require(json.loads(cards)["build"] == 256589, "card build differs")
+    require(json.loads(cards)["build"] == metadata["cards"]["build"], "card build differs")
     for path, expected in metadata["rule_inputs"].items():
         require(sha((ROOT / path).read_bytes()) == expected, "rule input differs: " + path)
     tags = metadata["derived_tags"]

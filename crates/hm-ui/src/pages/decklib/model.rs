@@ -986,7 +986,10 @@ mod tests {
             location: 0,
             hero: 1,
         };
-        assert_eq!(type_breakdown(tr, &types), ["随从 14", "法术 12", "武器 2", "英雄牌 1"]);
+        assert_eq!(
+            type_breakdown(tr, &types),
+            ["随从 14", "法术 12", "武器 2", "英雄牌 1"]
+        );
         assert!(type_breakdown(tr, &DeckAnalysisTypes::default()).is_empty());
         let rarity = DeckAnalysisRarity {
             common: 10,

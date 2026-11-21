@@ -1,24 +1,23 @@
-//! Provenance of the two hand entities created by a single Trust Fall.
+//! 信任背摔（WORK_001）单次结算产生的两张手牌实体追踪（CORE-02）。
 use super::*;
+
+const WORK_001: &str = "WORK_001";
+const WORK_001_BUFFS: [&str; 2] = ["WORK_001e", "WORK_001e2"];
 
 impl PowerLogParser {
     pub(super) fn note_trust_fall_hand(&mut self, id: i64) {
         if let Some(hands) = self
             .play_stack
             .last_mut()
-            .and_then(|f| f.trust_fall_hands.as_mut())
+            .and_then(PlayFrame::card_opt_mut)
+            .and_then(|c| c.trust_fall_hands.as_mut())
         {
-            // A third distinct birth invalidates the pair. Keep the record bounded.
-            if id > 0 && !hands.contains(&id) {
-                if let Some(slot) = hands.iter_mut().find(|slot| **slot == 0) {
-                    *slot = id;
-                }
-            }
+            hands.record(id);
         }
     }
 
     fn trust_fall_source_matches(&self, id: i64, source: i64, controller: i64) -> bool {
-        let creator = self.tag_int(id, "CREATOR");
+        let creator = self.tag_creator_int(id);
         let displayed = self.tag_int(id, "DISPLAYED_CREATOR");
         self.controller_of(id) == controller
             && (creator == source || displayed == source)
@@ -31,14 +30,11 @@ impl PowerLogParser {
     }
 
     pub(super) fn bind_trust_fall_hands(&mut self, frame: &PlayFrame) {
-        let Some(hands) = frame.trust_fall_hands.as_deref() else {
+        let Some((first, second)) = frame.card().trust_fall_hands.and_then(TrustFallHands::pair)
+        else {
             return;
         };
-        let &[first, second, 0] = hands else { return };
-        if second == 0 {
-            return;
-        }
-        if self.card_id_str(frame.entity_id) != "WORK_001"
+        if self.card_id_str(frame.entity_id) != WORK_001
             || self.synthesized_snapshot_active
             || ![first, second].iter().all(|&id| {
                 self.tag_of(id, "ZONE") == Some("HAND")
@@ -77,7 +73,7 @@ impl PowerLogParser {
         }
     }
 
-    // Snapshot in hand, before the board can apply its continuous stat modifiers.
+    // 在离手入场前快照攻血，避免场上光环改写手牌数值。
     pub(super) fn snapshot_trust_fall_play(&mut self, id: i64) {
         let Some(pair) = self.entities.get(&id).and_then(|e| e.trust_fall.as_ref()) else {
             return;
@@ -97,8 +93,8 @@ impl PowerLogParser {
         });
         let buff = attached.next()?;
         if attached.next().is_some()
-            || !matches!(self.card_id_str(buff), "WORK_001e" | "WORK_001e2")
-            || self.tag_int(buff, "CREATOR") != source
+            || !WORK_001_BUFFS.contains(&self.card_id_str(buff))
+            || self.tag_creator_int(buff) != source
         {
             return None;
         }
@@ -117,7 +113,7 @@ impl PowerLogParser {
             || self.tag_of(id, "CARDTYPE") != Some("MINION")
             || self.synthesized_snapshot_active
             || self.is_bg()
-            || self.play_stack.iter().any(|f| f.block_type == "GAME_RESET")
+            || self.in_game_reset()
             || !self.trust_fall_source_matches(id, pair.source, pair.controller)
             || !self.trust_fall_source_matches(pair.partner, pair.source, pair.controller)
             || self.tag_of(pair.partner, "ZONE") != Some("HAND")
@@ -134,7 +130,7 @@ impl PowerLogParser {
             && !self
                 .play_stack
                 .last()
-                .is_some_and(|f| f.entity_id == id && f.block_type == "PLAY")
+                .is_some_and(|f| f.entity_id == id && f.block_type == BlockType::Play)
         {
             return;
         }

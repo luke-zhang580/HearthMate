@@ -35,8 +35,14 @@ fn table() -> Option<&'static Table> {
     TABLE
         .get_or_init(|| {
             let parsed: Table =
-                serde_json::from_str(include_str!("../../data/firestone-card-tags.json")).ok()?;
-            (parsed.version == 1
+                match serde_json::from_str(include_str!("../../data/firestone-card-tags.json")) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        tracing::error!("[cards] bundled highlight tags JSON invalid: {e}");
+                        return None;
+                    }
+                };
+            let valid = parsed.version == 1
                 && parsed.builds.values().all(|b| {
                     !b.source.is_empty()
                         && b.source_sha256.len() == 64
@@ -53,8 +59,14 @@ fn table() -> Option<&'static Table> {
                                     .iter()
                                     .all(|tag| HIGHLIGHT_TAGS.contains(&tag.as_str()))
                         })
-                }))
-            .then_some(parsed)
+                });
+            if !valid {
+                tracing::error!(
+                    "[cards] bundled highlight tags rejected: schema/version/tag mismatch"
+                );
+                return None;
+            }
+            Some(parsed)
         })
         .as_ref()
 }
@@ -84,7 +96,13 @@ mod tests {
         let b = &t.builds["19.3.2@2026-11-07"];
         assert_eq!(b.hs_build, "256589");
         assert_eq!(b.cards.len(), 3439);
-        assert_eq!(b.cards.values().filter(|entry| entry.tags.iter().any(|tag| tag == "GIVES_REBORN")).count(), 74);
+        assert_eq!(
+            b.cards
+                .values()
+                .filter(|entry| entry.tags.iter().any(|tag| tag == "GIVES_REBORN"))
+                .count(),
+            74
+        );
         assert_eq!(b.tags.len(), HIGHLIGHT_TAGS.len());
         assert_eq!(
             b.source_sha256,
@@ -99,7 +117,10 @@ mod tests {
         let build = &table().expect("reference tags").builds["19.3.2@2026-11-07"];
         for (id, entry) in &build.cards {
             if entry.tags.iter().any(|tag| tag == "IS_TREANT") {
-                assert!(treants.contains(hm_core::card_id::strip_set_prefix(id)), "missing Treant {id}");
+                assert!(
+                    treants.contains(hm_core::card_id::strip_set_prefix(id)),
+                    "missing Treant {id}"
+                );
             }
         }
     }

@@ -68,13 +68,17 @@ const FAMILIES: &[Family] = &[
     fam("modal.", &["crates/hm-ui/src/pages/settings/actions.rs"]),
     fam("onboard.uiMode.", &["crates/hm-ui/src/pages/onboarding.rs"]),
     fam(
+        "overlay.darkGift.",
+        &["crates/hm-ui/src/overlay/opp/hand.rs"],
+    ),
+    fam(
         "overlay.unsupported.",
         &["crates/hm-core/src/deck_panel.rs"],
     ),
     fam("pool.", &["crates/hm-ui/src/overlay/opp/hand.rs"]),
     fam(
         "pop.pool_",
-        &["crates/hm-ui/src/components/card_zoom/pool.rs"],
+        &["crates/hm-ui/src/overlay/synergy/pool_tooltip.rs"],
     ),
     fam("quality.", &["crates/hm-ui/src/components/card_row.rs"]),
     fam("race.", &["crates/hm-ui/src/pages/arena.rs"]),

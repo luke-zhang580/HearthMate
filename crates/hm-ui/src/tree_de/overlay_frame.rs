@@ -1,36 +1,152 @@
 //! 悬浮层帧使用与主窗相同的字段读取器，避免大型 serde Visitor 重复生成键匹配与析构代码。
 //! 字段顺序、可选性与对应契约一致；既有整帧逐路径对拍同时覆盖这条生产解码路径。
 
-use hm_contract::arena_draft::{ArenaDraftListVM, ArenaDraftStageVM, ArenaDraftVM};
-use hm_contract::bg_panel::BgPanelVM;
-use hm_contract::deck_panel::DeckPanelVM;
-use hm_contract::opp_panel::OppPanelVM;
+use hm_contract::arena_draft::{
+    ArenaDraftConditionalOption, ArenaDraftListVM, ArenaDraftRedraftRowVM, ArenaDraftRedraftVM,
+    ArenaDraftRowVM, ArenaDraftStageVM, ArenaDraftStatVM, ArenaDraftVM, ArenaDraftWidgetVM,
+    ArenaDraftedCardVM,
+};
+use hm_contract::bg::{
+    BgBoardCardVM, BgBoardSnapVM, BgCardRefVM, BgDuoBoardVM, BgDuoBoardsVM, BgPoolMinionVM,
+    BgPoolTierVM, BgPoolVM,
+};
+use hm_contract::bg_panel::{
+    BgCombatColumnVM, BgEnvVM, BgHeroBoardVM, BgHeroCloudVM, BgHeroPickRowVM, BgHeroRowVM,
+    BgHeroTierVM, BgHpCurveVM, BgKvRowVM, BgKvTipVM, BgLastCombatVM, BgOfferPanelVM, BgOfferRowVM,
+    BgPanelVM, BgPinsVM, BgPlaceVM, BgPoolPanelVM, BgPoolPinnedVM, BgRaceChipVM, BgRecentBoardVM,
+    BgSessionLineVM, BgSessionMetricVM, BgShopChipVM, BgShopMarkVM, BgSubChipVM, BgTribesVM,
+};
+use hm_contract::deck_panel::{
+    DeckPanelVM, MetaNotesVM, PanelAlertVM, SessionPillRowVM, SessionPillVM,
+};
+use hm_contract::opp_panel::{
+    OppKvRowVM, OppPanelSectionsVM, OppPanelVM, OppSecretsVM, OppSubChipVM,
+};
 use hm_contract::overlay::{OverlayPanelsVM, OverlaySoloVM, OverlayVM};
 use hm_contract::overlay_stage::{
     MulliganStageCardVM, MulliganStageVM, OppHandMarkerChipVM, OppHandMarkersVM,
 };
+use hm_contract::presentation::UiText;
+use hm_contract::types::{
+    CardQueryContext, DeckRecord, DeckRunes, OverlayAnchor, OverlayPixelPos, OverlayRatioPos,
+    OverlaySize,
+};
+use serde_json::{Error, Value};
 
-use crate::overlay::{OverlayState, OvlDeck, OvlGame, OvlOpp, OvlSettings};
-use crate::value_de::{seq_with, struct_readers};
+use crate::overlay::{
+    CardsRevision, CountersLite, OverlayState, OvlArenaOffer, OvlArenaRedraft, OvlBg, OvlBgHero,
+    OvlDeck, OvlGame, OvlHs, OvlHsWindow, OvlMemReader, OvlOfferCard, OvlOpp, OvlRedraftCard,
+    OvlSettings,
+};
+use crate::value_de::{invalid_type, seq_with, struct_readers, Fields};
+
+/// 手写 `UiText` 树上解码，避免 4 KB serde `UiText::__Visitor` 在各面板解码器里反复展开。
+#[inline(never)]
+pub(super) fn ui_text(v: &Value) -> Result<UiText, Error> {
+    let f = Fields::of(v, "UiText")?;
+    let key = f.opt("key")?;
+    let vars = f.opt_with("vars", |val| match val {
+        Value::Object(map) => map
+            .iter()
+            .map(|(k, v)| Ok((k.clone(), ui_text(v)?)))
+            .collect::<Result<_, Error>>(),
+        other => Err(invalid_type(other, &"a map")),
+    })?;
+    let plural = f.opt("plural")?;
+    let fallback = f.opt_with("fallback", ui_text)?.map(Box::new);
+    let raw = f.opt("raw")?;
+    let parts = f.opt_with("parts", |val| seq_with(val, ui_text))?;
+    let sep_key = f.opt("sepKey")?;
+    let sep = f.opt("sep")?;
+    let format = f.opt_with("format", super::enums::ui_text_format)?;
+    let num = f.opt("num")?;
+    Ok(UiText {
+        key,
+        vars,
+        plural,
+        fallback,
+        raw,
+        parts,
+        sep_key,
+        sep,
+        format,
+        num,
+    })
+}
+
+#[inline(never)]
+pub(super) fn ui_texts(v: &Value) -> Result<Vec<UiText>, Error> {
+    seq_with(v, ui_text)
+}
+
+#[inline(never)]
+fn panel_alerts(v: &Value) -> Result<Vec<PanelAlertVM>, Error> {
+    seq_with(v, panel_alert)
+}
+
+#[inline(never)]
+fn bg_race_chips(v: &Value) -> Result<Vec<BgRaceChipVM>, Error> {
+    seq_with(v, bg_race_chip)
+}
+
+#[inline(never)]
+fn bg_card_refs(v: &Value) -> Result<Vec<BgCardRefVM>, Error> {
+    seq_with(v, bg_card_ref)
+}
+
+#[inline(never)]
+fn bg_board_cards(v: &Value) -> Result<Vec<BgBoardCardVM>, Error> {
+    seq_with(v, bg_board_card)
+}
+
+#[inline(never)]
+fn bg_board_snaps(v: &Value) -> Result<Vec<BgBoardSnapVM>, Error> {
+    seq_with(v, bg_board_snap)
+}
+
+#[inline(never)]
+fn bg_heroes(v: &Value) -> Result<Vec<OvlBgHero>, Error> {
+    seq_with(v, bg_hero)
+}
+
+#[inline(never)]
+fn ovl_offer_cards(v: &Value) -> Result<Vec<OvlOfferCard>, Error> {
+    seq_with(v, ovl_offer_card)
+}
+
+#[inline(never)]
+fn ovl_redraft_cards(v: &Value) -> Result<Vec<OvlRedraftCard>, Error> {
+    seq_with(v, ovl_redraft_card)
+}
+
+#[inline(never)]
+fn opp_sub_chips(v: &Value) -> Result<Vec<OppSubChipVM>, Error> {
+    seq_with(v, opp_sub_chip)
+}
+
+#[inline(never)]
+fn opp_kv_rows(v: &Value) -> Result<Vec<OppKvRowVM>, Error> {
+    seq_with(v, opp_kv_row)
+}
 
 struct_readers! {
     pub(crate) fn overlay_state -> OverlayState {
         req seq,
         req lang,
         req settings: settings,
-        req hs,
-        req cards_db,
+        req hs: hs,
+        req cards_db: cards_revision,
         opt deck: deck,
         req opp: opp,
         req game: game,
         opt secrets: super::combat::secrets,
         opt grave: super::combat::grave,
         opt board: super::combat::board,
-        opt counters,
+        opt counters: counters_lite,
         opt effects: super::combat::effects,
         opt discover: super::combat::discover,
-        opt bg,
-        opt bg_pool,
+        opt bg: bg,
+        opt bg_pool: bg_pool,
         opt overlay: overlay_vm,
         opt counter_badges: super::combat::counter_badges,
         opt skin: super::skin::skin_frame,
@@ -40,55 +156,388 @@ struct_readers! {
         opt bg_panel: bg_panel,
     }
 
+    fn overlay_anchor -> OverlayAnchor {
+        req h: super::enums::overlay_anchor_edge,
+        req x,
+        req y,
+    }
+
+    fn overlay_pixel_pos -> OverlayPixelPos {
+        req x,
+        req y,
+        opt anchor: overlay_anchor,
+    }
+
+    fn overlay_ratio_pos -> OverlayRatioPos {
+        req x,
+        req y,
+    }
+
+    fn overlay_size -> OverlaySize {
+        req w,
+        req h,
+    }
+
+    fn card_query_context -> CardQueryContext {
+        req side: super::enums::match_side,
+        opt entity_id,
+        req match_started_at,
+    }
+
+    fn deck_runes -> DeckRunes {
+        req blood,
+        req frost,
+        req unholy,
+    }
+
+    fn deck_record -> DeckRecord {
+        req w,
+        req l,
+        req rate,
+        req rate_tone: super::enums::wr_tone,
+    }
+
+    fn meta_notes -> MetaNotesVM {
+        opt sample: ui_text,
+        opt cloud: ui_text,
+        opt cloud_unsliced: ui_text,
+    }
+
+    fn bg_card_ref -> BgCardRefVM {
+        req card_id,
+        req name,
+    }
+
+    fn bg_duo_board -> BgDuoBoardVM {
+        opt hero_card_id,
+        opt hero_name,
+        req board: bg_board_snap,
+    }
+
+    fn bg_duo_boards -> BgDuoBoardsVM {
+        opt my_teammate: bg_duo_board,
+        opt opp_teammate: bg_duo_board,
+    }
+
+    fn opp_sub_chip -> OppSubChipVM {
+        req kind: super::enums::opp_sub_chip_kind,
+        req text: ui_text,
+        req prio,
+    }
+
+    fn opp_kv_row -> OppKvRowVM {
+        req key: ui_text,
+        req value: ui_text,
+    }
+
+    fn opp_panel_sections -> OppPanelSectionsVM {
+        req secrets,
+        req grave,
+        req effects,
+        req play_order,
+        req guess,
+    }
+
+    fn opp_secrets -> OppSecretsVM {
+        req title: ui_text,
+        opt possible: ui_text,
+        req demo,
+        req float_ready,
+    }
+
+    fn cards_revision -> CardsRevision {
+        opt revision,
+    }
+
+    fn counters_lite -> CountersLite {
+        opt my_max_resources,
+        opt opp_max_resources,
+    }
+
+    fn panel_alert -> PanelAlertVM {
+        req tone: super::enums::status_tone,
+        req text: ui_text,
+    }
+
+    fn session_pill_row -> SessionPillRowVM {
+        req label_key,
+        opt label_template,
+        req value,
+    }
+
+    fn session_pill -> SessionPillVM {
+        req face: ui_text,
+        req rows: |v| seq_with(v, session_pill_row),
+    }
+
     fn opp_panel -> OppPanelVM {
-        req chips,
-        opt sub_tip,
-        opt hand_count,
-        opt mulligan,
-        req sections,
+        req chips: opp_sub_chips,
+        opt sub_tip: ui_text,
+        opt hand_count: ui_text,
+        opt mulligan: ui_text,
+        req sections: opp_panel_sections,
         req guess_inferred,
-        opt secrets,
-        opt alerts,
-        opt ingest_alerts,
-        opt guess_tip,
+        opt secrets: opp_secrets,
+        opt alerts: panel_alerts,
+        opt ingest_alerts: panel_alerts,
+        opt guess_tip: opp_kv_rows,
     }
 
     fn deck_panel -> DeckPanelVM {
-        req alerts,
-        opt session,
-        opt think,
-        opt turn_no,
+        req alerts: panel_alerts,
+        opt session: session_pill,
+        opt think: ui_text,
+        opt turn_no: ui_text,
     }
 
 }
 
 crate::slim_schema::slim_schema!(OvlSettings, reader [fn settings -> OvlSettings]);
+crate::slim_schema::slim_schema!(OvlHs, reader [fn hs -> OvlHs]);
+crate::slim_schema::slim_schema!(OvlMemReader, reader [fn mem_reader -> OvlMemReader]);
 
+#[inline(never)]
+fn hs_window(v: &Value) -> Result<OvlHsWindow, Error> {
+    let _ = Fields::of(v, "OvlHsWindow")?;
+    Ok(OvlHsWindow {})
+}
+
+crate::slim_schema::slim_schema!(OvlArenaOffer, reader [fn arena_offer -> OvlArenaOffer]);
+crate::slim_schema::slim_schema!(OvlOfferCard, reader [fn ovl_offer_card -> OvlOfferCard]);
+crate::slim_schema::slim_schema!(OvlArenaRedraft, reader [fn arena_redraft -> OvlArenaRedraft]);
+crate::slim_schema::slim_schema!(OvlRedraftCard, reader [fn ovl_redraft_card -> OvlRedraftCard]);
 crate::slim_schema::slim_schema!(OvlOpp, reader [fn opp -> OvlOpp]);
-
 crate::slim_schema::slim_schema!(OvlDeck, reader [fn deck -> OvlDeck]);
+crate::slim_schema::slim_schema!(OvlBg, reader [fn bg -> OvlBg]);
+crate::slim_schema::slim_schema!(OvlBgHero, reader [fn bg_hero -> OvlBgHero]);
 
 struct_readers! {
+    fn bg_kv_row -> BgKvRowVM {
+        req key: ui_text,
+        req value: ui_text,
+    }
+
+    fn bg_kv_tip -> BgKvTipVM {
+        req title: ui_text,
+        req rows: |v| seq_with(v, bg_kv_row),
+    }
+
+    fn bg_pins -> BgPinsVM {
+        req minions,
+        req races,
+        opt tiers,
+        opt mechanics,
+        req remember,
+    }
+
+    fn bg_race_chip -> BgRaceChipVM {
+        req race,
+        req text: ui_text,
+        req pinned,
+    }
+
+    fn bg_sub_chip -> BgSubChipVM {
+        req kind: super::enums::bg_sub_chip_kind,
+        req text: ui_text,
+        req prio,
+    }
+
+    fn bg_tribes -> BgTribesVM {
+        req label: ui_text,
+        opt tip: ui_text,
+        req approx,
+        req races: bg_race_chips,
+    }
+
+    fn bg_shop_chip -> BgShopChipVM {
+        req card_id,
+        req name,
+        req want,
+        opt pin: super::enums::bg_pin_kind,
+        opt golden,
+        opt suggested,
+        opt tip: ui_text,
+    }
+
+    fn bg_env -> BgEnvVM {
+        opt tribes: bg_tribes,
+        req shop: |v| seq_with(v, bg_shop_chip),
+        opt opp_mmr: ui_text,
+    }
+
+    fn bg_hp_curve -> BgHpCurveVM {
+        req mine_points,
+        opt opp_points,
+        req mine_legend: ui_text,
+        opt opp_legend: ui_text,
+        req tip: bg_kv_tip,
+    }
+
+    fn bg_hero_pick_row -> BgHeroPickRowVM {
+        req hero_card_id,
+        req name,
+        req stat: ui_text,
+    }
+
+    fn bg_offer_row -> BgOfferRowVM {
+        req card_id,
+        req label: ui_text,
+        req cloud: ui_text,
+        req mine: ui_text,
+    }
+
+    fn bg_offer_panel -> BgOfferPanelVM {
+        req kind: super::enums::bg_offer_kind,
+        req title: ui_text,
+        req hint: ui_text,
+        req rows: |v| seq_with(v, bg_offer_row),
+    }
+
+    fn bg_place -> BgPlaceVM {
+        req tone: super::enums::bg_place_tone,
+        req tip: ui_text,
+    }
+
+    fn bg_hero_tier -> BgHeroTierVM {
+        opt last_up_round,
+        req tip: bg_kv_tip,
+    }
+
+    fn bg_hero_cloud -> BgHeroCloudVM {
+        req text: ui_text,
+        req tip: ui_text,
+    }
+
+    fn bg_recent_board -> BgRecentBoardVM {
+        req index,
+        req label: ui_text,
+    }
+
+    fn bg_hero_board -> BgHeroBoardVM {
+        opt latest,
+        req recent: |v| seq_with(v, bg_recent_board),
+        req encounters: ui_text,
+    }
+
+    fn bg_hero_row -> BgHeroRowVM {
+        req hero_card_id,
+        opt place: bg_place,
+        req hp_text,
+        req hp_low,
+        opt tier: bg_hero_tier,
+        opt cloud: bg_hero_cloud,
+        opt trinkets,
+        opt board: bg_hero_board,
+    }
+
+    fn bg_board_card -> BgBoardCardVM {
+        skip taunt,
+        skip divine_shield,
+        skip poisonous,
+        skip venomous,
+        skip windfury,
+        skip reborn,
+        skip tech_level,
+        skip cleave,
+        skip mega_windfury,
+        skip enchant_script_nums2,
+        skip enchant_card_ids,
+        skip enchant_script_nums,
+        req card_id,
+        req name,
+        req cost,
+        opt atk,
+        opt health,
+    }
+
+    fn bg_board_snap -> BgBoardSnapVM {
+        req turn,
+        req cards: |v| seq_with(v, bg_board_card),
+    }
+
+    fn bg_combat_column -> BgCombatColumnVM {
+        req side: super::enums::bg_combat_side,
+        req title: ui_text,
+    }
+
+    fn bg_last_combat -> BgLastCombatVM {
+        opt opp_board: bg_board_snap,
+        req columns: |v| seq_with(v, bg_combat_column),
+    }
+
+    fn bg_session_metric -> BgSessionMetricVM {
+        req label_key,
+        req value,
+    }
+
+    fn bg_session_line -> BgSessionLineVM {
+        req bucket: super::enums::session_bg_bucket,
+        req text: ui_text,
+        req metrics: |v| seq_with(v, bg_session_metric),
+        opt places,
+    }
+
+    fn bg_pool_pinned -> BgPoolPinnedVM {
+        req tier,
+        req card_id,
+    }
+
+    fn bg_pool_panel -> BgPoolPanelVM {
+        req races: bg_race_chips,
+        req pinned: |v| seq_with(v, bg_pool_pinned),
+        req pinned_rows,
+        req pinned_minions,
+    }
+
+    fn bg_pool_minion -> BgPoolMinionVM {
+        req card_id,
+        req name,
+        req races,
+        opt mechanics,
+        opt seen,
+        opt remaining,
+    }
+
+    fn bg_pool_tier -> BgPoolTierVM {
+        req tier,
+        req minions: |v| seq_with(v, bg_pool_minion),
+    }
+
+    fn bg_pool -> BgPoolVM {
+        req tiers: |v| seq_with(v, bg_pool_tier),
+    }
 
     fn bg_panel -> BgPanelVM {
-        req sub,
-        opt gold_tip,
-        opt env,
-        opt shop_marks,
+        req sub: |v| seq_with(v, bg_sub_chip),
+        opt gold_tip: ui_text,
+        opt env: bg_env,
+        opt shop_marks: bg_shop_marks,
         opt highlight_golden,
         opt suggest_cards,
         opt suggest_tribes,
-        opt hp_curve,
-        opt hero_picks,
-        opt offer,
-        req heroes,
-        opt last_combat,
-        opt session,
-        req pins,
-        opt pool,
-        opt alerts,
+        opt hp_curve: bg_hp_curve,
+        opt hero_picks: |v| seq_with(v, bg_hero_pick_row),
+        opt offer: bg_offer_panel,
+        req heroes: |v| seq_with(v, bg_hero_row),
+        opt last_combat: bg_last_combat,
+        opt session: bg_session_line,
+        req pins: bg_pins,
+        opt pool: bg_pool_panel,
+        opt alerts: panel_alerts,
     }
 
+    fn bg_shop_mark -> BgShopMarkVM {
+        req entity_id,
+        req pinned,
+        req triple,
+        opt suggested,
+    }
+
+}
+
+#[inline(never)]
+fn bg_shop_marks(v: &Value) -> Result<Vec<BgShopMarkVM>, Error> {
+    seq_with(v, bg_shop_mark)
 }
 
 crate::slim_schema::slim_schema!(OvlGame, reader [fn game -> OvlGame]);
@@ -129,7 +578,7 @@ struct_readers! {
     fn mulligan_stage -> MulliganStageVM {
         req cards: |v| seq_with(v, mulligan_card),
         req with_head,
-        opt miss,
+        opt miss: ui_text,
     }
 
     fn mulligan_card -> MulliganStageCardVM {
@@ -138,16 +587,16 @@ struct_readers! {
         opt pos,
         opt keep_pct,
         opt keep_wr,
-        opt tone,
-        req advice,
-        req keep_text,
-        req wr_text,
-        opt wr_label,
-        opt wr_impact,
-        opt wr_impact_label,
-        opt personal_keep,
-        opt sample,
-        opt tip,
+        opt tone: super::enums::mulligan_advice,
+        req advice: ui_text,
+        req keep_text: ui_text,
+        req wr_text: ui_text,
+        opt wr_label: ui_text,
+        opt wr_impact: ui_text,
+        opt wr_impact_label: ui_text,
+        opt personal_keep: ui_text,
+        opt sample: ui_text,
+        opt tip: ui_text,
     }
 
     fn hand_markers -> OppHandMarkersVM {
@@ -156,7 +605,7 @@ struct_readers! {
     }
 
     fn marker_chip -> OppHandMarkerChipVM {
-        req turn,
+        req turn: ui_text,
         opt badge,
         opt prepared,
         opt health_payment,
@@ -171,26 +620,95 @@ struct_readers! {
     fn arena_draft -> ArenaDraftVM {
         req stage: arena_stage,
         req list: arena_list,
-        opt drafted,
+        default drafted: arena_drafted_cards,
+    }
+
+    fn arena_draft_conditional_option -> ArenaDraftConditionalOption {
+        req card_id,
+        req condition: super::enums::arena_draft_condition,
+    }
+
+    fn arena_draft_stat -> ArenaDraftStatVM {
+        req label: ui_text,
+        req value,
+        opt tone: super::enums::arena_stat_tone,
+    }
+
+    fn arena_draft_widget -> ArenaDraftWidgetVM {
+        req card_id,
+        req recommended,
+        req tip: ui_text,
+        opt sample: ui_text,
+        req stats: |v| seq_with(v, arena_draft_stat),
+        opt package,
     }
 
     fn arena_stage -> ArenaDraftStageVM {
-        req kind,
-        req cards,
+        req kind: super::enums::arena_draft_stage_kind,
+        req cards: |v| seq_with(v, arena_draft_widget),
         req with_head,
-        opt note,
-        opt redraft,
-        opt miss,
+        opt note: ui_text,
+        opt redraft: ui_text,
+        opt miss: ui_text,
+    }
+
+    fn arena_draft_row -> ArenaDraftRowVM {
+        req card_id,
+        opt right: ui_text,
+        opt pct: ui_text,
+        opt tip: ui_text,
+        opt package: ui_text,
+    }
+
+    fn arena_draft_redraft_row -> ArenaDraftRedraftRowVM {
+        req card_id,
+        opt right: ui_text,
+        req pct: ui_text,
+        opt tip: ui_text,
+    }
+
+    fn arena_draft_redraft -> ArenaDraftRedraftVM {
+        req sub: ui_text,
+        req rows: |v| seq_with(v, arena_draft_redraft_row),
     }
 
     fn arena_list -> ArenaDraftListVM {
-        req kind,
-        opt sub,
-        opt waiting,
-        opt stats_miss,
-        req rows,
-        opt redraft,
+        req kind: super::enums::arena_draft_list_kind,
+        opt sub: ui_text,
+        opt waiting: ui_text,
+        opt stats_miss: ui_text,
+        req rows: |v| seq_with(v, arena_draft_row),
+        opt redraft: arena_draft_redraft,
     }
+}
+
+#[inline(never)]
+fn arena_drafted_cards(v: &Value) -> Result<Vec<ArenaDraftedCardVM>, Error> {
+    seq_with(v, arena_drafted_card)
+}
+
+#[inline(never)]
+fn arena_conditional_options(v: &Value) -> Result<Vec<ArenaDraftConditionalOption>, Error> {
+    seq_with(v, arena_draft_conditional_option)
+}
+
+#[inline(never)]
+fn arena_drafted_card(v: &Value) -> Result<ArenaDraftedCardVM, Error> {
+    let f = Fields::of(v, "ArenaDraftedCardVM")?;
+    let (card_id, name, cost) = super::cards::card_head(&f)?;
+    Ok(ArenaDraftedCardVM {
+        card_id,
+        name,
+        cost,
+        count: f.req("count")?,
+        rarity: f.opt("rarity")?,
+        pick_rate: f.opt("pickRate")?,
+        deck_impact: f.opt("deckImpact")?,
+        deck_impact_tip: f.opt_with("deckImpactTip", ui_text)?,
+        linked_options: f.opt("linkedOptions")?,
+        discard_options: f.opt("discardOptions")?,
+        conditional_options: f.default_with("conditionalOptions", arena_conditional_options)?,
+    })
 }
 
 #[cfg(test)]

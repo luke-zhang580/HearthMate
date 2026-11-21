@@ -590,9 +590,13 @@ fn sanitize_settings(raw: &Value, drop_secret_placeholders: bool) -> Map<String,
                         .and_then(|s| list.iter().find(|v| **v == s))
                         .map(|s| Value::from(*s))
                 } else if key == hm_contract::hotkey::POOL_HOLD_SETTING {
-                    value.as_str().filter(|s| s.len() <= MAX_SETTING_STR_LEN)
+                    value
+                        .as_str()
+                        .filter(|s| s.len() <= MAX_SETTING_STR_LEN)
                         .map(str::trim)
-                        .filter(|s| s.is_empty() || hm_contract::hotkey::PoolHoldBinding::parse(s).is_some())
+                        .filter(|s| {
+                            s.is_empty() || hm_contract::hotkey::PoolHoldBinding::parse(s).is_some()
+                        })
                         .map(Value::from)
                 } else if SETTINGS_HOTKEY_KEYS.contains(&key.as_str()) {
                     // 与注册前同一道归一（去首尾空白）

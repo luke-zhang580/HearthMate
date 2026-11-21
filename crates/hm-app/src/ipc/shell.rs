@@ -83,8 +83,12 @@ fn overlay_set_ignore_blocking(
     let rects = payload.as_ref().and_then(|p| p.get("rects"));
     let want_ignore = ipc_validate::parse_overlay_ignore(ignore);
     let parsed = ipc_validate::parse_overlay_rects(rects);
-    let direct = ipc_validate::parse_overlay_rects(payload.as_ref().and_then(|p| p.get("direct_rects")));
-    let played_pool = payload.as_ref().and_then(|p| p.get("played_pool")).and_then(Value::as_u64);
+    let direct =
+        ipc_validate::parse_overlay_rects(payload.as_ref().and_then(|p| p.get("direct_rects")));
+    let played_pool = payload
+        .as_ref()
+        .and_then(|p| p.get("played_pool"))
+        .and_then(Value::as_u64);
     // rects 缺省（只想改 ignore）时不清空已上报的矩形，避免一次调用把整层变成死穿透
     let has_rects = rects.is_some_and(Value::is_array);
     ctx.with(|c| {

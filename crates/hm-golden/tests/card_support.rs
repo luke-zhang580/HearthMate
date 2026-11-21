@@ -61,7 +61,8 @@ fn arena_discover_keeps_the_public_result_with_an_incomplete_payment_log() {
     use hm_contract::types::CardQueryContext;
     use std::io::{BufRead, BufReader};
 
-    let path = repo_root().join("fixtures/golden/power/real-arena-underground-2026-09-10/input.log");
+    let path =
+        repo_root().join("fixtures/golden/power/real-arena-underground-2026-09-10/input.log");
     let mut tracker = Tracker::new(Box::new(hm_golden::cards_fixture::bundled_production_db()))
         .with_now(Box::new(|| 1_789_819_200_000))
         .with_rules(rules());
@@ -69,7 +70,9 @@ fn arena_discover_keeps_the_public_result_with_an_incomplete_payment_log() {
     let mut events = Vec::new();
     for line in BufReader::new(std::fs::File::open(path).unwrap()).lines() {
         let line = line.unwrap();
-        if line.starts_with("D 21:39:20.4541328") && line.contains("tag=NUM_RESOURCES_SPENT_THIS_GAME value=3") {
+        if line.starts_with("D 21:39:20.4541328")
+            && line.contains("tag=NUM_RESOURCES_SPENT_THIS_GAME value=3")
+        {
             continue;
         }
         parser.handle_line_into(&line, &mut events);
@@ -77,11 +80,17 @@ fn arena_discover_keeps_the_public_result_with_an_incomplete_payment_log() {
             tracker.on_power(&event);
             if matches!(&event, E::Reveal { entity_id: 95, card_id, .. } if card_id == "JAIL_312") {
                 let query = CardQueryContext {
-                    side: Opp, entity_id: None, match_started_at: tracker.match_started_at().unwrap(),
+                    side: Opp,
+                    entity_id: None,
+                    match_started_at: tracker.match_started_at().unwrap(),
                 };
                 let detail = tracker.opponent_row_details("TLC_461", Some(&query));
                 assert!(detail.dynamic.is_none());
-                let names: Vec<_> = detail.played_reveals.iter().map(|card| card.card_id.as_str()).collect();
+                let names: Vec<_> = detail
+                    .played_reveals
+                    .iter()
+                    .map(|card| card.card_id.as_str())
+                    .collect();
                 assert_eq!(names, ["JAIL_312"]);
                 return;
             }
@@ -1083,7 +1092,8 @@ fn player_effects() {
                     if let Some(e) = list.first() {
                         eq!((e.card_id.as_str(),e.kind,e.stacks) => (display,kind,(!unique && n>1).then_some(n as i64)), "{id}");
                         if matches!(id.as_str(), "CAP_406e" | "UNG_916e") {
-                            let anchor = &t.cs.effects[&e.entity_id.expect("hoverable effect entity")];
+                            let anchor =
+                                &t.cs.effects[&e.entity_id.expect("hoverable effect entity")];
                             eq!((anchor.controller,anchor.card_id.as_str()) => (side as i64,id.as_str()), "{id}");
                         } else {
                             eq!(e.entity_id => None, "{id}");

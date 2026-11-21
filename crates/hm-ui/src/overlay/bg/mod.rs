@@ -45,6 +45,91 @@ use crate::overlay::frame::{OvlBg as BgVM, OvlBgHero as BgHeroVM};
 /// 指针移出英雄行后，交手阵容保留 150 ms 的 `.linger` 宽限。
 const LINGER: Duration = Duration::from_millis(150);
 
+const SVG_NS: &str = "http://www.w3.org/2000/svg";
+
+#[inline(never)]
+fn append_shop_mark(doc: &web_sys::Document, marks_el: &web_sys::Element, cls: &str, href: &str) {
+    if let (Ok(svg), Ok(use_el)) = (
+        doc.create_element_ns(Some(SVG_NS), "svg"),
+        doc.create_element_ns(Some(SVG_NS), "use"),
+    ) {
+        let _ = svg.set_attribute("class", cls);
+        let _ = use_el.set_attribute("href", href);
+        let _ = svg.append_child(&use_el);
+        let _ = marks_el.append_child(&svg);
+    }
+}
+
+#[inline(never)]
+fn render_shop_stage(
+    host: &mut Option<web_sys::Element>,
+    marks: Option<&[hm_contract::bg_panel::BgShopMarkVM]>,
+) {
+    let Some(marks) = marks else {
+        if let Some(el) = host.take() {
+            el.remove();
+        }
+        return;
+    };
+    let Some(doc) = crate::bridge::document() else {
+        return;
+    };
+    let stage = match host.as_ref() {
+        Some(el) => el.clone(),
+        None => {
+            let Some(body) = doc.body() else { return };
+            let Ok(el) = doc.create_element("div") else {
+                return;
+            };
+            el.set_id("bg-shop-stage");
+            let _ = el.set_attribute("aria-hidden", "true");
+            let _ = body.append_child(&el);
+            *host = Some(el.clone());
+            el
+        }
+    };
+    stage.set_text_content(None);
+    for slot in marks {
+        let Ok(slot_el) = doc.create_element("div") else {
+            continue;
+        };
+        slot_el.set_class_name("bg-shop-slot");
+        let _ = slot_el.set_attribute("data-entity", &slot.entity_id.to_string());
+        let suggested = slot.suggested == Some(true);
+        if slot.pinned || slot.triple || suggested {
+            if let Ok(marks_el) = doc.create_element("div") {
+                marks_el.set_class_name("bg-shop-marks");
+                if slot.pinned {
+                    append_shop_mark(&doc, &marks_el, "bg-shop-mark bg-shop-mark-pin", "#i-pin");
+                }
+                if slot.triple {
+                    append_shop_mark(
+                        &doc,
+                        &marks_el,
+                        "bg-shop-mark bg-shop-mark-triple",
+                        "#i-star-f",
+                    );
+                }
+                if suggested {
+                    append_shop_mark(
+                        &doc,
+                        &marks_el,
+                        "bg-shop-mark bg-shop-mark-suggested",
+                        "#i-sparkle",
+                    );
+                }
+                let _ = slot_el.append_child(&marks_el);
+            }
+        }
+        let _ = stage.append_child(&slot_el);
+    }
+}
+
+thread_local! {
+    static SHOP_STAGE: std::cell::RefCell<Option<web_sys::Element>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Marker-only layer over the live game board. It shares the panel's visibility and pins.
 #[component]
 pub(crate) fn BgShopStage() -> AnyView {
@@ -52,38 +137,29 @@ pub(crate) fn BgShopStage() -> AnyView {
     if ctx.solo.is_some() {
         return ().into_any();
     }
-    let marks = Memo::new(move |_| {
-        if !ctx.panel_shown(PanelName::Bg) {
-            return None;
-        }
-        ctx.frame.bg_panel.with(|panel| panel.as_ref()?.shop_marks.clone())
+    Effect::new(
+        move |prev: Option<Option<Vec<hm_contract::bg_panel::BgShopMarkVM>>>| {
+            let next = if ctx.panel_shown(PanelName::Bg) {
+                ctx.frame
+                    .bg_panel
+                    .with(|panel| panel.as_ref().and_then(|p| p.shop_marks.clone()))
+            } else {
+                None
+            };
+            if prev.as_ref() != Some(&next) {
+                SHOP_STAGE.with_borrow_mut(|host| render_shop_stage(host, next.as_deref()));
+            }
+            next
+        },
+    );
+    on_cleanup(|| {
+        let _ = SHOP_STAGE.try_with(|host| {
+            if let Some(el) = host.borrow_mut().take() {
+                el.remove();
+            }
+        });
     });
-    view! {
-        <Show when=move || marks.with(Option::is_some)>
-            <div id="bg-shop-stage" aria-hidden="true">
-                <For each=move || marks.get().unwrap_or_default()
-                    key=|slot| (slot.entity_id, slot.pinned, slot.triple, slot.suggested)
-                    children=|slot| view! {
-                        <div class="bg-shop-slot" data-entity=slot.entity_id>
-                            {(slot.pinned || slot.triple || slot.suggested == Some(true)).then(|| view! {
-                                <div class="bg-shop-marks">
-                                    {slot.pinned.then(|| view! {
-                                        <svg class="bg-shop-mark bg-shop-mark-pin"><use href="#i-pin"/></svg>
-                                    })}
-                                    {slot.triple.then(|| view! {
-                                        <svg class="bg-shop-mark bg-shop-mark-triple"><use href="#i-star-f"/></svg>
-                                    })}
-                                    {(slot.suggested == Some(true)).then(|| view! {
-                                        <svg class="bg-shop-mark bg-shop-mark-suggested"><use href="#i-sparkle"/></svg>
-                                    })}
-                                </div>
-                            })}
-                        </div>
-                    }
-                />
-            </div>
-        </Show>
-    }.into_any()
+    ().into_any()
 }
 
 /// 渲染层视图状态建在面板组件体里，面板显隐与换局都不复位。

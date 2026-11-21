@@ -84,6 +84,8 @@ pub struct OverlayInput<'a> {
     pub arena_draft_ui: bool,
     /// 客户端牌桌是否已出现（[`ClientTable`]；宿主按 LoadingScreen.log 推进后传入）
     pub client_table: ClientTable,
+    /// 炉石退到后台时收起构筑追踪器面板（我方/对手/奥秘候选/手牌标记/留牌舞台）。
+    pub trackers_in_background: bool,
     pub flags: OverlayFlags,
 }
 
@@ -110,7 +112,9 @@ pub fn overlay_vm(i: &OverlayInput<'_>) -> OverlayVM {
     // 全屏层（`renderOverlayFrame`）：选秀期由 `renderArenaDraftPanel` 收起三块列表面板，面板在独立窗时
     // `hideDetachedPanels` 收起；其余按各面板 render 函数开头的显隐分支
     let arena_deck = crate::log::arena::arena_ready_deck(
-        i.hs.scene.as_deref(), i.hs.arena_draft_mode.as_deref(), in_game,
+        i.hs.scene.as_deref(),
+        i.hs.arena_draft_mode.as_deref(),
+        in_game,
     );
     let skip_panels = i.arena_draft_ui || arena_deck || f.extra_windows;
     let bg_wanted = i.has_bg && f.show_bg_panel;
@@ -118,18 +122,21 @@ pub fn overlay_vm(i: &OverlayInput<'_>) -> OverlayVM {
         .deck
         .and_then(|d| d.mulligan_hand.as_deref())
         .unwrap_or_default();
+    let hide_trackers = i.trackers_in_background;
     let panels = OverlayPanelsVM {
-        deck: !skip_panels && !i.has_bg,
-        opp: !skip_panels && !i.has_bg && f.show_opponent_panel,
+        deck: !hide_trackers && !skip_panels && !i.has_bg,
+        opp: !hide_trackers && !skip_panels && !i.has_bg && f.show_opponent_panel,
         bg: !skip_panels && bg_wanted,
         arena_stage: i.arena_draft_ui,
         arena_deck: arena_deck && !f.extra_windows,
-        secret_cands: !f.expert
+        secret_cands: !hide_trackers
+            && !f.expert
             && !i.arena_draft_ui
             && f.overlay_enabled
             && in_game
             && f.show_secrets,
-        mulligan_stage: game.mulligan_submitted != Some(true)
+        mulligan_stage: !hide_trackers
+            && game.mulligan_submitted != Some(true)
             && mulligan_section_visible(
                 in_game,
                 game.during_mulligan,
@@ -137,13 +144,16 @@ pub fn overlay_vm(i: &OverlayInput<'_>) -> OverlayVM {
                 game.turn,
                 i.client_table,
             ),
-        opp_hand_markers: opp_hand_markers_should_show(&HandMarkersInput {
-            overlay_enabled: f.overlay_enabled,
-            show_opp_hand_markers: f.show_opp_hand_markers,
-            in_game,
-            battlegrounds: hm_contract::game_type::is_battlegrounds_type(game.game_type.as_deref()),
-            hand_len: i.opp.hand.len(),
-        }),
+        opp_hand_markers: !hide_trackers
+            && opp_hand_markers_should_show(&HandMarkersInput {
+                overlay_enabled: f.overlay_enabled,
+                show_opp_hand_markers: f.show_opp_hand_markers,
+                in_game,
+                battlegrounds: hm_contract::game_type::is_battlegrounds_type(
+                    game.game_type.as_deref(),
+                ),
+                hand_len: i.opp.hand.len(),
+            }),
         secrets_in_deck: f.expert && f.show_secrets && !f.show_opponent_panel,
     };
     // 独立卡组窗恒按可预览计算阶段。战棋窗与竞技场窗分别使用各自的显示条件。
@@ -446,7 +456,16 @@ mod tests {
         // 进入调度：两个开关都开着，四个键一次性展开
         assert_eq!(
             auto_expand_keys(&common),
-            ["fxMine", "fxOpp", "voidMine", "voidOpp", "godfreyMine", "godfreyOpp", "poMine", "poOpp"]
+            [
+                "fxMine",
+                "fxOpp",
+                "voidMine",
+                "voidOpp",
+                "godfreyMine",
+                "godfreyOpp",
+                "poMine",
+                "poOpp"
+            ]
         );
         // 等待场景什么都不给
         assert!(auto_expand_keys(&AutoExpandInput {
@@ -462,7 +481,17 @@ mod tests {
         })
         .is_empty());
         // 渲染层登记过之后，局中回合切换不再重复展开
-        let registered = ["spare", "fxMine", "fxOpp", "voidMine", "voidOpp", "godfreyMine", "godfreyOpp", "poMine", "poOpp"];
+        let registered = [
+            "spare",
+            "fxMine",
+            "fxOpp",
+            "voidMine",
+            "voidOpp",
+            "godfreyMine",
+            "godfreyOpp",
+            "poMine",
+            "poOpp",
+        ];
         let mid_game = AutoExpandInput {
             auto_expanded: &registered,
             ..common
@@ -481,7 +510,18 @@ mod tests {
             ["secrets"]
         );
         // 已经自动展开过就不再返回（手动折起的奥秘不会被下一个对方回合掰开）
-        let with_secrets = ["spare", "fxMine", "fxOpp", "voidMine", "voidOpp", "godfreyMine", "godfreyOpp", "poMine", "poOpp", "secrets"];
+        let with_secrets = [
+            "spare",
+            "fxMine",
+            "fxOpp",
+            "voidMine",
+            "voidOpp",
+            "godfreyMine",
+            "godfreyOpp",
+            "poMine",
+            "poOpp",
+            "secrets",
+        ];
         assert!(auto_expand_keys(&AutoExpandInput {
             scene: OverlayScene::Opp,
             auto_expanded: &with_secrets,
@@ -786,6 +826,7 @@ mod tests {
                 has_bg: self.has_bg,
                 arena_draft_ui: self.arena_draft_ui,
                 client_table: self.client_table,
+                trackers_in_background: false,
                 flags: self.flags,
             })
         }
@@ -947,18 +988,47 @@ mod tests {
         f.game = game(true, 1, false);
         assert_eq!(
             f.vm().auto_expand,
-            [K::FxMine, K::FxOpp, K::VoidMine, K::VoidOpp, K::GodfreyMine, K::GodfreyOpp, K::PoMine, K::PoOpp]
+            [
+                K::FxMine,
+                K::FxOpp,
+                K::VoidMine,
+                K::VoidOpp,
+                K::GodfreyMine,
+                K::GodfreyOpp,
+                K::PoMine,
+                K::PoOpp
+            ]
         );
         f.game = game(true, 5, false);
         assert_eq!(
             f.vm().auto_expand,
-            [K::FxMine, K::FxOpp, K::VoidMine, K::VoidOpp, K::GodfreyMine, K::GodfreyOpp, K::PoMine, K::PoOpp, K::Secrets]
+            [
+                K::FxMine,
+                K::FxOpp,
+                K::VoidMine,
+                K::VoidOpp,
+                K::GodfreyMine,
+                K::GodfreyOpp,
+                K::PoMine,
+                K::PoOpp,
+                K::Secrets
+            ]
         );
         f.flags.show_effects = false;
         f.flags.show_play_order = false;
         assert_eq!(f.vm().auto_expand, [K::Secrets]);
 
-        let all = [K::Secrets, K::FxMine, K::FxOpp, K::VoidMine, K::VoidOpp, K::GodfreyMine, K::GodfreyOpp, K::PoMine, K::PoOpp];
+        let all = [
+            K::Secrets,
+            K::FxMine,
+            K::FxOpp,
+            K::VoidMine,
+            K::VoidOpp,
+            K::GodfreyMine,
+            K::GodfreyOpp,
+            K::PoMine,
+            K::PoOpp,
+        ];
         f.flags.click_through_locked = true;
         assert_eq!(f.vm().auto_expand, all, "锁定穿透档按 more 档");
         f.flags.click_through_locked = false;
@@ -1068,5 +1138,62 @@ mod tests {
             },
             "标记层以外的阶段 / 显隐 / 展开不变"
         );
+    }
+
+    #[test]
+    fn trackers_in_background_hides_constructed_tracker_panels_and_markers() {
+        let mut f = Frame::new();
+        f.game.in_game = true;
+        f.game.during_mulligan = Some(true);
+        f.game.turn = 0;
+        f.client_table = ClientTable::Ready;
+        f.flags.overlay_enabled = true;
+        f.flags.show_opponent_panel = true;
+        f.flags.show_secrets = true;
+        f.flags.show_opp_hand_markers = true;
+        f.opp.hand = vec![OppHandCardVM::default()];
+        let mull_card = hm_contract::types::CardLiteVM {
+            card_id: "CS2_029".into(),
+            ..hm_contract::types::CardLiteVM::default()
+        };
+        let deck_vm = DeckVM {
+            mulligan_hand: Some(vec![mull_card.clone(), mull_card.clone(), mull_card]),
+            ..DeckVM::default()
+        };
+        let shown = overlay_vm(&OverlayInput {
+            game: &f.game,
+            hs: &f.hs,
+            deck: Some(&deck_vm),
+            opp: &f.opp,
+            has_bg: false,
+            arena_draft_ui: false,
+            client_table: f.client_table,
+            trackers_in_background: false,
+            flags: f.flags,
+        });
+        assert!(shown.panels.deck);
+        assert!(shown.panels.opp);
+        assert!(shown.panels.secret_cands);
+        assert!(shown.panels.opp_hand_markers);
+        assert!(shown.panels.mulligan_stage);
+        assert!(shown.hand_markers.is_some());
+
+        let hidden = overlay_vm(&OverlayInput {
+            game: &f.game,
+            hs: &f.hs,
+            deck: Some(&deck_vm),
+            opp: &f.opp,
+            has_bg: false,
+            arena_draft_ui: false,
+            client_table: f.client_table,
+            trackers_in_background: true,
+            flags: f.flags,
+        });
+        assert!(!hidden.panels.deck);
+        assert!(!hidden.panels.opp);
+        assert!(!hidden.panels.secret_cands);
+        assert!(!hidden.panels.opp_hand_markers);
+        assert!(!hidden.panels.mulligan_stage);
+        assert!(hidden.hand_markers.is_none());
     }
 }

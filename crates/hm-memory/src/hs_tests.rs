@@ -398,7 +398,11 @@ fn arena_hero_powers_require_three_powers_in_a_named_choices_field() {
     let mut g = Game::new();
     let (_, choice_vt) = g.plain_class(
         "DraftChoice",
-        vec![FieldSpec { name: "m_cardId", offset: 0x10, is_static: false }],
+        vec![FieldSpec {
+            name: "m_cardId",
+            offset: 0x10,
+            is_static: false,
+        }],
     );
     let ids = ["HERO_01bp", "HERO_05bp", "HERO_08bp"];
     let a = card_object(&mut g, choice_vt, ids[0]);
@@ -410,8 +414,16 @@ fn arena_hero_powers_require_three_powers_in_a_named_choices_field() {
     let (display, _) = g.singleton_class(
         "DraftDisplay",
         vec![
-            FieldSpec { name: "m_choices", offset: 0x20, is_static: false },
-            FieldSpec { name: "m_unrelated", offset: 0x28, is_static: false },
+            FieldSpec {
+                name: "m_choices",
+                offset: 0x20,
+                is_static: false,
+            },
+            FieldSpec {
+                name: "m_unrelated",
+                offset: 0x28,
+                is_static: false,
+            },
         ],
     );
     g.heap.mem.put_u64(display + 0x20, powers);
@@ -888,5 +900,66 @@ fn hover_miss_reports_structural_gaps_only() {
     assert_eq!(
         r.read_hover_full().miss.as_deref(),
         Some("InputManager:absent")
+    );
+}
+
+/// MEM-03：卡组 `ID` 用有符号 64 位整型读取，校验 Mono 类型码 `MONO_TYPE_I8 (0x0a)`，拒绝非 64 位字段或负值。
+#[test]
+fn draft_deck_id_uses_signed_i64_and_rejects_non_i8_type_code() {
+    let build = |id_value: i64, type_code: Option<u8>| {
+        let mut g = Game::new();
+        let (deck_klass, deck_vt, _) = g.heap.class(
+            "DraftDeck",
+            &[
+                FieldSpec {
+                    name: "ID",
+                    offset: 0x10,
+                    is_static: false,
+                },
+                FieldSpec {
+                    name: "m_slots",
+                    offset: 0x18,
+                    is_static: false,
+                },
+            ],
+        );
+        if let Some(code) = type_code {
+            let field_table = g
+                .heap
+                .mem
+                .read_ptr(deck_klass + OFF.type_definition_fields as u64)
+                .expect("field table");
+            let type_ptr = g.heap.mem.read_ptr(field_table).expect("field type");
+            let attrs: u32 = ((code as u32) << 16) | 0x06;
+            g.heap.mem.put(type_ptr + PTR_SIZE, &attrs.to_le_bytes());
+        }
+        let deck = g.heap.object(deck_vt, 0x40);
+        g.heap.mem.put(deck + 0x10, &id_value.to_le_bytes());
+        let (mgr_inst, _) = g.singleton_class(
+            "DraftManager",
+            vec![FieldSpec {
+                name: "m_draftDeck",
+                offset: 0x20,
+                is_static: false,
+            }],
+        );
+        g.heap.mem.put_u64(mgr_inst + 0x20, deck);
+        let classes = g.classes();
+        let r = Reader::new(&g.heap.mem, &classes, OFF);
+        r.read_draft_decks().draft.and_then(|d| d.deck_id)
+    };
+
+    let big_id: i64 = 0x0000_0005_1234_5678;
+    assert_eq!(build(big_id, Some(0x0a)), Some(big_id));
+    assert_eq!(build(big_id, None), Some(big_id));
+    assert_eq!(
+        build(-1, Some(0x0a)),
+        None,
+        "负值 64 位整数不应被当作正卡组 ID"
+    );
+    assert_eq!(
+        build(big_id, Some(0x08)),
+        None,
+        "32 位整型字段不得按 i64 读出邻近字节"
     );
 }

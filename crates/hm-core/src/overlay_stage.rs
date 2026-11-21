@@ -181,22 +181,37 @@ fn stage_card(
         pos: c.pos,
         ..MulliganStageCardVM::default()
     };
-    let personal = i.personal.and_then(|stats| stats.get(&c.card_id)).filter(|row| row.offered > 0);
+    let personal = i
+        .personal
+        .and_then(|stats| stats.get(&c.card_id))
+        .filter(|row| row.offered > 0);
     let personal_tip = personal.map(|row| {
         let keep = pct_text(100.0 * row.kept as f64 / row.offered as f64);
-        card.personal_keep = Some(UiText::with_vars("overlay.mullPersonalValue", [
-            ("rate", keep),
-            ("n", UiText::raw(compact_count(row.offered as f64))),
-        ]));
-        let mut lines = vec![row.source.clone(), UiText::with_vars("overlay.mullPersonalCounts", [
-            ("kept", UiText::raw(row.kept.to_string())),
-            ("offered", UiText::raw(row.offered.to_string())),
-        ])];
+        card.personal_keep = Some(UiText::with_vars(
+            "overlay.mullPersonalValue",
+            [
+                ("rate", keep),
+                ("n", UiText::raw(compact_count(row.offered as f64))),
+            ],
+        ));
+        let mut lines = vec![
+            row.source.clone(),
+            UiText::with_vars(
+                "overlay.mullPersonalCounts",
+                [
+                    ("kept", UiText::raw(row.kept.to_string())),
+                    ("offered", UiText::raw(row.offered.to_string())),
+                ],
+            ),
+        ];
         if row.kept_decided > 0 {
-            lines.push(UiText::with_vars("overlay.mullPersonalWins", [
-                ("wins", UiText::raw(row.kept_wins.to_string())),
-                ("games", UiText::raw(row.kept_decided.to_string())),
-            ]));
+            lines.push(UiText::with_vars(
+                "overlay.mullPersonalWins",
+                [
+                    ("wins", UiText::raw(row.kept_wins.to_string())),
+                    ("games", UiText::raw(row.kept_decided.to_string())),
+                ],
+            ));
         }
         UiText::join(lines, "\n")
     });
@@ -466,7 +481,10 @@ pub(crate) fn opp_hand_markers_vm(hand: &[OppHandCardVM], streamer_mode: bool) -
     let compact = streamer_mode || hand.len() >= MARKER_COMPACT_AT;
     OppHandMarkersVM {
         compact,
-        chips: hand.iter().map(|c| marker_chip(c, compact, streamer_mode)).collect(),
+        chips: hand
+            .iter()
+            .map(|c| marker_chip(c, compact, streamer_mode))
+            .collect(),
     }
 }
 
@@ -487,7 +505,10 @@ fn marker_chip(c: &OppHandCardVM, compact: bool, streamer_mode: bool) -> OppHand
         name: if known && !streamer_mode && (c.coin == Some(true) || c.opening_coin == Some(true)) {
             c.name.clone()
         } else {
-            c.name.as_deref().filter(|_| known && !compact).map(marker_name)
+            c.name
+                .as_deref()
+                .filter(|_| known && !compact)
+                .map(marker_name)
         },
         buffs: c
             .buffs
@@ -1362,7 +1383,11 @@ mod tests {
     fn chips_read_known_and_aged_instead_of_recomputing() {
         let mut aged = opp_card(3, OppHandOrigin::Drawn);
         aged.turns_in_hand = Some(9);
-        assert_eq!(marker_chip(&aged, false, false).aged, None, "没标 aged 就不算久持");
+        assert_eq!(
+            marker_chip(&aged, false, false).aged,
+            None,
+            "没标 aged 就不算久持"
+        );
         aged.aged = Some(true);
         assert_eq!(marker_chip(&aged, false, false).aged, Some(true));
         aged.aged = Some(false);

@@ -16,6 +16,7 @@
 
 pub mod arena_draft;
 pub mod assemble;
+pub mod card_families;
 pub mod data;
 pub mod deck_affect;
 pub mod deck_model;
@@ -26,6 +27,7 @@ pub mod highlights;
 #[cfg(any(test, feature = "test-support"))]
 pub mod meta;
 pub mod once_per_game;
+pub mod opponent_creator_pools;
 pub mod oracles;
 pub mod pools;
 pub mod secrets;
@@ -34,6 +36,7 @@ pub mod start_deck;
 
 use std::path::{Path, PathBuf};
 
+use card_families::CardFamilyTables;
 use data::{RuleDataIssue, RuleLoader};
 use deck_affect::{DeckAffectRule, DeckAffectTables};
 use deck_model::{DeckModelTables, SideboardKind};
@@ -42,6 +45,7 @@ use highlights::{HighlightRule, HighlightTables};
 #[cfg(any(test, feature = "test-support"))]
 use meta::{RuleMetaError, RuleTable};
 use once_per_game::{OncePerGameRule, OncePerGameTables};
+use opponent_creator_pools::OpponentCreatorPoolTables;
 use oracles::{OracleKind, OracleTables};
 use pools::{DrawPoolFilter, PoolKind, PoolTables};
 use secrets::{SecretTables, SecretTrigger, SecretTriggerCtx, SecretTriggerInfo};
@@ -58,7 +62,7 @@ type RuleTableRows = fn(&RuleSet) -> Vec<Result<RuleTable, RuleMetaError>>;
 ///
 /// 写成字面量的三个文件名必须与 `pools` / `deck_affect` / `assemble` 模块私有的 `FILE` 相同。
 #[cfg(any(test, feature = "test-support"))]
-const RULE_FILES: [(&str, RuleTableRows); 11] = [
+const RULE_FILES: [(&str, RuleTableRows); 13] = [
     ("poolRules.json", |s| s.pools.rule_tables()),
     (gen_pool::FILE, |s| s.gen_pool.rule_tables()),
     (oracles::FILE, |s| s.oracles.rule_tables()),
@@ -70,6 +74,10 @@ const RULE_FILES: [(&str, RuleTableRows); 11] = [
     (once_per_game::FILE, |s| s.once_per_game.rule_tables()),
     (start_deck::FILE, |s| s.start_deck.rule_tables()),
     (highlights::FILE, |s| s.highlights.rule_tables()),
+    (opponent_creator_pools::FILE, |s| {
+        s.opponent_creator_pools.rule_tables()
+    }),
+    (card_families::FILE, |s| s.card_families.rule_tables()),
 ];
 
 /// 全部外置规则表的装载结果。
@@ -88,6 +96,8 @@ pub struct RuleSet {
     once_per_game: OncePerGameTables,
     start_deck: StartDeckTables,
     highlights: HighlightTables,
+    opponent_creator_pools: OpponentCreatorPoolTables,
+    card_families: CardFamilyTables,
     game_build: String,
     issues: Vec<RuleDataIssue>,
 }
@@ -130,6 +140,8 @@ impl RuleSet {
         let once_per_game = OncePerGameTables::load(loader);
         let start_deck = StartDeckTables::load(loader);
         let highlights = HighlightTables::load(loader);
+        let opponent_creator_pools = OpponentCreatorPoolTables::load(loader);
+        let card_families = CardFamilyTables::load(loader);
         // 各表的 `verified` 格式已由各自的 `load` 经 `RuleLoader::verified_noted` 留痕（规则表登记本身只在测试 /
         // test-support 下编译，不在这里构建）
         let mut set = Self {
@@ -144,6 +156,8 @@ impl RuleSet {
             once_per_game,
             start_deck,
             highlights,
+            opponent_creator_pools,
+            card_families,
             game_build: loader.rule_game_build().to_owned(),
             issues: loader.issues().to_vec(),
         };
@@ -368,6 +382,37 @@ impl RuleSet {
         self.highlights.highlight_of(card_id)
     }
 
+    /// 虚拟协同机制集合（`highlights.json` 的 `mechanicSets`）判定。
+    pub(crate) fn highlight_mechanic_contains(&self, mechanic: &str, card_id: &str) -> bool {
+        self.highlights.mechanic_set_contains(mechanic, card_id)
+    }
+
+    /// 经核实可指向敌方目标的法术（`highlights.json` 的 `enemyTargetSpells`）。
+    pub(crate) fn is_enemy_target_spell(&self, card: &crate::cards_db::CardData) -> bool {
+        self.highlights.is_enemy_target_spell(card)
+    }
+
+    /// 带 `highlights.json` 虚拟机制集合的高亮过滤器三值匹配。
+    #[must_use]
+    pub fn highlight_filter_matches(
+        &self,
+        db: &dyn crate::cards_db::CardsDb,
+        card: &crate::cards_db::CardData,
+        filter: &GenPoolFilter,
+    ) -> Option<bool> {
+        self.highlights.filter_matches(db, card, filter)
+    }
+
+    /// 对手手牌创建者候选池来源表（`opponentCreatorPools.json`）。
+    pub(crate) fn opponent_creator_pools(&self) -> &OpponentCreatorPoolTables {
+        &self.opponent_creator_pools
+    }
+
+    /// 固定卡牌家族表（碎裂家族 / 发掘宝藏与传说 / 竞技场敌方指向法术来源，`cardFamilies.json`）。
+    pub(crate) fn card_families(&self) -> &CardFamilyTables {
+        &self.card_families
+    }
+
     /* ───────────── 规则表登记（只给金标对拍与规则表校验用，测试 / test-support 下编译） ───────────── */
 
     /// 全部成功登记的规则表，按各模块的收集顺序返回
@@ -487,6 +532,12 @@ mod tests {
         // 全局值 = 第一份（secrets.json）文件头；逐表登记不用它
         // 2026-11-04：8 表按 build 256589 差分复核，记录见补丁 SOP。
         assert_eq!(rules.rule_game_build(), "256589");
+        assert_repo_core_rule_counts(&rules);
+        assert_repo_auxiliary_rule_counts(&rules);
+        assert_repo_rule_table_builds(&rules);
+    }
+
+    fn assert_repo_core_rule_counts(rules: &RuleSet) {
         // R21c / R21d：毒镖陷阱、非公平游戏、扰咒术 + Tavish 的 9 张强化奥秘（70 → 82）；条件 +2、强化版 +6（45 → 53）
         assert_eq!(rules.secrets().triggers().len(), 82);
         assert_eq!(rules.secrets().conditions().len(), 56);
@@ -497,7 +548,10 @@ mod tests {
         // 秘制配料 JAIL_201 的随机德鲁伊牌不限类型，保留手写定义。
         assert_eq!(rules.gen_pool().manual().len(), 696);
         for source in ["UNG_916e", "VAC_941", "TIME_619t"] {
-            assert!(rules.gen_pool().manual().contains_key(source), "{source} 须保留手写候选");
+            assert!(
+                rules.gen_pool().manual().contains_key(source),
+                "{source} 须保留手写候选"
+            );
             assert!(!rules.gen_pool().generated().contains_key(source));
         }
         assert_eq!(rules.oracles().rules().len(), 10);
@@ -522,18 +576,10 @@ mod tests {
                 ("TERRAN", 14)
             ]
         );
-        // 37.0 黑暗帝国的统治：BE_008 / BE_094 / BE_566 / BE_728 / BE_993（15 → 20）；
-        // R18 补给线增益半张 CATA_820t2（→ 21）；R21a 牌库高亮 7 条（→ 28）；
-        // `card-support-questions.md` Q16 不分减费 / 加成的“受影响的牌”3 条（→ 31）；`card-support-questions.md` Q14 给牌库里“其他”牌加成的 3 条（→ 34）
-        // `card-support-questions.md` Q14 绿色拉法姆 `TIME_005t2` 加成手牌里的其他拉法姆（→ 35）
         assert_eq!(rules.deck_affect().rules().len(), 35);
-        // 「复制对手牌」的生成者（卡文「复制对手 / 敌方的牌进手牌或牌库」）
-        let creators = rules
-            .rule_tables()
-            .into_iter()
-            .find(|t| t.name == "COPIED_FROM_OPPONENT_CREATORS")
-            .map(|t| t.ids.len());
-        assert_eq!(creators, Some(50));
+    }
+
+    fn assert_repo_auxiliary_rule_counts(rules: &RuleSet) {
         let table_len = |name: &str| {
             rules
                 .rule_tables()
@@ -541,35 +587,26 @@ mod tests {
                 .find(|t| t.name == name)
                 .map(|t| t.ids.len())
         };
-        // Q16（card-support-questions.md）：牌库清单与条件规则分别计数；
-        // 条件包含当前牌库、起始卡组和手牌状态，不能互换查询时点。
+        assert_eq!(table_len("COPIED_FROM_OPPONENT_CREATORS"), Some(50));
         assert_eq!(table_len("DECK_LIST_RULES"), Some(2));
-        // Includes the eight cards whose effect requires ten permanent mana crystals.
         assert_eq!(table_len("DECK_CONDITION_RULES"), Some(87));
-        // 给手牌赋予亡语的附魔——骑士塔瑞萨 `DRG_235e`、装备瓦兰奈尔 `LOOT_500e`（卡文核过：
-        // 附魔自带 Deathrattle，来源卡写「in your hand」；给场上随从的不收）
         assert_eq!(table_len("DEATHRATTLE_GRANTING_ENCHANTMENTS"), Some(2));
-        // 专用计数器白名单登记总数，任何表新增或删除都须同步核对该断言。
         assert_eq!(rules.special_counters().tables().len(), 98);
-        // 此前写死在 tracker 里的卡号迁进各表的新段
         assert_eq!(rules.secrets().faceless_enigma().len(), 1);
         assert_eq!(rules.secrets().past_secret_enchantments().len(), 3);
         assert_eq!(rules.oracles().fizzle_sources().len(), 1);
         assert_eq!(rules.deck_affect().passive_hero_powers().len(), 1);
         assert_eq!(rules.deck_model().setup_deck_copy_creators().len(), 1);
-        // Standard 16 and wild 37 rows normalize to 50 distinct creator keys.
         assert_eq!(rules.deck_model().unreliable_creators().len(), 50);
         let parents = rules.deck_model().creator_display_parents();
         assert_eq!(parents.len(), 32);
         assert_eq!(parents.get("GDB_874e").map(String::as_str), Some("GDB_874"));
-        // `card-support-questions.md` Q17 第 4 批：治疗量 `AMOUNT_HEALED_THIS_GAME`（23 → 24）；
-        // 第 5a 批：魔网额外触发、小行星额外伤害（24 → 26）；第 5b 批：塔雅的 `EXTRA_ANIMAL_COMPANION`（26 → 27）
         assert_eq!(rules.special_counters().player_counter_tags().len(), 27);
         assert_eq!(rules.deck_model().sideboards().len(), 4);
         assert_eq!(rules.deck_model().taint_on_play().len(), 7);
         assert_eq!(rules.deck_model().consumed_at_start().len(), 1);
-        // 静态高亮表按来源卡号登记，多分支保留各自区域。
-        assert_eq!(rules.highlights().rules().len(), 901);
+        // 静态高亮表按来源卡号登记，多分支保留各自区域（891 显式 + 20 sharedWith = 911）。
+        assert_eq!(rules.highlights().rules().len(), 911);
         assert_eq!(
             rules
                 .highlights()
@@ -577,17 +614,18 @@ mod tests {
                 .values()
                 .filter(|r| r.branches.is_some())
                 .count(),
-            101
+            116
         );
+        assert_eq!(rules.opponent_creator_pools().sources().len(), 376);
+        assert_eq!(rules.card_families().shatter_families().len(), 5);
+    }
 
+    fn assert_repo_rule_table_builds(rules: &RuleSet) {
         let (tables, bad) = rules.rule_tables_checked();
         assert!(bad.is_empty(), "登记失败：{bad:?}");
-        // 每张表的 gameBuild 取自己文件头，不被第一份文件的值统一覆盖——
-        // deckModel.json 按 build 256589 核过，登记出来须保留这一版本。
         for t in tables.iter().filter(|t| t.name.starts_with("DECK_MODEL_")) {
             assert_eq!(t.game_build.as_deref(), Some("256589"), "{}", t.name);
         }
-        // 逐文件：登记值 = 该文件头（文件头的值直接读 JSON，不经装表逻辑）
         for (file, t) in rules.rule_tables_by_file() {
             let text = std::fs::read_to_string(repo_rules_dir().join(file)).expect("读规则文件");
             let doc: serde_json::Value = serde_json::from_str(&text).expect("规则文件是 JSON");

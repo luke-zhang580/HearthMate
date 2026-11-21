@@ -9,7 +9,7 @@
 //! 强行 `i64` 会丢失这一信息。金标比对按 `hm_golden::json_eq_canonical`，
 //! `150` 与 `150.0` 视为相等。
 
-use crate::cards::{card_id_lookup_keys, strip_set_prefix};
+use crate::cards::{card_id_lookup_keys, mixed_case_core_alias, strip_set_prefix};
 use crate::meta::MetaCardStats;
 use indexmap::IndexMap;
 use regex::Regex;
@@ -336,33 +336,42 @@ impl DraftSample {
     }
 }
 
-/// 竞技场统计优先用精确卡号。额外配对来自 Firestone 19.3.2 的 counterpartCards，
-/// 两边在 256589 卡库的卡文、类型、职业、费用、身材和稀有度相同。
+#[derive(Deserialize)]
+struct ArenaReprintsFile {
+    pairs: Vec<[String; 2]>,
+}
+
+/// 经核实的竞技场重印版本对照表（见 `crates/hm-data/data/arena-reprints.json`）。
+static ARENA_REPRINTS: LazyLock<IndexMap<String, String>> = LazyLock::new(|| {
+    match serde_json::from_str::<ArenaReprintsFile>(include_str!("../../data/arena-reprints.json"))
+    {
+        Ok(file) => file.pairs.into_iter().map(|[a, b]| (a, b)).collect(),
+        Err(err) => {
+            tracing::error!(%err, "failed to parse bundled arena-reprints.json");
+            IndexMap::new()
+        }
+    }
+});
+
+/// 竞技场统计优先用精确卡号，再按 `arena-reprints.json` 查经核实的重印对照与 `Core_` 混写别名。
 #[must_use]
 pub fn arena_stat_id_keys(card_id: &str) -> Vec<String> {
     let id = card_id.trim();
     if id.is_empty() {
         return Vec::new();
     }
-    let counterpart = match strip_set_prefix(id) {
-        "EDR_004_2026" => Some("CORE_EDR_004"),
-        "EDR_004" => Some("CORE_EDR_004_2026"),
-        "WON_096" => Some("LOE_023"),
-        "LOE_023" => Some("CORE_WON_096"),
-        "WON_337" => Some("KAR_091"),
-        "KAR_091" => Some("CORE_WON_337"),
-        "WON_350" => Some("CFM_940"),
-        "CFM_940" => Some("CORE_WON_350"),
-        "WON_351" => Some("CFM_325"),
-        "CFM_325" => Some("CORE_WON_351"),
-        _ => None,
-    };
+    let counterpart = ARENA_REPRINTS.get(strip_set_prefix(id)).map(String::as_str);
     let mut keys = Vec::new();
     for version in std::iter::once(id).chain(counterpart) {
-        keys.extend(card_id_lookup_keys(version));
-        let mixed_case = format!("Core_{}", strip_set_prefix(version));
-        if !keys.contains(&mixed_case) {
-            keys.push(mixed_case);
+        for key in card_id_lookup_keys(version) {
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+        if let Some(mixed_case) = mixed_case_core_alias(version) {
+            if !keys.contains(&mixed_case) {
+                keys.push(mixed_case);
+            }
         }
     }
     keys
@@ -493,9 +502,7 @@ pub fn parse_arena_card_stats(
         .iter()
         .filter(|(id, _)| !out.contains_key(**id))
         .filter_map(|(&id, draft)| {
-            let counterpart = arena_stat_id_keys(id)
-                .iter()
-                .find_map(|key| out.get(key));
+            let counterpart = arena_stat_id_keys(id).iter().find_map(|key| out.get(key));
             let mut entry = counterpart.cloned().unwrap_or_default();
             draft.apply_to(&mut entry);
             (counterpart != Some(&entry)).then(|| (id.to_owned(), entry))
@@ -599,21 +606,33 @@ pub fn parse_arena_class_stats(json: &Value) -> IndexMap<String, ArenaClassCloud
             continue;
         };
         let key = class.to_lowercase();
-        let row = out.entry(key.clone()).or_insert_with(|| ArenaClassCloudStat {
-            player_class: key,
-            ..ArenaClassCloudStat::default()
-        });
+        let row = out
+            .entry(key.clone())
+            .or_insert_with(|| ArenaClassCloudStat {
+                player_class: key,
+                ..ArenaClassCloudStat::default()
+            });
         row.games += games;
         row.wins += wins;
         row.wr = 100.0 * row.wins / row.games;
-        if let Some(power) = raw.get("playerHeroPower").and_then(Value::as_str)
+        if let Some(power) = raw
+            .get("playerHeroPower")
+            .and_then(Value::as_str)
             .filter(|power| !power.is_empty() && power.len() <= 81)
         {
-            let sample = row.hero_powers.entry(power.to_ascii_uppercase()).or_default();
+            let sample = row
+                .hero_powers
+                .entry(power.to_ascii_uppercase())
+                .or_default();
             sample.games += games;
             sample.wins += wins;
         }
-        for matchup in raw.get("matchups").and_then(Value::as_array).into_iter().flatten() {
+        for matchup in raw
+            .get("matchups")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
             let Some(opponent) = matchup
                 .get("opponentClass")
                 .and_then(Value::as_str)
@@ -624,7 +643,10 @@ pub fn parse_arena_class_stats(json: &Value) -> IndexMap<String, ArenaClassCloud
             let Some((games, wins)) = arena_class_counts(matchup) else {
                 continue;
             };
-            let stats = row.matchups.entry(opponent.to_ascii_lowercase()).or_default();
+            let stats = row
+                .matchups
+                .entry(opponent.to_ascii_lowercase())
+                .or_default();
             stats.games += games;
             stats.wins += wins;
         }
@@ -1840,6 +1862,20 @@ mod tests {
         }));
         let merged = parse_arena_card_stats(&matches, Some(&draft));
         assert_eq!(merged["CORE_EDR_004_2026"].offered_n, Some(90.0));
+    }
+
+    #[test]
+    fn arena_stat_keys_handle_mixed_case_core_and_independent_core_card() {
+        let matches = json!({"stats": [
+            {"cardId": "CORE_CS2_029", "stats": {"decksWithCard": 400, "decksWithCardThenWin": 220}}
+        ]});
+        let draft = json!({"stats": [
+            {"cardId": "Core_CS2_029", "statsByWins": {"0": {"offered": 150, "picked": 75}}}
+        ]});
+        let merged = parse_arena_card_stats(&matches, Some(&draft));
+        assert_eq!(merged["CORE_CS2_029"].offered_n, Some(150.0));
+        assert_eq!(merged["CORE_CS2_029"].pick_rate, Some(50.0));
+        assert_eq!(arena_stat_id_keys("CORE_EDR_001"), vec!["CORE_EDR_001"]);
     }
 
     #[test]

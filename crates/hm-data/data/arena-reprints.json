@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "verifiedBuild": 256589,
+  "src": "Firestone 19.3.2 counterpartCards；两边在 256589 卡库的卡文、类型、职业、费用、身材和稀有度相同（DATA-03）",
+  "pairs": [
+    ["EDR_004_2026", "CORE_EDR_004"],
+    ["EDR_004", "CORE_EDR_004_2026"],
+    ["WON_096", "LOE_023"],
+    ["LOE_023", "CORE_WON_096"],
+    ["WON_337", "KAR_091"],
+    ["KAR_091", "CORE_WON_337"],
+    ["WON_350", "CFM_940"],
+    ["CFM_940", "CORE_WON_350"],
+    ["WON_351", "CFM_325"],
+    ["CFM_325", "CORE_WON_351"]
+  ]
+}

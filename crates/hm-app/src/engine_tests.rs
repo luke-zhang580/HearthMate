@@ -1094,7 +1094,11 @@ fn ingest_alert_flip_is_reported_to_the_driver() {
     assert!(alert(&e).is_none());
     assert!(e.take_changed());
     e.feed_power(&real_log_head(400), false);
-    assert_ne!(e.power_revision(), hover_revision, "实际对局事件刷新悬停详情");
+    assert_ne!(
+        e.power_revision(),
+        hover_revision,
+        "实际对局事件刷新悬停详情"
+    );
 }
 
 #[test]

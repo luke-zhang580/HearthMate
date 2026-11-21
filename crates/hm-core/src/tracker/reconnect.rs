@@ -146,7 +146,9 @@ pub fn capture_reconnect_history(cs: &ConstructedSession) -> ReconnectHistory {
             opp_known_secrets: cs.opp_known_secrets.clone(),
             secret_creators: cs.secret_creators.clone(),
             secret_hand_origins: cs.secret_hand_origins.clone(),
-            secret_classes: cs.secret_classes.iter()
+            secret_classes: cs
+                .secret_classes
+                .iter()
                 .filter(|(entity, _)| cs.active_secrets.contains_key(*entity))
                 .map(|(entity, class)| (*entity, class.clone()))
                 .collect(),
@@ -157,7 +159,9 @@ pub fn capture_reconnect_history(cs: &ConstructedSession) -> ReconnectHistory {
 /// 恢复 history 组（无条件）；对手手牌 / 我方「获得」与对手奥秘三张不整表还原，放进重放基线。
 pub fn restore_reconnect_history(cs: &mut ConstructedSession, h: &ReconnectHistory) {
     cs.history = h.state.clone();
-    for batch in cs.history.beatrix_batches.values_mut() { batch.lose_live_positions(); }
+    for batch in cs.history.beatrix_batches.values_mut() {
+        batch.lose_live_positions();
+    }
     cs.reconnect_board_replay.void_cards = std::mem::take(&mut cs.history.void_cards);
     // 恢复的牌库来自断线前卡库，重新查询时不能沿用旧的卡号缓存。
     cs.history.opp_deck.invalidate_lookup();

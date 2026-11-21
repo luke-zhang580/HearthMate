@@ -41,12 +41,18 @@ pub(crate) fn discover_source_class_on_empty_pool<'a>(
     cards: &[CardData],
 ) -> Option<&'a str> {
     if !discover_class_fallback_applies(filter)
-        || cards.iter().any(|card| strip_set_prefix(&card.id) != strip_set_prefix(source))
+        || cards
+            .iter()
+            .any(|card| strip_set_prefix(&card.id) != strip_set_prefix(source))
     {
         return None;
     }
     let card = db.get_by_alias(source)?;
-    let fallback = match card.classes.as_deref().filter(|classes| !classes.is_empty()) {
+    let fallback = match card
+        .classes
+        .as_deref()
+        .filter(|classes| !classes.is_empty())
+    {
         Some([fallback]) => Some(fallback.as_str()),
         None => card.card_class.as_deref(),
         _ => None,
@@ -61,8 +67,14 @@ fn discover_class_fallback_applies(filter: &GenPoolFilter) -> bool {
     ) && filter.exclude_self != Some(false)
         && filter.any_class != Some(true)
         && filter.exclude_player_class != Some(true)
-        && filter.pool_classes.as_deref().is_none_or(|classes| classes.is_empty())
-        && filter.any.iter().flatten()
+        && filter
+            .pool_classes
+            .as_deref()
+            .is_none_or(|classes| classes.is_empty())
+        && filter
+            .any
+            .iter()
+            .flatten()
             .all(|sub| discover_class_fallback_applies(&filter.merged_for_any_branch(sub)))
 }
 
@@ -247,7 +259,11 @@ fn card_matches_gen_pool_fields(card: &GenPoolCard, filter: &GenPoolFilter) -> b
         return false;
     }
     if let Some(excluded) = &filter.exclude_type {
-        if card.card_type.as_ref().is_none_or(|kind| kind.is_empty() || kind == "INVALID" || kind == excluded) {
+        if card
+            .card_type
+            .as_ref()
+            .is_none_or(|kind| kind.is_empty() || kind == "INVALID" || kind == excluded)
+        {
             return false;
         }
     }

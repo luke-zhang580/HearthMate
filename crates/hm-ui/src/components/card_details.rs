@@ -39,8 +39,13 @@ pub(crate) async fn fetch_excavate_preview(context: CardQueryContext) -> Option<
         context: CardQueryContext,
         excavate_counter: bool,
     }
-    let args = CounterArgs { context, excavate_counter: true };
-    match crate::bridge::cmd_reply_with("get_card_details", &args, crate::tree_de::card_detail).await {
+    let args = CounterArgs {
+        context,
+        excavate_counter: true,
+    };
+    match crate::bridge::cmd_reply_with("get_card_details", &args, crate::tree_de::card_detail)
+        .await
+    {
         Ok(IpcReply::Data(detail)) => detail,
         _ => None,
     }

@@ -23,7 +23,12 @@ pub(super) fn discover_row(tr: Tr, c: &DiscoverCardVM) -> HudRowData {
     let arena_observation = (c.in_arena_pool == Some(true)).then(|| {
         c.arena_discover_sample_patch.map_or_else(
             || tr.get("overlay.discoverInPool"),
-            |patch| tr.fmt("overlay.discoverInPoolPatch", &[("patch", &patch.to_string())]),
+            |patch| {
+                tr.fmt(
+                    "overlay.discoverInPoolPatch",
+                    &[("patch", &patch.to_string())],
+                )
+            },
         )
     });
     // 胜率 0–100，取整后按整数写（不走浮点格式化）
@@ -31,7 +36,12 @@ pub(super) fn discover_row(tr: Tr, c: &DiscoverCardVM) -> HudRowData {
         c.wr.filter(|w| w.is_finite())
             .map(|w| (js_round(w) as i64).to_string());
     let delta = c.arena_drawn_delta.filter(|d| d.is_finite()).map(|d| {
-        let signed = format!("{d:+.1}");
+        let body = crate::pages::to_fixed(d, 1);
+        let signed = if body.starts_with('-') {
+            body
+        } else {
+            format!("+{body}")
+        };
         tr.fmt("overlay.discoverArenaImpact", &[("n", &signed)])
     });
     let wr_text = wr
@@ -98,7 +108,8 @@ fn discover_view(m: DiscoverModel) -> AnyView {
         .map(|(row, gift)| match gift {
             Some(gift) => view! {
                 <div class="discover-gift-pair">{hud_row(row)}{hud_row(gift)}</div>
-            }.into_any(),
+            }
+            .into_any(),
             None => hud_row(row).into_any(),
         })
         .collect_view();
@@ -130,25 +141,35 @@ pub(crate) fn DiscoverSection() -> impl IntoView {
                 .filter(|d| !d.cards.is_empty())
                 .map(|d| DiscoverModel {
                     head: discover_head(tr, d),
-                    rows: d.cards.iter().map(|c| {
-                        let gift = c.dark_gift.as_ref().map(|g| HudRowData {
-                            entity_id: Some(g.entity_id),
-                            card_id: g.card_id.clone(),
-                            name: g.name.clone(),
-                            cost: g.cost,
-                            class: row_class(false, &[]),
-                            ..HudRowData::default()
-                        });
-                        (discover_row(tr, c), gift)
-                    }).collect(),
+                    rows: d
+                        .cards
+                        .iter()
+                        .map(|c| {
+                            let gift = c.dark_gift.as_ref().map(|g| HudRowData {
+                                entity_id: Some(g.entity_id),
+                                card_id: g.card_id.clone(),
+                                name: g.name.clone(),
+                                cost: g.cost,
+                                class: row_class(false, &[]),
+                                ..HudRowData::default()
+                            });
+                            (discover_row(tr, c), gift)
+                        })
+                        .collect(),
                 })
         })
     });
     swap_block(
         model,
-        |m: &DiscoverModel| rows_shape(false, m.rows.iter().flat_map(|(row, gift)| {
-            std::iter::once(row.card_id.as_str()).chain(gift.iter().map(|g| g.card_id.as_str()))
-        })),
+        |m: &DiscoverModel| {
+            rows_shape(
+                false,
+                m.rows.iter().flat_map(|(row, gift)| {
+                    std::iter::once(row.card_id.as_str())
+                        .chain(gift.iter().map(|g| g.card_id.as_str()))
+                }),
+            )
+        },
         discover_view,
         &[PanelName::Deck],
     )
@@ -211,7 +232,8 @@ mod tests {
         assert!(!row.cnt_best);
         assert_eq!(
             row.tip,
-            Some(format!("{} · {}",
+            Some(format!(
+                "{} · {}",
                 tr.fmt("overlay.discoverWrSample", &[("n", "55"), ("s", "1200")]),
                 tr.fmt("overlay.discoverInPoolPatch", &[("patch", "255130")]),
             ))

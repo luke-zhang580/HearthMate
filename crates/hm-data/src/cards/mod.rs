@@ -35,7 +35,9 @@ pub mod snapshot;
 
 pub use db::CardsDb;
 
-pub use hm_core::card_id::{card_id_lookup_keys, is_the_coin, strip_set_prefix};
+pub use hm_core::card_id::{
+    card_id_lookup_keys, is_the_coin, mixed_case_core_alias, strip_set_prefix,
+};
 pub use hm_core::cards_db::{CardData, RuneCost};
 pub use hm_core::collate::{compare_card_name, compare_key};
 

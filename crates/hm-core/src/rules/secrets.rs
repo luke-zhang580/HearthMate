@@ -239,7 +239,9 @@ impl SecretTriggerCtx {
             has_redirect_target: extra.has_redirect_target.or(self.has_redirect_target),
             died_has_deathrattle: extra.died_has_deathrattle.or(self.died_has_deathrattle),
             owner_death_survivor: extra.owner_death_survivor.or(self.owner_death_survivor),
-            died_turn_after_hand_play: extra.died_turn_after_hand_play.or(self.died_turn_after_hand_play),
+            died_turn_after_hand_play: extra
+                .died_turn_after_hand_play
+                .or(self.died_turn_after_hand_play),
             is_actor_turn: extra.is_actor_turn.or(self.is_actor_turn),
             owner_has_unknown_in_play: extra
                 .owner_has_unknown_in_play
@@ -357,7 +359,11 @@ impl SecretTables {
         let aliases =
             loader.string_record_noted(FILE, "aliases", raw.and_then(|v| v.get("aliases")));
         let fixed_creator_secrets = loader
-            .string_list_record_noted(FILE, "fixedCreatorSecrets", raw.and_then(|v| v.get("fixedCreatorSecrets")))
+            .string_list_record_noted(
+                FILE,
+                "fixedCreatorSecrets",
+                raw.and_then(|v| v.get("fixedCreatorSecrets")),
+            )
             .into_iter()
             .filter(|(_, secrets)| !secrets.is_empty())
             .collect();
@@ -433,7 +439,9 @@ impl SecretTables {
 
     /// Fixed secret subset of an effect that also produces other kinds of cards.
     pub(super) fn fixed_creator_secrets(&self, card_id: &str) -> Option<&[String]> {
-        self.fixed_creator_secrets.get(strip_set_prefix(card_id)).map(Vec::as_slice)
+        self.fixed_creator_secrets
+            .get(strip_set_prefix(card_id))
+            .map(Vec::as_slice)
     }
 
     /// 无面谜团一类的牌（基础 id → dbfId）。
@@ -767,8 +775,10 @@ pub fn eval_secret_clause(clause: &SecretConditionClause, c: &SecretTriggerCtx) 
             let size = if owner { c.owner_hand_size } else { None };
             matches!((value, size), (Some(v), Some(s)) if s < v)
         }
-        Op::HandFree => owner
-            && matches!((c.owner_hand_size, c.owner_hand_limit), (Some(n), Some(limit)) if n < limit),
+        Op::HandFree => {
+            owner
+                && matches!((c.owner_hand_size, c.owner_hand_limit), (Some(n), Some(limit)) if n < limit)
+        }
         Op::MinionsAtLeast => {
             let n = minions_of(c, side);
             matches!((value, n), (Some(v), Some(n)) if n >= v)

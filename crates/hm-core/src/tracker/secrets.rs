@@ -60,16 +60,25 @@ fn drawn_school_matches(card: &CardData, filter: &DrawPoolFilter) -> bool {
 impl Tracker {
     /// Transfer the generation evidence before the hand slot is removed.
     pub(super) fn note_secret_from_hand(&mut self, ev: &ZoneEv<'_>) {
-        if ev.from != "HAND" || ev.to != "SECRET" || !ev.block_ctx.entering_secret
+        if ev.from != "HAND"
+            || ev.to != "SECRET"
+            || !ev.block_ctx.entering_secret
             || !ev.card_id.is_empty()
-            || ev.controller <= 0 || ev.controller == self.cs.my_player_id
-            || ev.from_controller.is_some() || ev.synthesized_snapshot
-            || ev.identity_changed || ev.block_ctx.in_game_reset
+            || ev.controller <= 0
+            || ev.controller == self.cs.my_player_id
+            || ev.from_controller.is_some()
+            || ev.synthesized_snapshot
+            || ev.identity_changed
+            || ev.block_ctx.in_game_reset
         {
             return;
         }
-        let Some(saved) = self.secret_from_hand(ev) else { return };
-        self.cs.secret_creators.insert(ev.entity_id, saved.source.clone());
+        let Some(saved) = self.secret_from_hand(ev) else {
+            return;
+        };
+        self.cs
+            .secret_creators
+            .insert(ev.entity_id, saved.source.clone());
         self.cs.secret_hand_origins.insert(ev.entity_id, saved);
     }
 
@@ -79,76 +88,80 @@ impl Tracker {
             if hand.forged_in_hand || !super::constructed::is_play_move(ev) {
                 return None;
             }
-            let mut saved = SecretHandOrigin {
-                source: crate::card_id::DEJA_VU.to_owned(),
-                entity: pool.source_entity,
-                controller: ev.controller,
-                proxy: None,
-                action: Some(pool.play_seq?),
-                candidates: Box::default(),
-                creator_conflicted: false,
-                deck_cast: false,
-                pending_direct_actor: None,
-            };
+            let mut saved = SecretHandOrigin::new(
+                crate::card_id::DEJA_VU,
+                pool.source_entity,
+                ev.controller,
+                Some(pool.play_seq?),
+            );
             if !saved.matches_origin(ev.block_ctx.origin.as_deref()?) {
                 return None;
             }
             if pool.unknown_count == 0 {
-                saved.candidates = pool.cards.values().filter(|id| self.is_secret_card(Some(id)))
-                    .cloned().collect();
+                saved.candidates = pool
+                    .cards
+                    .values()
+                    .filter(|id| self.is_secret_card(Some(id)))
+                    .cloned()
+                    .collect();
             }
             return Some(saved);
         }
-        if let Some((seq, pick)) = hand.attack_pool_play_seq.zip(self.confirmed_attack_pool_pick(hand)) {
+        if let Some((seq, pick)) = hand
+            .attack_pool_play_seq
+            .zip(self.confirmed_attack_pool_pick(hand))
+        {
             if hand.forged_in_hand || !super::constructed::is_play_move(ev) {
                 return None;
             }
-            let mut saved = SecretHandOrigin {
-                source: pick.creator.to_owned(),
-                entity: pick.source_entity,
-                controller: ev.controller,
-                proxy: None,
-                action: Some(seq),
-                candidates: Box::default(),
-                creator_conflicted: false,
-                deck_cast: false,
-                pending_direct_actor: None,
-            };
+            let mut saved =
+                SecretHandOrigin::new(pick.creator, pick.source_entity, ev.controller, Some(seq));
             if !saved.matches_origin(ev.block_ctx.origin.as_deref()?) {
                 return None;
             }
             if let Some(pool) = pick.attack.and_then(|attack| {
-                self.attack_generated_pool(pick.creator, attack, MatchSide::Opp, &hand.generation_hero)
+                self.attack_generated_pool(
+                    pick.creator,
+                    attack,
+                    MatchSide::Opp,
+                    &hand.generation_hero,
+                )
             }) {
-                saved.candidates = pool.cards.into_iter()
+                saved.candidates = pool
+                    .cards
+                    .into_iter()
                     .filter(|card| self.is_secret_card(Some(&card.card_id)))
                     .map(|card| card.card_id)
                     .collect();
             }
             return Some(saved);
         }
-        let source = hand.creator_pool_actor.as_ref()?.displayed_source_card_id.as_deref()
+        let source = hand
+            .creator_pool_actor
+            .as_ref()?
+            .displayed_source_card_id
+            .as_deref()
             .or(hand.creator_card_id.as_deref())?;
         let actor = self.confirmed_creator_pool_actor(hand, source)?;
         if actor.side != MatchSide::Opp || hand.forged_in_hand {
             return None;
         }
-        let mut saved = SecretHandOrigin {
-            source: source.to_owned(),
-            entity: actor.displayed_source.or_else(|| ev.block_ctx.creator_entity_id.map(|id| id.get()))?,
-            controller: ev.controller,
-            proxy: actor.dark_gift_proxy,
-            action: actor.action.as_ref().map(|action| action.seq()),
-            candidates: Box::default(),
-            creator_conflicted: false,
-            deck_cast: false,
-            pending_direct_actor: None,
-        };
+        let mut saved = SecretHandOrigin::new(
+            source,
+            actor
+                .displayed_source
+                .or_else(|| ev.block_ctx.creator_entity_id.map(|id| id.get()))?,
+            ev.controller,
+            actor.action.as_ref().map(|action| action.seq()),
+        );
+        saved.proxy = actor.dark_gift_proxy;
         if !saved.matches_origin(ev.block_ctx.origin.as_deref()?) {
             return None;
         }
         saved.candidates = self.secret_candidates_at_birth(
-            source, self.shared_creator_filter(source, ev.entity_id), actor,
+            source,
+            self.shared_creator_filter(source, ev.entity_id),
+            actor,
         );
         Some(saved)
     }
@@ -163,34 +176,53 @@ impl Tracker {
             .and_then(|filter| self.related_filter_for_birth(source, filter, Some(actor)))
             .filter(|pool| {
                 pool.unknown_count.unwrap_or_default() == 0
-                    && pool.branches.iter().flatten().all(|branch| {
-                        branch.unknown_count.unwrap_or_default() == 0
-                    })
+                    && pool
+                        .branches
+                        .iter()
+                        .flatten()
+                        .all(|branch| branch.unknown_count.unwrap_or_default() == 0)
             })
         else {
             return Box::default();
         };
-        pool.cards.into_iter()
-            .chain(pool.branches.into_iter().flatten().flat_map(|branch| branch.cards))
+        pool.cards
+            .into_iter()
+            .chain(
+                pool.branches
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|branch| branch.cards),
+            )
             .filter(|card| self.is_secret_card(Some(&card.card_id)))
             .map(|card| card.card_id)
-            .collect::<IndexSet<_>>().into_iter().collect()
+            .collect::<IndexSet<_>>()
+            .into_iter()
+            .collect()
     }
 
     /// A battlecry or spell can create the secret directly, with no hand slot to preserve.
     pub(super) fn note_direct_secret_birth(&mut self, ev: &ZoneEv<'_>) {
-        if !matches!(ev.from, "CREATED" | "SETASIDE") || ev.to != "SECRET"
-            || !ev.block_ctx.entering_secret || ev.controller <= 0 || self.cs.my_player_id <= 0
-            || ev.controller == self.cs.my_player_id || ev.from_controller.is_some()
-            || ev.synthesized_snapshot || ev.setup_phase || ev.identity_changed
-            || ev.block_ctx.in_game_reset || !self.cs.active_secrets.contains_key(&ev.entity_id)
+        if !matches!(ev.from, "CREATED" | "SETASIDE")
+            || ev.to != "SECRET"
+            || !ev.block_ctx.entering_secret
+            || ev.controller <= 0
+            || self.cs.my_player_id <= 0
+            || ev.controller == self.cs.my_player_id
+            || ev.from_controller.is_some()
+            || ev.synthesized_snapshot
+            || ev.setup_phase
+            || ev.identity_changed
+            || ev.block_ctx.in_game_reset
+            || !self.cs.active_secrets.contains_key(&ev.entity_id)
         {
             return;
         }
         let (Some(source), Some(entity)) = (
             ev.block_ctx.draw_source_card_id.as_deref(),
             ev.block_ctx.block_source_entity,
-        ) else { return };
+        ) else {
+            return;
+        };
         let wisdomball = source == crate::card_id::MAGIC_WISDOMBALL;
         if !wisdomball && !self.direct_collectible_spell_source(source) {
             return;
@@ -199,7 +231,10 @@ impl Tracker {
             // End-of-turn weapon casts have their own source and no hand PLAY.
             None
         } else if let Some((seq, replaced)) = &ev.block_ctx.orion_secret_trigger {
-            Some(CreatorPoolAction::SecretTrigger { seq: *seq, replaced: replaced.clone() })
+            Some(CreatorPoolAction::SecretTrigger {
+                seq: *seq,
+                replaced: replaced.clone(),
+            })
         } else if let Some(seq) = ev.block_ctx.related_pool_play_seq {
             Some(CreatorPoolAction::Play(seq))
         } else {
@@ -207,24 +242,21 @@ impl Tracker {
         };
         let seq = action.as_ref().map(CreatorPoolAction::seq);
         let actor = self.direct_pool_actor(ev.controller, entity, source, action);
-        let candidates = self.secret_candidates_at_birth(source, self.rules.gen_pool_of(source), &actor);
-        let mut saved = SecretHandOrigin {
-            source: source.to_owned(),
-            entity,
-            controller: ev.controller,
-            proxy: None,
-            action: seq,
-            candidates,
-            creator_conflicted: false,
-            deck_cast: false,
-            pending_direct_actor: Some(Box::new(actor)),
-        };
+        let candidates =
+            self.secret_candidates_at_birth(source, self.rules.gen_pool_of(source), &actor);
+        let mut saved = SecretHandOrigin::new(source, entity, ev.controller, seq);
+        saved.candidates = candidates;
+        saved.pending_direct_actor = Some(Box::new(actor));
         let mut confirmed = false;
         if let Some(origin) = ev.block_ctx.origin.as_deref() {
-            let has_creator = origin.creator.iter().chain(origin.displayed_creator.iter())
+            let has_creator = origin
+                .creator
+                .iter()
+                .chain(origin.displayed_creator.iter())
                 .any(|creator| creator.entity_id > 0);
             confirmed = saved.matches_origin(origin);
-            if origin.identity_changed || origin.forged == Some(true)
+            if origin.identity_changed
+                || origin.forged == Some(true)
                 || origin.transformed_from_card.is_some_and(|dbf| dbf > 0)
             {
                 return;
@@ -242,9 +274,15 @@ impl Tracker {
     }
 
     pub(super) fn note_secret_origin_creator(
-        &mut self, entity: i64, controller: i64, source: i64, source_id: &str,
+        &mut self,
+        entity: i64,
+        controller: i64,
+        source: i64,
+        source_id: &str,
     ) {
-        let Some(saved) = self.cs.secret_hand_origins.get_mut(&entity) else { return };
+        let Some(saved) = self.cs.secret_hand_origins.get_mut(&entity) else {
+            return;
+        };
         if saved.deck_cast || saved.creator_conflicted {
             return;
         }
@@ -260,7 +298,9 @@ impl Tracker {
                 PlayedPoolEvidence::Creator { revealed, .. }
                 | PlayedPoolEvidence::Attacks { revealed, .. }
                 | PlayedPoolEvidence::HandCopy { revealed, .. },
-            ) = saved.action.and_then(|seq| self.cs.history.opp_play_pools.get_mut(&(saved.entity, seq)))
+            ) = saved
+                .action
+                .and_then(|seq| self.cs.history.opp_play_pools.get_mut(&(saved.entity, seq)))
             {
                 revealed.shift_remove(&entity);
             }
@@ -269,7 +309,9 @@ impl Tracker {
         if controller != saved.controller {
             return;
         }
-        let Some(mut actor) = saved.pending_direct_actor.take() else { return };
+        let Some(mut actor) = saved.pending_direct_actor.take() else {
+            return;
+        };
         let source_id = saved.source.clone();
         actor.confirmed_by_creator = true;
         self.cs.secret_creators.insert(entity, source_id.clone());
@@ -294,20 +336,27 @@ impl Tracker {
         card_id: &str,
         creator: Option<&str>,
     ) {
-        let Some(saved) = self.cs.secret_hand_origins.get(&entity) else { return };
+        let Some(saved) = self.cs.secret_hand_origins.get(&entity) else {
+            return;
+        };
         if saved.deck_cast {
             if saved.controller == controller && self.is_secret_card(Some(card_id)) {
-                if let Some(PlayedPoolEvidence::DeckCast { revealed, .. }) =
-                    saved.action.and_then(|seq| self.cs.history.opp_play_pools.get_mut(&(saved.entity, seq)))
+                if let Some(PlayedPoolEvidence::DeckCast { revealed, .. }) = saved
+                    .action
+                    .and_then(|seq| self.cs.history.opp_play_pools.get_mut(&(saved.entity, seq)))
                 {
                     revealed.entry(entity).or_insert_with(|| card_id.to_owned());
                 }
             }
             return;
         }
-        if saved.creator_conflicted || saved.pending_direct_actor.is_some() || saved.controller != controller
-            || creator.is_some_and(|id| id != saved.source
-                && !(saved.proxy.is_some() && id == crate::card_id::DARK_GIFT_PROXY))
+        if saved.creator_conflicted
+            || saved.pending_direct_actor.is_some()
+            || saved.controller != controller
+            || creator.is_some_and(|id| {
+                id != saved.source
+                    && !(saved.proxy.is_some() && id == crate::card_id::DARK_GIFT_PROXY)
+            })
             || !self.is_secret_card(Some(card_id))
         {
             return;
@@ -319,9 +368,13 @@ impl Tracker {
         }
         let revealed = match self.cs.history.opp_play_pools.get_mut(&(saved.entity, seq)) {
             Some(PlayedPoolEvidence::Creator { actor, revealed })
-                if actor.displayed_source_card_id.as_deref() == Some(saved.source.as_str()) => revealed,
-            Some(PlayedPoolEvidence::Attacks { source, revealed, .. })
-                if *source == saved.source => revealed,
+                if actor.displayed_source_card_id.as_deref() == Some(saved.source.as_str()) =>
+            {
+                revealed
+            }
+            Some(PlayedPoolEvidence::Attacks {
+                source, revealed, ..
+            }) if *source == saved.source => revealed,
             _ => return,
         };
         revealed.entry(entity).or_insert_with(|| card_id.to_owned());
@@ -419,21 +472,37 @@ impl Tracker {
         let creator_pool = creator
             .and_then(|id| self.rules.gen_pool_of(id))
             .filter(|f| matches!(f.source, None | Some(GenPoolSource::Collectible)));
-        let explicit_ids = creator.and_then(|id| self.rules.fixed_creator_secrets(id))
-            .or_else(|| creator_pool.and_then(|f| f.ids.as_deref()).filter(|ids| !ids.is_empty()));
+        let explicit_ids = creator
+            .and_then(|id| self.rules.fixed_creator_secrets(id))
+            .or_else(|| {
+                creator_pool
+                    .and_then(|f| f.ids.as_deref())
+                    .filter(|ids| !ids.is_empty())
+            });
         let pin = self.faceless_pin(entity_id);
         let origin = self.cs.secret_hand_origins.get(&entity_id);
-        let frozen_ids = origin.filter(|saved| {
-            !saved.creator_conflicted && saved.pending_direct_actor.is_none()
-                && creator == Some(saved.source.as_str()) && !saved.candidates.is_empty()
-        })
+        let frozen_ids = origin
+            .filter(|saved| {
+                !saved.creator_conflicted
+                    && saved.pending_direct_actor.is_none()
+                    && creator == Some(saved.source.as_str())
+                    && !saved.candidates.is_empty()
+            })
             .map(|saved| saved.candidates.as_ref());
         let candidate_pool = if let Some(ids) = frozen_ids {
             self.secret_cards_from_ids(ids, entity_class)
-        } else if origin.is_some_and(|saved| saved.creator_conflicted || saved.pending_direct_actor.is_some()) {
+        } else if origin
+            .is_some_and(|saved| saved.creator_conflicted || saved.pending_direct_actor.is_some())
+        {
             None
         } else {
-            self.secret_base_pool(creator, creator_pool, explicit_ids, entity_class, hero_class)
+            self.secret_base_pool(
+                creator,
+                creator_pool,
+                explicit_ids,
+                entity_class,
+                hero_class,
+            )
         };
         let mut pool_cards = match candidate_pool {
             Some(cards) => cards,
@@ -443,9 +512,15 @@ impl Tracker {
         };
         let mut elim = elim.clone();
         elim.extend(known_ids.iter().cloned());
-        if let Some(PlayedPoolEvidence::Creator { actor, .. }) =
-            self.cs.secret_hand_origins.get(&entity_id).and_then(|saved| {
-                self.cs.history.opp_play_pools.get(&(saved.entity, saved.action?))
+        if let Some(PlayedPoolEvidence::Creator { actor, .. }) = self
+            .cs
+            .secret_hand_origins
+            .get(&entity_id)
+            .and_then(|saved| {
+                self.cs
+                    .history
+                    .opp_play_pools
+                    .get(&(saved.entity, saved.action?))
             })
         {
             if let Some(CreatorPoolAction::SecretTrigger { replaced, .. }) = &actor.action {
@@ -589,15 +664,26 @@ impl Tracker {
         Some(self.cards.secrets_of_class(klass, format))
     }
 
-    fn secret_cards_from_ids(&self, ids: &[String], entity_class: Option<&str>) -> Option<Vec<CardData>> {
-        let cards: Vec<_> = ids.iter()
+    fn secret_cards_from_ids(
+        &self,
+        ids: &[String],
+        entity_class: Option<&str>,
+    ) -> Option<Vec<CardData>> {
+        let cards: Vec<_> = ids
+            .iter()
             .filter(|id| self.is_secret_card(Some(id)))
             .filter_map(|id| self.cards.get_by_alias(id))
-            .filter(|card| entity_class.is_none_or(|class| {
-                card.card_class.as_deref() == Some(class)
-                    || card.classes.as_ref().is_some_and(|classes| classes.iter().any(|name| name == class))
-            }))
-            .cloned().collect();
+            .filter(|card| {
+                entity_class.is_none_or(|class| {
+                    card.card_class.as_deref() == Some(class)
+                        || card
+                            .classes
+                            .as_ref()
+                            .is_some_and(|classes| classes.iter().any(|name| name == class))
+                })
+            })
+            .cloned()
+            .collect();
         (!cards.is_empty()).then_some(cards)
     }
 
@@ -763,7 +849,12 @@ impl Tracker {
                     && ev.controller != self.cs.my_player_id
                     && self.cs.opp_hand.contains_key(&ev.entity_id)
                 {
-                    let amount = self.cs.history.opp_prepared.entry(ev.entity_id).or_default();
+                    let amount = self
+                        .cs
+                        .history
+                        .opp_prepared
+                        .entry(ev.entity_id)
+                        .or_default();
                     *amount = amount.saturating_add(ev.value);
                 }
             }
@@ -872,22 +963,33 @@ mod tests {
         use super::{CreatorPoolAction, PlayedPoolEvidence, SecretHandOrigin};
         use std::num::NonZeroI64;
 
-        let db = MapCardsDb::from_cards([secret("JAIL_315", 1, "MAGE"), secret("END_024", 2, "MAGE")]);
+        let db =
+            MapCardsDb::from_cards([secret("JAIL_315", 1, "MAGE"), secret("END_024", 2, "MAGE")]);
         let mut t = ready(Tracker::new(Box::new(db)));
         let seq = NonZeroI64::new(7).unwrap();
         let actor = t.direct_pool_actor(2, 29, "JAIL_321", Some(CreatorPoolAction::Play(seq)));
         t.record_played_creator_pool(actor, false);
         for (entity, id) in [(317, "JAIL_315"), (318, "END_024")] {
-            t.cs.secret_hand_origins.insert(entity, SecretHandOrigin {
-                source: "JAIL_321".into(), entity: 29, controller: 2, proxy: None, action: Some(seq),
-                candidates: Box::default(), creator_conflicted: false, deck_cast: false,
-                pending_direct_actor: None,
-            });
+            t.cs.secret_hand_origins.insert(
+                entity,
+                SecretHandOrigin {
+                    source: "JAIL_321".into(),
+                    entity: 29,
+                    controller: 2,
+                    proxy: None,
+                    action: Some(seq),
+                    candidates: Box::default(),
+                    creator_conflicted: false,
+                    deck_cast: false,
+                    pending_direct_actor: None,
+                },
+            );
             t.note_generated_secret_reveal(entity, 2, id, Some("JAIL_321"));
         }
         t.note_secret_origin_creator(317, 2, 137, "JAIL_321");
         t.note_generated_secret_reveal(317, 2, "JAIL_315", Some("JAIL_321"));
-        let PlayedPoolEvidence::Creator { revealed, .. } = &t.cs.history.opp_play_pools[&(29, seq)] else {
+        let PlayedPoolEvidence::Creator { revealed, .. } = &t.cs.history.opp_play_pools[&(29, seq)]
+        else {
             panic!("expected the original play");
         };
         assert_eq!(revealed.len(), 1);

@@ -17,11 +17,14 @@ and hashes are retained in `d63-host-provenance.json`.
 From the repository root, choose a new output directory:
 
 ```powershell
-python scripts/d63-host-fixture.py prepare --out target/d63-host-export
+cargo xtask d63-fixture selftest
+cargo xtask d63-fixture prepare --out target/d63-host-export
 $env:HM_D63_EXPORT_DIR = (Resolve-Path target/d63-host-export).Path
 cargo test --locked -p hm-app --all-features --lib export_highlight_host_projection -- --ignored --nocapture
-python scripts/d63-host-fixture.py verify --out target/d63-host-export
+cargo xtask d63-fixture verify --out target/d63-host-export
 ```
+
+(`scripts/d63-host-fixture.py` provides the same `check-inputs` / `selftest` / `prepare` / `verify` commands as a compatibility wrapper.)
 
 Use the repository's resource gate and pinned toolchain for Cargo. The app build
 also needs real staged frontend assets. `prepare` reads the tracked input and

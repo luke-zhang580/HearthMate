@@ -233,7 +233,10 @@ fn names(vm: &hm_contract::types::DynamicRelatedVM) -> Vec<&str> {
 #[test]
 fn hand_pool_excludes_only_the_hovered_source_copy() {
     let mut t = tracker_with(vec![
-        with_mechanic(card("LOOT_412", 45936, "狗头人幻术师", 5, "MINION"), "DEATHRATTLE"),
+        with_mechanic(
+            card("LOOT_412", 45936, "狗头人幻术师", 5, "MINION"),
+            "DEATHRATTLE",
+        ),
         card("BE_017", 128389, "恩佐斯，梦境之末", 15, "MINION"),
     ]);
     let mut p = begun(&mut t, "73:LOOT_412:1:HAND 74:LOOT_412:1:DECK");
@@ -243,12 +246,18 @@ fn hand_pool_excludes_only_the_hovered_source_copy() {
         match_started_at: t.match_started_at().expect("active match"),
     };
     let pool = |tracker: &Tracker| {
-        tracker.card_related_context("LOOT_412", Some(&query))
-            .dynamic.expect("hand candidate pool")
+        tracker
+            .card_related_context("LOOT_412", Some(&query))
+            .dynamic
+            .expect("hand candidate pool")
     };
     assert!(pool(&t).cards.is_empty());
 
-    log(&mut t, &mut p, "@74 z=HAND\n+80 BE_017\n:t=M\n:p=1\n:z=HAND");
+    log(
+        &mut t,
+        &mut p,
+        "@74 z=HAND\n+80 BE_017\n:t=M\n:p=1\n:z=HAND",
+    );
     let mut candidates: Vec<_> = pool(&t).cards.into_iter().map(|c| c.card_id).collect();
     candidates.sort_unstable();
     assert_eq!(candidates, ["BE_017", "LOOT_412"]);
@@ -1367,7 +1376,10 @@ fn rev246_lists_gained_foreign_cards_in_hand_and_deck() {
 fn jail434_stays_inside_the_hand() {
     let mut t = tracker();
     let mut p = seed_mixed_hand(&mut t);
-    assert!(t.dynamic_related("JAIL_434").is_none(), "套牌码以外的牌可以有多种来源");
+    assert!(
+        t.dynamic_related("JAIL_434").is_none(),
+        "套牌码以外的牌可以有多种来源"
+    );
     log(&mut t, &mut p, "+80 COPY_M\n:p=2\n:t=M\n:z=HAND\n+81 COPY_M\n:p=1\n:t=M\n:z=HAND\n:COPIED_FROM_ENTITY_ID=80");
     let vm = t.dynamic_related("JAIL_434").expect("应出受影响列表");
     assert_eq!(vm.affect_kind, Some(AffectKind::CostReduce));
@@ -1546,12 +1558,19 @@ fn rev246_lists_known_shuffled_copies_with_creator_evidence() {
         vec!["COPY_M", "P_3", "P_4"],
         "牌库里带复制证据的已知洗入牌逐张列出；没有证据的 P_2 不列"
     );
-    assert!(t.dynamic_related("JAIL_434").is_none(), "已确认的复制仍在牌库");
+    assert!(
+        t.dynamic_related("JAIL_434").is_none(),
+        "已确认的复制仍在牌库"
+    );
 
     // 抽到手里：牌库侧不再计这张，手牌侧接上（它仍是从对手复制来的）
     log(&mut t, &mut p, "@116 z=HAND");
     let vm = t.dynamic_related("JAIL_434").expect("应出受影响列表");
-    assert_eq!(names(&vm), vec!["P_3"], "只有从对手逐实体复制后抽到的牌才减费");
+    assert_eq!(
+        names(&vm),
+        vec!["P_3"],
+        "只有从对手逐实体复制后抽到的牌才减费"
+    );
     let vm = t.dynamic_related("REV_246").expect("应出受影响列表");
     assert_eq!(names(&vm), vec!["COPY_M", "P_3", "P_4"]);
 }

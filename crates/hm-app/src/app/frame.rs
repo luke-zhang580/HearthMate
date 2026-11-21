@@ -126,9 +126,11 @@ pub fn compose_frame(
         client_table,
         shell.trackers_in_background,
     );
-    if let Some(overlay) = snapshot.overlay.as_mut().filter(|vm| {
-        (snapshot.game.in_game || vm.settling) && snapshot.hs.catchup.is_none()
-    }) {
+    if let Some(overlay) = snapshot
+        .overlay
+        .as_mut()
+        .filter(|vm| (snapshot.game.in_game || vm.settling) && snapshot.hs.catchup.is_none())
+    {
         overlay.power_revision = Some(power_revision);
     }
     // 留牌贴牌舞台的逐格评分（门在上一步的 `overlay.panels.mulliganStage`），读 metaStats 分片
@@ -366,7 +368,7 @@ pub(super) fn attach_overlay_vm(
         hs.arena_offer.as_ref().map_or(0, |o| o.cards.len()),
         hs.arena_draft_mode.as_deref(),
     );
-    let mut vm = hm_core::overlay_vm::overlay_vm(&hm_core::overlay_vm::OverlayInput {
+    let vm = hm_core::overlay_vm::overlay_vm(&hm_core::overlay_vm::OverlayInput {
         game: &snapshot.game,
         hs,
         deck: snapshot.deck.as_ref(),
@@ -374,15 +376,9 @@ pub(super) fn attach_overlay_vm(
         has_bg: snapshot.bg.is_some(),
         arena_draft_ui: arena_draft_panel_visible(drafting, snapshot.game.in_game),
         client_table,
+        trackers_in_background,
         flags,
     });
-    if trackers_in_background {
-        vm.panels.deck = false;
-        vm.panels.opp = false;
-        vm.panels.secret_cands = false;
-        vm.panels.opp_hand_markers = false;
-        vm.panels.mulligan_stage = false;
-    }
     snapshot.overlay = Some(vm);
 }
 
@@ -444,10 +440,12 @@ pub(super) fn attach_mulligan_stage(snapshot: &mut hm_contract::types::AppState,
                 .map(|(id, (counts, scope))| {
                     let opponent = scope.opponent.map_or_else(
                         || UiText::key("overlay.mullPersonalAllOpponents"),
-                        |class| UiText::with_vars(
-                            "overlay.mullArenaVs",
-                            [("class", UiText::key(format!("class.{class}")))],
-                        ),
+                        |class| {
+                            UiText::with_vars(
+                                "overlay.mullArenaVs",
+                                [("class", UiText::key(format!("class.{class}")))],
+                            )
+                        },
                     );
                     let order = UiText::key(match scope.coin {
                         Some(true) => "matches.filter.coin",
@@ -458,13 +456,16 @@ pub(super) fn attach_mulligan_stage(snapshot: &mut hm_contract::types::AppState,
                         vec![UiText::key("overlay.mullPersonalDeck"), opponent, order],
                         " · ",
                     );
-                    (id, PersonalMulliganStageStat {
-                        offered: counts.offered,
-                        kept: counts.kept,
-                        kept_wins: counts.kept_wins,
-                        kept_decided: counts.kept_decided,
-                        source,
-                    })
+                    (
+                        id,
+                        PersonalMulliganStageStat {
+                            offered: counts.offered,
+                            kept: counts.kept,
+                            kept_wins: counts.kept_wins,
+                            kept_decided: counts.kept_decided,
+                            source,
+                        },
+                    )
                 })
                 .collect::<indexmap::IndexMap<_, _>>()
         });
@@ -487,7 +488,11 @@ pub(super) fn attach_mulligan_stage(snapshot: &mut hm_contract::types::AppState,
         return;
     };
     let ids: Vec<&str> = hand.iter().map(|c| c.card_id.as_str()).collect();
-    let key = format!("{}|{}|{miss:?}", snapshot.game.match_started_at.unwrap_or(0), ids.join(","));
+    let key = format!(
+        "{}|{}|{miss:?}",
+        snapshot.game.match_started_at.unwrap_or(0),
+        ids.join(",")
+    );
     let mut last = LAST_MULLIGAN_MISS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -551,7 +556,9 @@ pub(super) fn attach_arena_draft(
         hs.arena_draft_mode.as_deref(),
     );
     let ready = hm_core::log::arena::arena_ready_deck(
-        hs.scene.as_deref(), hs.arena_draft_mode.as_deref(), snapshot.game.in_game,
+        hs.scene.as_deref(),
+        hs.arena_draft_mode.as_deref(),
+        snapshot.game.in_game,
     );
     if ready {
         snapshot.arena_draft = Some(hm_contract::arena_draft::ArenaDraftVM {
@@ -709,7 +716,9 @@ fn arena_class_overview(
         ArenaMode::Normal => (&cloud.arena_class_normal, &cloud.arena_class_normal_time),
         ArenaMode::Underground => (&cloud.arena_class_ug, &cloud.arena_class_ug_time),
     };
-    overview.as_deref().filter(|_| !time.is_empty() && *time == cloud.arena_class_time_slice)
+    overview
+        .as_deref()
+        .filter(|_| !time.is_empty() && *time == cloud.arena_class_time_slice)
 }
 
 pub(super) fn arena_match_meta(
@@ -719,7 +728,9 @@ pub(super) fn arena_match_meta(
 ) -> Option<crate::stores::ArenaMetaInput> {
     let mode = hm_data::arena::runs::arena_mode_from_game_type(game.game_type.as_deref())?;
     let predates_window = cloud.arena_class_time_slice == "last-patch"
-        && game.match_started_at.zip(cloud.arena_patch_start_ms)
+        && game
+            .match_started_at
+            .zip(cloud.arena_patch_start_ms)
             .is_some_and(|(started, patch)| started < patch);
     Some(crate::stores::ArenaMetaInput {
         mode,
@@ -735,16 +746,26 @@ pub(super) fn arena_discover_stats(
     discover: &hm_contract::types::DiscoverVM,
 ) -> Option<hm_contract::types::DiscoverVM> {
     use hm_data::arena_pick_score::{arena_class_context, lookup_arena_stat};
-    use hm_data::cloud::{parse::{arena_class_row, ARENA_MIN_WR_SAMPLE}, runtime::ArenaClassTable};
+    use hm_data::cloud::{
+        parse::{arena_class_row, ARENA_MIN_WR_SAMPLE},
+        runtime::ArenaClassTable,
+    };
 
     let (class, global) = crate::stores::Stores::arena_stat_tables(cloud, input);
     class.or(global)?;
     let player_class = arena_class_context(input.hero_class.as_deref());
-    let baseline = arena_class_row(arena_class_overview(cloud, input.mode), player_class.as_deref())
-        .filter(|row| row.games >= ARENA_MIN_WR_SAMPLE)
-        .map(|row| row.wr);
+    let baseline = arena_class_row(
+        arena_class_overview(cloud, input.mode),
+        player_class.as_deref(),
+    )
+    .filter(|row| row.games >= ARENA_MIN_WR_SAMPLE)
+    .map(|row| row.wr);
     let mut discover = discover.clone();
-    for card in discover.cards.iter_mut().filter(|card| card.assemble_half.is_none()) {
+    for card in discover
+        .cards
+        .iter_mut()
+        .filter(|card| card.assemble_half.is_none())
+    {
         let drawn = |table: Option<&ArenaClassTable>| {
             let stat = lookup_arena_stat(table?, &card.card_id)?;
             let (wr, n) = (stat.drawn_wr?, stat.drawn_n?);
@@ -802,7 +823,10 @@ pub(super) fn arena_mulligan_stats(
                     if let Some(opponent) = opponent_class.as_ref().filter(|_| matchup.is_some()) {
                         source.push(UiText::with_vars(
                             "overlay.mullArenaVs",
-                            [("class", UiText::key(format!("class.{}", opponent.to_ascii_uppercase())))],
+                            [(
+                                "class",
+                                UiText::key(format!("class.{}", opponent.to_ascii_uppercase())),
+                            )],
                         ));
                     }
                     // Compare only within the same mode, player class and opponent scope.
@@ -827,7 +851,8 @@ pub(super) fn arena_mulligan_stats(
                         baseline,
                     })
                 };
-                let row = select(class, player_class.as_deref()).or_else(|| select(global, None))?;
+                let row =
+                    select(class, player_class.as_deref()).or_else(|| select(global, None))?;
                 Some((card.card_id.clone(), row))
             })
             .collect(),
@@ -864,18 +889,20 @@ impl DataPlane {
             arena_draft_mode.as_deref(),
         );
         let ready = hm_core::log::arena::arena_ready_deck(
-            engine.hs.scene.as_deref(), arena_draft_mode.as_deref(), engine.snapshot.game.in_game,
+            engine.hs.scene.as_deref(),
+            arena_draft_mode.as_deref(),
+            engine.snapshot.game.in_game,
         );
         let arena_drafted = if ready || (drafting && !engine.snapshot.game.in_game) {
-            stores.arena_drafted_cards_at(
-                &cloud,
+            stores.arena_drafted_cards_at(&crate::stores::ArenaDraftedCardsInput {
+                cloud: &cloud,
                 cards_revision,
-                &cards,
-                arena_offer.as_ref().filter(|_| !ready),
-                engine.rules.as_deref(),
+                cards: &cards,
+                offer: arena_offer.as_ref().filter(|_| !ready),
+                rules: engine.rules.as_deref(),
                 ready,
                 cloud_enabled,
-            )
+            })
         } else {
             std::sync::Arc::default()
         };

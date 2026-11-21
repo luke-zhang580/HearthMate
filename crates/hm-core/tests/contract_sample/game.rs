@@ -227,13 +227,11 @@ pub(super) fn opp() -> OppVM {
                 name: "增益".into(),
             }]),
             selected_dark_gifts: Some(vec![CardLiteVM {
-                retained_cost: None,
                 card_id: "EDR_100t2".into(),
                 name: "短小利爪".into(),
                 ..card_lite()
             }]),
             unchosen_options: Some(vec![CardLiteVM {
-                retained_cost: None,
                 card_id: "CS2_023".into(),
                 name: "奥术智慧".into(),
                 cost: 3,
@@ -317,9 +315,9 @@ pub(super) fn opp() -> OppVM {
         }],
         arena_package_hints: Some(vec![ArenaPackageHintVM {
             face: CardLiteVM {
-                retained_cost: None,
-                generation_cost: None,
-                generation_discount: None,
+                retained_cost: Some(2),
+                generation_cost: Some(3),
+                generation_discount: Some(1),
                 card_id: "EX1_050".into(),
                 name: "狡诈的盗贼".into(),
                 cost: 2,
@@ -332,9 +330,9 @@ pub(super) fn opp() -> OppVM {
             },
             played: vec![card_lite()],
             rest: vec![CardLiteVM {
-                retained_cost: None,
-                generation_cost: None,
-                generation_discount: None,
+                retained_cost: Some(2),
+                generation_cost: Some(3),
+                generation_discount: Some(1),
                 card_id: "CS2_032".into(),
                 name: "暴风雪".into(),
                 cost: 6,
@@ -407,9 +405,9 @@ pub(super) fn secrets() -> SecretVM {
             manual: Some(false),
         }],
         known: Some(vec![CardLiteVM {
-            retained_cost: None,
-            generation_cost: None,
-            generation_discount: None,
+            retained_cost: Some(2),
+            generation_cost: Some(3),
+            generation_discount: Some(1),
             card_id: "EX1_287".into(),
             name: "法术反制".into(),
             cost: 3,
@@ -678,7 +676,6 @@ pub(super) fn effects() -> EffectsVM {
                 keywords: Some(vec![ui_text("overlay.oppHandAged")]),
             },
         ],
-        ..EffectsVM::default()
     }
 }
 
@@ -688,7 +685,10 @@ pub(super) fn discover() -> DiscoverVM {
         cards: vec![DiscoverCardVM {
             entity_id: 90,
             dark_gift: Some(hm_contract::types::DiscoverGiftVM {
-                entity_id: 91, card_id: "EDR_100t2".into(), name: "短小利爪".into(), cost: 0,
+                entity_id: 91,
+                card_id: "EDR_100t2".into(),
+                name: "短小利爪".into(),
+                cost: 0,
             }),
             assemble_half: Some(1),
             assemble_selected: Some(true),
@@ -706,16 +706,15 @@ pub(super) fn discover() -> DiscoverVM {
             arena_discover_sample_patch: Some(32),
             arena_drawn_delta: Some(1.5),
             arena_drawn_global: Some(true),
-            ..DiscoverCardVM::default()
         }],
     }
 }
 
 fn card_lite() -> CardLiteVM {
     CardLiteVM {
-        retained_cost: None,
-        generation_cost: None,
-        generation_discount: None,
+        retained_cost: Some(3),
+        generation_cost: Some(1),
+        generation_discount: Some(2),
         card_id: "CS2_029".into(),
         name: "火球术".into(),
         cost: 4,

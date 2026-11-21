@@ -192,6 +192,27 @@ impl RulesProvider for RuleSet {
         RuleSet::highlight_of(self, card_id)
     }
 
+    fn highlight_filter_matches(
+        &self,
+        db: &dyn crate::cards_db::CardsDb,
+        card: &CardData,
+        filter: &GenPoolFilter,
+    ) -> Option<bool> {
+        RuleSet::highlight_filter_matches(self, db, card, filter)
+    }
+
+    fn is_enemy_target_spell(&self, card: &CardData) -> bool {
+        RuleSet::is_enemy_target_spell(self, card)
+    }
+
+    fn is_opponent_creator_pool(&self, card_id: &str) -> bool {
+        self.opponent_creator_pools().contains(card_id)
+    }
+
+    fn card_families(&self) -> Option<&crate::rules::card_families::CardFamilyTables> {
+        Some(RuleSet::card_families(self))
+    }
+
     fn player_effect_of(
         &self,
         card_id: &str,

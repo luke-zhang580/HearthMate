@@ -93,7 +93,11 @@ impl ArenaService {
         rules.map(std::ptr::from_ref).hash(&mut hasher);
         ready_stats.map(|(revision, _)| revision).hash(&mut hasher);
         let key = hasher.finish();
-        if let Some((_, rows)) = lock(&self.cache).drafted.as_ref().filter(|(k, _)| *k == key) {
+        if let Some((_, rows)) = lock(&self.cache)
+            .drafted
+            .as_ref()
+            .filter(|(k, _)| *k == key)
+        {
             return Arc::clone(rows);
         }
         let mut rows = draft_view::drafted_cards(run, &options, cards, rules);
@@ -193,16 +197,19 @@ impl ArenaService {
     ) -> Option<hm_contract::types::ArenaOfferVM> {
         use std::hash::Hasher as _;
         let choices = input.choices.as_deref().unwrap_or_default();
-        let signature = ArenaOfferSignature::new(
-            choices, input.packages.as_deref().unwrap_or_default(),
-        );
-        let has_memory_draft = !choices.is_empty()
-            || input.package_popup.as_ref().is_some_and(|p| !p.is_empty());
+        let signature =
+            ArenaOfferSignature::new(choices, input.packages.as_deref().unwrap_or_default());
+        let has_memory_draft =
+            !choices.is_empty() || input.package_popup.as_ref().is_some_and(|p| !p.is_empty());
         let (live, draft_mode, run, offer_epoch) = {
             let state = lock(&self.state);
             if state.store.is_stale_offer(&signature) {
                 return crate::arena_pick_score::resolve_arena_live_offer(
-                    None, state.store.live_offer(), false, input.scene.as_deref(), state.store.draft_mode(),
+                    None,
+                    state.store.live_offer(),
+                    false,
+                    input.scene.as_deref(),
+                    state.store.draft_mode(),
                 );
             }
             (

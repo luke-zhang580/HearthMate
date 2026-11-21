@@ -24,13 +24,24 @@ impl Tracker {
             .map(str::to_owned)
             .or_else(|| creator_dbf_id.and_then(|d| self.card_id_of_dbf(d)));
         if let Some(source) = creator_entity_id {
-            self.note_secret_origin_creator(entity_id, controller, source, cc.as_deref().unwrap_or(""));
+            self.note_secret_origin_creator(
+                entity_id,
+                controller,
+                source,
+                cc.as_deref().unwrap_or(""),
+            );
         }
         let Some(cc) = cc else { return };
-        if self.cs.history.ectoplasm_births.get(&entity_id).is_some_and(|birth| {
-            cc != crate::card_id::SLIME_EM
-                || creator_entity_id.is_some_and(|source| source != birth.source_entity)
-        }) {
+        if self
+            .cs
+            .history
+            .ectoplasm_births
+            .get(&entity_id)
+            .is_some_and(|birth| {
+                cc != crate::card_id::SLIME_EM
+                    || creator_entity_id.is_some_and(|source| source != birth.source_entity)
+            })
+        {
             self.cs.history.ectoplasm_births.swap_remove(&entity_id);
         }
         // 已在我方牌库里的实体补到创建者（已知洗入牌的逐张来源）
@@ -39,9 +50,14 @@ impl Tracker {
         }
         if let Some(rec) = self.cs.opp_hand.get_mut(&entity_id) {
             let proxy_parent = rec.creator_pool_actor.as_ref().and_then(|actor| {
-                actor.matches_dark_gift_proxy(creator_entity_id?, &cc).then(|| {
-                    (actor.displayed_source, actor.displayed_source_card_id.clone())
-                })
+                actor
+                    .matches_dark_gift_proxy(creator_entity_id?, &cc)
+                    .then(|| {
+                        (
+                            actor.displayed_source,
+                            actor.displayed_source_card_id.clone(),
+                        )
+                    })
             });
             let (creator_entity_id, normalized) = proxy_parent.unwrap_or((creator_entity_id, None));
             let cc = normalized.as_deref().unwrap_or(&cc);
@@ -79,17 +95,25 @@ impl Tracker {
             let creator_identity_changed = rec.creator_pool_actor.as_ref().is_some_and(|actor| {
                 actor.displayed_source.is_some()
                     && actor.displayed_source == creator_entity_id
-                    && actor.displayed_source_card_id.as_deref().is_some_and(|id| id != cc)
+                    && actor
+                        .displayed_source_card_id
+                        .as_deref()
+                        .is_some_and(|id| id != cc)
             });
             if let Some(actor) = rec.creator_pool_actor.as_mut().filter(|actor| {
-                creator_identity_changed && actor.public_hand_birth.is_some_and(|birth| {
-                    matches!(birth.effect, crate::card_id::PublicHandEffect::FixedDiscount(_)
-                        | crate::card_id::PublicHandEffect::RepeatableSpell)
-                })
+                creator_identity_changed
+                    && actor.public_hand_birth.is_some_and(|birth| {
+                        matches!(
+                            birth.effect,
+                            crate::card_id::PublicHandEffect::FixedDiscount(_)
+                                | crate::card_id::PublicHandEffect::RepeatableSpell
+                        )
+                    })
             }) {
                 actor.public_hand_birth = None;
             }
-            if !creator_identity_changed && rec.creator_card_id.as_deref().is_none_or(|id| id == cc) {
+            if !creator_identity_changed && rec.creator_card_id.as_deref().is_none_or(|id| id == cc)
+            {
                 if let Some(actor) = rec.creator_pool_actor.as_mut().filter(|actor| {
                     actor.displayed_source.is_some() && actor.displayed_source == creator_entity_id
                 }) {
@@ -100,9 +124,13 @@ impl Tracker {
                 rec.creator_card_id = Some(cc.to_owned());
             }
             if rec.creator_pool_actor.as_ref().is_some_and(|actor| {
-                (actor.action.is_some() || actor.public_hand_birth.is_some_and(|birth| {
-                    matches!(birth.effect, crate::card_id::PublicHandEffect::Gallywix { .. })
-                }))
+                (actor.action.is_some()
+                    || actor.public_hand_birth.is_some_and(|birth| {
+                        matches!(
+                            birth.effect,
+                            crate::card_id::PublicHandEffect::Gallywix { .. }
+                        )
+                    }))
                     && actor.displayed_source.is_some()
                     && creator_entity_id.is_some()
                     && actor.displayed_source != creator_entity_id
@@ -121,9 +149,13 @@ impl Tracker {
         }
         if self.cs.active_secrets.contains_key(&entity_id)
             && !self.cs.secret_creators.contains_key(&entity_id)
-            && self.cs.secret_hand_origins.get(&entity_id).is_none_or(|origin| {
-                !origin.creator_conflicted && origin.pending_direct_actor.is_none()
-            })
+            && self
+                .cs
+                .secret_hand_origins
+                .get(&entity_id)
+                .is_none_or(|origin| {
+                    !origin.creator_conflicted && origin.pending_direct_actor.is_none()
+                })
         {
             self.cs.secret_creators.insert(entity_id, cc);
         }
@@ -194,42 +226,7 @@ impl Tracker {
 
     /// 处理实体标签；raw 原样交给战棋实现。
     pub(super) fn on_entity_tag(&mut self, raw: &PowerEvent, ev: TagEv<'_>) {
-        if ev.tag == "POWERED_UP" {
-            if !self.bg.bg_mode && ev.zone == Some("HAND") && ev.controller > 0
-                && crate::card_id::has_hand_power_flag(ev.card_id) && matches!(ev.value, 0 | 1) {
-                if crate::card_id::strip_set_prefix(ev.card_id) == "WC_803" {
-                    if ev.value == 1 && self.cs.game.turn > 0 {
-                        self.cs.last_healing_turn.insert(ev.controller, self.cs.game.turn);
-                    }
-                } else {
-                    self.cs.marshspawn_powered.insert(ev.entity_id, ev.value == 1);
-                }
-            }
-            return;
-        }
-        if ev.tag == crate::card_id::TEMPORARY_TAG {
-            if !self.bg.bg_mode && ev.zone == Some("HAND") && ev.controller > 0 && matches!(ev.value, 0 | 1) {
-                self.cs.hand_temporary.insert(ev.entity_id, ev.value == 1);
-            }
-            return;
-        }
-        if ev.tag == "ADDITIONAL_PLAY_REQS_1" {
-            if !self.bg.bg_mode && ev.card_id == crate::card_id::NAGALING && ev.controller > 0 {
-                if ev.value > 0 {
-                    self.cs.nagaling_spells.insert(ev.entity_id, ev.value);
-                } else {
-                    self.cs.nagaling_spells.shift_remove(&ev.entity_id);
-                }
-            }
-            return;
-        }
-        if ev.tag == crate::events::DEFERRED_HAND_EXIT_TAG {
-            if ev.zone == Some("PLAY")
-                && (self.cs.my_hand.contains_key(&ev.entity_id)
-                    || self.cs.opp_hand.contains_key(&ev.entity_id))
-            {
-                self.cs.pending_hand_exits.insert(ev.entity_id);
-            }
+        if self.on_early_entity_tag(&ev) {
             return;
         }
         self.note_two_mana_cancel(
@@ -256,154 +253,264 @@ impl Tracker {
             return;
         }
         if ev.tag == "DISPLAYED_CREATOR" {
-            self.reject_public_hand_result_creator(ev.entity_id, ev.value);
-            self.note_board_copy_creator(ev.entity_id, ev.controller, ev.value);
-            self.note_deck_generation_creator(ev.entity_id, ev.controller, ev.value);
-            self.check_shuffled_spell_creator(ev.entity_id, ev.controller, ev.value);
-            if self.cs.history.ectoplasm_births.get(&ev.entity_id).is_some_and(|birth| {
-                ev.value != birth.source_entity
-            }) {
-                self.cs.history.ectoplasm_births.swap_remove(&ev.entity_id);
-            }
-            self.note_secret_origin_creator(ev.entity_id, ev.controller, ev.value, "");
-            let previous = self.cs.displayed_hand_creators.get(&ev.entity_id).copied();
-            if ev.value > 0 {
-                self.cs
-                    .displayed_hand_creators
-                    .insert(ev.entity_id, ev.value);
-            } else {
-                self.cs.displayed_hand_creators.shift_remove(&ev.entity_id);
-            }
-            if previous != Some(ev.value) {
-                let pick = self.attack_pool_pick(ev.value, ev.controller);
-                let informant_class = self.displayed_informant_class(ev.entity_id, ev.value);
-                if let Some(card) = self.cs.opp_hand.get_mut(&ev.entity_id) {
-                    card.informant_class = informant_class;
-                    if card.ascent.is_some_and(|ascent| ascent.source != ev.value) {
-                        card.ascent = None;
-                        if card.creator_card_id.as_deref() == Some(crate::card_id::YOGG_ASCENT) {
-                            card.creator_card_id = None;
-                        }
-                    }
-                    if card.arcanomicon_leyline.is_some_and(|(source, _)| source != ev.value) {
-                        card.arcanomicon_leyline = None;
-                    }
-                    if card.trust_fall.as_ref().is_some_and(|pair| pair.source != ev.value) {
-                        card.trust_fall = None;
-                    }
-                    if card.confirmed_choice.as_ref().is_some_and(|choice| choice.source_entity != ev.value) {
-                        card.confirmed_choice = None;
-                    }
-                    if let Some(birth) = card.coin_birth.as_mut() {
-                        if birth.source_entity == ev.value {
-                            birth.confirmed = true;
-                        } else {
-                            card.coin_birth = None;
-                            card.aya_coin = None;
-                        }
-                    }
-                    if let Some(source) = card.pending_discount_source.take() {
-                        if source != ev.value {
-                            card.creation_cost_delta = None;
-                        }
-                    }
-                    if card
-                        .attack_pool_pick
-                        .is_none_or(|old| old.source_entity != ev.value)
-                    {
-                        card.attack_pool_pick = pick;
-                        card.attack_pool_play_seq = None;
-                    }
-                }
-                self.remember_played_attack_pool(ev.entity_id);
-                self.remember_played_hand_copy(ev.entity_id);
-                self.remember_played_creator_pool(ev.entity_id);
-            }
+            self.on_displayed_creator_tag(&ev);
             return;
         }
-        if ev.tag == "COIN_CARD" {
-            if ev.value == 1 {
-                self.cs
-                    .coin_entities
-                    .insert(ev.entity_id, ev.card_id.to_owned());
-            } else {
-                self.cs.coin_entities.shift_remove(&ev.entity_id);
-            }
+        if self.on_identity_or_position_tag(&ev) {
             return;
         }
-        if ev.tag == "CARD_ALTERNATE_COST" {
-            if ev.controller > 0 && ev.controller == self.cs.my_player_id && ev.zone == Some("HAND") {
-                use crate::tracker::session::HandPayment;
-                match ev.value {
-                    0 => { self.cs.my_hand_payment.shift_remove(&ev.entity_id); }
-                    1 => { self.cs.my_hand_payment.insert(ev.entity_id, HandPayment::Health); }
-                    _ => { self.cs.my_hand_payment.insert(ev.entity_id, HandPayment::Unknown); }
-                }
-            }
-            if let Some(card) = self.cs.opp_hand.get_mut(&ev.entity_id) {
-                card.health_payment_override = (ev.value >= 0).then_some(ev.value == 1);
-            }
-            return;
-        }
-        if matches!(ev.tag, "MODULAR_ENTITY_PART_1" | "MODULAR_ENTITY_PART_2") {
-            if super::super::elise::is_elise_location(ev.card_id) {
-                let index = usize::from(ev.tag == "MODULAR_ENTITY_PART_2");
-                self.cs.elise_location_parts.entry(ev.entity_id).or_default()[index] = ev.value;
-            }
-            return;
-        }
-        if ev.tag == "ZONE_POSITION" {
-            self.note_zone_position_tag(&ev);
-            return;
-        }
-        if ev.tag == "COPIED_FROM_ENTITY_ID" || ev.tag == "LINKED_ENTITY" {
-            if ev.tag == "COPIED_FROM_ENTITY_ID" && ev.value > 0 {
-                if let Some(actor) = self.cs.opp_hand.get_mut(&ev.entity_id)
-                    .and_then(|card| card.creator_pool_actor.as_mut())
+        self.on_combat_and_script_entity_tag(&ev);
+        self.note_q8_history_tag(&ev);
+        self.note_entity_link_tags(&ev);
+        self.note_alt_card_text(&ev);
+        self.note_late_entity_tags(raw, &ev);
+    }
+
+    fn on_early_entity_tag(&mut self, ev: &TagEv<'_>) -> bool {
+        match ev.tag {
+            "POWERED_UP" => {
+                if !self.bg.bg_mode
+                    && ev.zone == Some("HAND")
+                    && ev.controller > 0
+                    && crate::card_id::has_hand_power_flag(ev.card_id)
+                    && matches!(ev.value, 0 | 1)
                 {
-                    if actor.public_hand_birth.is_some_and(|birth| {
-                        matches!(birth.effect, crate::card_id::PublicHandEffect::Gallywix { copied_from }
-                            if copied_from.map(|entity| entity.get()) != Some(ev.value))
-                    }) {
-                        actor.public_hand_birth = None;
+                    if crate::card_id::strip_set_prefix(ev.card_id) == "WC_803" {
+                        if ev.value == 1 && self.cs.game.turn > 0 {
+                            self.cs
+                                .last_healing_turn
+                                .insert(ev.controller, self.cs.game.turn);
+                        }
+                    } else {
+                        self.cs
+                            .marshspawn_powered
+                            .insert(ev.entity_id, ev.value == 1);
                     }
                 }
             }
-            if ev.zone == Some("DECK") && ev.value > 0 {
-                let card_id = if ev.card_id.is_empty() {
-                    self.known_card_id_of_entity(ev.value)
+            tag if tag == crate::card_id::TEMPORARY_TAG => {
+                if !self.bg.bg_mode
+                    && ev.zone == Some("HAND")
+                    && ev.controller > 0
+                    && matches!(ev.value, 0 | 1)
+                {
+                    self.cs.hand_temporary.insert(ev.entity_id, ev.value == 1);
+                }
+            }
+            "ADDITIONAL_PLAY_REQS_1" => {
+                if !self.bg.bg_mode && ev.card_id == crate::card_id::NAGALING && ev.controller > 0 {
+                    if ev.value > 0 {
+                        self.cs.nagaling_spells.insert(ev.entity_id, ev.value);
+                    } else {
+                        self.cs.nagaling_spells.shift_remove(&ev.entity_id);
+                    }
+                }
+            }
+            tag if tag == crate::events::DEFERRED_HAND_EXIT_TAG => {
+                if ev.zone == Some("PLAY")
+                    && (self.cs.my_hand.contains_key(&ev.entity_id)
+                        || self.cs.opp_hand.contains_key(&ev.entity_id))
+                {
+                    self.cs.pending_hand_exits.insert(ev.entity_id);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn on_displayed_creator_tag(&mut self, ev: &TagEv<'_>) {
+        self.reject_public_hand_result_creator(ev.entity_id, ev.value);
+        self.note_board_copy_creator(ev.entity_id, ev.controller, ev.value);
+        self.note_deck_generation_creator(ev.entity_id, ev.controller, ev.value);
+        self.check_shuffled_spell_creator(ev.entity_id, ev.controller, ev.value);
+        if self
+            .cs
+            .history
+            .ectoplasm_births
+            .get(&ev.entity_id)
+            .is_some_and(|birth| ev.value != birth.source_entity)
+        {
+            self.cs.history.ectoplasm_births.swap_remove(&ev.entity_id);
+        }
+        self.note_secret_origin_creator(ev.entity_id, ev.controller, ev.value, "");
+        let previous = self.cs.displayed_hand_creators.get(&ev.entity_id).copied();
+        if ev.value > 0 {
+            self.cs
+                .displayed_hand_creators
+                .insert(ev.entity_id, ev.value);
+        } else {
+            self.cs.displayed_hand_creators.shift_remove(&ev.entity_id);
+        }
+        if previous != Some(ev.value) {
+            let pick = self.attack_pool_pick(ev.value, ev.controller);
+            let informant_class = self.displayed_informant_class(ev.entity_id, ev.value);
+            if let Some(card) = self.cs.opp_hand.get_mut(&ev.entity_id) {
+                card.informant_class = informant_class;
+                if card.ascent.is_some_and(|ascent| ascent.source != ev.value) {
+                    card.ascent = None;
+                    if card.creator_card_id.as_deref() == Some(crate::card_id::YOGG_ASCENT) {
+                        card.creator_card_id = None;
+                    }
+                }
+                if card
+                    .arcanomicon_leyline
+                    .is_some_and(|(source, _)| source != ev.value)
+                {
+                    card.arcanomicon_leyline = None;
+                }
+                if card
+                    .trust_fall
+                    .as_ref()
+                    .is_some_and(|pair| pair.source != ev.value)
+                {
+                    card.trust_fall = None;
+                }
+                if card
+                    .confirmed_choice
+                    .as_ref()
+                    .is_some_and(|choice| choice.source_entity != ev.value)
+                {
+                    card.confirmed_choice = None;
+                }
+                if let Some(birth) = card.coin_birth.as_mut() {
+                    if birth.source_entity == ev.value {
+                        birth.confirmed = true;
+                    } else {
+                        card.coin_birth = None;
+                        card.aya_coin = None;
+                    }
+                }
+                if let Some(source) = card.pending_discount_source.take() {
+                    if source != ev.value {
+                        card.creation_cost_delta = None;
+                    }
+                }
+                if card
+                    .attack_pool_pick
+                    .is_none_or(|old| old.source_entity != ev.value)
+                {
+                    card.attack_pool_pick = pick;
+                    card.attack_pool_play_seq = None;
+                }
+            }
+            self.remember_played_attack_pool(ev.entity_id);
+            self.remember_played_hand_copy(ev.entity_id);
+            self.remember_played_creator_pool(ev.entity_id);
+        }
+    }
+
+    fn on_identity_or_position_tag(&mut self, ev: &TagEv<'_>) -> bool {
+        match ev.tag {
+            "COIN_CARD" => {
+                if ev.value == 1 {
+                    self.cs
+                        .coin_entities
+                        .insert(ev.entity_id, ev.card_id.to_owned());
                 } else {
-                    ev.card_id.to_owned()
-                };
-                if !card_id.is_empty() {
-                    self.note_deck_known(
-                        ev.entity_id,
-                        ev.controller,
-                        &card_id,
-                        DeckKnownSource::Copied,
-                        None,
-                    );
+                    self.cs.coin_entities.shift_remove(&ev.entity_id);
                 }
             }
-            return;
-        }
-        if ev.tag == "PREMIUM" {
-            if ev.value > 0 {
-                self.bg.bg_premium_entities.insert(ev.entity_id);
-            } else {
-                self.bg.bg_premium_entities.shift_remove(&ev.entity_id);
-            }
-            if self.bg.bg_mode {
-                if let Some(slot) = self.bg.bg_shop_slots.get_mut(&ev.entity_id) {
-                    if let Some(id) = slot.minion_card_id.as_deref() {
-                        *slot = crate::bg::pool::bg_shop_slot(ev.entity_id, slot.position,
-                            id, true, ev.value == 1, &*self.cards);
+            "CARD_ALTERNATE_COST" => {
+                if ev.controller > 0
+                    && ev.controller == self.cs.my_player_id
+                    && ev.zone == Some("HAND")
+                {
+                    use crate::tracker::session::HandPayment;
+                    match ev.value {
+                        0 => {
+                            self.cs.my_hand_payment.shift_remove(&ev.entity_id);
+                        }
+                        1 => {
+                            self.cs
+                                .my_hand_payment
+                                .insert(ev.entity_id, HandPayment::Health);
+                        }
+                        _ => {
+                            self.cs
+                                .my_hand_payment
+                                .insert(ev.entity_id, HandPayment::Unknown);
+                        }
                     }
                 }
-                self.with_bg_ctx(|ops, ctx| ops.refresh_bg_pool_holding(ctx));
+                if let Some(card) = self.cs.opp_hand.get_mut(&ev.entity_id) {
+                    card.health_payment_override = (ev.value >= 0).then_some(ev.value == 1);
+                }
             }
-            return;
+            "MODULAR_ENTITY_PART_1" | "MODULAR_ENTITY_PART_2" => {
+                if super::super::elise::is_elise_location(ev.card_id) {
+                    let index = usize::from(ev.tag == "MODULAR_ENTITY_PART_2");
+                    self.cs
+                        .elise_location_parts
+                        .entry(ev.entity_id)
+                        .or_default()[index] = ev.value;
+                }
+            }
+            "ZONE_POSITION" => self.note_zone_position_tag(ev),
+            "COPIED_FROM_ENTITY_ID" | "LINKED_ENTITY" => {
+                if ev.tag == "COPIED_FROM_ENTITY_ID" && ev.value > 0 {
+                    if let Some(actor) = self
+                        .cs
+                        .opp_hand
+                        .get_mut(&ev.entity_id)
+                        .and_then(|card| card.creator_pool_actor.as_mut())
+                    {
+                        if actor.public_hand_birth.is_some_and(|birth| {
+                            matches!(
+                                birth.effect,
+                                crate::card_id::PublicHandEffect::Gallywix { copied_from }
+                                if copied_from.map(|entity| entity.get()) != Some(ev.value)
+                            )
+                        }) {
+                            actor.public_hand_birth = None;
+                        }
+                    }
+                }
+                if ev.zone == Some("DECK") && ev.value > 0 {
+                    let card_id = if ev.card_id.is_empty() {
+                        self.known_card_id_of_entity(ev.value)
+                    } else {
+                        ev.card_id.to_owned()
+                    };
+                    if !card_id.is_empty() {
+                        self.note_deck_known(
+                            ev.entity_id,
+                            ev.controller,
+                            &card_id,
+                            DeckKnownSource::Copied,
+                            None,
+                        );
+                    }
+                }
+            }
+            "PREMIUM" => {
+                if ev.value > 0 {
+                    self.bg.bg_premium_entities.insert(ev.entity_id);
+                } else {
+                    self.bg.bg_premium_entities.shift_remove(&ev.entity_id);
+                }
+                if self.bg.bg_mode {
+                    if let Some(slot) = self.bg.bg_shop_slots.get_mut(&ev.entity_id) {
+                        if let Some(id) = slot.minion_card_id.as_deref() {
+                            *slot = crate::bg::pool::bg_shop_slot(
+                                ev.entity_id,
+                                slot.position,
+                                id,
+                                true,
+                                ev.value == 1,
+                                &*self.cards,
+                            );
+                        }
+                    }
+                    self.with_bg_ctx(|ops, ctx| ops.refresh_bg_pool_holding(ctx));
+                }
+            }
+            _ => return false,
         }
+        true
+    }
+
+    fn on_combat_and_script_entity_tag(&mut self, ev: &TagEv<'_>) {
         if ev.tag == "ATK" {
             if ev.card_type == Some("HERO") {
                 if ev.controller != 0 {
@@ -422,10 +529,10 @@ impl Tracker {
             }
         }
         if ev.tag == "COST" {
-            self.note_entity_cost(&ev);
+            self.note_entity_cost(ev);
         }
         if !self.bg.bg_mode {
-            self.apply_constructed_board_tag(&ev);
+            self.apply_constructed_board_tag(ev);
         }
         if ev.tag == "FORGED" {
             if ev.value > 0 {
@@ -434,8 +541,11 @@ impl Tracker {
                 self.cs.forged_entities.shift_remove(&ev.entity_id);
             }
         }
-        if ev.tag == "FORGE_REVEALED" && ev.value == 1 && ev.zone == Some("HAND")
-            && ev.controller > 0 && ev.controller != self.cs.my_player_id
+        if ev.tag == "FORGE_REVEALED"
+            && ev.value == 1
+            && ev.zone == Some("HAND")
+            && ev.controller > 0
+            && ev.controller != self.cs.my_player_id
         {
             if let Some(card) = self.cs.opp_hand.get_mut(&ev.entity_id) {
                 card.forged_in_hand = true;
@@ -451,7 +561,7 @@ impl Tracker {
         // 两张表只记正值；0 与作废观测 -1 均清除记录，作废另记入 script_data_invalid。
         // （效果进度据此回「不知道」而不是 0），下一次正常观测即移除
         if ev.tag == "TAG_SCRIPT_DATA_NUM_1" {
-            match script_num(&ev).filter(|n| *n > 0) {
+            match script_num(ev).filter(|n| *n > 0) {
                 Some(n) => {
                     self.cs.script_data_num1.insert(ev.entity_id, n);
                 }
@@ -459,21 +569,25 @@ impl Tracker {
                     self.cs.script_data_num1.shift_remove(&ev.entity_id);
                 }
             }
-            self.note_script_data_validity(&ev);
-            if !self.bg.bg_mode && ev.card_id == crate::card_id::YSHAARJ_TITAN_BANE
-                && matches!(ev.zone, Some("HAND" | "DECK")) && ev.controller > 0
+            self.note_script_data_validity(ev);
+            if !self.bg.bg_mode
+                && ev.card_id == crate::card_id::YSHAARJ_TITAN_BANE
+                && matches!(ev.zone, Some("HAND" | "DECK"))
+                && ev.controller > 0
             {
-                if let Some(value) = script_num(&ev).filter(|n| *n <= 30) {
-                    self.cs.yshaarj_remaining.insert(ev.entity_id, (ev.controller, value));
+                if let Some(value) = script_num(ev).filter(|n| *n <= 30) {
+                    self.cs
+                        .yshaarj_remaining
+                        .insert(ev.entity_id, (ev.controller, value));
                 } else {
                     self.cs.yshaarj_remaining.shift_remove(&ev.entity_id);
                 }
             }
-            self.note_abyssal_curse_value(&ev);
-            self.note_script_data_counters(&ev);
+            self.note_abyssal_curse_value(ev);
+            self.note_script_data_counters(ev);
         }
         if ev.tag == "TAG_SCRIPT_DATA_NUM_2" {
-            match script_num(&ev).filter(|n| *n > 0) {
+            match script_num(ev).filter(|n| *n > 0) {
                 Some(n) => {
                     self.cs.script_data_num2.insert(ev.entity_id, n);
                 }
@@ -481,13 +595,9 @@ impl Tracker {
                     self.cs.script_data_num2.shift_remove(&ev.entity_id);
                 }
             }
-            self.note_script_data_validity(&ev);
-            self.note_script_data_counters(&ev);
+            self.note_script_data_validity(ev);
+            self.note_script_data_counters(ev);
         }
-        self.note_q8_history_tag(&ev);
-        self.note_entity_link_tags(&ev);
-        self.note_alt_card_text(&ev);
-        self.note_late_entity_tags(raw, &ev);
     }
 
     pub(super) fn note_zone_position_tag(&mut self, ev: &TagEv<'_>) {
@@ -580,7 +690,9 @@ impl Tracker {
     pub(super) fn on_player_tag(&mut self, player_id: i64, tag: &str, value: i64) {
         if tag == crate::events::HEALING_INCREASE_TAG {
             if value > 0 && player_id > 0 && self.cs.game.turn > 0 && !self.bg.bg_mode {
-                self.cs.last_healing_turn.insert(player_id, self.cs.game.turn);
+                self.cs
+                    .last_healing_turn
+                    .insert(player_id, self.cs.game.turn);
             }
             return;
         }
@@ -645,7 +757,9 @@ impl Tracker {
         let herald_reset =
             self.rules.player_counter_tag(tag) == Some(PlayerCounterTagKind::Herald) && value == 0;
         if let Some(field) = self.rules.player_counter_tag(tag).filter(|_| !herald_reset) {
-            if field == PlayerCounterTagKind::Excavate && !self.bg.bg_mode && player_id > 0
+            if field == PlayerCounterTagKind::Excavate
+                && !self.bg.bg_mode
+                && player_id > 0
                 && matches!(value, 2 | 3)
             {
                 self.cs.history.excavated_twice.insert(player_id);

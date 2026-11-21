@@ -636,10 +636,13 @@ mod tests {
         };
         let deck = |count: i32| hs::DraftDecks {
             draft: Some(protocol::DeckSlots {
-                slots: (count > 0).then(|| protocol::DeckSlot {
-                    card_id: "CS2_029".to_string(),
-                    count,
-                }).into_iter().collect(),
+                slots: (count > 0)
+                    .then(|| protocol::DeckSlot {
+                        card_id: "CS2_029".to_string(),
+                        count,
+                    })
+                    .into_iter()
+                    .collect(),
                 ..protocol::DeckSlots::default()
             }),
             ..hs::DraftDecks::default()

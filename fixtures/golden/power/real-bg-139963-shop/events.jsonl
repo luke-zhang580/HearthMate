@@ -1,7 +1,9 @@
 {"logTime":"13:17:54.2795495","type":"gameStart"}
+{"playerId":5,"tag":"MAXHANDSIZE","type":"playerTag","value":10}
 {"playerId":5,"teamId":5,"type":"playerTeam"}
 {"cardId":"","cardType":"PLAYER","controller":5,"entityId":14,"tag":"NEXT_OPPONENT_PLAYER_ID","type":"entityTag","value":4,"zone":"PLAY"}
 {"cardId":"","cardType":"PLAYER","controller":5,"entityId":14,"tag":"PLAYER_TECH_LEVEL","type":"entityTag","value":1,"zone":"PLAY"}
+{"playerId":13,"tag":"MAXHANDSIZE","type":"playerTag","value":10}
 {"playerId":13,"teamId":13,"type":"playerTeam"}
 {"playerId":13,"tag":"MAXRESOURCES","type":"playerTag","value":10}
 {"cardId":"","cardType":"PLAYER","controller":13,"entityId":15,"tag":"BACON_DUMMY_PLAYER","type":"entityTag","value":1,"zone":"PLAY"}

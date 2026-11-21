@@ -109,6 +109,8 @@ pub struct ExtraPanelShowInput {
     pub battlegrounds: bool,
     /// 竞技场选秀进行中（[`overlay_scene_flags`] 的第二项）
     pub arena_drafting: bool,
+    /// 炉石在后台时收起双方构筑追踪器独立窗（Deck / Opp）
+    pub trackers_in_background: bool,
 }
 
 /// 某一扇独立面板窗该不该显示。
@@ -125,7 +127,7 @@ pub fn extra_panel_should_show(panel: ExtraPanel, i: &ExtraPanelShowInput) -> bo
         ExtraPanel::Arena => i.arena_drafting,
         _ if i.arena_drafting => false,
         ExtraPanel::Bg => i.battlegrounds,
-        ExtraPanel::Deck | ExtraPanel::Opp => !i.battlegrounds,
+        ExtraPanel::Deck | ExtraPanel::Opp => !i.battlegrounds && !i.trackers_in_background,
     }
 }
 

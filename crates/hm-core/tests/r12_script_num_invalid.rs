@@ -87,7 +87,14 @@ fn begun() -> (Tracker, PowerLogParser) {
         }],
     );
     // Both players are identified in this fixture before asserting which counters are unknown.
-    feed(&mut t, &[PowerEvent::Hero { player_id: 2, hero_card_id: "HERO_07".into(), card_class: None }]);
+    feed(
+        &mut t,
+        &[PowerEvent::Hero {
+            player_id: 2,
+            hero_card_id: "HERO_07".into(),
+            card_class: None,
+        }],
+    );
     log(
         &mut t,
         &mut p,

@@ -2,12 +2,12 @@
 
 use hm_contract::match_views::WrTone;
 use hm_contract::types::{
-    ArenaDeckFrameStat, ArenaOfferCard, ArenaOfferSource, ArenaOfferVM, ArenaPowerSample, ArenaRedraftCardVM,
-    ArenaRedraftVM, ArenaSeasonModeVM, ArenaSeasonVM, ArenaStatContext, ArenaStatsMode,
-    ArenaWrKind, CardsDbFirestone, CardsDbRelatedError, CardsDbSource, CardsDbStatus, CardsDbVM,
-    CatchupPhase, CatchupVM, CloudArchetypeStat, CloudArenaClassRow, CloudArenaClassesVM,
-    CloudConstructedVM, CloudSource, CloudVM, CoinPlay, DipRect, ErrKind, HostErrorVM,
-    HotkeyFailureReason, HotkeyRegisterFailure, HsVM, HsWindowMode, HsWindowVM,
+    ArenaDeckFrameStat, ArenaOfferCard, ArenaOfferSource, ArenaOfferVM, ArenaPowerSample,
+    ArenaRedraftCardVM, ArenaRedraftVM, ArenaSeasonModeVM, ArenaSeasonVM, ArenaStatContext,
+    ArenaStatsMode, ArenaWrKind, CardsDbFirestone, CardsDbRelatedError, CardsDbSource,
+    CardsDbStatus, CardsDbVM, CatchupPhase, CatchupVM, CloudArchetypeStat, CloudArenaClassRow,
+    CloudArenaClassesVM, CloudConstructedVM, CloudSource, CloudVM, CoinPlay, DipRect, ErrKind,
+    HostErrorVM, HotkeyFailureReason, HotkeyRegisterFailure, HsVM, HsWindowMode, HsWindowVM,
     HttpOverlayErrorKind, HttpOverlayErrorVM, IngestIssue, IngestIssueKind, LoopHealthEntryVM,
     LoopHealthVM, LostMatchesVM, MemReaderVM, MetaStatEntry, MetaStatSource, MetaStatSourceEntry,
     NetHealthVM, PendingMatchWritesVM, RankDetail, RankMedal, RestoreNoticeKind, RestoreNoticeVM,

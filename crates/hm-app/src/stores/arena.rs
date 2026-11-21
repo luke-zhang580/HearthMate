@@ -234,38 +234,54 @@ impl Stores {
             &arena_view_builder(cards, &cloud.state, cloud_enabled),
         )
     }
+}
 
+/// [`Stores::arena_drafted_cards_at`] 的输入参数集合。
+pub(crate) struct ArenaDraftedCardsInput<'a> {
+    pub cloud: &'a CloudSnapshot,
+    pub cards_revision: u64,
+    pub cards: &'a CardsDb,
+    pub offer: Option<&'a hm_contract::types::ArenaOfferVM>,
+    pub rules: Option<&'a hm_core::rules::RuleSet>,
+    pub ready: bool,
+    pub cloud_enabled: bool,
+}
+
+impl Stores {
     pub(crate) fn arena_drafted_cards_at(
         &self,
-        cloud: &CloudSnapshot,
-        cards_revision: u64,
-        cards: &CardsDb,
-        offer: Option<&hm_contract::types::ArenaOfferVM>,
-        rules: Option<&hm_core::rules::RuleSet>,
-        ready: bool,
-        cloud_enabled: bool,
+        input: &ArenaDraftedCardsInput<'_>,
     ) -> Arc<Vec<hm_contract::arena_draft::ArenaDraftedCardVM>> {
-        let stats = ready.then(|| {
-            let (token, _) = Self::arena_cloud_token(cloud, cloud_enabled);
-            let mut builder = arena_view_builder(cards, &cloud.state, cloud_enabled);
-            let state = &cloud.state;
-            if state.arena_class_normal_time.is_empty() || state.arena_class_normal_time != state.arena_class_time_slice {
+        let stats = input.ready.then(|| {
+            let (token, _) = Self::arena_cloud_token(input.cloud, input.cloud_enabled);
+            let mut builder =
+                arena_view_builder(input.cards, &input.cloud.state, input.cloud_enabled);
+            let state = &input.cloud.state;
+            if state.arena_class_normal_time.is_empty()
+                || state.arena_class_normal_time != state.arena_class_time_slice
+            {
                 builder.classes_normal = None;
             }
-            if state.arena_class_ug_time.is_empty() || state.arena_class_ug_time != state.arena_class_time_slice {
+            if state.arena_class_ug_time.is_empty()
+                || state.arena_class_ug_time != state.arena_class_time_slice
+            {
                 builder.classes_underground = None;
             }
             (token, builder)
         });
         self.arena.drafted_cards(
-            offer,
-            cards,
-            cards_revision,
-            rules,
-            stats.as_ref().map(|(token, builder)| (token.as_str(), builder)),
+            input.offer,
+            input.cards,
+            input.cards_revision,
+            input.rules,
+            stats
+                .as_ref()
+                .map(|(token, builder)| (token.as_str(), builder)),
         )
     }
+}
 
+impl Stores {
     #[cfg(test)]
     pub(crate) fn arena_runs_builds(&self) -> u64 {
         self.arena.cache_counts().0

@@ -18,11 +18,36 @@ use super::ctx::OverlayCtx;
 use crate::bridge::document;
 use crate::components::card_details::fetch_details;
 
+/// 协同高亮与悬浮层行 DOM 契约的共享 `data-*` 属性与选择器常量（UI-03）。
+pub(super) mod attrs {
+    pub(crate) const CARD_ID: &str = "data-card-id";
+    pub(crate) const ENTITY_ID: &str = "data-entity-id";
+    pub(crate) const OPP_HAND: &str = "data-opp-hand";
+    pub(crate) const POSSIBLE_POOL: &str = "data-possible-pool";
+    pub(crate) const CARD_SIDE: &str = "data-card-side";
+    pub(crate) const DECK_KNOWN: &str = "data-deck-known";
+    pub(crate) const CARD_ZONE: &str = "data-card-zone";
+    pub(crate) const OPP_DECK: &str = "data-opp-deck";
+    pub(crate) const DECK_MAIN: &str = "data-deck-main";
+    pub(crate) const DECK_GAINED: &str = "data-deck-gained";
+    pub(crate) const HAND_POSITION: &str = "data-hand-position";
+    pub(crate) const SYNERGY_SCHOOL: &str = "data-synergy-school";
+
+    pub(crate) const SYNERGY_ROW_SEL: &str =
+        "[data-card-id], [data-possible-pool='1'], [data-opp-hand='1'][data-entity-id]";
+    pub(crate) const CARD_SIDE_SEL: &str = "[data-card-side]";
+    pub(crate) const EFFECT_ROW_SEL: &str = ".effects-block [data-card-id][data-entity-id]";
+}
+
 /// 协同高亮 class。
 const SYNERGY: &str = "synergy";
 const SYNERGY_SRC: &str = "synergy-src";
 const SYNERGY_SECONDARY: &str = "synergy-secondary";
 const SYNERGY_ANY_SEL: &str = ".synergy, .synergy-src, .synergy-secondary";
+
+/// 详情 IPC 失败时的指数退避参数（UI-02）：1s → 2s → 4s → …，上限 30s。
+const HOVER_RETRY_BASE_MS: f64 = 1_000.0;
+const HOVER_RETRY_MAX_MS: f64 = 30_000.0;
 
 /* ───────────────────────── 协同高亮 ───────────────────────── */
 
@@ -35,7 +60,11 @@ fn pool_ids(pool: &[PossibleCardVM]) -> impl Iterator<Item = &str> {
 
 /// 衍生物、母卡和非生成关联的卡号键。悬停来源由实体单独匹配。
 fn synergy_key_set(card_id: &str, det: &CardDetailVM) -> HashSet<String> {
-    if det.highlight.as_ref().is_some_and(|highlight| highlight.scoped_only) {
+    if det
+        .highlight
+        .as_ref()
+        .is_some_and(|highlight| highlight.scoped_only)
+    {
         return HashSet::new();
     }
     let dynamic = det
@@ -65,7 +94,9 @@ fn synergy_key_set(card_id: &str, det: &CardDetailVM) -> HashSet<String> {
 
 /// 只有明确取自当前区域的生成候选才有对应行。阵亡目标使用实线。
 fn generation_pool_targets(det: &CardDetailVM) -> Vec<HighlightTargetVM> {
-    let Some(side) = det.query_side else { return Vec::new() };
+    let Some(side) = det.query_side else {
+        return Vec::new();
+    };
     let opponent = match side {
         MatchSide::Me => MatchSide::Opp,
         MatchSide::Opp => MatchSide::Me,
@@ -80,22 +111,31 @@ fn generation_pool_targets(det: &CardDetailVM) -> Vec<HighlightTargetVM> {
             Some(PoolSource::OppDied) => (opponent, HighlightTargetZone::Graveyard),
             _ => return,
         };
-        targets.extend(cards.iter().filter(|card| !card.card_id.is_empty()).map(|card| {
-            HighlightTargetVM {
-                card_id: card.card_id.clone(),
-                zone,
-                side: target_side,
-                secondary: zone != HighlightTargetZone::Graveyard,
-                ..HighlightTargetVM::default()
-            }
-        }));
+        targets.extend(
+            cards
+                .iter()
+                .filter(|card| !card.card_id.is_empty())
+                .map(|card| HighlightTargetVM {
+                    card_id: card.card_id.clone(),
+                    zone,
+                    side: target_side,
+                    secondary: zone != HighlightTargetZone::Graveyard,
+                    ..HighlightTargetVM::default()
+                }),
+        );
     };
-    for pool in det.dynamic.iter()
+    for pool in det
+        .dynamic
+        .iter()
         .filter(|_| det.dynamic_parts.is_none())
         .chain(det.dynamic_parts.iter().flatten().map(|part| &part.dynamic))
         .filter(|pool| pool.kind == DynamicRelatedKind::Genpool)
     {
-        if let Some(branches) = pool.branches.as_ref().filter(|branches| !branches.is_empty()) {
+        if let Some(branches) = pool
+            .branches
+            .as_ref()
+            .filter(|branches| !branches.is_empty())
+        {
             for branch in branches {
                 add(branch.pool_source, &branch.cards);
             }
@@ -124,7 +164,10 @@ fn synergy_keys(card_id: &str, det: &CardDetailVM) -> SynergyKeys {
         .filter(|_| det.query_side.is_some())
         .flat_map(|h| &h.targets)
         .chain(&generated)
-        .filter(|target| !target.card_id.is_empty() || (target.zone == HighlightTargetZone::Hand && target.entity_id.is_some()))
+        .filter(|target| {
+            !target.card_id.is_empty()
+                || (target.zone == HighlightTargetZone::Hand && target.entity_id.is_some())
+        })
         .partition(|target| target.secondary);
     SynergyKeys {
         dynamic: synergy_key_set(card_id, det),
@@ -171,8 +214,9 @@ fn matching_highlight<'a>(
             zone == HighlightTargetZone::Hand && target.entity_id.is_some()
         } else {
             Some(target.card_id.as_str()) == card_id
-        })
-            && (target.zone == zone || (target.zone == HighlightTargetZone::Deck && zone == HighlightTargetZone::StartingDeck))
+        }) && (target.zone == zone
+            || (target.zone == HighlightTargetZone::Deck
+                && zone == HighlightTargetZone::StartingDeck))
             && side == Some(side_attr(target.side))
             && (!target.known_deck_only || known_deck)
             && (target.hand_position.is_none() || target.hand_position == hand_position)
@@ -195,10 +239,8 @@ fn pool_contains(pool: &[PossibleCardVM], hover_key: &str) -> bool {
 /// 按当前来源实体与候选键标记联动描边。`toggle` 写同值不产生 DOM 变更，
 /// 所以每帧重涂只改真变了的行。
 fn apply_synergy_keys(ctx: OverlayCtx, hover: &MemoryHover, keys: &SynergyKeys) {
-    let Some(list) = document().and_then(|d| {
-        d.query_selector_all("[data-card-id], [data-possible-pool='1'], [data-opp-hand='1'][data-entity-id]")
-            .ok()
-    }) else {
+    let Some(list) = document().and_then(|d| d.query_selector_all(attrs::SYNERGY_ROW_SEL).ok())
+    else {
         return;
     };
     let hover_key = strip_set_prefix(&hover.card_id);
@@ -207,11 +249,11 @@ fn apply_synergy_keys(ctx: OverlayCtx, hover: &MemoryHover, keys: &SynergyKeys) 
         let Some(el) = list.item(i).and_then(|n| n.dyn_into::<Element>().ok()) else {
             continue;
         };
-        let anchor_id = el.get_attribute("data-card-id");
-        let raw_entity = el.get_attribute("data-entity-id");
+        let anchor_id = el.get_attribute(attrs::CARD_ID);
+        let raw_entity = el.get_attribute(attrs::ENTITY_ID);
         let entity = raw_entity.as_deref().and_then(|id| id.parse::<i64>().ok());
-        let opp_hand = el.has_attribute("data-opp-hand");
-        let has_pool = el.get_attribute("data-possible-pool").as_deref() == Some("1");
+        let opp_hand = el.has_attribute(attrs::OPP_HAND);
+        let has_pool = el.get_attribute(attrs::POSSIBLE_POOL).as_deref() == Some("1");
         let (opponent_card, opponent_pos, pool_match) = if opp_hand || has_pool {
             ctx.state
                 .try_with_untracked(|state| {
@@ -244,53 +286,76 @@ fn apply_synergy_keys(ctx: OverlayCtx, hover: &MemoryHover, keys: &SynergyKeys) 
             .filter(|id| !id.is_empty())
             .map(strip_set_prefix);
         let side = el
-            .closest("[data-card-side]")
+            .closest(attrs::CARD_SIDE_SEL)
             .ok()
             .flatten()
-            .and_then(|owner| owner.get_attribute("data-card-side"));
+            .and_then(|owner| owner.get_attribute(attrs::CARD_SIDE));
         let src = card_key == Some(hover_key)
             && source
                 .is_some_and(|(owner, id)| side.as_deref() == Some(owner) && entity == Some(id));
         let dynamic_linked = card_key.is_some_and(|key| keys.dynamic.contains(key));
-        let deck_known = el.get_attribute("data-deck-known");
-        let row_zone = el.get_attribute("data-card-zone");
+        let deck_known = el.get_attribute(attrs::DECK_KNOWN);
+        let row_zone = el.get_attribute(attrs::CARD_ZONE);
         let zone = if row_zone.as_deref() == Some("graveyard") {
             Some(HighlightTargetZone::Graveyard)
-        } else if row_zone.as_deref() == Some("board") || el.closest(".play-order-block").ok().flatten().is_some() {
+        } else if row_zone.as_deref() == Some("board")
+            || el.closest(".play-order-block").ok().flatten().is_some()
+        {
             Some(HighlightTargetZone::Board)
         } else if row_zone.as_deref() == Some("hand") || opp_hand {
             Some(HighlightTargetZone::Hand)
         } else if side.as_deref() == Some("opp") && deck_known.as_deref() == Some("opp") {
             Some(HighlightTargetZone::Deck)
-        } else if side.as_deref() == Some("opp") && row_zone.as_deref() == Some("deck") && el.has_attribute("data-opp-deck") {
+        } else if side.as_deref() == Some("opp")
+            && row_zone.as_deref() == Some("deck")
+            && el.has_attribute(attrs::OPP_DECK)
+        {
             Some(HighlightTargetZone::StartingDeck)
         } else {
             deck_target_zone(
-                el.get_attribute("data-deck-main").as_deref(),
-                el.get_attribute("data-deck-gained").as_deref(),
+                el.get_attribute(attrs::DECK_MAIN).as_deref(),
+                el.get_attribute(attrs::DECK_GAINED).as_deref(),
                 deck_known.as_deref(),
                 el.class_list().contains("depleted"),
             )
         };
         let hand_position = el
-            .get_attribute("data-hand-position")
+            .get_attribute(attrs::HAND_POSITION)
             .and_then(|pos| pos.parse().ok())
             .or(opponent_pos);
-        let primary_hit = matching_highlight(card_id.as_deref(), side.as_deref(), zone,
-            hand_position, entity, deck_known.is_some(), &keys.highlights);
+        let primary_hit = matching_highlight(
+            card_id.as_deref(),
+            side.as_deref(),
+            zone,
+            hand_position,
+            entity,
+            deck_known.is_some(),
+            &keys.highlights,
+        );
         let primary = dynamic_linked || primary_hit.is_some();
-        let secondary_hit = if primary || src { None } else {
-            matching_highlight(card_id.as_deref(), side.as_deref(), zone, hand_position,
-                entity, deck_known.is_some(), &keys.secondary_highlights)
+        let secondary_hit = if primary || src {
+            None
+        } else {
+            matching_highlight(
+                card_id.as_deref(),
+                side.as_deref(),
+                zone,
+                hand_position,
+                entity,
+                deck_known.is_some(),
+                &keys.secondary_highlights,
+            )
         };
         let secondary = !primary && !src && (pool_match || secondary_hit.is_some());
-        let school = primary_hit.or(secondary_hit).and_then(|hit| hit.spell_school.as_deref());
+        let school = primary_hit
+            .or(secondary_hit)
+            .and_then(|hit| hit.spell_school.as_deref());
         if let Some(school) = school {
-            if el.get_attribute("data-synergy-school").as_deref() != Some(school) {
-                let _ = el.set_attribute("data-synergy-school", school);
+            if el.get_attribute(attrs::SYNERGY_SCHOOL).as_deref() != Some(school) {
+                let _ = el.set_attribute(attrs::SYNERGY_SCHOOL, school);
             }
-        } else if el.has_attribute("data-synergy-school") {
-            let _ = el.remove_attribute("data-synergy-school");
+        } else if el.has_attribute(attrs::SYNERGY_SCHOOL) {
+            let _ = el.remove_attribute(attrs::SYNERGY_SCHOOL);
         }
         let linked = primary || secondary;
         let classes = el.class_list();
@@ -314,22 +379,106 @@ fn clear_synergy() {
             let classes = el.class_list();
             let _removed = classes.remove_2(SYNERGY, SYNERGY_SRC);
             let _removed_secondary = classes.remove_1(SYNERGY_SECONDARY);
-            let _ = el.remove_attribute("data-synergy-school");
+            let _ = el.remove_attribute(attrs::SYNERGY_SCHOOL);
         }
     }
 }
 
-/// 本窗口的内存悬停高亮缓存。
+/// 本窗口的内存悬停高亮缓存（单飞合并 + 失败指数退避，见 UI-01 / UI-02）。
 #[derive(Default)]
 struct HoverState {
     effect_row: Option<MemoryHover>,
     /// 内存读卡悬停：当前卡与键集合
     mem_hover: Option<MemoryHover>,
     mem_keys: Option<SynergyKeys>,
-    /// 正在取详情的那张（同一张不重复发 IPC）
+    /// 是否真有一条 `fetch_details` IPC 在途（只在 `.await` 返回后复位，绝不提前清空）
     mem_pending: bool,
+    /// 在途期间悬停目标或实时状态发生过变化：在途结束时合并补发 1 次
+    mem_dirty: bool,
     /// 内容来源失效后，旧的同卡请求也不能恢复缓存。
     mem_generation: u64,
+    /// 最近一次失败的悬停键（含 `cards_revision`）与指数退避计数 / 下次允许重试时刻（ms）
+    failed_hover: Option<MemoryHover>,
+    fail_count: u32,
+    retry_after_ms: f64,
+}
+
+impl HoverState {
+    /// 记录悬停目标变更（含 `cards_revision` 变更）：清空旧缓存与负缓存；在途请求保持单飞并记脏。
+    fn set_hover(&mut self, hover: Option<MemoryHover>) -> bool {
+        if self.mem_hover == hover {
+            return false;
+        }
+        self.mem_hover = hover;
+        self.mem_keys = None;
+        self.mem_generation += 1;
+        self.failed_hover = None;
+        self.fail_count = 0;
+        self.retry_after_ms = 0.0;
+        if self.mem_pending {
+            self.mem_dirty = true;
+        }
+        true
+    }
+
+    /// 局内状态变动使当前悬停的动态结果失效：保持在途单飞与当前同键负缓存退避，只标记补发。
+    fn invalidate_live(&mut self) {
+        self.mem_keys = None;
+        self.mem_generation += 1;
+        if self.mem_pending {
+            self.mem_dirty = true;
+        }
+    }
+
+    /// 决定是否启动一次新的 `fetch_details` IPC；单飞中仅置 `mem_dirty`，退避期内静默跳过。
+    fn begin_fetch(&mut self, hover: &MemoryHover, now_ms: f64) -> Option<u64> {
+        if self.mem_pending {
+            self.mem_dirty = true;
+            return None;
+        }
+        if self.failed_hover.as_ref() == Some(hover) && now_ms < self.retry_after_ms {
+            return None;
+        }
+        self.mem_pending = true;
+        self.mem_dirty = false;
+        Some(self.mem_generation)
+    }
+
+    /// 一次 `fetch_details` IPC 结束：复位在途标记，返回 `(是否可应用本次结果, 是否需要补发一次)`。
+    fn finish_fetch(
+        &mut self,
+        generation: u64,
+        hover: &MemoryHover,
+        succeeded: bool,
+        now_ms: f64,
+    ) -> (bool, bool) {
+        self.mem_pending = false;
+        let dirty = std::mem::take(&mut self.mem_dirty);
+        if self.mem_generation != generation || self.mem_hover.as_ref() != Some(hover) {
+            let followup = self.mem_hover.is_some()
+                && self.mem_keys.is_none()
+                && (dirty || self.failed_hover.as_ref() != self.mem_hover.as_ref());
+            return (false, followup);
+        }
+        if succeeded {
+            self.failed_hover = None;
+            self.fail_count = 0;
+            self.retry_after_ms = 0.0;
+            (true, dirty)
+        } else {
+            self.mem_keys = None;
+            if self.failed_hover.as_ref() == Some(hover) {
+                self.fail_count = self.fail_count.saturating_add(1);
+            } else {
+                self.failed_hover = Some(hover.clone());
+                self.fail_count = 1;
+            }
+            let shift = self.fail_count.saturating_sub(1).min(5);
+            let delay = (HOVER_RETRY_BASE_MS * (1u64 << shift) as f64).min(HOVER_RETRY_MAX_MS);
+            self.retry_after_ms = now_ms + delay;
+            (false, false)
+        }
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -375,7 +524,8 @@ fn active_hover_card(ctx: OverlayCtx) -> Option<MemoryHover> {
                 MatchSide::Me => &effects.mine,
                 MatchSide::Opp => &effects.opp,
             };
-            rows.iter().any(|row| row.entity_id == query.entity_id && row.card_id == hover.card_id)
+            rows.iter()
+                .any(|row| row.entity_id == query.entity_id && row.card_id == hover.card_id)
                 .then_some(state.cards_db.revision)
         });
         if let Some(revision) = live_revision {
@@ -389,8 +539,13 @@ fn active_hover_card(ctx: OverlayCtx) -> Option<MemoryHover> {
 
 pub(super) fn hover_effect_row(ctx: OverlayCtx, node: Option<&Element>) {
     let effect = node.and_then(|node| {
-        let row = node.closest(".effects-block [data-card-id][data-entity-id]").ok()??;
-        let side = match row.closest("[data-card-side]").ok()??.get_attribute("data-card-side")?.as_str() {
+        let row = node.closest(attrs::EFFECT_ROW_SEL).ok()??;
+        let side = match row
+            .closest(attrs::CARD_SIDE_SEL)
+            .ok()??
+            .get_attribute(attrs::CARD_SIDE)?
+            .as_str()
+        {
             "me" => MatchSide::Me,
             "opp" => MatchSide::Opp,
             _ => return None,
@@ -403,18 +558,25 @@ pub(super) fn hover_effect_row(ctx: OverlayCtx, node: Option<&Element>) {
         }
         Some(MemoryHover {
             cards_revision: 0,
-            card_id: row.get_attribute("data-card-id")?,
+            card_id: row.get_attribute(attrs::CARD_ID)?,
             context: Some(CardQueryContext {
                 side,
-                entity_id: Some(row.get_attribute("data-entity-id")?.parse().ok()?),
-                match_started_at: ctx.frame.game.with_untracked(|g| g.as_ref()?.match_started_at)?,
+                entity_id: Some(row.get_attribute(attrs::ENTITY_ID)?.parse().ok()?),
+                match_started_at: ctx
+                    .frame
+                    .game
+                    .with_untracked(|g| g.as_ref()?.match_started_at)?,
             }),
-            anchor: Some([(rect.x() + rect.width() / 2.0) / f64::from(width),
-                          (rect.y() + rect.height() / 2.0) / f64::from(height)]),
+            anchor: Some([
+                (rect.x() + rect.width() / 2.0) / f64::from(width),
+                (rect.y() + rect.height() / 2.0) / f64::from(height),
+            ]),
         })
     });
     let changed = HOVER.with_borrow_mut(|state| {
-        if state.effect_row == effect { return false; }
+        if state.effect_row == effect {
+            return false;
+        }
         state.effect_row = effect;
         true
     });
@@ -427,16 +589,7 @@ pub(super) fn hover_effect_row(ctx: OverlayCtx, node: Option<&Element>) {
 /// 取详情后再涂，来源描边只匹配当前实体。
 pub(super) fn repaint(ctx: OverlayCtx) {
     let hover = active_hover_card(ctx);
-    let changed = HOVER.with_borrow_mut(|z| {
-        if z.mem_hover == hover {
-            return false;
-        }
-        z.mem_hover.clone_from(&hover);
-        z.mem_keys = None;
-        z.mem_pending = false;
-        z.mem_generation += 1;
-        true
-    });
+    let changed = HOVER.with_borrow_mut(|z| z.set_hover(hover.clone()));
     if changed {
         clear_synergy();
         pool_tooltip::native(None, None);
@@ -451,41 +604,31 @@ pub(super) fn repaint(ctx: OverlayCtx) {
         });
         return;
     }
-    let in_flight = HOVER.with_borrow_mut(|z| std::mem::replace(&mut z.mem_pending, true));
-    if in_flight {
+    let now_ms = js_sys::Date::now();
+    let Some(generation) = HOVER.with_borrow_mut(|z| z.begin_fetch(&hover, now_ms)) else {
         return;
-    }
-    let generation = HOVER.with_borrow(|z| z.mem_generation);
+    };
     leptos::task::spawn_local(async move {
         let det = fetch_details(hover.card_id.clone(), 0, hover.context.clone(), false).await;
-        let current = HOVER.with_borrow_mut(|z| {
-            if z.mem_generation != generation {
-                return false;
-            }
-            z.mem_pending = false;
-            true
-        });
-        if !current || active_hover_card(ctx).as_ref() != Some(&hover) {
-            return;
-        }
-        match det {
-            Some(det) => {
+        let done_ms = js_sys::Date::now();
+        let (apply, followup) =
+            HOVER.with_borrow_mut(|z| z.finish_fetch(generation, &hover, det.is_some(), done_ms));
+        if apply && active_hover_card(ctx).as_ref() == Some(&hover) {
+            if let Some(det) = det {
                 let keys = synergy_keys(&hover.card_id, &det);
                 apply_synergy_keys(ctx, &hover, &keys);
                 pool_tooltip::native(Some(&det), hover.anchor);
                 HOVER.with_borrow_mut(|z| z.mem_keys = Some(keys));
             }
-            None => HOVER.with_borrow_mut(|z| z.mem_keys = None),
+        }
+        if followup {
+            super::request_repaint(ctx);
         }
     });
 }
 
 pub(super) fn invalidate_live_hover(ctx: OverlayCtx) {
-    HOVER.with_borrow_mut(|state| {
-        state.mem_keys = None;
-        state.mem_pending = false;
-        state.mem_generation += 1;
-    });
+    HOVER.with_borrow_mut(HoverState::invalidate_live);
     super::request_repaint(ctx);
 }
 
@@ -611,7 +754,11 @@ mod tests {
             ..DynamicRelatedVM::default()
         };
         // 女巫的学徒能生成图腾物证，但同名牌库行没有参与这次随机生成。
-        for source in [None, Some(PoolSource::Collectible), Some(PoolSource::OppClass)] {
+        for source in [
+            None,
+            Some(PoolSource::Collectible),
+            Some(PoolSource::OppClass),
+        ] {
             let detail = CardDetailVM {
                 query_side: Some(MatchSide::Me),
                 dynamic: Some(pool(source, "MAW_003")),
@@ -655,14 +802,32 @@ mod tests {
         assert_eq!(set.highlights.len(), 1);
         let graveyard = HighlightTargetZone::Graveyard;
         let in_grave = |side, zone| {
-            matching_highlight(Some("HISTORY"), Some(side), Some(zone), None, None, false, &set.highlights).is_some()
+            matching_highlight(
+                Some("HISTORY"),
+                Some(side),
+                Some(zone),
+                None,
+                None,
+                false,
+                &set.highlights,
+            )
+            .is_some()
         };
         assert!(in_grave("me", graveyard));
         assert!(!in_grave("opp", graveyard));
         assert!(!in_grave("me", HighlightTargetZone::Hand));
         assert_eq!(set.secondary_highlights.len(), 3);
         let linked = |id, side, zone, known| {
-            matching_highlight(Some(id), Some(side), Some(zone), None, None, known, &set.secondary_highlights).is_some()
+            matching_highlight(
+                Some(id),
+                Some(side),
+                Some(zone),
+                None,
+                None,
+                known,
+                &set.secondary_highlights,
+            )
+            .is_some()
         };
         let deck = HighlightTargetZone::Deck;
         let hand = HighlightTargetZone::Hand;
@@ -673,8 +838,16 @@ mod tests {
         // A reliable imported row also belongs to the deck. An archetype
         // guess or a contradicted import has no observed zone.
         assert!(linked("EX1_002", "opp", deck, false));
-        assert!(!matching_highlight(Some("EX1_002"), Some("opp"), None, None, None, false,
-            &set.secondary_highlights).is_some());
+        assert!(!matching_highlight(
+            Some("EX1_002"),
+            Some("opp"),
+            None,
+            None,
+            None,
+            false,
+            &set.secondary_highlights
+        )
+        .is_some());
         assert!(!linked("EX1_002", "me", deck, true));
         assert!(linked("EX1_003", "me", hand, false));
         assert!(!linked("EX1_003", "opp", hand, false));
@@ -764,10 +937,18 @@ mod tests {
         };
         let set = synergy_keys("ONY_004", &onyxia);
         assert!(set.dynamic.is_empty());
-        let linked = |side, entity_id| matching_highlight(
-            Some("ONY_001t"), Some(side), Some(HighlightTargetZone::Board),
-            None, entity_id, false, &set.highlights,
-        ).is_some();
+        let linked = |side, entity_id| {
+            matching_highlight(
+                Some("ONY_001t"),
+                Some(side),
+                Some(HighlightTargetZone::Board),
+                None,
+                entity_id,
+                false,
+                &set.highlights,
+            )
+            .is_some()
+        };
         assert!(linked("opp", Some(642)));
         assert!(!linked("opp", Some(643)));
         assert!(!linked("me", Some(642)));
@@ -819,7 +1000,8 @@ mod tests {
                 None,
                 false,
                 &set.highlights
-            ).is_some());
+            )
+            .is_some());
         }
         assert!(!matching_highlight(
             Some("EX1_259"),
@@ -829,8 +1011,12 @@ mod tests {
             None,
             false,
             &set.highlights
-        ).is_some());
-        assert_eq!(deck_target_zone(Some("1"), None, None, false), Some(HighlightTargetZone::StartingDeck));
+        )
+        .is_some());
+        assert_eq!(
+            deck_target_zone(Some("1"), None, None, false),
+            Some(HighlightTargetZone::StartingDeck)
+        );
         for (main, gained, known) in [
             (None, Some("1"), None),
             (None, None, Some("top")),
@@ -848,5 +1034,73 @@ mod tests {
             deck_target_zone(Some("0"), None, Some("unknown"), false),
             None
         );
+    }
+
+    fn hover_item(id: &str, rev: u64) -> MemoryHover {
+        MemoryHover {
+            cards_revision: rev,
+            card_id: id.to_owned(),
+            context: None,
+            anchor: None,
+        }
+    }
+
+    /// UI-01：悬停快速切换或 `invalidate_live` 期间只允许单飞 IPC，结束时合并补发 1 次。
+    #[test]
+    fn hover_fetch_is_single_flight_and_coalesces_changes() {
+        let mut st = HoverState::default();
+        let a = hover_item("A", 1);
+        let b = hover_item("B", 1);
+        let c = hover_item("C", 1);
+
+        assert!(st.set_hover(Some(a.clone())));
+        let gen_a = st.begin_fetch(&a, 100.0).expect("first fetch starts");
+        assert!(st.mem_pending);
+
+        // 在途期间反复切卡或触发 live 失效，不能并发启动新 IPC
+        assert!(st.set_hover(Some(b.clone())));
+        assert!(st.begin_fetch(&b, 110.0).is_none());
+        st.invalidate_live();
+        assert!(st.set_hover(Some(c.clone())));
+        assert!(st.begin_fetch(&c, 120.0).is_none());
+
+        // 旧请求返回：不应用旧结果，且要求补发 1 次取最新悬停 C
+        assert_eq!(st.finish_fetch(gen_a, &a, true, 150.0), (false, true));
+        assert!(!st.mem_pending);
+        let gen_c = st
+            .begin_fetch(&c, 150.0)
+            .expect("coalesced followup starts");
+        assert_eq!(st.finish_fetch(gen_c, &c, true, 180.0), (true, false));
+    }
+
+    /// UI-02：详情 IPC 返回 `None` 后进入 1s → 2s → … → 30s 指数退避，换卡或卡库版本变化立即清退避。
+    #[test]
+    fn hover_fetch_failure_uses_exponential_backoff_and_clears_on_change() {
+        let mut st = HoverState::default();
+        let a1 = hover_item("A", 1);
+        let a2 = hover_item("A", 2);
+
+        st.set_hover(Some(a1.clone()));
+        let g1 = st.begin_fetch(&a1, 1_000.0).expect("try 1");
+        assert_eq!(st.finish_fetch(g1, &a1, false, 1_000.0), (false, false));
+        // 1s 内不重试（即使 live invalidate）
+        st.invalidate_live();
+        assert!(st.begin_fetch(&a1, 1_999.0).is_none());
+
+        // 1s 后重试并再次失败 → 退避翻倍到 2s
+        let g2 = st.begin_fetch(&a1, 2_000.0).expect("try 2");
+        assert_eq!(st.finish_fetch(g2, &a1, false, 2_000.0), (false, false));
+        assert!(st.begin_fetch(&a1, 3_999.0).is_none());
+        let g3 = st.begin_fetch(&a1, 4_000.0).expect("try 3");
+        assert_eq!(st.finish_fetch(g3, &a1, false, 4_000.0), (false, false));
+        // 第 3 次失败后退避 4s
+        assert!(st.begin_fetch(&a1, 7_999.0).is_none());
+
+        // cards_revision 变化立刻清除负缓存，允许立即请求
+        assert!(st.set_hover(Some(a2.clone())));
+        let g4 = st
+            .begin_fetch(&a2, 4_050.0)
+            .expect("revision change clears backoff");
+        assert_eq!(st.finish_fetch(g4, &a2, true, 4_100.0), (true, false));
     }
 }

@@ -10,10 +10,10 @@
 //! 分开更新。卡图经 IntersectionObserver 懒加载（[`super::tiles`]）：视口外的行先挂 `data-tile-src`，
 //! 背景留空，本窗口回填过的同一张直接写。
 
+use hm_contract::bg::BG_POOL_MECHANICS;
 use hm_contract::bg_panel::{
     bg_pool_effective_race, bg_pool_race_matches, BgPoolPanelVM, BgPoolPinnedVM, BgRaceChipVM,
 };
-use hm_contract::bg::BG_POOL_MECHANICS;
 use hm_contract::types::{BgPoolMinionVM, BgPoolVM};
 use leptos::prelude::*;
 
@@ -81,11 +81,7 @@ fn visible_tiers(pool: &BgPoolVM, filter: &PoolFilter) -> Vec<(usize, i64, usize
         .iter()
         .enumerate()
         .filter_map(|(i, t)| {
-            let n = t
-                .minions
-                .iter()
-                .filter(|m| filter.matches(m))
-                .count();
+            let n = t.minions.iter().filter(|m| filter.matches(m)).count();
             (n > 0).then_some((i, t.tier, n))
         })
         .collect()
@@ -193,7 +189,8 @@ fn pool_body(ctx: OverlayCtx, st: BgView, races: Memo<Vec<BgRaceChipVM>>) -> imp
     });
     Effect::new(move |_| {
         if filter.with(|f| f.mechanic.is_some() || !f.query.is_empty()) {
-            st.open_tiers.set(tiers.with(|tiers| tiers.iter().map(|(_, tier, _)| *tier).collect()));
+            st.open_tiers
+                .set(tiers.with(|tiers| tiers.iter().map(|(_, tier, _)| *tier).collect()));
         }
     });
     view! {
@@ -245,49 +242,58 @@ fn pool_body(ctx: OverlayCtx, st: BgView, races: Memo<Vec<BgRaceChipVM>>) -> imp
     }
 }
 
+#[inline(never)]
 fn mechanic_picker(
     tr: Tr,
     st: BgView,
     options: Memo<Vec<(&'static str, &'static str)>>,
-) -> impl IntoView {
+) -> AnyView {
     let expanded = RwSignal::new(false);
     let selected_label = move || {
         let label = st.pool_mechanic.get().and_then(|selected| {
             options.with(|options| {
-                options.iter().find(|(key, _)| *key == selected).map(|(_, label)| *label)
+                options
+                    .iter()
+                    .find(|(key, _)| *key == selected)
+                    .map(|(_, label)| *label)
             })
         });
         tr.get(label.unwrap_or("bg.pool.mechanics"))
     };
-    move || (!options.with(Vec::is_empty)).then(|| view! {
-        <button
-            type="button"
-            class=move || chip_class(st.pool_mechanic.with(Option::is_some), false)
-            aria-expanded=move || pressed(expanded.get())
-            on:click=move |_| expanded.update(|open| *open = !*open)
-        >
-            {selected_label}
-        </button>
-        {move || expanded.get().then(|| {
-            let chips = std::iter::once((None, "race.ALL"))
-                .chain(options.get().into_iter().map(|(key, label)| (Some(key), label)))
-                .map(|(key, label)| view! {
-                    <button
-                        type="button"
-                        class=move || chip_class(st.pool_mechanic.get() == key, false)
-                        aria-pressed=move || pressed(st.pool_mechanic.get() == key)
-                        on:click=move |_| {
-                            st.pool_mechanic.set(key);
-                            expanded.set(false);
-                        }
-                    >
-                        {tr.t(label)}
-                    </button>
-                })
-                .collect_view();
-            view! { <div class="bg-pool-chips">{chips}</div> }
-        })}
+    (move || {
+        (!options.with(Vec::is_empty)).then(|| {
+            view! {
+                <button
+                    type="button"
+                    class=move || chip_class(st.pool_mechanic.with(Option::is_some), false)
+                    aria-expanded=move || pressed(expanded.get())
+                    on:click=move |_| expanded.update(|open| *open = !*open)
+                >
+                    {selected_label}
+                </button>
+                {move || expanded.get().then(|| {
+                    let chips = std::iter::once((None, "race.ALL"))
+                        .chain(options.get().into_iter().map(|(key, label)| (Some(key), label)))
+                        .map(|(key, label)| view! {
+                            <button
+                                type="button"
+                                class=move || chip_class(st.pool_mechanic.get() == key, false)
+                                aria-pressed=move || pressed(st.pool_mechanic.get() == key)
+                                on:click=move |_| {
+                                    st.pool_mechanic.set(key);
+                                    expanded.set(false);
+                                }
+                            >
+                                {tr.t(label)}
+                            </button>
+                        })
+                        .collect_view();
+                    view! { <div class="bg-pool-chips">{chips}</div> }
+                })}
+            }
+        })
     })
+    .into_any()
 }
 
 /// 一枚种族筛选 chip（文字是宿主取好的种族名，置顶的挂 `.pinned`）。
@@ -317,7 +323,8 @@ fn race_chip(
 }
 
 /// 「已置顶」分组单列在等级列表之前，不受种族筛选与等级折叠影响；按宿主给定的置顶顺序显示。
-fn pinned_group(tr: Tr, list: Vec<BgPoolPinnedVM>) -> impl IntoView {
+#[inline(never)]
+fn pinned_group(tr: Tr, list: Vec<BgPoolPinnedVM>) -> AnyView {
     let label = format!("{} ×{}", tr.get("bg.pin.pinned"), list.len());
     let rows = list
         .into_iter()
@@ -332,6 +339,7 @@ fn pinned_group(tr: Tr, list: Vec<BgPoolPinnedVM>) -> impl IntoView {
         </div>
         {rows}
     }
+    .into_any()
 }
 
 /// 一个等级档：头（「N 本 ×只数」，点一下展开 / 收起）+ 展开时的随从行。
@@ -603,7 +611,10 @@ mod tests {
             "按原名比对，不做部落归一"
         );
         assert_eq!(tier_card_ids(Some(&p), 0, &all), ["BG_MURLOC", "BG_MECH"]);
-        assert_eq!(tier_card_ids(Some(&p), 0, &for_race("MURLOC")), ["BG_MURLOC"]);
+        assert_eq!(
+            tier_card_ids(Some(&p), 0, &for_race("MURLOC")),
+            ["BG_MURLOC"]
+        );
         assert!(tier_card_ids(Some(&p), 9, &all).is_empty());
         assert!(tier_card_ids(None, 0, &all).is_empty());
     }

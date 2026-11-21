@@ -638,7 +638,9 @@ pub fn deck_known_vms(
             entity_id: Some(entity),
             card_id: entry.card_id.clone(),
             name: card.map_or_else(|| entry.card_id.clone(), |c| c.name.clone()),
-            cost: entry.observed_cost.unwrap_or_else(|| card.map_or(0, |c| c.cost)),
+            cost: entry
+                .observed_cost
+                .unwrap_or_else(|| card.map_or(0, |c| c.cost)),
             rarity: card.and_then(|c| c.rarity.clone()),
             source: entry.source,
             position: match entry.position {

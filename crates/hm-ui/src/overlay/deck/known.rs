@@ -74,9 +74,28 @@ impl KnownGroup {
 /// 无需替换整个分节。
 #[component]
 pub(super) fn KnownSection(env: DeckEnv, group: KnownGroup, count: Memo<usize>) -> impl IntoView {
-    let tr = env.ctx.tr;
+    let DeckEnv { ctx, live, .. } = env;
+    let tr = ctx.tr;
     let (flag, title_key) = group.labels();
     let present = Memo::new(move |_| count.get() > 0);
+    let rows = follow(live, move || {
+        ctx.frame.lang.with(|lang| {
+            ctx.frame.deck.with(|d| {
+                let slice: &[DeckKnownCardVM] = match d.as_ref() {
+                    Some(d) => match group {
+                        KnownGroup::Top => &d.top_known,
+                        KnownGroup::Bottom => &d.bottom_known,
+                        KnownGroup::Other => d.other_known.as_deref().unwrap_or(&[]),
+                    },
+                    None => &[],
+                };
+                slice
+                    .iter()
+                    .map(|c| (known_row(tr, lang, c, true), c.entity_id))
+                    .collect::<Vec<_>>()
+            })
+        })
+    });
     move || {
         present.get().then(|| {
             view! {
@@ -84,50 +103,27 @@ pub(super) fn KnownSection(env: DeckEnv, group: KnownGroup, count: Memo<usize>) 
                     <span class="sep-label">{tr.t(title_key)}</span>
                     <span class="sep-count">{move || format!("×{}", count.get())}</span>
                 </div>
-                <For
-                    each={move || 0..count.get()}
-                    key={|ix: &usize| *ix}
-                    children={move |ix: usize| view! { <KnownRow env=env group=group ix=ix/> }.into_any()}
-                />
+                {move || {
+                    let _dict = tr.tracked();
+                    rows.get()
+                        .into_iter()
+                        .map(|(data, entity_id)| {
+                            overlay_card_row(
+                                data,
+                                overlay_row_style(),
+                                RowExtra {
+                                    flag: (crate::overlay::synergy::attrs::DECK_KNOWN, Some(flag)),
+                                    entity_id,
+                                    order: "1",
+                                    tip: None,
+                                    ..RowExtra::default()
+                                },
+                            )
+                            .into_any()
+                        })
+                        .collect::<Vec<AnyView>>()
+                }}
             }
-        })
-    }
-}
-
-#[component]
-fn KnownRow(env: DeckEnv, group: KnownGroup, ix: usize) -> impl IntoView {
-    let DeckEnv { ctx, live, .. } = env;
-    let tr = ctx.tr;
-    let (flag, _) = group.labels();
-    let row = follow(live, move || {
-        ctx.frame.lang.with(|lang| {
-            ctx.frame.deck.with(|d| {
-                d.as_ref()
-                    .and_then(|d| {
-                        match group {
-                            KnownGroup::Top => d.top_known.get(ix),
-                            KnownGroup::Bottom => d.bottom_known.get(ix),
-                            KnownGroup::Other => d.other_known.as_ref()?.get(ix),
-                        }
-                    })
-                    .map(|c| (known_row(tr, lang, c, true), c.entity_id))
-            })
-        })
-    });
-    move || {
-        let _dict = tr.tracked();
-        row.get().map(|(data, entity_id)| {
-            overlay_card_row(
-                data,
-                overlay_row_style(),
-                RowExtra {
-                    flag: ("data-deck-known", Some(flag)),
-                    entity_id,
-                    order: "1",
-                    tip: None,
-                    ..RowExtra::default()
-                },
-            )
         })
     }
 }

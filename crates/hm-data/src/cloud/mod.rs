@@ -10,5 +10,5 @@ pub mod runtime;
 pub mod service;
 pub mod slices;
 
-pub use service::CloudStatsService;
+pub use service::{CloudStatsService, CompleteDeckArchetype};
 pub use slices::CloudSlice;

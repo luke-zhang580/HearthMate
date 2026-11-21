@@ -228,7 +228,10 @@ fn current_deck_condition_highlights_only_the_remaining_blockers() {
     for card_id in deck_blockers {
         let detail = t.card_related_context(card_id, Some(&query));
         let condition = detail.condition.expect("当前牌库条件");
-        assert_eq!(condition.title_key.as_deref(), Some("pop.conditionBlockers"));
+        assert_eq!(
+            condition.title_key.as_deref(),
+            Some("pop.conditionBlockers")
+        );
         let highlight = detail.highlight.expect("剩余随从描边");
         assert_eq!(highlight.targets.len(), 1, "{card_id}");
         let target = &highlight.targets[0];
@@ -248,16 +251,24 @@ fn current_deck_condition_highlights_only_the_remaining_blockers() {
         let condition = detail.condition.expect("条件已满足");
         assert_eq!(condition.title_key.as_deref(), Some("pop.conditionMet"));
         let highlights = detail.highlight.expect("区域限定阻止通用同名高亮");
-        assert!(highlights.scoped_only && highlights.cards.is_empty() && highlights.targets.is_empty(), "{card_id}");
+        assert!(
+            highlights.scoped_only && highlights.cards.is_empty() && highlights.targets.is_empty(),
+            "{card_id}"
+        );
     }
 
     log(&mut p, &mut t, &shuffled_in(40, "M_2"));
     let shuffled = t.card_related_context("TIME_448", Some(&query));
     assert_eq!(shuffled.highlight.unwrap().targets[0].card_id, "M_2");
-    let opposing = CardQueryContext { side: MatchSide::Opp, ..query };
+    let opposing = CardQueryContext {
+        side: MatchSide::Opp,
+        ..query
+    };
     let unrelated = t.card_related_context("TIME_448", Some(&opposing));
     assert!(unrelated.condition.is_none());
-    assert!(unrelated.highlight.is_none_or(|h| h.scoped_only && h.targets.is_empty() && h.cards.is_empty()));
+    assert!(unrelated
+        .highlight
+        .is_none_or(|h| h.scoped_only && h.targets.is_empty() && h.cards.is_empty()));
 }
 
 /// 起始卡组没有重复时 9 张都给空列表 + “条件已满足”；复刻前缀的查询同样命中。

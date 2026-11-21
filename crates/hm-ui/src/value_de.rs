@@ -43,6 +43,7 @@ pub(crate) fn invalid_type(v: &Value, exp: &dyn Expected) -> Error {
 }
 
 /// 数组元素走同一份树上解码函数，错误口径与 Vec 经 ObjDe 相同。
+#[inline(never)]
 pub(crate) fn seq_with<T>(
     v: &Value,
     item: fn(&Value) -> Result<T, Error>,
@@ -100,6 +101,7 @@ pub(crate) struct Fields<'de> {
 
 impl<'de> Fields<'de> {
     /// 结构体入口：不是对象时与 derive 同文报 `invalid type: …, expected struct {name}`。
+    #[inline(never)]
     pub(crate) fn of(v: &'de Value, name: &'static str) -> Result<Self, Error> {
         match v {
             Value::Object(obj) => Ok(Self { obj }),
@@ -107,39 +109,72 @@ impl<'de> Fields<'de> {
         }
     }
 
+    /// 非泛型按名查键，避免 400+ 个字段调用点各自内联 IndexMap 查找与缺键报错。
+    #[inline(never)]
+    fn get_key(&self, key: &'static str) -> Option<&'de Value> {
+        self.obj.get(key)
+    }
+
+    #[inline(never)]
+    fn get_req(&self, key: &'static str) -> Result<&'de Value, Error> {
+        self.obj.get(key).ok_or_else(|| Error::missing_field(key))
+    }
+
+    #[inline(never)]
+    fn get_non_null(&self, key: &'static str) -> Option<&'de Value> {
+        match self.obj.get(key) {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(v),
+        }
+    }
+
     /// 必填字段；不为错误字段构造无效的缺省值。
+    #[inline(never)]
     pub(crate) fn req<T: Deserialize<'de>>(&self, key: &'static str) -> Result<T, Error> {
-        self.req_with(key, |v| T::deserialize(ObjDe(v)))
+        T::deserialize(ObjDe(self.get_req(key)?))
     }
 
     /// 缺键取缺省值的字段：`Option<T>`（derive 缺键即 `None`，有无 `#[serde(default)]` 同义）与 `#[serde(default)]` 字段。
+    #[inline(never)]
     pub(crate) fn opt<T: Deserialize<'de> + Default>(&self, key: &'static str) -> Result<T, Error> {
-        match self.obj.get(key) {
+        match self.get_key(key) {
             Some(v) => T::deserialize(ObjDe(v)),
             None => Ok(T::default()),
         }
     }
 
+    /// `#[serde(default)]` 非 `Option` 字段：缺键取 `Default::default()`，`null` 交给手写解码 `f` 报错（同 serde）。
+    #[inline(never)]
+    pub(crate) fn default_with<T: Default>(
+        &self,
+        key: &'static str,
+        f: fn(&'de Value) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        match self.get_key(key) {
+            Some(v) => f(v),
+            None => Ok(T::default()),
+        }
+    }
+
     /// 必填字段，值用手写解码 `f`（嵌套的手写结构体）。
+    #[inline(never)]
     pub(crate) fn req_with<T>(
         &self,
         key: &'static str,
         f: fn(&'de Value) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        match self.obj.get(key) {
-            Some(v) => f(v),
-            None => Err(Error::missing_field(key)),
-        }
+        f(self.get_req(key)?)
     }
 
     /// 可选子树：缺键与 null 都是 None，其余值由同一套字段读取器解码。
+    #[inline(never)]
     pub(crate) fn opt_with<T>(
         &self,
         key: &'static str,
         f: fn(&'de Value) -> Result<T, Error>,
     ) -> Result<Option<T>, Error> {
-        match self.obj.get(key) {
-            None | Some(Value::Null) => Ok(None),
+        match self.get_non_null(key) {
+            None => Ok(None),
             Some(v) => f(v).map(Some),
         }
     }
@@ -225,6 +260,9 @@ macro_rules! struct_readers {
     (@read $f:ident opt $key:expr, $with:expr) => {
         $f.opt_with($key, $with)
     };
+    (@read $f:ident default $key:expr, $with:expr) => {
+        $f.default_with($key, $with)
+    };
     // 逐行收：`[$lets]` 已写出的局部变量语句，`[$bound]` 已读进局部变量的字段，`[[字段 值]…]` 待写进字面量的行。
     (@rows $f:ident $ty:ident [$($lets:tt)*] [$($bound:ident)*] [$([$field:ident $($value:tt)*])*]) => {{
         $($lets)*
@@ -262,6 +300,7 @@ macro_rules! struct_readers {
     };
     (@fn [$($attr:tt)*] [$vis:vis] $name:ident [$v:ident] $ty:ident [$($label:literal)?]
         [$($rows:tt)*]) => {
+        #[inline(never)]
         $($attr)*
         $vis fn $name($v: &::serde_json::Value) -> Result<$ty, ::serde_json::Error> {
             let f = $crate::value_de::Fields::of(

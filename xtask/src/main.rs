@@ -37,6 +37,11 @@ const TASKS: &[Task] = &[
             "金标 bless 后逐路径 diff 核对 / --audit 逐提交审计",
     },
     Task {
+        names: &["d63-fixture"],
+        run: tasks::d63_fixture::run,
+        about: "D63 真实宿主高亮投影夹具校验、自检、准备与严格对拍（check-inputs / selftest / prepare / verify）",
+    },
+    Task {
         names: &["lint-attrs"],
         run: tasks::lint_attrs::run,
         about: "Rust 源码 allow / 缺 reason 的 expect 守卫",
@@ -157,7 +162,7 @@ const TASKS: &[Task] = &[
     Task {
         names: &["pre-push"],
         run: tasks::pre_push::run,
-        about: "推送前的 Rust 门禁组合：fmt → clippy（含 hm-ui wasm32、hm-browser）→ lint-attrs → de-npm-check → mod-cycles → dead-pub-fns → i18n-audit → golden-diff → notices → min-tests → hm-browser 单测；重型步骤经 $HM_HEAVY",
+        about: "推送前的 Rust 门禁组合：fmt → clippy（含 hm-ui wasm32、hm-browser）→ lint-attrs → de-npm-check → mod-cycles → dead-pub-fns → i18n-audit → golden-diff → d63-fixture → notices → min-tests → hm-browser 单测；重型步骤经 $HM_HEAVY",
     },
     Task {
         names: &["de-npm-check"],

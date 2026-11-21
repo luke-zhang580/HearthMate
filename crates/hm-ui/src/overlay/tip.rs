@@ -34,7 +34,8 @@ fn on_over(ev: web_sys::Event) {
 }
 
 fn on_out(ev: web_sys::Event) {
-    let next = ev.dyn_ref::<web_sys::MouseEvent>()
+    let next = ev
+        .dyn_ref::<web_sys::MouseEvent>()
         .and_then(web_sys::MouseEvent::related_target)
         .and_then(|target| target.dyn_into().ok());
     super::synergy::pool_tooltip::opponent(next);
@@ -43,13 +44,18 @@ fn on_out(ev: web_sys::Event) {
 
 /// Esc 收起（keydown）。
 fn on_keydown(ev: web_sys::Event) {
-    let Some(key) = ev.dyn_ref::<web_sys::KeyboardEvent>() else { return };
+    let Some(key) = ev.dyn_ref::<web_sys::KeyboardEvent>() else {
+        return;
+    };
     if key.key() == "Escape" {
         super::synergy::pool_tooltip::close_played();
         super::synergy::pool_tooltip::close_hover();
         hide_tip();
     } else if matches!(key.key().as_str(), "Enter" | " ") {
-        let Some(row) = ev.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) else {
+        let Some(row) = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+        else {
             return;
         };
         if row.has_attribute("data-opp-played") || row.has_attribute("data-opp-summoned") {
@@ -78,7 +84,10 @@ pub(crate) fn install_tips() {
     add_listener(doc_target, "focusin", true, on_over);
     add_listener(doc_target, "focusout", true, on_out);
     add_listener(doc_target, "click", true, |event| {
-        if let Some(target) = event.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) {
+        if let Some(target) = event
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+        {
             if super::synergy::pool_tooltip::click_played(&target) {
                 tip::hide_tip();
             }

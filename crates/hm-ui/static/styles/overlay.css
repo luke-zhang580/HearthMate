@@ -484,13 +484,13 @@ html:root .row.excluded .name > span {
 }
 
 /* Each school keeps its color when a recorded partner changes to a dashed outline. */
-[data-synergy-school="HOLY"] { --hm-school-outline: #f4cf71; }
-[data-synergy-school="FROST"] { --hm-school-outline: #81d7fa; }
-[data-synergy-school="ARCANE"] { --hm-school-outline: #dc94ff; }
-[data-synergy-school="SHADOW"] { --hm-school-outline: #9184db; }
-[data-synergy-school="NATURE"] { --hm-school-outline: #75d985; }
-[data-synergy-school="FIRE"] { --hm-school-outline: #ff926b; }
-[data-synergy-school="FEL"] { --hm-school-outline: #bef04e; }
+[data-synergy-school="HOLY"] { --hm-school-outline: var(--hm-school-holy); }
+[data-synergy-school="FROST"] { --hm-school-outline: var(--hm-school-frost); }
+[data-synergy-school="ARCANE"] { --hm-school-outline: var(--hm-school-arcane); }
+[data-synergy-school="SHADOW"] { --hm-school-outline: var(--hm-school-shadow); }
+[data-synergy-school="NATURE"] { --hm-school-outline: var(--hm-school-nature); }
+[data-synergy-school="FIRE"] { --hm-school-outline: var(--hm-school-fire); }
+[data-synergy-school="FEL"] { --hm-school-outline: var(--hm-school-fel); }
 @media (forced-colors: none) {
   .synergy[data-synergy-school]:not(.synergy-src) {
     outline: 2px solid var(--hm-school-outline);
@@ -2557,10 +2557,6 @@ html[data-halo='on'] .hud-pill.secret .ic {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
-  [data-card-id].synergy-locked {
-    outline: 3px double Highlight;
-    outline-offset: -3px;
-  }
   /* 推荐格 / 推荐行（通道 ⑤）与留牌 / 推荐徽章：边框代替内阴影 */
   #arena-draft-panel .row.arena-offer-best,
   .arena-draft-card-widget.arena-offer-best .arena-draft-card-stats,
@@ -2688,11 +2684,11 @@ html[data-halo='on'] .hud-pill.secret .ic {
   overflow: hidden auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  background: rgb(12 16 23 / .94);
-  color: #f5f6f8;
-  border-radius: .4rem;
-  box-shadow: 0 0 .7rem rgb(5 8 14 / .8);
-  z-index: 90;
+  background: var(--hm-pop-bg);
+  color: var(--hm-pool-text);
+  border-radius: var(--hm-radius-sm);
+  box-shadow: var(--hm-shadow-pop);
+  z-index: var(--z-pool-tooltip);
   pointer-events: none;
 }
 #hm-pool-tooltip[hidden] { display: none; }
@@ -2704,23 +2700,24 @@ html[data-halo='on'] .hud-pill.secret .ic {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: .5rem;
-  padding: .35rem .55rem;
-  background: #101621;
-  color: #d9e1ec;
-  font-size: .75rem;
+  gap: var(--hm-space-2);
+  padding: 6px var(--hm-space-2);
+  background: var(--hm-pool-header-bg);
+  color: var(--hm-pool-text-muted);
+  --fs: calc(var(--hm-fs-12) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
 }
 .hm-hover-pool-controls button {
   min-width: 28px;
   min-height: 26px;
   padding: 0;
-  border: 1px solid #53667e;
-  border-radius: .25rem;
+  border: 1px solid var(--hm-pool-btn-border);
+  border-radius: var(--hm-radius-xs);
   color: inherit;
-  background: #243246;
+  background: var(--hm-pool-btn-bg);
   cursor: pointer;
 }
-#hm-pool-tooltip section { padding: .35rem .5rem .5rem; }
+#hm-pool-tooltip section { padding: 6px var(--hm-space-2) var(--hm-space-2); }
 #hm-pool-tooltip .hm-pool-header { position: static; }
 #hm-pool-tooltip .hm-pool-grid {
   display: grid;
@@ -2733,25 +2730,26 @@ html[data-halo='on'] .hud-pill.secret .ic {
   max-height: var(--hm-pool-height, min(72vh, 800px));
   min-width: 0;
   overflow: auto;
-  background: rgb(12 16 23 / .91);
-  color: #f5f6f8;
-  padding: .38rem .45rem .55rem;
-  border-radius: .4rem;
-  box-shadow: 0 0 .7rem rgb(5 8 14 / .8);
+  background: var(--hm-pop-bg);
+  color: var(--hm-pool-text);
+  padding: 6px var(--hm-space-2) var(--hm-space-2);
+  border-radius: var(--hm-radius-sm);
+  box-shadow: var(--hm-shadow-pop);
   scrollbar-width: thin;
 }
 .hm-pool-heading {
   text-align: center;
-  font-size: .82rem;
+  --fs: calc(var(--hm-fs-13) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
 }
 .hm-pool-header {
   position: sticky;
   top: 0;
   z-index: 1;
-  background: #101621;
-  border-radius: .25rem;
-  padding: .25rem .4rem;
-  margin-bottom: .25rem;
+  background: var(--hm-pool-header-bg);
+  border-radius: var(--hm-radius-xs);
+  padding: var(--hm-space-1) 6px;
+  margin-bottom: var(--hm-space-1);
 }
 .hm-pool-grid {
   display: flex;
@@ -2767,41 +2765,41 @@ html[data-halo='on'] .hud-pill.secret .ic {
   place-items: center;
 }
 .hm-pool-back {
-  border: 2px solid #a48759;
+  border: 2px solid var(--hm-pool-back-border);
   transform: scale(.76);
   border-radius: 8%;
-  background: radial-gradient(ellipse, #594965, #292337 70%);
+  background: radial-gradient(ellipse, var(--hm-pool-back-inner), var(--hm-pool-back-outer) 70%);
 }
 .hm-pool-face img {
   width: 100%;
   height: 100%;
   object-fit: contain;
-  filter: drop-shadow(0 0 .2rem rgb(155 180 214 / .65));
+  filter: drop-shadow(0 0 3px var(--hm-pool-card-glow));
 }
 .hm-pool-synergy .hm-pool-face img {
-  filter: drop-shadow(0 0 .28rem var(--hm-accent));
+  filter: drop-shadow(0 0 4px var(--hm-accent));
 }
 .hm-pool-face-missing {
   text-align: center;
-  padding: .25rem;
+  padding: var(--hm-space-1);
 }
 
 #hm-played-pool {
   position: fixed;
-  right: 12px;
-  top: 12px;
-  z-index: 91;
+  right: var(--hm-space-3);
+  top: var(--hm-space-3);
+  z-index: var(--z-played-pool);
   max-height: var(--hm-pool-height, calc(100vh - 24px));
   width: min(var(--hm-pool-width, 760px), calc(100vw - 24px));
   box-sizing: border-box;
   container: played-pool / inline-size;
   overflow: auto;
   overscroll-behavior: contain;
-  border: 1px solid #4c5c76;
-  border-radius: .5rem;
-  background: #0d1320;
-  color: #f5f6f8;
-  box-shadow: 0 .35rem 1.2rem rgb(0 0 0 / .65);
+  border: 1px solid var(--hm-pool-border);
+  border-radius: var(--hm-radius-md);
+  background: var(--hm-pool-surface);
+  color: var(--hm-pool-text);
+  box-shadow: var(--hm-shadow-pop);
   pointer-events: auto;
 }
 #hm-played-pool section {
@@ -2813,7 +2811,7 @@ html[data-halo='on'] .hud-pill.secret .ic {
   display: grid;
   width: 100%;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 148px), 1fr));
-  gap: .25rem;
+  gap: var(--hm-space-1);
 }
 #hm-played-pool .hm-pool-grid > :is(.hm-pool-face, .hm-pool-summon) {
   width: min(100%, 190px);
@@ -2826,10 +2824,10 @@ html[data-halo='on'] .hud-pill.secret .ic {
 }
 .hm-pool-summon > .hm-pool-face { width: 100%; }
 .hm-pool-summon-stats {
-  padding: .1rem .5rem;
-  border: 1px solid #53667e;
-  border-radius: .3rem;
-  background: #17233a;
+  padding: 2px var(--hm-space-2);
+  border: 1px solid var(--hm-pool-btn-border);
+  border-radius: var(--hm-radius-xs);
+  background: var(--hm-pool-head-bg);
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
@@ -2843,27 +2841,27 @@ html[data-halo='on'] .hud-pill.secret .ic {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
-  padding: .35rem .5rem .35rem .8rem;
-  background: #17233a;
+  gap: var(--hm-space-4);
+  padding: 6px var(--hm-space-2) 6px var(--hm-space-3);
+  background: var(--hm-pool-head-bg);
 }
 .hm-played-pool-head button {
   min-width: 28px;
   min-height: 28px;
-  background: #243246;
-  border: 1px solid #53667e;
-  border-radius: .25rem;
+  background: var(--hm-pool-btn-bg);
+  border: 1px solid var(--hm-pool-btn-border);
+  border-radius: var(--hm-radius-xs);
   color: inherit;
   font: inherit;
   cursor: pointer;
 }
 .hm-played-pool-status {
-  padding: .65rem .8rem;
+  padding: 10px var(--hm-space-3);
 }
 .hm-played-pool-content {
   display: grid;
-  gap: .5rem;
-  padding: .5rem;
+  gap: var(--hm-space-2);
+  padding: var(--hm-space-2);
 }
 .hm-played-pool-source {
   width: min(100%, 160px);
@@ -2887,27 +2885,27 @@ html[data-halo='on'] .hud-pill.secret .ic {
 /* The tile's left edge is transparent. Fade the rarity background before the
    portrait, keeping the full-color art visible and the name on a dark base. */
 :is(#deck-panel, #opp-panel) .row[data-card-id] {
-  --hm-tracker-tint: 40 49 62;
-  --hm-tracker-rarity: #dee4ee;
+  --hm-tracker-tint: var(--hm-tracker-tint-common);
+  --hm-tracker-rarity: var(--hm-tracker-rarity-common);
   background-color: rgb(var(--hm-tracker-tint));
   background-size: max(100%, calc(var(--row-h) * var(--body-zoom, 1) * 5)) auto;
 }
 :is(#deck-panel, #opp-panel) .row[data-card-id]:has(> .gem.r-rare) {
-  --hm-tracker-tint: 23 61 108;
-  --hm-tracker-rarity: #79b8ff;
+  --hm-tracker-tint: var(--hm-tracker-tint-rare);
+  --hm-tracker-rarity: var(--hm-tracker-rarity-rare);
 }
 :is(#deck-panel, #opp-panel) .row[data-card-id]:has(> .gem.r-epic) {
-  --hm-tracker-tint: 74 39 107;
-  --hm-tracker-rarity: #d2a6fb;
+  --hm-tracker-tint: var(--hm-tracker-tint-epic);
+  --hm-tracker-rarity: var(--hm-tracker-rarity-epic);
 }
 :is(#deck-panel, #opp-panel) .row[data-card-id]:has(> .gem.r-legendary) {
-  --hm-tracker-tint: 98 55 22;
-  --hm-tracker-rarity: #ffca7c;
+  --hm-tracker-tint: var(--hm-tracker-tint-legendary);
+  --hm-tracker-rarity: var(--hm-tracker-rarity-legendary);
 }
 :is(#deck-panel, #opp-panel) .row[data-card-id]:not(.depleted, .excluded)
   > .gem:is(.r-free, .r-common, .r-rare, .r-epic, .r-legendary):not(.q-1, .q-2, .q-3) {
   background: var(--hm-tracker-rarity);
-  color: #0d1520;
+  color: var(--hm-tracker-gem-ink);
   font-weight: 700;
   text-shadow: none;
 }
@@ -2923,17 +2921,17 @@ html[data-halo='on'] .hud-pill.secret .ic {
   --fs: calc(var(--hm-fs-16) * var(--hm-type-scale));
   --fs-min: var(--hm-fs-13);
   font-size: max(var(--fs), calc(var(--fs-min) / var(--hm-type-transform)));
-  color: #ffefd9;
-  text-shadow: 0 1px 2px #080a11, 0 0 4px #080a11;
+  color: var(--hm-tracker-name);
+  text-shadow: 0 1px 2px var(--hm-tracker-stroke), 0 0 4px var(--hm-tracker-stroke);
 }
 html:root :is(#deck-panel, #opp-panel) .row[data-card-id] > .name > span {
   background: none;
   padding: 0;
-  -webkit-text-stroke: 2px #080a11;
+  -webkit-text-stroke: 2px var(--hm-tracker-stroke);
   paint-order: stroke fill;
 }
 :is(#deck-panel, #opp-panel) .row[data-card-id]:is(.depleted, .excluded) > .name {
-  color: #c4c7cf;
+  color: var(--hm-tracker-name-muted);
 }
 .own-hand-section > summary.sep {
   display: list-item;
@@ -2959,9 +2957,9 @@ html:root :is(#deck-panel, #opp-panel) .row[data-card-id] > .name > span {
   width: .42em;
   height: .42em;
   margin: 0 .25em 0 .35em;
-  border: solid #ffefd9;
+  border: solid var(--hm-tracker-name);
   border-width: 0 1.5px 1.5px 0;
-  filter: drop-shadow(0 1px 1px #080a11);
+  filter: drop-shadow(0 1px 1px var(--hm-tracker-stroke));
   transform: rotate(-45deg);
 }
 #opp-panel .row[aria-expanded="true"]::after {

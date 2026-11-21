@@ -237,7 +237,7 @@ fn disabled_service_returns_none_everywhere() {
     assert!(svc.constructed_archetypes(&stub).is_none());
     assert!(svc.load_arena_meta_patch(&stub).is_none());
     assert!(svc
-        .get_constructed_card_stats(&stub, &[], None, None, None)
+        .get_constructed_card_stats_with_archetype(&stub, &[], None, None, None, None)
         .stats
         .is_none());
     assert_eq!(stub.call_count(""), 0);
@@ -434,7 +434,9 @@ fn future_fetched_at_within_week_counts_as_expired() {
     .expect("write");
     let stub = StubHttpClient::new();
     assert_eq!(
-        svc.arena_discover_pool(&stub).map(|samples| samples.card_ids).as_deref(),
+        svc.arena_discover_pool(&stub)
+            .map(|samples| samples.card_ids)
+            .as_deref(),
         Some(["A".to_string()].as_slice()),
         "网络失败时仍可作陈旧数据回落"
     );
@@ -470,7 +472,9 @@ fn clock_skew_beyond_a_week_invalidates_cache() {
     )
     .expect("write");
     assert_eq!(
-        svc.arena_discover_pool(&stub).map(|samples| samples.card_ids).as_deref(),
+        svc.arena_discover_pool(&stub)
+            .map(|samples| samples.card_ids)
+            .as_deref(),
         Some(["A".to_string()].as_slice())
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -811,7 +815,7 @@ fn bare_card_map_aggregate_is_ignored_and_refetched() {
         .to_string(),
     )
     .expect("write");
-    let out = svc.get_constructed_card_stats(&stub, &[], None, None, None);
+    let out = svc.get_constructed_card_stats_with_archetype(&stub, &[], None, None, None, None);
     assert!(out.stats.is_none(), "这份正文不得被当成聚合返回");
     assert!(out.selection.is_none());
     assert!(
@@ -898,7 +902,7 @@ fn constructed_flow_writes_aggregate_and_picks_archetype() {
         .iter()
         .map(|s| (*s).to_string())
         .collect();
-    let out = svc.get_constructed_card_stats(&stub, &deck, None, None, None);
+    let out = svc.get_constructed_card_stats_with_archetype(&stub, &deck, None, None, None, None);
     let stats = out.stats.expect("stats");
     assert_eq!(stats.len(), 6);
     assert_eq!(stats["A"].wr, Some(50.0));
@@ -917,7 +921,7 @@ fn constructed_flow_writes_aggregate_and_picks_archetype() {
     assert_eq!(out.constructed_source_updated_at, Some(1_700_000_000_000.0));
 
     // 无卡组偏好 → 聚合并落盘
-    let agg = svc.get_constructed_card_stats(&stub, &[], None, None, None);
+    let agg = svc.get_constructed_card_stats_with_archetype(&stub, &[], None, None, None, None);
     assert_eq!(agg.selection, Some(ConstructedSelection::Aggregate));
     assert!(dir
         .join("constructed-cards-agg-legend-diamond-last-patch.json")
@@ -955,12 +959,13 @@ fn cached_public_deck_selects_its_archetype_without_overview() {
             {"cardId": "A", "drawnBeforeMulligan": 250, "keptInMulligan": 150}
         ]}),
     );
-    let out = svc.get_constructed_card_stats(
+    let out = svc.get_constructed_card_stats_with_archetype(
         &stub,
         &["A".into()],
         None,
         Some("PRIEST"),
         Some(&fingerprint),
+        None,
     );
     assert!(matches!(
         out.selection,
@@ -1001,7 +1006,7 @@ fn complete_deck_mulligan_shows_verified_cold_archetype_observations() {
     let (_, plan) = parse::select_constructed_archetypes_default(&overview, Some("SHAMAN"));
     assert!(!plan.iter().any(|a| a.id == 42162));
     stub.route_json(
-        &svc.constructed_overview_url(),
+        svc.constructed_overview_url(),
         &json!({"archetypeStats": overview}),
     );
     let detail_url = svc.endpoint_url(
@@ -1051,9 +1056,15 @@ fn complete_deck_mulligan_shows_verified_cold_archetype_observations() {
     excluded.push("BE_013".into());
     assert!(db.match_complete_deck("SHAMAN", &excluded).is_none());
     assert!(db.match_complete_deck("SHAMAN", &cards[..5]).is_none());
-    let local = db
+    let (arch, matched_cards) = db
         .match_complete_deck("SHAMAN", &cards)
         .expect("six confirmed core cards");
+    let local = CompleteDeckArchetype {
+        cloud_id: arch.cloud_id.expect("cloud id"),
+        cloud_key: crate::archetypes::db::archetype_cloud_key(arch).expect("cloud key"),
+        klass: arch.klass.clone(),
+        matched_cards,
+    };
     let slice = parse::constructed_mulligan_slice_from(Some("coin"), Some("HUNTER"));
     let result = svc.get_constructed_card_stats_with_archetype(
         &stub,
@@ -1061,7 +1072,7 @@ fn complete_deck_mulligan_shows_verified_cold_archetype_observations() {
         Some(&slice),
         Some("SHAMAN"),
         Some("local-fingerprint"),
-        Some(local),
+        Some(&local),
     );
     assert!(matches!(
         result.selection,
@@ -1173,7 +1184,8 @@ fn constructed_falls_back_to_stale_aggregate_when_overview_dies() {
         .to_string(),
     )
     .expect("write");
-    let out = svc.get_constructed_card_stats(&stub, &["A".into()], None, None, None);
+    let out =
+        svc.get_constructed_card_stats_with_archetype(&stub, &["A".into()], None, None, None, None);
     assert_eq!(out.stats.expect("stats").len(), 1);
     assert_eq!(out.selection, Some(ConstructedSelection::Aggregate));
     assert_eq!(out.constructed_source_updated_at, Some(999.0));

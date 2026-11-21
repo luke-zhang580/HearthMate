@@ -45,24 +45,23 @@
 //! （trait 上的 `secrets_of_class` 拿不到规则表，同名多版本会挑错版本；两条路共用同一份
 //! 缓存，先调用的一路决定缓存结果）；另由宿主负责定时器调度。
 
-mod assemble;
 mod amalgam;
+mod assemble;
 mod assemble_related;
-mod elise;
-mod shatter;
+mod beatrix;
 pub mod bg_api;
 mod bg_impl;
 mod block_source;
-mod beatrix;
-mod carress;
 pub mod card_details;
+mod carress;
 mod condition_hints;
-mod excavate;
 pub mod constructed;
 pub mod counters;
 pub mod deck;
 mod deck_reverse;
 pub mod decks_impl;
+mod elise;
+mod excavate;
 mod highlights;
 pub mod live_assemble;
 pub mod match_;
@@ -81,6 +80,7 @@ pub mod rules_api;
 mod rules_impl;
 pub mod secrets;
 pub mod session;
+mod shatter;
 pub mod views;
 
 use indexmap::{IndexMap, IndexSet};
@@ -1590,7 +1590,9 @@ impl Tracker {
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn arena_discover_pool_size(&self) -> usize {
-        self.arena_discover_samples.as_ref().map_or(0, |(ids, _)| ids.len())
+        self.arena_discover_samples
+            .as_ref()
+            .map_or(0, |(ids, _)| ids.len())
     }
 
     /* ═══════════════════ 战棋接缝 ═══════════════════ */
@@ -1751,12 +1753,19 @@ impl Tracker {
         if !mine {
             return None;
         }
-        let source = d.originating_card_id.as_deref()
+        let source = d
+            .originating_card_id
+            .as_deref()
             .and_then(|id| self.cards.get_by_alias(id))
-            .or_else(|| d.source_card_id.as_deref().and_then(|id| self.cards.get_by_alias(id)));
-        let arena_samples = self.arena_discover_samples.as_ref().filter(|_| {
-            hm_contract::game_type::is_arena_type(self.cs.meta.game_type.as_deref())
-        });
+            .or_else(|| {
+                d.source_card_id
+                    .as_deref()
+                    .and_then(|id| self.cards.get_by_alias(id))
+            });
+        let arena_samples = self
+            .arena_discover_samples
+            .as_ref()
+            .filter(|_| hm_contract::game_type::is_arena_type(self.cs.meta.game_type.as_deref()));
         Some(DiscoverVM {
             source_name: d
                 .source_card_id
@@ -1841,10 +1850,12 @@ impl Tracker {
             let mut vm = EffectVM {
                 // A controller's effect with a reviewed hover rule can be inspected
                 // using the printed card even after the spell itself left play.
-                entity_id: player_effect.is_none_or(|rule| {
-                    rule.target == PlayerEffectTarget::Controller
-                        && self.rules.highlight_of(&e.card_id).is_some()
-                }).then_some(e.entity_id),
+                entity_id: player_effect
+                    .is_none_or(|rule| {
+                        rule.target == PlayerEffectTarget::Controller
+                            && self.rules.highlight_of(&e.card_id).is_some()
+                    })
+                    .then_some(e.entity_id),
                 card_id: display_id.to_owned(),
                 name: card.map_or_else(
                     || display_id.to_owned(),
@@ -1925,8 +1936,11 @@ impl Tracker {
         let void_opp = self.void_zone_vm(false);
         let godfrey_mine = self.godfrey_zone_vm(true);
         let godfrey_opp = self.godfrey_zone_vm(false);
-        if mine.is_empty() && opp.is_empty()
-            && [&void_mine, &void_opp, &godfrey_mine, &godfrey_opp].iter().all(|zone| zone.is_none())
+        if mine.is_empty()
+            && opp.is_empty()
+            && [&void_mine, &void_opp, &godfrey_mine, &godfrey_opp]
+                .iter()
+                .all(|zone| zone.is_none())
         {
             return None;
         }
@@ -1951,7 +1965,11 @@ impl Tracker {
             .values()
             .filter(|card| card.controller > 0 && (card.controller == self.cs.my_player_id) == mine)
             .map(|card| card.card_id.as_str());
-        self.special_zone_vm(cards, 0, self.cs.play_timeline.has_gap() || self.cs.pending_overflowed)
+        self.special_zone_vm(
+            cards,
+            0,
+            self.cs.play_timeline.has_gap() || self.cs.pending_overflowed,
+        )
     }
 
     fn godfrey_zone_vm(&self, mine: bool) -> Option<SpecialZoneVM> {
@@ -2089,7 +2107,6 @@ impl Tracker {
         use hm_contract::presentation::UiText;
         Some(
             self.school_charge_counts(controller, card_id)?
-                .into_iter()
                 .map(|(school, n)| {
                     UiText::with_vars(
                         "overlay.schoolCharges",
@@ -2107,7 +2124,6 @@ impl Tracker {
         (controller > 0).then_some(())?;
         Some(
             self.school_charge_counts(controller, card_id)?
-                .into_iter()
                 .map(|(school, _)| school)
                 .collect(),
         )

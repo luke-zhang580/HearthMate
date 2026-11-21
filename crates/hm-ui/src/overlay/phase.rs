@@ -283,7 +283,10 @@ pub(crate) fn install(ctx: OverlayCtx, skin_frame: Memo<Option<SkinFrameVM>>) {
             }
         }),
     );
-    root_attr("data-overlay-ready", when_settings(ctx, |_| RootWrite::Set("1".to_owned())));
+    root_attr(
+        "data-overlay-ready",
+        when_settings(ctx, |_| RootWrite::Set("1".to_owned())),
+    );
     // data-halo：本窗口实际注入的 `--panel-alpha`（宿主钳过的那套；皮肤关着 / 宿主没给分片时没注入）
     root_attr(
         "data-halo",

@@ -27,7 +27,9 @@ use std::num::NonZeroI64;
 
 use indexmap::{IndexMap, IndexSet};
 
-use crate::events::{AttackPoolPick, DiscoverChoice, PlayResolution, PlayTargetObservation, SecretAction};
+use crate::events::{
+    AttackPoolPick, DiscoverChoice, PlayResolution, PlayTargetObservation, SecretAction,
+};
 use hm_contract::types::{DeckKnownSource, DeckPosition, GameVM, MatchSide, OppHandOrigin};
 
 use super::model::{DeckIndex, EffectEntry, GraveEntry, PlayTimeline};
@@ -92,7 +94,7 @@ pub struct OppHandRec {
     pub(super) transform_hero: Option<Box<GenerationHero>>,
     pub(super) mirror_form: Option<Box<MirrorForm>>,
     /// Printed candidates fixed at the birth of this particular hidden treasure.
-    pub(super) excavated_treasure: Option<(i64, Vec<&'static str>)>,
+    pub(super) excavated_treasure: Option<(i64, Vec<String>)>,
     pub(super) icebelt_draw: Option<IcebeltDraw>,
     pub entity_id: i64,
     pub turn: i64,
@@ -280,7 +282,7 @@ pub(super) struct OppPlay {
     pub choose_one_index: Option<u8>,
     pub choose_one_face: Option<Box<str>>,
     pub excavated_twice: Option<bool>,
-    pub excavation_legendaries: Option<Box<[&'static str]>>,
+    pub excavation_legendaries: Option<Box<[String]>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -333,6 +335,25 @@ pub(super) struct SummonedMinion {
 }
 
 impl SecretHandOrigin {
+    pub(super) fn new(
+        source: impl Into<String>,
+        entity: i64,
+        controller: i64,
+        action: Option<NonZeroI64>,
+    ) -> Self {
+        Self {
+            source: source.into(),
+            entity,
+            controller,
+            proxy: None,
+            action,
+            candidates: Box::default(),
+            creator_conflicted: false,
+            deck_cast: false,
+            pending_direct_actor: None,
+        }
+    }
+
     pub fn matches_creator(&self, entity: i64, card_id: &str) -> bool {
         (entity == self.entity && (card_id.is_empty() || card_id == self.source))
             || (self.proxy == Some(entity)
@@ -340,20 +361,29 @@ impl SecretHandOrigin {
     }
 
     pub fn matches_origin(&self, origin: &crate::events::EntityOriginObservation) -> bool {
-        let mut references = origin.creator.iter().chain(origin.displayed_creator.iter())
-            .filter(|creator| creator.entity_id > 0).peekable();
+        let mut references = origin
+            .creator
+            .iter()
+            .chain(origin.displayed_creator.iter())
+            .filter(|creator| creator.entity_id > 0)
+            .peekable();
         !origin.identity_changed
             && origin.forged != Some(true)
             && !origin.transformed_from_card.is_some_and(|dbf| dbf > 0)
-            && (self.deck_cast || (references.peek().is_some()
-                && references.all(|creator| self.matches_creator(creator.entity_id, &creator.card_id))))
+            && (self.deck_cast
+                || (references.peek().is_some()
+                    && references
+                        .all(|creator| self.matches_creator(creator.entity_id, &creator.card_id))))
     }
 }
 
 impl DarkGiftHandBirth {
     pub(super) fn matches_proxy(&self, creator: &crate::events::OriginCreator) -> bool {
         creator.entity_id == self.proxy
-            && matches!(creator.card_id.as_str(), "" | crate::card_id::DARK_GIFT_PROXY)
+            && matches!(
+                creator.card_id.as_str(),
+                "" | crate::card_id::DARK_GIFT_PROXY
+            )
     }
 
     pub(super) fn matches_origin(&self, origin: &crate::events::EntityOriginObservation) -> bool {
@@ -362,7 +392,9 @@ impl DarkGiftHandBirth {
             creator.entity_id == self.source || self.matches_proxy(creator)
         };
         references().any(matches)
-            && references().filter(|creator| creator.entity_id > 0).all(matches)
+            && references()
+                .filter(|creator| creator.entity_id > 0)
+                .all(matches)
     }
 }
 
@@ -406,7 +438,10 @@ impl OppHandRec {
     pub(super) fn private_discover_draw(&self, displayed: Option<&str>) -> bool {
         self.origin == OppHandOrigin::Drawn
             && self.visible_card_id().is_none()
-            && self.creator_pool_actor.as_ref().is_none_or(|actor| actor.dark_gift_proxy.is_none())
+            && self
+                .creator_pool_actor
+                .as_ref()
+                .is_none_or(|actor| actor.dark_gift_proxy.is_none())
             && [self.creator_card_id.as_deref(), displayed]
                 .into_iter()
                 .flatten()
@@ -414,19 +449,25 @@ impl OppHandRec {
     }
 
     pub(super) fn confirmed_aya_coin(&self) -> Option<AyaCoinTransform> {
-        self.aya_coin.filter(|_| self.coin_birth.as_ref().is_none_or(|birth| birth.confirmed))
+        self.aya_coin
+            .filter(|_| self.coin_birth.as_ref().is_none_or(|birth| birth.confirmed))
     }
 
     pub(super) fn visible_card_id(&self) -> Option<&str> {
-        self.card_id.as_deref().filter(|id| !id.is_empty()).or_else(|| {
-            match self.aya_coin {
+        self.card_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .or_else(|| match self.aya_coin {
                 Some(_) => match self.confirmed_aya_coin()?.variant {
                     AyaCoinVariant::Confirmed(id) => Some(id),
                     AyaCoinVariant::Pending | AyaCoinVariant::Conflicting => None,
                 },
-                None => self.coin_birth.as_ref().filter(|birth| birth.confirmed).map(|_| "GAME_005"),
-            }
-        })
+                None => self
+                    .coin_birth
+                    .as_ref()
+                    .filter(|birth| birth.confirmed)
+                    .map(|_| "GAME_005"),
+            })
     }
 }
 
@@ -572,7 +613,9 @@ impl DeckEnds {
 
     fn remove(edge: &mut IndexMap<i64, i64>, entity: i64) {
         if edge.shift_remove(&entity) == Some(1) {
-            for bound in edge.values_mut() { *bound = (*bound - 1).max(1); }
+            for bound in edge.values_mut() {
+                *bound = (*bound - 1).max(1);
+            }
         }
     }
 
@@ -616,9 +659,11 @@ impl DeckEnds {
             self.forget(entity);
             return;
         }
-        let bottom = count.filter(|&n| !self.awaiting_count && index <= n)
+        let bottom = count
+            .filter(|&n| !self.awaiting_count && index <= n)
             .map(|n| n - index + 1);
-        if bottom.is_some() && self.top.get(&entity) == Some(&index)
+        if bottom.is_some()
+            && self.top.get(&entity) == Some(&index)
             && self.bottom.get(&entity).copied() == bottom
         {
             // Both bounds coincide at the observed slot; a repeated position
@@ -647,12 +692,16 @@ impl DeckEnds {
     }
 
     pub fn within_bottom_three(&self, entity: i64) -> bool {
-        self.bottom.get(&entity).is_some_and(|&distance| distance <= 3)
+        self.bottom
+            .get(&entity)
+            .is_some_and(|&distance| distance <= 3)
     }
 
     pub fn whole_bottom_three(&self, count: Option<i64>, identities: usize) -> bool {
-        !self.awaiting_count && count.is_some_and(|n| (1..=3).contains(&n)
-            && i64::try_from(identities).is_ok_and(|seen| seen <= n))
+        !self.awaiting_count
+            && count.is_some_and(|n| {
+                (1..=3).contains(&n) && i64::try_from(identities).is_ok_and(|seen| seen <= n)
+            })
     }
 }
 
@@ -911,7 +960,10 @@ impl Clone for PendingSecretElim {
 
 impl PendingSecretElim {
     pub(super) fn root_seq(&self) -> Option<i64> {
-        self.action.as_ref().map(|action| action.seq).or(self.play_block_seq)
+        self.action
+            .as_ref()
+            .map(|action| action.seq)
+            .or(self.play_block_seq)
     }
 }
 
@@ -946,7 +998,10 @@ impl CardPlayTurn {
         resolution: &PlayTargetObservation,
     ) -> Option<i64> {
         if self.turn != turn {
-            *self = Self { turn, ..Self::default() };
+            *self = Self {
+                turn,
+                ..Self::default()
+            };
         }
         if count != self.observed.saturating_add(1) {
             self.incomplete = true;
@@ -956,8 +1011,12 @@ impl CardPlayTurn {
         }
         if let Some(last) = self.last.take() {
             match last.resolution() {
-                PlayResolution::Sealed { countered: false, .. } => self.successful += 1,
-                PlayResolution::Sealed { countered: true, .. } => {}
+                PlayResolution::Sealed {
+                    countered: false, ..
+                } => self.successful += 1,
+                PlayResolution::Sealed {
+                    countered: true, ..
+                } => {}
                 PlayResolution::Pending | PlayResolution::Abandoned => {
                     self.incomplete = true;
                     return None;
@@ -1132,7 +1191,10 @@ pub(super) enum OpeningCopyFace {
 
 impl OpeningCopyFace {
     pub(super) fn known(&self) -> Option<&str> {
-        match self { Self::Known(id) => Some(id), _ => None }
+        match self {
+            Self::Known(id) => Some(id),
+            _ => None,
+        }
     }
 }
 
@@ -1442,7 +1504,9 @@ pub struct ConstructedSession {
     pub my_deck_creator: IndexMap<i64, String>,
     pub corpses: IndexMap<i64, i64>,
     pub corpses_spent: IndexMap<i64, i64>,
+    /// 炉石日志 `CURRENT_EXCAVATE_TIER` 原值（0..=3，满档入手后回绕到 0）。
     pub excavate_tier: IndexMap<i64, i64>,
+    /// 炉石日志 `MAX_EXCAVATE_TIER` 原值（0 基：2 表示 3 档上限，3 表示 4 档上限；展示刻度见 `highest_reachable_excavate_tier`）。
     pub max_excavate_tier: IndexMap<i64, i64>,
     pub max_resources: IndexMap<i64, i64>,
     pub hero_power_used: IndexMap<i64, i64>,

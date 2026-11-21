@@ -141,7 +141,11 @@ impl StartDeckTables {
             }
         }
         let missing_deck = deck.is_none_or(|d| !d.unlisted && d.ids.is_empty());
-        for id in observed.into_iter().filter(|_| missing_deck).chain(setup_copies) {
+        for id in observed
+            .into_iter()
+            .filter(|_| missing_deck)
+            .chain(setup_copies)
+        {
             for (group, allowed) in self.groups.values().zip(&mut open.0) {
                 *allowed |= group.ids.contains(id);
             }

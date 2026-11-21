@@ -5,10 +5,14 @@ use hm_data::arena::memory_deck::{ArenaMemoryDeck, ArenaMemoryDecks, ArenaMemory
 
 fn memory_deck(slots: &hm_memory::protocol::DeckSlots) -> ArenaMemoryDeck {
     ArenaMemoryDeck {
-        cards: slots.slots.iter().map(|slot| hm_contract::types::ArenaDeckEntry {
-            card_id: slot.card_id.clone(),
-            count: i64::from(slot.count),
-        }).collect(),
+        cards: slots
+            .slots
+            .iter()
+            .map(|slot| hm_contract::types::ArenaDeckEntry {
+                card_id: slot.card_id.clone(),
+                count: i64::from(slot.count),
+            })
+            .collect(),
         deck_id: slots.deck_id,
         hero_power_card_id: slots.hero_power_card_id.clone(),
     }

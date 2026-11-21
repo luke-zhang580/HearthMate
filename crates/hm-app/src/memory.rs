@@ -427,15 +427,17 @@ fn sample_hover_anchor(
     geometry: Option<policy::OverlayGeom>,
 ) {
     let (Some(card_id), Some(context), Some(geometry)) = (
-        vm.hover_card_id.as_ref(), vm.hover_context.as_ref(),
+        vm.hover_card_id.as_ref(),
+        vm.hover_context.as_ref(),
         geometry.filter(|g| g.visible && g.width > 0 && g.height > 0),
     ) else {
         *previous = None;
         return;
     };
-    if let Some(sample) = previous.as_ref().filter(|s| {
-        s.card_id == *card_id && s.context == *context && s.geometry == geometry
-    }) {
+    if let Some(sample) = previous
+        .as_ref()
+        .filter(|s| s.card_id == *card_id && s.context == *context && s.geometry == geometry)
+    {
         vm.hover_anchor = Some(sample.point);
         return;
     }
@@ -444,9 +446,15 @@ fn sample_hover_anchor(
             (x - f64::from(geometry.x)) / f64::from(geometry.width),
             (y - f64::from(geometry.y)) / f64::from(geometry.height),
         ];
-        point.iter().all(|n| (0.0..=1.0).contains(n)).then(|| HoverAnchorSample {
-            card_id: card_id.clone(), context: context.clone(), geometry, point,
-        })
+        point
+            .iter()
+            .all(|n| (0.0..=1.0).contains(n))
+            .then(|| HoverAnchorSample {
+                card_id: card_id.clone(),
+                context: context.clone(),
+                geometry,
+                point,
+            })
     });
     vm.hover_anchor = previous.as_ref().map(|sample| sample.point);
 }

@@ -47,7 +47,9 @@ pub fn sync_engine_cards(app: &AppHandle) {
 /// 把最近一轮竞技场发现样本及补丁号交给对局引擎。
 pub fn sync_engine_arena_discover(stores: &Stores, engine: &mut crate::engine::Engine) {
     if let Some(samples) = stores.arena_discover_samples() {
-        engine.tracker_mut().set_arena_discover_samples(&samples.card_ids, samples.patch);
+        engine
+            .tracker_mut()
+            .set_arena_discover_samples(&samples.card_ids, samples.patch);
     }
 }
 
