@@ -417,4 +417,43 @@ mod tests {
         assert_eq!(bg_pool_remaining(-1, Some(15)), Some(15));
         assert_eq!(bg_pool_remaining(3, None), None);
     }
+
+    #[test]
+    fn tier_six_seven_and_out_of_table_tier_remaining_counts() {
+        let card = |id: &str, tier: i64| BgCard {
+            id: id.to_string(),
+            name: id.to_string(),
+            tech_level: Some(tier),
+            ..BgCard::default()
+        };
+        let by_tier: BgMinionPool = Arc::new(
+            [
+                (6, vec![card("BG_T6", 6)]),
+                (7, vec![card("BG_T7", 7)]),
+                (9, vec![card("BG_T9", 9)]),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        // 默认对局只列出 T1–T6，T6 份数为 7
+        let normal = build_bg_pool_vm(&BgSession::default(), &by_tier, 0, false, 1, &mut None);
+        assert_eq!(normal.tiers.len(), 1);
+        assert_eq!(normal.tiers[0].tier, 6);
+        assert_eq!(normal.tiers[0].minions[0].remaining, Some(7));
+
+        // 畸变解锁 T7 时列出 T7（份数 5）；表外 T9 不在可用酒馆等级且份数表返回 None
+        let mut session = BgSession {
+            bg_anomaly_card_id: Some("BG27_Anomaly_504".to_string()),
+            ..BgSession::default()
+        };
+        session.bg_pool_seen.insert("BG_T7".to_string(), 2);
+        let with_t7 = build_bg_pool_vm(&session, &by_tier, 1, false, 1, &mut None);
+        assert_eq!(
+            with_t7.tiers.iter().map(|t| t.tier).collect::<Vec<_>>(),
+            vec![6, 7]
+        );
+        assert_eq!(with_t7.tiers[1].minions[0].remaining, Some(3));
+        assert_eq!(bg_pool_copies_for_tier(Some(9)), None);
+        assert_eq!(bg_pool_remaining(0, bg_pool_copies_for_tier(Some(9))), None);
+    }
 }

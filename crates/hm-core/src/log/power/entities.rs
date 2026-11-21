@@ -82,7 +82,7 @@ impl PowerLogParser {
     ) -> Option<crate::events::HandTransformCause> {
         let frame = self.play_stack.last()?;
         let source = frame.entity_id;
-        if frame.block_type != "TRIGGER" || frame.actor_controller != controller {
+        if frame.block_type != BlockType::Trigger || frame.actor_controller != controller {
             return None;
         }
         let starting_effect = frame
@@ -386,7 +386,7 @@ impl PowerLogParser {
                 opposing_hand
                     && frame.entity_id != id
                     && frame.actor_controller == controller
-                    && matches!(frame.block_type.as_str(), "PLAY" | "POWER")
+                    && matches!(frame.block_type, BlockType::Play | BlockType::Power)
                     && self.controller_of(frame.entity_id) == controller
             })
             .and_then(|frame| {
@@ -485,7 +485,7 @@ impl PowerLogParser {
                     {
                         return None;
                     }
-                    if frame.block_type == "TRIGGER"
+                    if frame.block_type == BlockType::Trigger
                         && (source == id || self.tag_int(source, "ATTACHED") == id)
                     {
                         Some(HandTransformCause::HandTrigger {

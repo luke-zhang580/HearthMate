@@ -3933,3 +3933,50 @@ fn delayed_assembly_uses_the_final_state_of_a_revealing_reference() {
         );
     }
 }
+
+#[test]
+fn numeric_tag_313_normalizes_to_creator_and_preserves_latest_write_wins() {
+    use crate::test_support::scenario;
+    let mut parser = scenario::effect_parser();
+    scenario::lines(
+        &mut parser,
+        "+100 CS2_029\n:p=2\n:z=PLAY\n+101 CS2_032\n:p=2\n:z=PLAY\n+200\n:p=2\n:z=HAND\nSUB_SPELL_END",
+    );
+    let ev1 = scenario::lines(&mut parser, "TAG_CHANGE Entity=200 tag=313 value=100");
+    assert_eq!(parser.tag_int(200, "CREATOR"), 100);
+    assert!(
+        ev1.iter().any(|e| matches!(
+            e,
+            PowerEvent::CreatorUpdate {
+                entity_id: 200,
+                creator_entity_id: Some(100),
+                creator_card_id,
+                ..
+            } if creator_card_id.as_deref() == Some("CS2_029")
+        )),
+        "数值标签 313 必须触发 CreatorUpdate：{ev1:?}"
+    );
+    let ev2 = scenario::lines(&mut parser, "TAG_CHANGE Entity=200 tag=CREATOR value=101");
+    assert_eq!(parser.tag_int(200, "CREATOR"), 101);
+    assert!(ev2.iter().any(|e| matches!(
+        e,
+        PowerEvent::CreatorUpdate {
+            entity_id: 200,
+            creator_entity_id: Some(101),
+            creator_card_id,
+            ..
+        } if creator_card_id.as_deref() == Some("CS2_032")
+    )));
+    // 再按 313 覆盖回 100，验证最后写入胜出且不残留双份键
+    let ev3 = scenario::lines(&mut parser, "TAG_CHANGE Entity=200 tag=313 value=100");
+    assert_eq!(parser.tag_int(200, "CREATOR"), 100);
+    assert_eq!(parser.tag_of(200, "313"), None);
+    assert!(ev3.iter().any(|e| matches!(
+        e,
+        PowerEvent::CreatorUpdate {
+            entity_id: 200,
+            creator_entity_id: Some(100),
+            ..
+        }
+    )));
+}

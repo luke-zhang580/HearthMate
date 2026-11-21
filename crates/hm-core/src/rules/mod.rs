@@ -618,6 +618,14 @@ mod tests {
         );
         assert_eq!(rules.opponent_creator_pools().sources().len(), 376);
         assert_eq!(rules.card_families().shatter_families().len(), 5);
+        assert_eq!(table_len("SHATTER_FAMILIES"), Some(15));
+        assert_eq!(rules.card_families().all_excavate_reward_ids().len(), 25);
+        assert_eq!(table_len("EXCAVATE_REWARDS"), Some(25));
+        assert_eq!(rules.card_families().excavate_legendaries().len(), 7);
+        assert_eq!(table_len("EXCAVATE_RANDOM_HERO_POWERS"), Some(3));
+        assert_eq!(table_len("ENEMY_TARGET_SPELL_SUPPLIERS"), Some(144));
+        assert_eq!(table_len("HIGHLIGHT_ENEMY_TARGET_SPELLS"), Some(131));
+        assert_eq!(table_len("DECK_MODEL_CREATOR_POOL_EXCLUSIONS"), Some(6));
     }
 
     fn assert_repo_rule_table_builds(rules: &RuleSet) {

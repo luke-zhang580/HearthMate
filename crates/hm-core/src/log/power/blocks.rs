@@ -26,7 +26,7 @@ impl PowerLogParser {
         let Some(oldest) = self.play_stack.first() else {
             return;
         };
-        if oldest.block_type == "PLAY" {
+        if oldest.block_type == BlockType::Play {
             let seq = oldest.seq;
             if let Some(at) = self
                 .pending_play_zones
@@ -42,6 +42,7 @@ impl PowerLogParser {
 
     /// `BLOCK_START`：入栈；顶层动作的检查点 / 回溯恢复、PLAY 目标、奥秘触发与攻击事件。
     pub(super) fn handle_block_start(&mut self, t: &str, block_type: &str, actor_ref: &str) {
+        let block_type = BlockType::from_str_name(block_type);
         self.close_pending();
         if self.synthesized_snapshot_active && !self.is_bg() {
             let atlases = self
@@ -57,12 +58,12 @@ impl PowerLogParser {
         self.pending_damage_meta = None;
         self.damage_meta_targets.clear();
         self.synthesized_snapshot_active = false;
-        if block_type == "GAME_RESET" {
+        if block_type == BlockType::GameReset {
             self.live_definitions = false;
             self.pending_bribe_copies.clear();
         }
         let actor = self.resolve_ref(actor_ref);
-        if block_type == "POWER" && !self.pending_bribe_copies.is_empty() {
+        if block_type == BlockType::Power && !self.pending_bribe_copies.is_empty() {
             self.pending_bribe_copies
                 .retain(|_, copy| Some(copy.source) != actor);
         }
@@ -73,8 +74,8 @@ impl PowerLogParser {
         if self.play_stack.is_empty() && !self.is_bg() {
             if let Some(actor) = actor.filter(|id| *id > 0) {
                 match block_type {
-                    "PLAY" => self.checkpoint_action(actor, self.block_seq),
-                    "GAME_RESET" => self.restore_action(actor),
+                    BlockType::Play => self.checkpoint_action(actor, self.block_seq),
+                    BlockType::GameReset => self.restore_action(actor),
                     _ => {}
                 }
             }
@@ -82,13 +83,13 @@ impl PowerLogParser {
         let actor_controller = actor.map_or(0, |id| self.controller_of(id));
         // The opponent's public log can contain only the enchantment's empty
         // start-of-turn trigger. Its cleanup trigger during PLAY is a different action.
-        if block_type == "TRIGGER"
+        if block_type == BlockType::Trigger
             && actor_controller == self.current_player_id
             && self.tag_of(self.game_entity_id, "STEP") == Some("MAIN_START_TRIGGERS")
             && !self
                 .play_stack
                 .iter()
-                .any(|frame| frame.block_type == "PLAY")
+                .any(|frame| frame.block_type == BlockType::Play)
         {
             if let Some(source) = actor.filter(|&id| {
                 self.tag_of(id, "ZONE") == Some("PLAY")
@@ -109,7 +110,7 @@ impl PowerLogParser {
                 }
             }
         }
-        if block_type == "POWER" && !self.is_bg() && actor_controller > 0 {
+        if block_type == BlockType::Power && !self.is_bg() && actor_controller > 0 {
             if let [play] = self.play_stack.as_slice() {
                 if play.root_hand_play
                     && Some(play.entity_id) == actor
@@ -128,7 +129,7 @@ impl PowerLogParser {
                 }
             }
         }
-        let hero_power_effect = block_type == "POWER"
+        let hero_power_effect = block_type == BlockType::Power
             && !self.is_bg()
             && !self.setup_phase
             && !self.mulligan_phase
@@ -136,14 +137,14 @@ impl PowerLogParser {
             && actor_controller == self.current_player_id
             && self.play_stack.len() == 1
             && self.play_stack.first().is_some_and(|root| {
-                root.block_type == "PLAY"
+                root.block_type == BlockType::Play
                     && Some(root.entity_id) == actor
                     && root.actor_controller == actor_controller
             })
             && actor.is_some_and(|id| self.tag_of(id, "CARDTYPE") == Some("HERO_POWER"))
             && t.split_ascii_whitespace()
                 .any(|part| part == "EffectIndex=0");
-        let root_hand_play = block_type == "PLAY"
+        let root_hand_play = block_type == BlockType::Play
             && self.play_stack.is_empty()
             && !self.is_bg()
             && !self.setup_phase
@@ -153,19 +154,19 @@ impl PowerLogParser {
                 self.tag_of(id, "ZONE") == Some("HAND")
                     && self.tag_of(id, "CARDTYPE") != Some("HERO_POWER")
             });
-        if block_type == "PLAY" {
+        if block_type == BlockType::Play {
             if let Some(id) = actor {
                 self.snapshot_trust_fall_play(id);
             }
         }
-        let opening_mana = (block_type == "PLAY"
+        let opening_mana = (block_type == BlockType::Play
             && self.play_stack.is_empty()
             && !self.is_bg()
             && actor_controller > 0
             && actor_controller == self.current_player_id)
             .then(|| self.observed_remaining_mana(actor_controller))
             .flatten();
-        let play_target_id = (block_type == "PLAY")
+        let play_target_id = (block_type == BlockType::Play)
             .then(|| RE_BLOCK_TARGET.captures(t))
             .flatten()
             .and_then(|m| {
@@ -178,13 +179,13 @@ impl PowerLogParser {
         let play_target = play_target_id
             .map(|id| self.observe_play_target(id))
             .unwrap_or_default();
-        let secret_trigger = self.secret_trigger_card(t, block_type, actor);
+        let secret_trigger = self.secret_trigger_card(t, &block_type, actor);
         let location_in_play = !self.is_bg()
             && actor.is_some_and(|id| {
                 self.tag_of(id, "CARDTYPE") == Some("LOCATION")
                     && self.tag_of(id, "ZONE") == Some("PLAY")
             });
-        let location_activation = (block_type == "POWER"
+        let location_activation = (block_type == BlockType::Power
             && location_in_play
             && actor_controller > 0
             && !self.in_game_reset()
@@ -195,11 +196,11 @@ impl PowerLogParser {
                 .is_none_or(|play| Some(play.entity_id) == actor && play.location_in_play))
         .then(|| NonZeroI64::new(self.block_seq).map(crate::events::LocationActivation::pending))
         .flatten();
-        let target_entity_id = play_target_id.or_else(|| Self::power_block_target(t, block_type));
+        let target_entity_id = play_target_id.or_else(|| Self::power_block_target(t, &block_type));
         let amalgam_targets =
-            self.capture_amalgam_target(block_type, actor, actor_controller, target_entity_id);
-        self.capture_zephrys_tour(block_type, actor, actor_controller, target_entity_id);
-        let choose_one_index = (block_type == "PLAY")
+            self.capture_amalgam_target(&block_type, actor, actor_controller, target_entity_id);
+        self.capture_zephrys_tour(&block_type, actor, actor_controller, target_entity_id);
+        let choose_one_index = (block_type == BlockType::Play)
             .then(|| {
                 t.split_once(" SubOption=")?
                     .1
@@ -221,14 +222,20 @@ impl PowerLogParser {
                 && self.tag_of(child, "ZONE") == Some("SETASIDE"))
             .then(|| option.face.clone())
         });
-        if self.play_stack.is_empty() && matches!(block_type, "PLAY" | "GAME_RESET") {
+        if self.play_stack.is_empty()
+            && matches!(block_type, BlockType::Play | BlockType::GameReset)
+        {
             self.hand_options.clear();
             self.option_parent = None;
         }
         let card =
-            self.init_card_frame_state(t, block_type, actor, actor_controller, amalgam_targets);
+            self.init_card_frame_state(t, &block_type, actor, actor_controller, amalgam_targets);
+        let is_power = block_type == BlockType::Power;
+        let is_game_reset = block_type == BlockType::GameReset;
+        let is_trigger = block_type == BlockType::Trigger;
+        let is_attack = block_type == BlockType::Attack;
         self.push_play_frame(PlayFrame {
-            block_type: BlockType::from_str_name(block_type),
+            block_type,
             entity_id: actor.unwrap_or(0),
             target_entity_id,
             obs: PlayObservations {
@@ -261,7 +268,7 @@ impl PowerLogParser {
             card,
         });
         if let Some(source) = actor.filter(|source| {
-            block_type == "POWER"
+            is_power
                 && actor_controller > 0
                 && !self.is_bg()
                 && crate::card_id::strip_set_prefix(self.card_id_str(*source))
@@ -276,19 +283,17 @@ impl PowerLogParser {
         }
         self.emit_secret_trigger(false);
         // 回溯撤销最近一个动作的块：边界事件先发，块内的逆向区移动带 in_game_reset
-        if block_type == "GAME_RESET" {
+        if is_game_reset {
             self.emit(PowerEvent::Rewind {
                 source: "GAME_RESET".to_owned(),
             });
         }
         if let Some(trigger_id) = actor.filter(|id| {
-            block_type == "TRIGGER"
-                && self.tag_of(*id, "ZONE") == Some("SECRET")
-                && !self.is_quest_entity(*id)
+            is_trigger && self.tag_of(*id, "ZONE") == Some("SECRET") && !self.is_quest_entity(*id)
         }) {
             self.mark_plays_answered_by_secret(trigger_id);
         }
-        if let Some(actor_id) = actor.filter(|_| block_type == "ATTACK") {
+        if let Some(actor_id) = actor.filter(|_| is_attack) {
             self.emit_attack(t, actor_id);
         }
     }
@@ -296,14 +301,14 @@ impl PowerLogParser {
     fn init_card_frame_state(
         &self,
         t: &str,
-        block_type: &str,
+        block_type: &BlockType,
         actor: Option<i64>,
         actor_controller: i64,
         amalgam_targets: Vec<String>,
     ) -> Option<Box<CardFrameState>> {
         let drawn_spell = actor
             .filter(|&id| {
-                block_type == "TRIGGER"
+                *block_type == BlockType::Trigger
                     && !self.is_bg()
                     && actor_controller > 0
                     && matches!(self.tag_of(id, "ZONE"), Some("DECK" | "HAND"))
@@ -318,7 +323,7 @@ impl PowerLogParser {
                     && !self.in_game_reset()
             })
             .map(|id| self.card_id_of(id));
-        let yogg_ascent = block_type == "POWER"
+        let yogg_ascent = *block_type == BlockType::Power
             && actor.is_some_and(|id| {
                 match crate::card_id::strip_set_prefix(self.card_id_str(id)) {
                     crate::card_id::YOGG_ASCENT => true,
@@ -326,7 +331,7 @@ impl PowerLogParser {
                     _ => false,
                 }
             });
-        let opening_trigger = block_type == "TRIGGER"
+        let opening_trigger = *block_type == BlockType::Trigger
             && !self.is_bg()
             && t.split_ascii_whitespace()
                 .any(|part| part == "TriggerKeyword=START_OF_GAME_KEYWORD")
@@ -334,7 +339,7 @@ impl PowerLogParser {
         let hogger_start = opening_trigger
             && actor_controller > 0
             && actor.is_some_and(|id| self.card_id_str(id) == crate::card_id::CHAINBREAKER_HOGGER);
-        let transmogrifier_target = if block_type == "TRIGGER"
+        let transmogrifier_target = if *block_type == BlockType::Trigger
             && !self.is_bg()
             && !self.setup_phase
             && !self.mulligan_phase
@@ -368,24 +373,26 @@ impl PowerLogParser {
         } else {
             None
         };
-        let hand_shift = actor.filter(|_| block_type == "TRIGGER").and_then(|id| {
-            let face = self.card_id_str(id);
-            match self.tag_of(id, "ZONE") {
-                Some("HAND") => crate::card_id::HAND_SHIFTS
-                    .iter()
-                    .find(|(_, card)| face == *card)
-                    .map(|(_, card)| (id, *card)),
-                Some("PLAY") => {
-                    let effect = crate::card_id::hand_shift_enchantment(face)?;
-                    let target = self.tag_int(id, "ATTACHED");
-                    (self.tag_of(target, "ZONE") == Some("HAND")
-                        && self.controller_of(target) == actor_controller)
-                        .then_some((target, effect))
+        let hand_shift = actor
+            .filter(|_| *block_type == BlockType::Trigger)
+            .and_then(|id| {
+                let face = self.card_id_str(id);
+                match self.tag_of(id, "ZONE") {
+                    Some("HAND") => crate::card_id::HAND_SHIFTS
+                        .iter()
+                        .find(|(_, card)| face == *card)
+                        .map(|(_, card)| (id, *card)),
+                    Some("PLAY") => {
+                        let effect = crate::card_id::hand_shift_enchantment(face)?;
+                        let target = self.tag_int(id, "ATTACHED");
+                        (self.tag_of(target, "ZONE") == Some("HAND")
+                            && self.controller_of(target) == actor_controller)
+                            .then_some((target, effect))
+                    }
+                    _ => None,
                 }
-                _ => None,
-            }
-        });
-        let trust_fall_hands = (block_type == "POWER"
+            });
+        let trust_fall_hands = (*block_type == BlockType::Power
             && !self.is_bg()
             && actor_controller > 0
             && actor.is_some_and(|id| self.card_id_str(id) == "WORK_001")
@@ -396,14 +403,14 @@ impl PowerLogParser {
             })
             && !self.in_game_reset())
         .then(TrustFallHands::default);
-        let titan_spawn = (block_type == "POWER"
+        let titan_spawn = (*block_type == BlockType::Power
             && !self.is_bg()
             && !self.synthesized_snapshot_active
             && actor_controller > 0
             && actor.is_some_and(|id| self.card_id_str(id) == crate::card_id::YSHAARJ_TITAN_BANE)
             && !self.in_game_reset())
         .then(Box::default);
-        let ivory_discovery = (block_type == "POWER"
+        let ivory_discovery = (*block_type == BlockType::Power
             && !self.is_bg()
             && !self.synthesized_snapshot_active
             && actor_controller > 0
@@ -418,7 +425,7 @@ impl PowerLogParser {
             })
             && !self.in_game_reset())
         .then(Box::default);
-        let icebelt = (block_type == "POWER"
+        let icebelt = (*block_type == BlockType::Power
             && !self.is_bg()
             && !self.synthesized_snapshot_active
             && actor_controller > 0
@@ -426,7 +433,7 @@ impl PowerLogParser {
             && matches!(self.play_stack.as_slice(), [play] if play.root_hand_play
                 && Some(play.entity_id) == actor && play.actor_controller == actor_controller))
         .then(Box::default);
-        let dark_gift = (block_type == "POWER"
+        let dark_gift = (*block_type == BlockType::Power
             && !self.is_bg()
             && self.card_id_str(actor.unwrap_or(0)) == crate::card_id::DARK_GIFT_PROXY)
             .then(|| {
@@ -435,12 +442,12 @@ impl PowerLogParser {
                     linked_target: None,
                 })
             });
-        let deck_transform_reveals = (block_type == "POWER"
+        let deck_transform_reveals = (*block_type == BlockType::Power
             && actor.is_some_and(|id| {
                 crate::card_id::transforms_cards_in_own_deck(self.card_id_str(id))
             }))
         .then(Vec::new);
-        let drawn_spell_shuffle = (block_type == "POWER"
+        let drawn_spell_shuffle = (*block_type == BlockType::Power
             && !self.is_bg()
             && actor.is_some_and(|id| {
                 let source = self.card_id_str(id);
@@ -488,8 +495,8 @@ impl PowerLogParser {
     /// POWER 块 `BLOCK_START` 的 `Target=` 实体 id。只读引用里的 id，
     /// 不像 PLAY 那样经 `resolve_ref` 回写实体表：每局几百个 POWER 块，回写引用里的区 / 控制者会
     /// 多发 counts。`Target=0` / 缺省 / 不是 POWER 块 → `None`。
-    pub(super) fn power_block_target(t: &str, block_type: &str) -> Option<i64> {
-        if block_type != "POWER" {
+    pub(super) fn power_block_target(t: &str, block_type: &BlockType) -> Option<i64> {
+        if *block_type != BlockType::Power {
             return None;
         }
         RE_BLOCK_TARGET
@@ -500,7 +507,7 @@ impl PowerLogParser {
 
     fn capture_amalgam_target(
         &mut self,
-        block_type: &str,
+        block_type: &BlockType,
         source: Option<i64>,
         controller: i64,
         target: Option<i64>,
@@ -508,7 +515,7 @@ impl PowerLogParser {
         let (Some(source), Some(target)) = (source, target) else {
             return Vec::new();
         };
-        if block_type != "POWER"
+        if *block_type != BlockType::Power
             || self.is_bg()
             || controller <= 0
             || crate::card_id::strip_set_prefix(self.card_id_str(source))
@@ -527,7 +534,7 @@ impl PowerLogParser {
         let Some(play) = self
             .play_stack
             .iter_mut()
-            .rfind(|frame| frame.block_type == "PLAY")
+            .rfind(|frame| frame.block_type == BlockType::Play)
             .filter(|frame| frame.entity_id == source && frame.actor_controller == controller)
         else {
             return Vec::new();
@@ -541,14 +548,14 @@ impl PowerLogParser {
 
     fn capture_zephrys_tour(
         &mut self,
-        block_type: &str,
+        block_type: &BlockType,
         source: Option<i64>,
         controller: i64,
         target: Option<i64>,
     ) {
         use crate::card_id::{strip_set_prefix, zephrys_tour_id, DREAMPLANNER_ZEPHRYS};
 
-        if block_type != "POWER" || self.is_bg() || controller <= 0 {
+        if *block_type != BlockType::Power || self.is_bg() || controller <= 0 {
             return;
         }
         let (Some(source), Some(target)) = (source, target) else {
@@ -569,7 +576,7 @@ impl PowerLogParser {
         let Some(play) = self
             .play_stack
             .iter_mut()
-            .rfind(|frame| frame.block_type == "PLAY")
+            .rfind(|frame| frame.block_type == BlockType::Play)
             .filter(|frame| frame.entity_id == target && frame.actor_controller == controller)
         else {
             return;
@@ -584,7 +591,7 @@ impl PowerLogParser {
     pub(super) fn secret_trigger_card(
         &self,
         t: &str,
-        block_type: &str,
+        block_type: &BlockType,
         actor: Option<i64>,
     ) -> Option<String> {
         let actor = actor.filter(|id| {
@@ -592,7 +599,7 @@ impl PowerLogParser {
                 && !self.is_quest_entity(*id)
                 && self.tag_of(*id, "CARDTYPE") != Some("ENCHANTMENT")
         })?;
-        (block_type == "TRIGGER"
+        (*block_type == BlockType::Trigger
             && t.split_ascii_whitespace()
                 .any(|s| s == "TriggerKeyword=SECRET")
             && !self.is_bg()
@@ -703,7 +710,7 @@ impl PowerLogParser {
             .play_stack
             .iter_mut()
             .rev()
-            .find(|frame| frame.block_type == "ATTACK")
+            .find(|frame| frame.block_type == BlockType::Attack)
         else {
             return;
         };
@@ -758,7 +765,7 @@ impl PowerLogParser {
         let ending_is_play = self
             .play_stack
             .last()
-            .is_some_and(|f| f.block_type == "PLAY");
+            .is_some_and(|f| f.block_type == BlockType::Play);
         if ending_is_play {
             if let Some(frame) = self.play_stack.last() {
                 let countered = self.tag_int(frame.entity_id, "COUNTER") != 0;
@@ -1010,7 +1017,7 @@ impl PowerLogParser {
     /// 带块开始时发起者的控制者、`BLOCK_START` 的 `Target=` 实体与该控制者手牌此刻的站位快照。
     /// 卡号按块结束时的实体表取（块内揭示的身份也算）。战棋不发。
     pub(super) fn emit_power_block_end(&mut self, frame: &PlayFrame) {
-        if frame.block_type != "POWER" || self.is_bg() {
+        if frame.block_type != BlockType::Power || self.is_bg() {
             return;
         }
         let card_id = self.card_id_of(frame.entity_id);
@@ -1167,10 +1174,9 @@ impl PowerLogParser {
         let scion_pick = SCION_RUNE_PREFABS
             .contains(&prefab)
             .then(|| {
-                let block = self
-                    .play_stack
-                    .iter()
-                    .rfind(|block| matches!(block.block_type.as_str(), "POWER" | "TRIGGER"))?;
+                let block = self.play_stack.iter().rfind(|block| {
+                    matches!(block.block_type, BlockType::Power | BlockType::Trigger)
+                })?;
                 (block.entity_id == source_entity_id)
                     .then_some(block.card().scion_pick)
                     .flatten()
@@ -1250,10 +1256,9 @@ impl PowerLogParser {
                     && target != source
                     && crate::card_id::grants_bwonsamdi_boon(self.card_id_str(source))
                     && frame.depth == self.play_stack.len()
-                    && self
-                        .play_stack
-                        .last()
-                        .is_some_and(|b| b.block_type == "POWER" && b.entity_id == source)
+                    && self.play_stack.last().is_some_and(|b| {
+                        b.block_type == BlockType::Power && b.entity_id == source
+                    })
                     && !self.in_game_reset()
                     && self.controller_of(source) > 0
                     && self.controller_of(target) == self.controller_of(source)
@@ -1280,7 +1285,7 @@ impl PowerLogParser {
                 || frame.targets.as_slice() != [source]
                 || frame.depth != self.play_stack.len()
                 || !self.play_stack.last().is_some_and(|block| {
-                    block.block_type == "TRIGGER" && block.entity_id == source
+                    block.block_type == BlockType::Trigger && block.entity_id == source
                 })
                 || self.in_game_reset())
         {
@@ -1293,10 +1298,9 @@ impl PowerLogParser {
             if source_card_id != crate::card_id::ARCANOMICON
                 || controller <= 0
                 || frame.depth != self.play_stack.len()
-                || !self
-                    .play_stack
-                    .last()
-                    .is_some_and(|block| block.block_type == "POWER" && block.entity_id == source)
+                || !self.play_stack.last().is_some_and(|block| {
+                    block.block_type == BlockType::Power && block.entity_id == source
+                })
                 || self.in_game_reset()
                 || targets.len() != 3
                 || targets.iter().all(|&id| id == 0)
@@ -1326,7 +1330,7 @@ impl PowerLogParser {
                 .take(frame.depth)
                 .rfind(|block| {
                     block.entity_id == source
-                        && matches!(block.block_type.as_str(), "POWER" | "TRIGGER")
+                        && matches!(block.block_type, BlockType::Power | BlockType::Trigger)
                 })
                 .map(|block| block.seq)
         } else {
@@ -1750,7 +1754,7 @@ impl PowerLogParser {
         let being_played = self
             .play_stack
             .iter()
-            .any(|b| b.block_type == "PLAY" && b.entity_id == id);
+            .any(|b| b.block_type == BlockType::Play && b.entity_id == id);
         let ZoneObservation {
             creator_card_id,
             creator_dbf_id,
@@ -1900,7 +1904,10 @@ impl PowerLogParser {
                 .last()
                 .is_some_and(|b| self.tag_of(b.entity_id, "CARDTYPE") != Some("HERO_POWER"));
         if let Some(frame) = self.play_stack.last_mut().filter(|b| {
-            b.block_type == "PLAY" && b.actor_controller == player_id && player_id != 0 && spent > 0
+            b.block_type == BlockType::Play
+                && b.actor_controller == player_id
+                && player_id != 0
+                && spent > 0
         }) {
             if !known_baseline {
                 frame.opening_mana = None;
@@ -2035,7 +2042,7 @@ impl PowerLogParser {
         controller: i64,
         effect: &PlayFrame,
     ) -> Option<(crate::events::OriginCreator, NonZeroI64)> {
-        if effect.block_type != "POWER"
+        if effect.block_type != BlockType::Power
             || effect.actor_controller != controller
             || self.tag_int(result, "DISPLAYED_CREATOR") != source
             || self.controller_of(result) != controller
@@ -2051,13 +2058,14 @@ impl PowerLogParser {
             return None;
         }
         let source_power = self.play_stack.iter().rev().find(|block| {
-            block.seq < effect.seq && matches!(block.block_type.as_str(), "POWER" | "TRIGGER")
+            block.seq < effect.seq
+                && matches!(block.block_type, BlockType::Power | BlockType::Trigger)
         })?;
         let play = self
             .play_stack
             .iter()
-            .rfind(|block| block.block_type == "PLAY")?;
-        if source_power.block_type != "POWER"
+            .rfind(|block| block.block_type == BlockType::Play)?;
+        if source_power.block_type != BlockType::Power
             || source_power.entity_id != source
             || source_power.actor_controller != controller
             || play.entity_id != source
@@ -2080,12 +2088,12 @@ impl PowerLogParser {
         }
         let mut stack = self.play_stack.iter().rev();
         let effect = stack.next()?;
-        let play = match effect.block_type.as_str() {
-            "PLAY" => effect,
-            "POWER" | "TRIGGER" if effect.entity_id == source => stack.next()?,
+        let play = match effect.block_type {
+            BlockType::Play => effect,
+            BlockType::Power | BlockType::Trigger if effect.entity_id == source => stack.next()?,
             _ => return None,
         };
-        (play.block_type == "PLAY"
+        (play.block_type == BlockType::Play
             && play.entity_id == source
             && play.actor_controller > 0
             && play.actor_controller == effect.actor_controller)
@@ -2094,7 +2102,11 @@ impl PowerLogParser {
     }
 
     pub(super) fn note_destroy_mark(&mut self, entity: i64) {
-        if let Some(effect) = self.play_stack.last().filter(|f| f.block_type == "POWER") {
+        if let Some(effect) = self
+            .play_stack
+            .last()
+            .filter(|f| f.block_type == BlockType::Power)
+        {
             let source = self.card_id_str(effect.entity_id);
             if let Some(play_seq) = matches!(source, "CAP_403" | crate::card_id::CHRONO_LORD_EPOCH)
                 .then(|| self.direct_deck_effect_play(effect.entity_id, source))
@@ -2123,7 +2135,7 @@ impl PowerLogParser {
             }
         }
         let Some(frame) = self.play_stack.last().filter(|frame| {
-            frame.block_type == "POWER"
+            frame.block_type == BlockType::Power
                 && frame.actor_controller > 0
                 && self.card_id_str(frame.entity_id) == crate::card_id::SLIME_EM
         }) else {
@@ -2222,7 +2234,7 @@ impl PowerLogParser {
         let own_play = self
             .play_stack
             .iter()
-            .rfind(|b| b.block_type == "PLAY" && b.entity_id == id);
+            .rfind(|b| b.block_type == BlockType::Play && b.entity_id == id);
         let (play_target, play_target_entity, play_payment, origin) = if self.is_bg() {
             (
                 crate::events::PlayTargetObservation::default(),
@@ -2246,7 +2258,7 @@ impl PowerLogParser {
             .play_stack
             .iter()
             .rev()
-            .find(|b| matches!(b.block_type.as_str(), "POWER" | "TRIGGER"));
+            .find(|b| matches!(b.block_type, BlockType::Power | BlockType::Trigger));
         let astrobiologist_parent = if self.card_id_str(id) == crate::card_id::ASTROBIOLOGIST_EFFECT
         {
             self.player_attachment_creator(id, self.controller_of(id))
@@ -2254,7 +2266,7 @@ impl PowerLogParser {
             && creator_eid > 0
             && self.card_id_str(creator_eid) == crate::card_id::ASTROBIOLOGIST_EFFECT
             && effect_block.is_some_and(|block| {
-                block.block_type == "TRIGGER"
+                block.block_type == BlockType::Trigger
                     && block.entity_id == creator_eid
                     && block.actor_controller == self.controller_of(id)
             })
@@ -2276,7 +2288,10 @@ impl PowerLogParser {
                 (controller > 0).then_some((shown, controller))
             } else {
                 let source = self.play_stack.iter().rfind(|block| {
-                    matches!(block.block_type.as_str(), "PLAY" | "POWER" | "TRIGGER")
+                    matches!(
+                        block.block_type,
+                        BlockType::Play | BlockType::Power | BlockType::Trigger
+                    )
                 });
                 source
                     .filter(|b| b.entity_id > 0 && b.entity_id != id && b.actor_controller > 0)
@@ -2304,7 +2319,7 @@ impl PowerLogParser {
             let source = effect.entity_id;
             let controller = effect.actor_controller;
             if !crate::card_id::discovers_at_remaining_mana(self.card_id_str(source))
-                || effect.block_type != "POWER"
+                || effect.block_type != BlockType::Power
                 || self.is_bg()
                 || self.local_player_id <= 0
                 || controller <= 0
@@ -2375,21 +2390,21 @@ impl PowerLogParser {
             .and_then(|source| {
                 self.play_stack
                     .iter()
-                    .rfind(|block| block.block_type == "PLAY")
+                    .rfind(|block| block.block_type == BlockType::Play)
                     .filter(|block| block.entity_id == source)
                     .and_then(|block| NonZeroI64::new(block.seq))
             });
         let direct_secret_play_seq = (entering_secret && !self.is_bg() && !in_game_reset)
             .then(|| {
                 let effect = effect_block.filter(|block| {
-                    block.block_type == "POWER"
+                    block.block_type == BlockType::Power
                         && block.entity_id != id
                         && block.actor_controller > 0
                         && self.controller_of(id) == block.actor_controller
                 })?;
                 self.play_stack
                     .iter()
-                    .rfind(|block| block.block_type == "PLAY")
+                    .rfind(|block| block.block_type == BlockType::Play)
                     .filter(|block| {
                         block.entity_id == effect.entity_id
                             && block.actor_controller == effect.actor_controller
@@ -2407,7 +2422,7 @@ impl PowerLogParser {
                 !self.is_bg()
                     && !in_game_reset
                     && self.tag_of(id, "ZONE") == Some("HAND")
-                    && effect.block_type == "POWER"
+                    && effect.block_type == BlockType::Power
                     && effect.actor_controller > 0
                     && effect.actor_controller == self.controller_of(id)
                     && self.card_id_str(effect.entity_id) == crate::card_id::FINS_BEYOND_TIME
@@ -2419,7 +2434,7 @@ impl PowerLogParser {
             .and_then(|effect| {
                 self.play_stack
                     .iter()
-                    .rfind(|block| block.block_type == "PLAY")
+                    .rfind(|block| block.block_type == BlockType::Play)
                     .filter(|play| {
                         play.entity_id == effect.entity_id
                             && play.actor_controller == effect.actor_controller
@@ -2430,7 +2445,7 @@ impl PowerLogParser {
             .filter(|effect| {
                 !self.is_bg()
                     && !in_game_reset
-                    && effect.block_type == "TRIGGER"
+                    && effect.block_type == BlockType::Trigger
                     && effect.actor_controller > 0
                     && effect.actor_controller == self.controller_of(id)
                     && self.card_id_str(effect.entity_id) == crate::card_id::FINS_HAND_SWAP
@@ -2441,7 +2456,7 @@ impl PowerLogParser {
                 !self.is_bg()
                     && !in_game_reset
                     && self.tag_of(id, "ZONE") == Some("DECK")
-                    && effect.block_type == "POWER"
+                    && effect.block_type == BlockType::Power
                     && effect.actor_controller > 0
                     && self.controller_of(id) == effect.actor_controller
                     && (crate::card_id::is_deck_generation_source(
@@ -2452,7 +2467,7 @@ impl PowerLogParser {
             .and_then(|effect| {
                 self.play_stack
                     .iter()
-                    .rfind(|block| block.block_type == "PLAY")
+                    .rfind(|block| block.block_type == BlockType::Play)
                     .filter(|block| {
                         block.entity_id == effect.entity_id
                             && block.actor_controller == effect.actor_controller
@@ -2464,7 +2479,7 @@ impl PowerLogParser {
                 !self.is_bg()
                     && !in_game_reset
                     && matches!(self.tag_of(id, "ZONE"), Some("HAND" | "DECK"))
-                    && effect.block_type == "POWER"
+                    && effect.block_type == BlockType::Power
                     && effect.actor_controller > 0
                     && effect.actor_controller != self.local_player_id
                     && self.controller_of(id) == effect.actor_controller
@@ -2483,7 +2498,7 @@ impl PowerLogParser {
                 let play = self
                     .play_stack
                     .iter()
-                    .rfind(|block| block.block_type == "PLAY")?;
+                    .rfind(|block| block.block_type == BlockType::Play)?;
                 if play.entity_id != effect.entity_id
                     || play.actor_controller != effect.actor_controller
                 {
@@ -2505,13 +2520,13 @@ impl PowerLogParser {
             let source = self
                 .play_stack
                 .iter()
-                .rfind(|block| block.block_type == "PLAY")?;
+                .rfind(|block| block.block_type == BlockType::Play)?;
             (source.entity_id == creator_eid
                 && source.actor_controller > 0
                 && self.controller_of(id) == source.actor_controller
                 && if destination == Some("HAND") {
                     effect_block.is_some_and(|effect| {
-                        effect.block_type == "POWER"
+                        effect.block_type == BlockType::Power
                             && effect.entity_id == creator_eid
                             && effect.actor_controller == source.actor_controller
                     })
@@ -2532,8 +2547,8 @@ impl PowerLogParser {
         {
             match self.play_stack.as_slice() {
                 [.., play, power]
-                    if play.block_type == "PLAY"
-                        && power.block_type == "POWER"
+                    if play.block_type == BlockType::Play
+                        && power.block_type == BlockType::Power
                         && play.entity_id == power.entity_id
                         && power.entity_id != id
                         && power.actor_controller > 0
@@ -2608,16 +2623,16 @@ impl PowerLogParser {
                 return None;
             }
             match (
-                effect.block_type.as_str(),
+                &effect.block_type,
                 self.card_id_str(creator_eid),
                 self.card_id_str(id),
             ) {
-                ("POWER", "JAIL_806", "GBL_011e")
+                (BlockType::Power, "JAIL_806", "GBL_011e")
                     if self.tag_int(target, "CREATOR") == creator_eid =>
                 {
                     Some((target, -5))
                 }
-                ("TRIGGER", "TIME_102e", "GBL_003e")
+                (BlockType::Trigger, "TIME_102e", "GBL_003e")
                     if self.tag_int(creator_eid, "ATTACHED") == target
                         && self.tag_of(creator_eid, "ZONE") == Some("PLAY") =>
                 {
@@ -2629,7 +2644,7 @@ impl PowerLogParser {
         let excavate_hand_birth = self.sub_spells.last().and_then(|spell| {
             let tier = spell.excavate_tier?;
             let actor = top
-                .filter(|b| matches!(b.block_type.as_str(), "POWER" | "TRIGGER"))?
+                .filter(|b| matches!(b.block_type, BlockType::Power | BlockType::Trigger))?
                 .entity_id;
             let owner = self.player_id_of_entity(spell.source_entity_id);
             (spell.depth == self.play_stack.len()
@@ -2689,7 +2704,7 @@ impl PowerLogParser {
                 let controller = self.controller_of(id);
                 let actor = effect.actor_controller;
                 if destination == Some("DECK")
-                    && effect.block_type == "TRIGGER"
+                    && effect.block_type == BlockType::Trigger
                     && top.is_some_and(|frame| frame.seq == effect.seq)
                     && !self.is_bg()
                     && !in_game_reset
@@ -2718,7 +2733,7 @@ impl PowerLogParser {
                     && destination == Some("HAND")
                     && actor > 0
                     && controller > 0
-                    && effect.block_type == "TRIGGER"
+                    && effect.block_type == BlockType::Trigger
                     && (actor == controller || cross_hand)
                     && (hidden_source || public_source))
                     .then(|| NonZeroI64::new(effect.seq))
@@ -2775,7 +2790,7 @@ impl PowerLogParser {
                         && !self.is_bg()
                         && destination == Some("PLAY")
                         && self.tag_of(id, "CARDTYPE") == Some("MINION")
-                        && effect.block_type == "TRIGGER"
+                        && effect.block_type == BlockType::Trigger
                         && effect.actor_controller > 0
                         && effect.actor_controller == self.controller_of(id)
                         && self.card_id_str(effect.entity_id) == "JAIL_327"
@@ -2795,7 +2810,7 @@ impl PowerLogParser {
                 && self
                     .play_stack
                     .iter()
-                    .any(|frame| frame.block_type == "DEATHS"),
+                    .any(|frame| frame.block_type == BlockType::Deaths),
             died_in_first_turn_in_play: self.tag_of(id, "ZONE") == Some("GRAVEYARD")
                 && self.tag_int(id, "NUM_TURNS_IN_PLAY") == 1,
             block_controller: top.map_or(0, |b| b.actor_controller),
@@ -2812,7 +2827,7 @@ impl PowerLogParser {
                 let effect = effect_block?;
                 (!in_game_reset
                     && self.card_id_str(source) == crate::card_id::SANDS_OF_TIME
-                    && effect.block_type == "POWER"
+                    && effect.block_type == BlockType::Power
                     && effect.entity_id == source
                     && effect.actor_controller == controller
                     && self.controller_of(id) == controller)
@@ -2887,7 +2902,7 @@ impl PowerLogParser {
         let (trigger, parents) = self.play_stack.split_last()?;
         let source = trigger.entity_id;
         let owner = trigger.actor_controller;
-        if trigger.block_type != "TRIGGER"
+        if trigger.block_type != BlockType::Trigger
             || owner <= 0
             || source == entity
             || self.controller_of(source) != owner
@@ -2898,7 +2913,7 @@ impl PowerLogParser {
         }
         let index = parents
             .iter()
-            .rposition(|block| block.block_type == "PLAY")?;
+            .rposition(|block| block.block_type == BlockType::Play)?;
         let cast = &parents[index];
         let caster = cast.actor_controller;
         let spell = self.card_id_str(cast.entity_id);
@@ -2915,7 +2930,7 @@ impl PowerLogParser {
                 Some("PLAY" | "GRAVEYARD")
             )
             || parents[index + 1..].iter().any(|block| {
-                block.block_type != "POWER"
+                block.block_type != BlockType::Power
                     || block.entity_id != cast.entity_id
                     || block.actor_controller != caster
             })
@@ -2941,7 +2956,7 @@ impl PowerLogParser {
 
     fn orion_trigger(&self, controller: i64) -> Option<&PlayFrame> {
         self.play_stack.last().filter(|frame| {
-            frame.block_type == "TRIGGER"
+            frame.block_type == BlockType::Trigger
                 && controller > 0
                 && frame.actor_controller == controller
                 && crate::card_id::strip_set_prefix(self.card_id_str(frame.entity_id))
@@ -2965,7 +2980,7 @@ impl PowerLogParser {
             return None;
         }
         let effect = self.play_stack.last().filter(|frame| {
-            matches!(frame.block_type.as_str(), "POWER" | "TRIGGER")
+            matches!(frame.block_type, BlockType::Power | BlockType::Trigger)
                 && frame.actor_controller == controller
                 && frame.entity_id != id
         })?;
@@ -2977,7 +2992,7 @@ impl PowerLogParser {
             let trigger = self
                 .play_stack
                 .iter()
-                .rfind(|frame| frame.block_type == "TRIGGER")?;
+                .rfind(|frame| frame.block_type == BlockType::Trigger)?;
             if trigger.entity_id != source || trigger.actor_controller != controller {
                 return None;
             }
@@ -2989,8 +3004,8 @@ impl PowerLogParser {
             let play = self
                 .play_stack
                 .iter()
-                .rfind(|frame| frame.block_type == "PLAY")?;
-            if effect.block_type != "POWER"
+                .rfind(|frame| frame.block_type == BlockType::Play)?;
+            if effect.block_type != BlockType::Power
                 || play.entity_id != source
                 || play.actor_controller != controller
             {
@@ -3085,7 +3100,7 @@ impl PowerLogParser {
         let Some(play) = self
             .play_stack
             .iter()
-            .rfind(|play| play.block_type == "PLAY")
+            .rfind(|play| play.block_type == BlockType::Play)
         else {
             return;
         };
@@ -3159,7 +3174,7 @@ impl PowerLogParser {
         let Some(frame) = self.play_stack.last() else {
             return;
         };
-        if frame.block_type != "POWER"
+        if frame.block_type != BlockType::Power
             || self.card_id_str(frame.entity_id) != crate::card_id::NOXIOUS_BRIBE
         {
             return;
@@ -3428,7 +3443,7 @@ impl PowerLogParser {
         controller: i64,
         effect: &PlayFrame,
     ) -> bool {
-        effect.block_type == "POWER"
+        effect.block_type == BlockType::Power
             && effect.entity_id == source
             && effect.actor_controller == controller
             && controller > 0
@@ -3498,10 +3513,16 @@ impl PowerLogParser {
         })
     }
 
-    /// 清除实体的待发布拼装选项（不含 `unwrap`，不变量由调用处分支保证）。
+    /// 清除实体的待发布拼装选项（先只读判空，避免无待发布项时触发 `Arc::make_mut`）。
     pub(super) fn clear_pending_assembly(&mut self, id: i64) {
-        if let Some(entity) = self.entity_mut(id) {
-            entity.pending_assembly = None;
+        if self
+            .entities
+            .get(&id)
+            .is_some_and(|e| e.pending_assembly.is_some())
+        {
+            if let Some(entity) = self.entity_mut(id) {
+                entity.pending_assembly = None;
+            }
         }
     }
 
@@ -3564,7 +3585,7 @@ impl PowerLogParser {
         }
         let card = self.card_id_str(source);
         if card == crate::card_id::MUROZOND
-            && effect.block_type == "POWER"
+            && effect.block_type == BlockType::Power
             && self.entities.get(&result).is_some_and(|entity| {
                 entity.origin.definition == crate::events::OriginDefinition::LiveCreationObserved
                     && !entity.origin.identity_changed
@@ -3573,7 +3594,7 @@ impl PowerLogParser {
             return Some(PublicHandEffect::FabledBundle(NonZeroI64::new(effect.seq)));
         }
         if card == crate::card_id::SUNDANCER
-            && effect.block_type == "TRIGGER"
+            && effect.block_type == BlockType::Trigger
             && controller == self.current_player_id
             && self.tag_of(self.game_entity_id, "STEP") == Some("MAIN_END")
             && self.tag_of(source, "ZONE") == Some("PLAY")
@@ -3595,7 +3616,7 @@ impl PowerLogParser {
             return Some(PublicHandEffect::Fixed);
         }
         if fixed_play_hand_card(card).is_some()
-            && effect.block_type == "POWER"
+            && effect.block_type == BlockType::Power
             && self.source_payment_play(source, controller).is_some()
             && self.entities.get(&result).is_some_and(|entity| {
                 entity.origin.definition == crate::events::OriginDefinition::LiveCreationObserved
@@ -3635,7 +3656,7 @@ impl PowerLogParser {
             _ => None,
         };
         if let Some(product) = product.filter(|product| {
-            effect.block_type == "POWER"
+            effect.block_type == BlockType::Power
                 && (matches!(product, PublicHandEffect::JadeGuardians { .. })
                     || self.source_payment_play(source, controller).is_some())
                 && self.entities.get(&result).is_some_and(|entity| {
@@ -3647,10 +3668,10 @@ impl PowerLogParser {
             return Some(product);
         }
         if card == MERITHRA_OF_THE_DREAM
-            && effect.block_type == "POWER"
+            && effect.block_type == BlockType::Power
             // An explicit zero is required. Missing or invalid counters cannot confirm readiness.
             && self.tag_of(source, "TAG_SCRIPT_DATA_NUM_1").and_then(strict_int) == Some(0)
-            && self.play_stack.iter().rfind(|block| block.block_type == "PLAY")
+            && self.play_stack.iter().rfind(|block| block.block_type == BlockType::Play)
                 .is_some_and(|block| block.entity_id == source && block.actor_controller == controller)
             && self.sub_spells.last().is_some_and(|frame| {
                 frame.depth == self.play_stack.len()
@@ -3661,12 +3682,12 @@ impl PowerLogParser {
             return Some(PublicHandEffect::MerithraDiscount);
         }
         if card == BREAKOUT_ARCHITECT
-            && effect.block_type == "POWER"
+            && effect.block_type == BlockType::Power
             && self.tag_int(source, "ASSEMBLED_MINION") == 0
             && self
                 .play_stack
                 .iter()
-                .rfind(|block| block.block_type == "PLAY")
+                .rfind(|block| block.block_type == BlockType::Play)
                 .is_some_and(|block| {
                     block.entity_id == source && block.actor_controller == controller
                 })
@@ -3674,7 +3695,7 @@ impl PowerLogParser {
             return Some(PublicHandEffect::BreakoutSpell);
         }
         // Tinker's two products use different public signals within the same POWER block.
-        let tinker = card == TINKER && effect.block_type == "POWER";
+        let tinker = card == TINKER && effect.block_type == BlockType::Power;
         if self.is_assembled_hand_entry(result, source, controller, effect) {
             return Some(PublicHandEffect::Assembly {
                 selected_half: None,
@@ -3685,7 +3706,7 @@ impl PowerLogParser {
         })?;
         let actor = animation.source_entity_id;
         let flamespitter =
-            card == FLAMESPITTER && effect.block_type == "TRIGGER" && actor == source;
+            card == FLAMESPITTER && effect.block_type == BlockType::Trigger && actor == source;
         let hero = tinker
             && self.controller_of(actor) == controller
             && self.tag_of(actor, "ZONE") == Some("PLAY")
@@ -3708,7 +3729,8 @@ impl PowerLogParser {
                 frame.prefab == ALAKIR_SPAWN_TO_HAND
                     && frame.depth == self.play_stack.len()
                     && effect.is_some_and(|block| {
-                        block.block_type == "POWER" && block.entity_id == frame.source_entity_id
+                        block.block_type == BlockType::Power
+                            && block.entity_id == frame.source_entity_id
                     })
                     && !self.in_game_reset()
             })
@@ -3756,7 +3778,7 @@ impl PowerLogParser {
 
         if self.is_bg()
             || self.tag_of(id, "ZONE") != Some("HAND")
-            || effect.block_type != "TRIGGER"
+            || effect.block_type != BlockType::Trigger
             || effect.actor_controller <= 0
             || self.controller_of(id) != effect.actor_controller
             || self.in_game_reset()
@@ -3913,7 +3935,7 @@ impl PowerLogParser {
         source: i64,
         controller: i64,
     ) -> Option<crate::events::MoonBlessingPick> {
-        if effect.block_type != "POWER"
+        if effect.block_type != BlockType::Power
             || effect.entity_id != source
             || effect.actor_controller != controller
             || self.card_id_str(source) != crate::card_id::MOON_BLESSING
@@ -3932,7 +3954,7 @@ impl PowerLogParser {
         let play = self
             .play_stack
             .iter()
-            .rfind(|block| block.block_type == "PLAY")?;
+            .rfind(|block| block.block_type == BlockType::Play)?;
         (play.entity_id == source && play.actor_controller == controller && !play.payment_cancelled)
             .then_some(play)
     }
@@ -3992,7 +4014,7 @@ impl PowerLogParser {
         let Some(frame) = self
             .play_stack
             .iter_mut()
-            .rfind(|b| b.block_type == "PLAY" && b.entity_id == source)
+            .rfind(|b| b.block_type == BlockType::Play && b.entity_id == source)
         else {
             return;
         };
@@ -4026,7 +4048,7 @@ impl PowerLogParser {
         self.play_stack
             .iter()
             .rev()
-            .find(|b| b.block_type == "PLAY" && b.entity_id == id)
+            .find(|b| b.block_type == BlockType::Play && b.entity_id == id)
             .map(|b| b.actor_controller)
             .filter(|c| *c != 0)
     }

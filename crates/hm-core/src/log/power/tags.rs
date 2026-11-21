@@ -21,6 +21,7 @@ pub(super) fn stored_tag_name(tag: &str, bg: bool) -> &str {
         "958" if !bg => "AMOUNT_HEALED_THIS_GAME",
         "267" => "CARD_TARGET",
         "386" if !bg => "POWERED_UP",
+        "313" => "CREATOR",
         "385" => "DISPLAYED_CREATOR",
         "515" => "ADDITIONAL_PLAY_REQS_1",
         "3630" if !bg => crate::card_id::TEMPORARY_TAG,
@@ -112,7 +113,7 @@ pub(super) fn wp1c_tag_name(tag: &str) -> Option<&'static str> {
 /// 不认领的返回 `None`。不转发的几项只用于「按数字收到」诊断（见 [`PowerLogParser::note_be_tag_form`]）。
 ///
 /// 泰坦技能 1–3 与古神技能 1–3 是同一组 GameTag（37.0 新名 `ACTIVATABLE_MINION_ABILITY_USED_n`），统一成泰坦旧名；
-/// 第 4 项只有新名。拼装两半的数值写法 `4572` / `4573` 已在入口规范成名字（[`stored_tag_name`]）。
+/// 第 4 项只有新名。拼装两半与成品的数值写法 `4572` / `4573` / `4957` 已在入口规范成名字（[`stored_tag_name`]）。
 pub(super) fn be_tag_name(tag: &str) -> Option<(&'static str, bool)> {
     Some(match tag {
         "TITAN_ABILITY_USED_1" | "ACTIVATABLE_MINION_ABILITY_USED_1" | "3140" => {
@@ -132,7 +133,7 @@ pub(super) fn be_tag_name(tag: &str) -> Option<(&'static str, bool)> {
         "CRAFTABLE_FIRST_HALF_DBID" => ("CRAFTABLE_FIRST_HALF_DBID", true),
         "CRAFTABLE_SECOND_HALF_DBID" => ("CRAFTABLE_SECOND_HALF_DBID", true),
         "ASSEMBLE_TARGET" | "4694" => ("ASSEMBLE_TARGET", true),
-        "ASSEMBLED_MINION" | "4957" => ("ASSEMBLED_MINION", true),
+        "ASSEMBLED_MINION" => ("ASSEMBLED_MINION", true),
         "ACTIVATABLE_MINION" | "4786" => ("ACTIVATABLE_MINION", false),
         "OLD_GOD" | "4754" => ("OLD_GOD", false),
         "OLD_GOD_TEXT" | "4528" => ("OLD_GOD_TEXT", false),
@@ -440,7 +441,6 @@ impl PowerLogParser {
             tag,
             "CONTROLLER"
                 | "CREATOR"
-                | "313"
                 | "DISPLAYED_CREATOR"
                 | "ZONE"
                 | "CRAFTABLE_FIRST_HALF_DBID"
@@ -450,7 +450,7 @@ impl PowerLogParser {
             .get(&id)
             .is_some_and(|e| e.pending_assembly.is_some())
         {
-            if matches!(tag, "CONTROLLER" | "CREATOR" | "313" | "DISPLAYED_CREATOR")
+            if matches!(tag, "CONTROLLER" | "CREATOR" | "DISPLAYED_CREATOR")
                 && old.is_some_and(|prior| prior != "0" && prior != value)
             {
                 self.clear_pending_assembly(id);
@@ -1268,7 +1268,7 @@ impl PowerLogParser {
         let play_seq = self
             .play_stack
             .iter()
-            .rfind(|b| b.block_type == "PLAY" && b.entity_id == id)
+            .rfind(|b| b.block_type == BlockType::Play && b.entity_id == id)
             .map(|b| b.seq);
         if let Some(block_seq) = play_seq.filter(|_| to == "PLAY" && from != "PLAY") {
             // 深度上限与 play_stack 同源：损坏日志漏 BLOCK_END 时先发出最老的挂起，不静默丢弃
@@ -1469,7 +1469,7 @@ impl PowerLogParser {
         }
         let mut attacker: Option<i64> = None;
         if let Some(top) = self.play_stack.last() {
-            if top.block_type == "ATTACK"
+            if top.block_type == BlockType::Attack
                 && top.target_entity_id == Some(id)
                 && top.entity_id > 0
                 && self.entities.contains_key(&top.entity_id)
@@ -1543,7 +1543,7 @@ impl PowerLogParser {
     pub(super) fn note_origin_tag(&mut self, id: i64, tag: &str, value: &str) {
         use crate::events::{EntityOriginObservation, OriginCreator};
         let note: fn(&mut EntityOriginObservation, Option<i64>) = match tag {
-            "CREATOR" | "313" => |origin, value| {
+            "CREATOR" => |origin, value| {
                 origin.creator = value.map(|entity_id| OriginCreator {
                     entity_id,
                     ..Default::default()
@@ -1725,7 +1725,7 @@ impl PowerLogParser {
         let [first, second] = CRAFTABLE_HALF_TAGS.map(|half| get(&[half]));
         let target = get(&["ASSEMBLE_TARGET", "4694"]);
         let assembled = get(&["ASSEMBLED_MINION"]);
-        let creator = get(&["CREATOR", "313"]);
+        let creator = get(&["CREATOR"]);
         let card_id = self.card_id_of(id);
         self.push_diag_note(format!(
             "拼装随从：实体 {id} 卡号 {card_id} 前半 dbf {first} 后半 dbf {second} 来源 {creator}（ASSEMBLE_TARGET={target}，ASSEMBLED_MINION={assembled}）"
@@ -1929,16 +1929,18 @@ impl PowerLogParser {
                     || crate::card_id::strip_set_prefix(self.card_id_str(value))
                         == crate::card_id::MERCH_SELLER
                     || self.play_stack.last().is_some_and(|block| {
-                        block.block_type == "TRIGGER"
+                        block.block_type == BlockType::Trigger
                             && crate::card_id::strip_set_prefix(self.card_id_str(block.entity_id))
                                 == crate::card_id::MERCH_SELLER
                     })
                     || self
                         .play_stack
                         .iter()
-                        .rfind(|block| matches!(block.block_type.as_str(), "POWER" | "TRIGGER"))
+                        .rfind(|block| {
+                            matches!(block.block_type, BlockType::Power | BlockType::Trigger)
+                        })
                         .is_some_and(|block| {
-                            block.block_type == "POWER"
+                            block.block_type == BlockType::Power
                                 && crate::card_id::strip_set_prefix(
                                     self.card_id_str(block.entity_id),
                                 ) == crate::card_id::SHATTERED_REFLECTIONS

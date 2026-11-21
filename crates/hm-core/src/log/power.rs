@@ -545,27 +545,6 @@ impl BlockType {
             other => Self::Other(other.into()),
         }
     }
-
-    pub(super) fn as_str(&self) -> &str {
-        match self {
-            Self::Play => "PLAY",
-            Self::Power => "POWER",
-            Self::Trigger => "TRIGGER",
-            Self::Attack => "ATTACK",
-            Self::GameReset => "GAME_RESET",
-            Self::Deaths => "DEATHS",
-            Self::Rituals => "RITUALS",
-            Self::Fatigue => "FATIGUE",
-            Self::MoveMinion => "MOVE_MINION",
-            Self::Other(other) => other,
-        }
-    }
-}
-
-impl PartialEq<&str> for BlockType {
-    fn eq(&self, other: &&str) -> bool {
-        self.as_str() == *other
-    }
 }
 
 /// 信任背摔单次结算在手牌中诞生的实体配对状态机（出现第三个不同实体即作废，见 CORE-02）。
@@ -1288,11 +1267,10 @@ impl PowerLogParser {
         self.game_reset_depth > 0
     }
 
-    /// 统一读取实体的 `CREATOR` / `313` 标签整数值（见 AR-07）。
+    /// 统一读取实体的 `CREATOR` 标签整数值（数值写法 `313` 已在入口归一化，见 AR-07）。
     #[inline]
     pub(super) fn tag_creator_int(&self, id: i64) -> i64 {
-        self.tag_by_alias(id, &["CREATOR", "313"])
-            .map_or(0, int_or_zero)
+        self.tag_int(id, "CREATOR")
     }
 
     fn dispatch_line(&mut self, raw: &str) {

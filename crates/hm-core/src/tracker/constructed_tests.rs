@@ -1023,3 +1023,99 @@ fn opponent_hand_insight_events_use_consistent_opponent_controller_check() {
     assert!(slot.confirmed_choice.is_some());
     assert!(slot.ivory_discovery.is_some());
 }
+
+#[test]
+fn deck_transform_and_noxious_bribe_reject_unknown_controller() {
+    let mut t = ready(Tracker::new(Box::new(MapCardsDb::default())));
+    t.feed_power_events(
+        &[E::GameStart {
+            synthesized: None,
+            reconnect: None,
+            log_time: None,
+        }],
+        false,
+        true,
+    );
+    t.cs.opp_hand.insert(77, Default::default());
+    // my_player_id 尚未确定时 NoxiousBribeCopy 不得立刻写入
+    t.feed_power_events(
+        &[E::NoxiousBribeCopy {
+            entity_id: 77,
+            controller: 2,
+            source_entity_id: 80,
+            card_id: "CS2_029".into(),
+        }],
+        false,
+        true,
+    );
+    assert!(t.cs.opp_hand[&77].confirmed_choice.is_none());
+
+    t.feed_power_events(
+        &[E::LocalPlayer {
+            player_id: 1,
+            name: Some("Alice#111".into()),
+        }],
+        false,
+        true,
+    );
+    let seq1 = std::num::NonZeroI64::new(1).expect("nz");
+    t.cs.opp_hand.insert(78, Default::default());
+    t.cs.history.deck_known.opp.insert(
+        99,
+        crate::tracker::session::DeckKnownEntry {
+            card_id: "CS2_029".into(),
+            observed_cost: None,
+            position: None,
+            source: hm_contract::types::DeckKnownSource::default(),
+        },
+    );
+    // controller == 0 既不得清除对手已知牌，也不得污染 opp_deck_generation_births 或 opp_hand
+    t.feed_power_events(
+        &[
+            E::DeckTransformTarget {
+                entity_id: 99,
+                controller: 0,
+                source: 50,
+                source_card_id: "SRC".into(),
+                play_seq: seq1,
+                face_revealed: false,
+            },
+            E::NoxiousBribeCopy {
+                entity_id: 78,
+                controller: 0,
+                source_entity_id: 80,
+                card_id: "CS2_029".into(),
+            },
+        ],
+        false,
+        true,
+    );
+    assert!(t.cs.history.deck_known.opp.contains_key(&99));
+    assert!(!t.cs.history.opp_deck_generation_births.contains_key(&99));
+    assert!(t.cs.opp_hand[&78].confirmed_choice.is_none());
+
+    // 确认对手控制者时照常生效
+    t.feed_power_events(
+        &[
+            E::DeckTransformTarget {
+                entity_id: 99,
+                controller: 2,
+                source: 50,
+                source_card_id: "SRC".into(),
+                play_seq: seq1,
+                face_revealed: false,
+            },
+            E::NoxiousBribeCopy {
+                entity_id: 78,
+                controller: 2,
+                source_entity_id: 80,
+                card_id: "CS2_029".into(),
+            },
+        ],
+        false,
+        true,
+    );
+    assert!(!t.cs.history.deck_known.opp.contains_key(&99));
+    assert!(t.cs.history.opp_deck_generation_births.contains_key(&99));
+    assert!(t.cs.opp_hand[&78].confirmed_choice.is_some());
+}

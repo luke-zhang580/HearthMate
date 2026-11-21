@@ -131,8 +131,8 @@ impl CardFamilyTables {
 
     #[must_use]
     pub fn excavate_tier_treasures(&self, tier: i64) -> &[String] {
-        usize::try_from(tier - 1)
-            .ok()
+        tier.checked_sub(1)
+            .and_then(|idx| usize::try_from(idx).ok())
             .and_then(|idx| self.excavate_treasures.get(idx))
             .map_or(&[], Vec::as_slice)
     }
@@ -221,5 +221,23 @@ impl CardFamilyTables {
             ));
         }
         tables
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn excavate_tier_treasures_handles_extreme_and_out_of_range_tiers() {
+        let families = CardFamilyTables {
+            excavate_treasures: vec![vec!["T1_A".to_owned()], vec!["T2_A".to_owned()]],
+            ..CardFamilyTables::default()
+        };
+        assert_eq!(families.excavate_tier_treasures(i64::MIN), &[] as &[String]);
+        assert_eq!(families.excavate_tier_treasures(0), &[] as &[String]);
+        assert_eq!(families.excavate_tier_treasures(1), &["T1_A".to_string()]);
+        assert_eq!(families.excavate_tier_treasures(2), &["T2_A".to_string()]);
+        assert_eq!(families.excavate_tier_treasures(3), &[] as &[String]);
     }
 }

@@ -1,7 +1,7 @@
 //! One action of rollback state. Rewind restores the pre-PLAY snapshot and then
 //! the log executes a new branch outside GAME_RESET (including hero powers).
 
-use super::{HsEntity, PendingDiscover, PowerEvent, PowerLogParser, PublishedHero};
+use super::{BlockType, HsEntity, PendingDiscover, PowerEvent, PowerLogParser, PublishedHero};
 use indexmap::IndexMap;
 use std::sync::Arc;
 
@@ -37,7 +37,7 @@ impl PowerLogParser {
 
     pub(super) fn rewound_play_power(&self) -> Option<i64> {
         let effect = self.play_stack.last()?;
-        if effect.block_type != "POWER"
+        if effect.block_type != BlockType::Power
             || self.tag_int(effect.entity_id, "USED_REWIND") <= 0
             || self.in_game_reset()
         {
@@ -45,7 +45,7 @@ impl PowerLogParser {
         }
         self.play_stack
             .iter()
-            .rfind(|block| block.block_type == "PLAY")
+            .rfind(|block| block.block_type == BlockType::Play)
             .filter(|play| play.entity_id == effect.entity_id)
             .map(|play| play.entity_id)
     }

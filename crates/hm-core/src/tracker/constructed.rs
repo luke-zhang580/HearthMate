@@ -820,7 +820,7 @@ impl Tracker {
                 play_seq,
                 face_revealed,
             } => {
-                if self.cs.my_player_id <= 0 || self.bg.bg_mode {
+                if self.cs.my_player_id <= 0 || *controller <= 0 || self.bg.bg_mode {
                     return;
                 }
                 let mine = *controller == self.cs.my_player_id;
@@ -1011,10 +1011,7 @@ impl Tracker {
                 card_id,
                 moved_to_top,
             } => {
-                if self.cs.my_player_id > 0
-                    && *controller > 0
-                    && *controller != self.cs.my_player_id
-                {
+                if self.is_opponent_controller(*controller) {
                     let record = self
                         .cs
                         .history
@@ -1051,10 +1048,7 @@ impl Tracker {
                 hand,
                 cards,
             } => {
-                if self.cs.my_player_id > 0
-                    && *controller > 0
-                    && *controller != self.cs.my_player_id
-                {
+                if self.is_opponent_controller(*controller) {
                     self.cs
                         .history
                         .pillar_hands
@@ -1095,10 +1089,7 @@ impl Tracker {
                 selected,
                 shuffled,
             } => {
-                if self.cs.my_player_id > 0
-                    && *controller > 0
-                    && *controller != self.cs.my_player_id
-                {
+                if self.is_opponent_controller(*controller) {
                     let source = match source_card_id.as_str() {
                         "TLC_514" => "TLC_514",
                         "EDR_882" => "EDR_882",
@@ -1132,7 +1123,7 @@ impl Tracker {
                 source_entity_id,
                 card_id,
             } => {
-                if *controller > 0 && *controller != self.cs.my_player_id {
+                if self.is_opponent_controller(*controller) {
                     if let Some(hand) = self.cs.opp_hand.get_mut(entity_id) {
                         hand.confirmed_choice = Some(super::session::ChoiceIdentity {
                             source_entity: *source_entity_id,

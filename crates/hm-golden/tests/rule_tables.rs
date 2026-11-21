@@ -113,7 +113,7 @@ fn every_table_is_registered_with_src_and_date() {
         assert!(names.insert(t.name.clone()), "重复登记 {}", t.name);
         assert!(!t.ids.is_empty(), "{} 空表", t.name);
     }
-    // 各家族都在：墓地池 / 抽牌池 / 生成池 / Oracle / 减费联动 / 奥秘 / 计数器
+    // 各家族都在：墓地池 / 抽牌池 / 生成池 / Oracle / 减费联动 / 奥秘 / 计数器 / 协同高亮 / 牌族 / 对手创建者池 / 套牌模型
     for must in [
         "POOL_RULES",
         "DRAW_POOL_RULES",
@@ -128,6 +128,17 @@ fn every_table_is_registered_with_src_and_date() {
         "PAST_SECRET_SOURCES",
         "FACELESS_ENIGMA_IDS",
         "LIBRAM_CARDS",
+        "ASSEMBLE_COMPONENTS",
+        "ONCE_PER_GAME_RULES",
+        "HIGHLIGHT_RULES",
+        "HIGHLIGHT_ENEMY_TARGET_SPELLS",
+        "OPPONENT_CREATOR_POOLS",
+        "SHATTER_FAMILIES",
+        "EXCAVATE_REWARDS",
+        "EXCAVATE_RANDOM_HERO_POWERS",
+        "ENEMY_TARGET_SPELL_SUPPLIERS",
+        "DECK_MODEL_CREATOR_POOL_EXCLUSIONS",
+        "DECK_MODEL_CREATOR_DISPLAY_PARENTS",
     ] {
         assert!(names.contains(must), "未登记 {must}");
     }
@@ -2083,4 +2094,56 @@ fn conjunction_guard_checks_conflicts_across_terms() {
         out.is_empty(),
         "distinct required mechanics can coexist: {out:?}"
     );
+}
+
+#[test]
+fn arena_reprints_pairs_match_bundled_snapshot() {
+    let doc: serde_json::Value =
+        serde_json::from_str(include_str!("../../hm-data/data/arena-reprints.json"))
+            .expect("arena-reprints.json 应为合法 JSON");
+    assert_eq!(doc["version"].as_i64(), Some(1));
+    assert!(
+        doc["verifiedBuild"].as_i64().is_some_and(|b| b > 0),
+        "verifiedBuild 必填且为正整数"
+    );
+    let pairs = doc["pairs"].as_array().expect("pairs 数组");
+    assert!(!pairs.is_empty(), "arena-reprints.json 不得为空");
+    let db = production_db();
+    let mut seen_keys = BTreeSet::new();
+    for pair in pairs {
+        let arr = pair.as_array().expect("等价对为二元数组");
+        assert_eq!(arr.len(), 2, "等价对长度必须为 2：{pair}");
+        let left_key = arr[0].as_str().expect("左键");
+        let right_id = arr[1].as_str().expect("右卡号");
+        assert_eq!(
+            hm_core::card_id::strip_set_prefix(left_key),
+            left_key,
+            "左键必须是剥掉系列前缀后的基键（否则 arena_stat_id_keys 永远命中不了）：{left_key}"
+        );
+        assert!(
+            seen_keys.insert(left_key.to_owned()),
+            "arena-reprints.json 存在重复左键：{left_key}"
+        );
+        assert_ne!(left_key, right_id, "等价对不得自反：{left_key}");
+        let left = db
+            .get(left_key)
+            .or_else(|| db.get(&format!("CORE_{left_key}")))
+            .unwrap_or_else(|| {
+                panic!("arena-reprints.json 左键 {left_key}（及 CORE_{left_key}）均不在随包快照中")
+            });
+        let right = db
+            .get(right_id)
+            .unwrap_or_else(|| panic!("arena-reprints.json 右侧卡号不在随包快照中：{right_id}"));
+        assert_ne!(left.id, right.id, "等价对左右指向同一张卡：{}", left.id);
+        assert_eq!(left.card_type, right.card_type, "{} vs {right_id}", left.id);
+        assert_eq!(
+            left.card_class, right.card_class,
+            "{} vs {right_id}",
+            left.id
+        );
+        assert_eq!(left.cost, right.cost, "{} vs {right_id}", left.id);
+        assert_eq!(left.attack, right.attack, "{} vs {right_id}", left.id);
+        assert_eq!(left.health, right.health, "{} vs {right_id}", left.id);
+        assert_eq!(left.rarity, right.rarity, "{} vs {right_id}", left.id);
+    }
 }
