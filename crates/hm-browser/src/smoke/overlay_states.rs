@@ -15,7 +15,16 @@ impl Smoke {
             opts.page_overlay = true;
             let detail = self
                 .with_page("ovl-constructed", opts, async |tab: &Tab| {
-                    tab.eval(CONTRAST).await
+                    // 每个预设有 44 组输入；逐预设推进，避免完整矩阵共用一次 CDP
+                    // 请求的 60 秒期限。页面、输入顺序和最终全量断言保持一致。
+                    let start = format!("(window.__hmStateContrast = {CONTRAST}, true)");
+                    tab.eval(&start).await?;
+                    loop {
+                        let step = tab.eval("window.__hmStateContrast.next()").await?;
+                        if step.prop("done").truthy() {
+                            return Ok(step.prop("value").clone());
+                        }
+                    }
                 })
                 .await?;
             runs.push(jobj! { "lang" => lang, "detail" => detail });
@@ -27,7 +36,7 @@ impl Smoke {
         })
     }
 }
-const CONTRAST: &str = r#"(async()=>{
+const CONTRAST: &str = r#"(async function*(){
  const frame=()=>new Promise(requestAnimationFrame),until=async p=>{const t=performance.now();while(!p()){if(performance.now()-t>5000)throw Error('state wait');await frame();}};
  await until(()=>document.querySelector('#deck-panel .cnt-single'));
  const original=window.__HM_MOCK__.getState();
@@ -42,7 +51,8 @@ const CONTRAST: &str = r#"(async()=>{
  const gray=c=>Array(3).fill(c.reduce((a,x,i)=>a+x*[.2126,.7152,.0722][i],0));
  const variants=[['default',{}],['dark-surface',{overlay:{surfaceRgb:'55 45 35'}}],['light-surface',{overlay:{surfaceRgb:'240 240 245'}}],['white-row',{overlay:{rowRgb:'255 255 255'}}],['black-row',{overlay:{rowRgb:'0 0 0'}}],['custom-blue',{overlay:{rowRgb:'0 0 0'},text:{onTile:'#1976d2'}}],['custom-alpha',{overlay:{rowRgb:'255 255 255'},text:{onTile:'rgba(119,119,119,.1)'}}],['tertiary-blue',{overlay:{surfaceRgb:'0 0 0'},text:{tertiary:'#1976d2'}}],['tertiary-red',{overlay:{surfaceRgb:'0 0 0'},text:{tertiary:'#ff0000'}}],['tertiary-gray',{overlay:{surfaceRgb:'0 0 0'},text:{tertiary:'#777777'}}],['tertiary-alpha',{overlay:{surfaceRgb:'255 255 255'},text:{tertiary:'rgba(119,119,119,.1)'}}]];
  const cases=[];
- for(const preset of catalog)for(const base of ['dark','light'])for(const [variant,advanced] of variants)for(const opacity of [.4,1]){
+ for(const preset of catalog){
+ for(const base of ['dark','light'])for(const [variant,advanced] of variants)for(const opacity of [.4,1]){
   const settings={...original.settings,...preset.patch,skinBase:base,overlayOpacity:opacity,skinAdvancedJson:JSON.stringify(advanced)};
   const expected=await(await fetch('/__mock/skin-evaluate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({settings,overlayOpacity:opacity,prefersLight:false})})).json();
   await window.__TAURI__.core.invoke('set_setting',{patch:settings});
@@ -55,6 +65,8 @@ const CONTRAST: &str = r#"(async()=>{
    const values=[0,255].map(v=>{const underlay=[v,v,v],background=over([...beforeBg,alpha],underlay),foreground=over([...beforeFg,alpha],underlay);return {underlay,background,foreground,ratio:ratio(foreground,background)};});
    return {kind,text:el.textContent,rowClass:row.className,color:es.color,background:es.backgroundColor,opacity:alpha,filter:rs.filter,struck:ns.textDecorationLine.includes('line-through'),threshold,minimum:Math.min(...values.map(v=>v.ratio)),values};
   });cases.push({preset:preset.id,base,variant,opacity,samples,pass:samples.every(s=>s.minimum>=s.threshold&&(s.kind==='excluded'?s.filter==='grayscale(1)'&&s.opacity===.8&&s.struck:s.kind==='seen'?s.opacity===.8&&s.struck:s.filter==='none'&&s.opacity===1&&!s.struck))});
+ }
+ yield preset.id;
  }
  return {pass:catalog.length>0&&cases.length===catalog.length*44&&cases.every(c=>c.pass),caseCount:cases.length,method:'Actual WASM rows from controlled host frames; opaque backings, grayscale in sRGB per CSS Filter Effects and row opacity over black/white underlays; no shadow credit. Does not assert arbitrary colours or physical native acceptance.',cases};
 })()

@@ -1,12 +1,4 @@
-//! 悬浮层「本地重建」接线（hm-ui 悬浮层壳的子节点增删观察）。折叠头、区块弹层翻格、墓地折叠这类纯视图变化
-//! 会增删面板行而不经宿主帧：壳观察 `<body>` 子树的子节点增删，下一帧核对卡牌大图锚点、按缓存键重涂协同高亮；只看
-//! 子节点增删、不看属性，卡牌大图 / 自绘 tip 子树里的增删也不算（重涂与核对自己就改这两处，算进来会自激）。
-//!
-//! 双墓地语义场景（两侧墓地有牌）：点一行卡组墓地（卡牌 id 全页唯一）钉住大图，来源行挂上 `.synergy-src` /
-//! `.synergy-locked`；此后不推宿主帧，每步之后等 rAF 两拍再量：
-//! 1. 只摘来源行的协同 class、给面板挂 `data-*` 属性、在 `#card-pop` / `#hm-tip` 里增删子节点——都不排重涂，class 不回来；
-//! 2. 在 `#deck-body` 里增删一个子节点（本地重建）——下一帧重涂，class 回来；
-//! 3. 点卡组墓地区头折起（真本地重建，锚点行卸下）——下一帧核对锚点，钉住的大图收起。
+//! 炉石内悬停后的联动描边随记牌器本地重建恢复。
 
 use super::{crash_logs, frames_init, outcome, push_frame, raf_settle, strs};
 use crate::browser::{Tab, R};
@@ -29,26 +21,22 @@ const REBUILD_JS: &str = r#"(() => {
     while (performance.now() - t0 < ms) { if (f()) return true; await sleep(25); }
     return !!f();
   };
-  const pop = () => document.getElementById('card-pop');
-  const popShown = () => { const p = pop(); return !!p && !p.classList.contains('hidden') && p.getClientRects().length > 0; };
-  const outsidePop = (el) => !el.closest('#card-pop');
-  const sameId = (id) => [...document.querySelectorAll('[data-card-id]')].filter((e) => outsidePop(e) && e.dataset.cardId === id);
   window.__hmRebuild = async () => {
     const rows = [...document.querySelectorAll('#deck-panel .grave-block .row[data-card-id]')];
-    const row = rows.find((r) => r.dataset.cardId && sameId(r.dataset.cardId).length === 1);
-    if (!row) return { error: '卡组墓地里没有卡牌 id 全页唯一的行', rows: rows.length };
-    const marks = () => ({ src: row.classList.contains('synergy-src'), locked: row.classList.contains('synergy-locked') });
+    const row = rows.find((r) => r.dataset.cardId);
+    if (!row) return { error: '卡组墓地里没有牌行', rows: rows.length };
+    const marks = () => ({ src: row.classList.contains('synergy-src') });
     const out = { id: row.dataset.cardId };
-    row.click();
-    out.pinned = await until(() => popShown() && pop().classList.contains('is-pinned') && marks().src && marks().locked, 4000);
-    out.afterPin = marks();
-    row.classList.remove('synergy-src', 'synergy-locked');
+    const hs = window.__HM_MOCK__.getState().hs;
+    window.__HM_MOCK__.patchState({hs:{...hs, memReader:{...hs.memReader, hoverCardId:row.dataset.cardId}}});
+    out.hovered = await until(() => marks().src, 4000);
+    row.classList.remove('synergy-src');
     await settle();
     out.afterClass = marks();
     document.getElementById('deck-panel').setAttribute('data-hm-probe', '1');
     await settle();
     out.afterAttr = marks();
-    for (const host of [pop(), document.getElementById('hm-tip')]) {
+    for (const host of [document.getElementById('legend-pop'), document.getElementById('hm-tip')]) {
       const n = document.createElement('i');
       host.appendChild(n);
       n.remove();
@@ -60,13 +48,11 @@ const REBUILD_JS: &str = r#"(() => {
     n.remove();
     await settle();
     out.afterLocal = marks();
-    out.popBeforeFold = popShown();
     document.querySelector('#deck-panel .grave-head').click();
     await settle();
     out.fold = {
       expanded: document.querySelector('#deck-panel .grave-head')?.getAttribute('aria-expanded') ?? null,
       rowConnected: row.isConnected,
-      popShown: popShown(),
     };
     return out;
   };
@@ -97,7 +83,7 @@ impl Smoke {
         Ok(outcome(
             bad.is_empty(),
             jobj! { "steps" => res, "bad" => strs(bad) },
-            "点卡组墓地一行：大图钉住、来源行挂 .synergy-src / .synergy-locked；不推宿主帧时，只改 class / data-* 属性、在 #card-pop / #hm-tip 里增删子节点都不重涂（class 不回来），在 #deck-body 里增删子节点后下一帧重涂（class 回来）；点区头折起卡组墓地后下一帧钉住的大图收起",
+            "炉石内悬停标记来源行。只有面板子节点增删重新涂色，单改属性或更新图例和提示不触发重涂。",
         ))
     }
 }
@@ -110,23 +96,20 @@ fn judge(res: &Value) -> Vec<String> {
     }
     let on = |step: &str| {
         let m = res.prop(step);
-        m.prop("src").truthy() && m.prop("locked").truthy()
+        m.prop("src").truthy()
     };
     let off = |step: &str| {
         let m = res.prop(step);
-        !m.prop("src").truthy() && !m.prop("locked").truthy()
+        !m.prop("src").truthy()
     };
-    if !res.prop("pinned").truthy() || !on("afterPin") {
-        bad.push(format!(
-            "点行后大图没钉住或来源行没挂协同 class：{}",
-            res.prop("afterPin").to_compact()
-        ));
+    if !res.prop("hovered").truthy() {
+        bad.push("炉石内悬停未标记来源行".to_owned());
         return bad;
     }
     for (step, what) in [
         ("afterClass", "只改来源行的 class"),
         ("afterAttr", "给面板挂 data-* 属性"),
-        ("afterSelfManaged", "在 #card-pop / #hm-tip 里增删子节点"),
+        ("afterSelfManaged", "在 #legend-pop / #hm-tip 里增删子节点"),
     ] {
         if !off(step) {
             bad.push(format!("{what}之后排了重涂（class 被涂回来，会自激）"));
@@ -139,11 +122,6 @@ fn judge(res: &Value) -> Vec<String> {
     if fold.prop("expanded").as_str() != Some("false") || fold.prop("rowConnected").truthy() {
         bad.push(format!(
             "点区头没折起卡组墓地（场景不成立）：{}",
-            fold.to_compact()
-        ));
-    } else if !res.prop("popBeforeFold").truthy() || fold.prop("popShown").truthy() {
-        bad.push(format!(
-            "锚点行随折叠卸下后，下一帧钉住的大图没有收起：{}",
             fold.to_compact()
         ));
     }

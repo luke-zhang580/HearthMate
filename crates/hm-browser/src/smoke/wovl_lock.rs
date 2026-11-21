@@ -157,7 +157,7 @@ const FOLD_PROBE_JS: &str = r#"(() => {
 })();"#;
 
 /// 工具弹层探针（`__hmTools()`）：开着的 `.tools-pop`（无 `hidden` 且有盒）、卡组「区块」弹层的可点行数与各行箭头、
-/// 弹层盒、图例（`#card-pop` 文字模式）、卡组墓地区头 `aria-expanded`、卡组一次性提示行文本、`html[data-locked]`。
+/// 弹层盒、图例（`#legend-pop` 文字模式）、卡组墓地区头 `aria-expanded`、卡组一次性提示行文本、`html[data-locked]`。
 /// `__hmBlank()`：面板 / 弹层 / 按钮之外的一个点（点外部收起用）；`__hmTag(sel, i, id)`：给第 i 个命中节点挂 id。
 const TOOLS_PROBE_JS: &str = r#"(() => {
   const shown = (el) => !!el && !el.classList.contains('hidden') && el.getClientRects().length > 0;
@@ -165,14 +165,14 @@ const TOOLS_PROBE_JS: &str = r#"(() => {
     const deckPop = document.getElementById('deck-tools-pop');
     const rows = deckPop ? [...deckPop.querySelectorAll('.trow.clickable')] : [];
     const box = shown(deckPop) ? deckPop.getBoundingClientRect() : null;
-    const pop = document.getElementById('card-pop');
+    const pop = document.getElementById('legend-pop');
     const tip = document.getElementById('deck-tool-tip');
     return {
       open: [...document.querySelectorAll('.tools-pop')].filter(shown).map((p) => p.id),
       deckRows: rows.length,
       deckChevs: rows.map((r) => r.querySelector('use')?.getAttribute('href') || null),
       deckPopBox: box ? { w: Math.round(box.width), h: Math.round(box.height) } : null,
-      legend: !!pop && pop.classList.contains('text-mode') && !pop.classList.contains('hidden'),
+      legend: shown(pop),
       legendRows: pop ? pop.querySelectorAll('.legend-row').length : 0,
       deckGrave: document.querySelector('#deck-panel .grave-head')?.getAttribute('aria-expanded') ?? null,
       tip: shown(tip) ? (tip.textContent || '').trim() : null,
@@ -183,7 +183,7 @@ const TOOLS_PROBE_JS: &str = r#"(() => {
     const cands = [[960, 540], [960, 80], [960, 1000], [640, 540], [1280, 540], [40, 1040], [1880, 1040]];
     for (const [x, y] of cands) {
       const el = document.elementFromPoint(x, y);
-      if (!el || !el.closest('.panel, .tools-pop, .panel-tools, #card-pop, button, [role=button]')) {
+      if (!el || !el.closest('.panel, .tools-pop, .panel-tools, #legend-pop, button, [role=button]')) {
         return { x, y, hit: el ? el.tagName : null };
       }
     }

@@ -1144,7 +1144,7 @@ tr.match-row:focus-visible > td:last-child {
   /* 容器 .bar-stats 在 main.css 定义三列：标签、轨道、数值；支持 subgrid 时各行共用列宽。
      前一条逐行 grid 是兼容回退：数值不覆盖轨道，但不同数据行的轨道右端可能不对齐。 */
   grid-column: 1 / -1;
-  grid-template-columns: minmax(44px, 104px) minmax(32px, 1fr) max-content;
+  grid-template-columns: minmax(36px, 104px) minmax(32px, 1fr) max-content;
   grid-template-columns: subgrid;
   align-items: center;
   gap: 8px;

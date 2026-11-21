@@ -173,7 +173,7 @@ jobs:
       - name: Build hm-ui + stage + verify frontendDist (trunk debug)
         run: cargo xtask build-ui --dev && cargo xtask stage-tauri && cargo xtask verify-bundle
       # 预编译二进制，不走 cargo install 源码编译
-      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
+      - uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2.90.1
         with:
           tool: cargo-llvm-cov
       # Tauri v2 的 Linux 依赖（WebKitGTK 4.1 / libsoup3 / appindicator / rsvg）

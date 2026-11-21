@@ -93,7 +93,7 @@ pub enum CheckFn {
     RrBuilder,
     RrSkin,
     RrRestore,
-    AsyncCardDetails,
+    CardPreviewRemoved,
     AsyncMatchPages,
     AsyncReplayRetry,
     TooltipUpdates,
@@ -412,7 +412,7 @@ pub const CHECKS: &[Check] = &[
     },
     Check {
         id: "A10-W-30",
-        title: "WASM 悬浮层锁定翻转收起浮层（P-G25）：图例 / 工具弹层 / 钉住大图 / 自绘 tip 逢锁定帧收起，锁定热键当场收大图与 tip，未翻转的帧不收",
+        title: "WASM 悬浮层锁定翻转收起浮层（P-G25）：图例和工具弹层随锁定帧收起，卡名提示也可由锁定热键收起",
         needs_settings_schema: false,
         run: CheckFn::W30,
     },
@@ -474,10 +474,10 @@ pub const CHECKS: &[Check] = &[
         run: CheckFn::RrRestore,
     },
     Check {
-        id: "R25-CARD-DETAILS",
-        title: "卡牌详情逆序、卡库语言换代与关闭重开（主窗及悬浮层）",
+        id: "R25-CARD-PREVIEW-REMOVED",
+        title: "主窗和悬浮层的卡牌行无预览弹层",
         needs_settings_schema: false,
-        run: CheckFn::AsyncCardDetails,
+        run: CheckFn::CardPreviewRemoved,
     },
     Check {
         id: "R25-MATCH-PAGES",
@@ -548,7 +548,7 @@ pub const CHECKS: &[Check] = &[
     // 源码文本锁换成真页面场景（hm-ui 悬浮层壳的本地重建观察，见 [`super::wovl`] 的子模块 rebuild）
     Check {
         id: "A10-W-32",
-        title: "WASM 悬浮层本地重建：钉住大图后不推宿主帧，只改 class / data-* 属性、在大图 / tip 里增删节点都不重涂，面板里增删节点下一帧重涂，折起墓地后钉住的大图收起",
+        title: "WASM 悬浮层：炉石内悬停联动在面板子节点变动后重涂",
         needs_settings_schema: false,
         run: CheckFn::W32,
     },
@@ -611,7 +611,7 @@ pub const CHECKS: &[Check] = &[
     },
     Check {
         id: "LAYOUT-OVL-TEXT",
-        title: "WASM 悬浮层：钉住的协同来源行悬停时描边仍是协同档、普通行悬停照常描边；英文图例弹层内层不宽于宿主、文字不被裁",
+        title: "WASM 悬浮层：协同来源行悬停时保留描边、普通行悬停照常描边；英文图例弹层内层不宽于宿主、文字不被裁",
         needs_settings_schema: false,
         run: CheckFn::LayoutOvlText,
     },
@@ -630,8 +630,8 @@ pub const CHECKS: &[Check] = &[
     Check { id: "D63-HIGHLIGHT-SIDE", title: "真实宿主高亮只命中我方拥有者", needs_settings_schema: false, run: CheckFn::D63Side },
     Check { id: "D63-HIGHLIGHT-ZONES", title: "真实分支区域与牌库及非牌库节点边界", needs_settings_schema: false, run: CheckFn::D63Zones },
     Check { id: "D63-HIGHLIGHT-EXACT-ID", title: "高亮按精确卡号匹配，前缀变体不互染", needs_settings_schema: false, run: CheckFn::D63ExactId },
-    Check { id: "D63-HIGHLIGHT-COEXIST", title: "真实动态池与拼装半段同高亮并存", needs_settings_schema: false, run: CheckFn::D63Coexist },
-    Check { id: "D63-HIGHLIGHT-LIFECYCLE", title: "真实高亮钉住重涂清除与源节点移除", needs_settings_schema: false, run: CheckFn::D63Lifecycle },
+    Check { id: "D63-HIGHLIGHT-COEXIST", title: "动态关联与精确高亮目标同时生效", needs_settings_schema: false, run: CheckFn::D63Coexist },
+    Check { id: "D63-HIGHLIGHT-LIFECYCLE", title: "炉石内悬停高亮随面板重绘及结束清除", needs_settings_schema: false, run: CheckFn::D63Lifecycle },
 ];
 
 impl Smoke {
@@ -698,7 +698,7 @@ impl Smoke {
             | CheckFn::RrBuilder
             | CheckFn::RrSkin
             | CheckFn::RrRestore
-            | CheckFn::AsyncCardDetails
+            | CheckFn::CardPreviewRemoved
             | CheckFn::AsyncMatchPages
             | CheckFn::AsyncReplayRetry
             | CheckFn::TooltipUpdates
@@ -765,7 +765,7 @@ impl Smoke {
             CheckFn::RrBuilder
             | CheckFn::RrSkin
             | CheckFn::RrRestore
-            | CheckFn::AsyncCardDetails
+            | CheckFn::CardPreviewRemoved
             | CheckFn::AsyncMatchPages
             | CheckFn::AsyncReplayRetry
             | CheckFn::TooltipUpdates
@@ -804,7 +804,7 @@ impl Smoke {
             CheckFn::RrBuilder => self.rr_builder().await,
             CheckFn::RrSkin => self.rr_skin().await,
             CheckFn::RrRestore => self.rr_restore().await,
-            CheckFn::AsyncCardDetails => self.async_card_details().await,
+            CheckFn::CardPreviewRemoved => self.card_preview_removed().await,
             CheckFn::AsyncMatchPages => self.async_match_pages().await,
             CheckFn::AsyncReplayRetry => self.async_replay_retry().await,
             CheckFn::TooltipUpdates => self.tooltip_updates().await,
@@ -2498,7 +2498,7 @@ mod tests {
         assert_eq!(wp17, ["W-U3", "W-O6"]);
         let rr: Vec<&str> = checks[60..63].iter().map(|c| c.id).collect();
         assert_eq!(rr, ["RR-BUILDER", "RR-SKIN", "RR-RESTORE"]);
-        assert_eq!(checks[63].id, "R25-CARD-DETAILS");
+        assert_eq!(checks[63].id, "R25-CARD-PREVIEW-REMOVED");
         assert_eq!(checks[64].id, "R25-MATCH-PAGES");
         assert_eq!(checks[65].id, "R25-REPLAY-RETRY");
         assert_eq!(checks[66].id, "R25-TOOLTIP-UPDATES");

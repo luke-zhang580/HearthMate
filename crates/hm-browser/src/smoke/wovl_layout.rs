@@ -1090,7 +1090,7 @@ impl Smoke {
                      const h = p.querySelector('.panel-header'); const app = (el) => el ? getComputedStyle(el).getPropertyValue('app-region') || getComputedStyle(el).getPropertyValue('-webkit-app-region') : null; \
                      return { shown: !p.classList.contains('hidden') && p.getClientRects().length > 0, solo: document.body.classList.contains('solo-panel'), \
                        radius: cs.borderTopLeftRadius, border: cs.borderTopWidth + ' ' + cs.borderTopStyle, shadow: cs.boxShadow, \
-                       region: { body: app(document.body), panel: app(p), header: app(h), pop: app(document.getElementById('card-pop')) } }; })()",
+                       region: { body: app(document.body), panel: app(p), header: app(h), pop: app(document.getElementById('legend-pop')) } }; })()",
                 )
                 .await
             })

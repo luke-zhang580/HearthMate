@@ -191,6 +191,7 @@ fn export_button(env: Env) -> impl IntoView {
             data-i18n-tip="btn.exportCsv"
             data-tip=tr.t("btn.exportCsv")
             data-tip-when-iconic=""
+            aria-label=tr.t("btn.exportCsv")
             on:click=on_click
         >
             {icon("i-download", "ic")}
@@ -233,6 +234,7 @@ fn share_button(env: Env) -> impl IntoView {
             data-i18n-tip="matches.shareImage"
             data-tip=tr.t("matches.shareImage")
             data-tip-when-iconic=""
+            aria-label=tr.t("matches.shareImage")
             on:click=on_click
         >
             {icon("i-share", "ic")}

@@ -59,8 +59,8 @@ pub(crate) const JS_ALLOWLIST: [(&str, &str); 9] = [
          只替 IPC 面（层叠 / 布局走真实渲染）",
     ),
     (
-        "crates/hm-browser/assets/async-card-details.js",
-        "hm-browser 以 include_str! 编入详情回归场景，在 Chromium 中运行真实 WASM，控制宿主回包次序检查旧详情失效",
+        "crates/hm-browser/assets/card-preview-removed.js",
+        "hm-browser 以 include_str! 编入预览移除回归场景，在 Chromium 中运行真实 WASM，检查卡牌交互不再创建预览或请求详情",
     ),
     (
         "crates/hm-browser/assets/async-match-pages.js",
