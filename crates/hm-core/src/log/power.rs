@@ -76,6 +76,9 @@ mod tags;
 use tags::{constructed_play_tags, is_terminal_zone};
 
 mod blocks;
+mod blocks_effects;
+mod blocks_subspell;
+mod blocks_zone;
 
 mod game_over;
 

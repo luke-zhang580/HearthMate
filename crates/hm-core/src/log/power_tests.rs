@@ -9,6 +9,9 @@ fn cognitive_complexity_expect_sites_do_not_grow_silently() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/log/power");
     let children = [
         "blocks.rs",
+        "blocks_effects.rs",
+        "blocks_subspell.rs",
+        "blocks_zone.rs",
         "choices.rs",
         "entities.rs",
         "game_over.rs",

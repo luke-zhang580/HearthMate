@@ -78,7 +78,7 @@ const FAMILIES: &[Family] = &[
     fam("pool.", &["crates/hm-ui/src/overlay/opp/hand.rs"]),
     fam(
         "pop.pool_",
-        &["crates/hm-ui/src/overlay/synergy/pool_tooltip.rs"],
+        &["crates/hm-ui/src/overlay/synergy/pool_tooltip/groups.rs"],
     ),
     fam("quality.", &["crates/hm-ui/src/components/card_row.rs"]),
     fam("race.", &["crates/hm-ui/src/pages/arena.rs"]),
