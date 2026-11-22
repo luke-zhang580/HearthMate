@@ -1368,8 +1368,8 @@ mod tests {
         note_missing_upstream_notices, notices_problems, pinned_license, prose_problem,
         runtime_closure, target_cfg_matches, trim_source_header_licenses, wrap_words, Checks,
         ARTIFACTS, CARGO_ABOUT_VERSION, HEADER_HEAD, MIT_TEMPLATE_COPYRIGHT, MSVC,
-        NO_UPSTREAM_NOTICE_NOTE, WASM32, WEBVIEW2_BOOTSTRAPPER_EULA,
-        WEBVIEW2_BOOTSTRAPPER_EULA_SHA256,
+        NO_UPSTREAM_NOTICE, NO_UPSTREAM_NOTICE_NOTE, TEMPLATE_PLACEHOLDERS, WASM32,
+        WEBVIEW2_BOOTSTRAPPER_EULA, WEBVIEW2_BOOTSTRAPPER_EULA_SHA256,
     };
     use crate::jscompat::json::{self, JsValue};
     use crate::jscompat::node;
@@ -1884,5 +1884,114 @@ mod tests {
         assert!(wrapped.split_whitespace().eq(eula.split_whitespace()));
         assert_eq!(wrap_words(" a  bb\tccc ", 4), "a bb\nccc");
         assert_eq!(wrap_words("abcdef gh", 4), "abcdef\ngh");
+    }
+
+    /// IR-G3-04：SPDX 模板占位（`<year>`、`<copyright holders>`、`<owner>`、`Internet Systems Consortium`）
+    /// 逐项及组合都会被 `notices_problems` 与 `lock_sync_problems` 拦下，不放模板正文出包。
+    #[test]
+    fn notices_problems_flags_spdx_template_placeholders() {
+        let checks = Checks::new().expect("编译正则");
+        let locks = [lock(&[("serde", "1.0.0")]), lock(&[("leptos", "0.8.20")])];
+        let clean = fake_notices(&locks, [&["serde 1.0.0"], &["leptos 0.8.20"]]);
+        assert!(
+            notices_problems(Some(&clean), &locks, None, &checks).is_empty(),
+            "不含占位的声明应通过"
+        );
+
+        for placeholder in TEMPLATE_PLACEHOLDERS {
+            let dirty = format!("{clean}\nCopyright (c) {placeholder}\n");
+            let problems = notices_problems(Some(&dirty), &locks, None, &checks);
+            assert_eq!(
+                problems.len(),
+                1,
+                "{placeholder} 应恰好报一条：{problems:?}"
+            );
+            assert!(
+                problems[0].contains("SPDX 模板占位")
+                    && problems[0].contains(placeholder)
+                    && problems[0].contains("IR-G3-04"),
+                "报错信息不符合预期：{}",
+                problems[0]
+            );
+        }
+
+        // 多占位同时出现时按 TEMPLATE_PLACEHOLDERS 顺序以顿号拼接，且 `lock_sync_problems` 走同一判定
+        let combined = format!("{clean}\n{MIT_TEMPLATE_COPYRIGHT}\nCopyright <owner>\n");
+        let problems = notices_problems(Some(&combined), &locks, None, &checks);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(
+            problems[0].contains("<year>、<copyright holders>、<owner>"),
+            "多占位应按表序拼接：{}",
+            problems[0]
+        );
+        let read_lock = |rel: &str| -> crate::Result<String> {
+            match rel {
+                "Cargo.lock" => Ok(locks[0].clone()),
+                "crates/hm-ui/Cargo.lock" => Ok(locks[1].clone()),
+                other => Err(format!("不该读 {other}").into()),
+            }
+        };
+        assert_eq!(
+            lock_sync_problems(&combined, read_lock).expect("核对锁同步"),
+            problems
+        );
+    }
+
+    /// IR-G3-04：`note_missing_upstream_notices` 只改写成员全在 `NO_UPSTREAM_NOTICE` 里的 MIT 模板组；
+    /// 混入未登记或升版后的 crate 时保留原占位，使后续 `notices_problems` 照常拦下。
+    #[test]
+    fn note_missing_upstream_notices_only_rewrites_whitelisted_crates() {
+        let checks = Checks::new().expect("编译正则");
+        let rule = "=".repeat(80);
+        let make_group = |crates: &[&str]| {
+            let list = crates
+                .iter()
+                .map(|c| format!("  - {c}\n"))
+                .collect::<String>();
+            format!(
+                "{rule}\nMIT License (MIT)\n\nUsed by:\n{list}\n{MIT_TEMPLATE_COPYRIGHT}\n\n\
+                 Permission is hereby granted, free of charge\n"
+            )
+        };
+
+        // 1) 白名单成员组成的模板组：版权行占位换为如实说明，随后过 notices_problems
+        let known_crate = NO_UPSTREAM_NOTICE[0];
+        let known_section = make_group(&[known_crate]);
+        let rewritten = note_missing_upstream_notices(&known_section);
+        assert!(rewritten.contains(NO_UPSTREAM_NOTICE_NOTE));
+        assert!(!rewritten.contains("<year>"));
+        assert!(!rewritten.contains("<copyright holders>"));
+
+        let locks = [lock(&[]), lock(&[])];
+        let notices_ok = format!(
+            "header\n{}{}\n{}{}\n\n{rule}\n{}\n{rewritten}\n{rule}\n{}\n{rewritten}",
+            ARTIFACTS[0].lock_line,
+            lock_hash(&locks[0]),
+            ARTIFACTS[1].lock_line,
+            lock_hash(&locks[1]),
+            ARTIFACTS[0].heading,
+            ARTIFACTS[1].heading,
+        );
+        assert!(
+            notices_problems(Some(&notices_ok), &locks, None, &checks).is_empty(),
+            "白名单组改写后应不再报占位错误"
+        );
+
+        // 2) 混入未登记或升版后的 crate：不得静默改写，必须继续被 notices_problems 拦下
+        let mixed_section = make_group(&[known_crate, "unknown-crate 9.9.9"]);
+        let untouched = note_missing_upstream_notices(&mixed_section);
+        assert_eq!(untouched, mixed_section);
+        let notices_bad = format!(
+            "header\n{}{}\n{}{}\n\n{rule}\n{}\n{untouched}\n{rule}\n{}\n{rewritten}",
+            ARTIFACTS[0].lock_line,
+            lock_hash(&locks[0]),
+            ARTIFACTS[1].lock_line,
+            lock_hash(&locks[1]),
+            ARTIFACTS[0].heading,
+            ARTIFACTS[1].heading,
+        );
+        let problems = notices_problems(Some(&notices_bad), &locks, None, &checks);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("<year>、<copyright holders>"));
     }
 }

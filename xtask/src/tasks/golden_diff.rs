@@ -1866,4 +1866,34 @@ mod tests {
         std::fs::remove_dir_all(&base)?;
         Ok(())
     }
+
+    /// 分界标记字面量与真实仓库历史中的引入提交逐字对齐，且仓库当前 `BLESS.allow` 在严格模式下无语法错误（EN-13c）。
+    #[test]
+    fn strict_markers_and_repo_bless_allow_are_locked() -> crate::Result<()> {
+        assert_eq!(RAW_STRICT_MARKER, "IR-G-01:raw-strict-since");
+        assert_eq!(DIFF_STRICT_MARKER, "IR2-B-08:diff-strict-since");
+
+        let root = util::repo_root()?;
+        let allow_text = util::read_text(&root.join(BLESS_ALLOW_FILE))?;
+        let allow = parse_bless_allow(&allow_text, true)?;
+        assert!(
+            allow.errors.is_empty(),
+            "{BLESS_ALLOW_FILE} 存在语法错误：{:?}",
+            allow.errors
+        );
+
+        if !is_shallow_repository(&root) {
+            assert_eq!(
+                marker_since_commit(&root, "HEAD", RAW_STRICT_MARKER)?.as_deref(),
+                Some("8bf211fb114f102735b011c3106b0895705cc05c"),
+                "RAW_STRICT_MARKER 必须命中历史上首次引入它的真实提交"
+            );
+            assert_eq!(
+                marker_since_commit(&root, "HEAD", DIFF_STRICT_MARKER)?.as_deref(),
+                Some("6132cd6c67fcbdd61b353a5c33837a402951528a"),
+                "DIFF_STRICT_MARKER 必须命中历史上首次引入它的真实提交"
+            );
+        }
+        Ok(())
+    }
 }
