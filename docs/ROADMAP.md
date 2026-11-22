@@ -130,7 +130,6 @@ REVIEW §4.1～§4.6 的正文（计划 §4）与本次整并发现的计划未�
 | --- | --- | --- | --- |
 | IR-C-09-r2 | P3 | HTTP 客户端已支持响应验证器；卡库按精确 URL/语言/build 条件复核，304 保持索引与快照，200 经正文完整性校验后发布。正文与 validator 绑定，写盘失败不套用不匹配验证器；相关卡相同内容不推进修订。数据层 742 项通过。剩：宿主手动刷新与主窗 revision 缓存链的最终统一验收。 | 集成中 |
 | 卡牌详情换代 | P2 | 当前源码已有操作序号、卡牌身份与卡库修订/语言检查；`ad8a7d7b` 在当前正式 WASM 上完成主窗/悬浮层逆序回包、钉住时换代、弹窗关闭重开及热帧不重复查询，共 14 项检查通过。详见 R25-06 与整体审阅执行记录（项目外归档）；真实宿主刷新链和原生窗口销毁仍按各自边界验收。 | 当前 WASM 浏览器验收通过 |
-| IR-G1c-05 种族文案 | P3 | 卡库里出现的种族不一定都有 `race.*` 文案：缺键时竞技场协同标签显示原 slug（不崩），现有用例特意排除了 `race.*`，战棋那一半已由 `every_bg_tribe_has_race_copy` 锁住；新扩展加种族时会复发。做法：按卡库快照里出现的全部种族逐个查两份字典，或写进补丁日步骤（原 TS 台账“登记 r16”） | 未做 |
 
 ### 3.4 宿主与系统集成
 
@@ -160,7 +159,6 @@ REVIEW §4.1～§4.6 的正文（计划 §4）与本次整并发现的计划未�
 | IR-E2-07 | P3 | 卡牌行同时挂两套类：hm-ui `components/card_row.rs` 输出 `class="deck-row hm-cardrow"`，`crates/hm-ui/static/styles/main.css` 的 `.deck-row*` 与 `tokens.css` 的 `.hm-cardrow*` 对同一批元素叠写约 70 个属性，8 处冲突靠加载顺序决定；死类门禁放过了 `.input`、`.bar-stats .text/.track`。并成一套类族或把冲突写成显式覆盖，用 hm-browser 截图矩阵前后对比 | 部分 |
 | IR-E2-12 | P3 | 样式注释随 `fa6f49b3`、`7c67ffaa` 复核并修订，主窗样式现位于 `crates/hm-ui/static/styles/main.css`，旧盘点的 `cardRow.ts` 引用已移除。保留逐条核对剩余位置说明的任务，现存跨表说明可从 `tokens.css` 与 `main.css` 对照 | 部分 |
 | 维护 CLI 缺口 | P3 | 归档前的几件维护工具还没有 Rust 版：官网衍生关系的在线抓取（离线的 `cargo xtask-gen build-related-snapshot` 已有）；原型库刷新与 Firestone 本地安装包提取的独立 CLI（应用内刷新原型库已有，运行期加载与提取在 `crates/hm-data`）；战绩存储的性能基线（原 `npm run perf-baseline`）。2026-11-06 随根 README 的旧对照表删除移到这里 | 未做 |
-| golden-diff 端到端 | P2 | golden-diff 是发版门禁（CI 的 `golden-diff --audit`、`release.yml` 的金标全历史审计），但 `judge_merge` / `audit_history` 只有纯函数单测和一条临时仓用例，没有端到端；出错时要么放过未审的金标改动，要么挡住发版。分界标记字面量 `IR-G-01:raw-strict-since` / `IR2-B-08:diff-strict-since` 要与历史提交里的标记逐字相同，现在没有锁。做法：新建 `xtask/tests/golden_diff_audit.rs`，临时目录 `git init` 造提交，平移原台账 goldenDiffCheck 表的端到端用例，并锁住两个标记字面量（`xtask/src/tasks/golden_diff.rs`）（原 TS 台账“登记 r16”） | 未做 |
 | IR2-D-14 契约字段读取扫描 | P3（可选） | 发现界面从不读取的契约字段（白占载荷、容易漂移），不影响行为。起步只需登记 `AppSettings.mainWinBounds`（宿主自用的窗口位置）与 `LostMatchesVM.lastAt` 两项零读取（`crates/hm-contract/src/types.rs`）。做法：xtask 扫描 `crates/hm-ui/src` 的字段读取，与契约字段表比对（原 TS 台账“登记 r16”） | 未做 |
 | AR-04 事件句柄不可变化 | P2 | `PowerEvent` 中 `PlayTargetObservation` / `SecretAction` / `LocationActivation` 仍携带进程内可变共享句柄（`#[serde(skip)]`），序列化后的 `events.jsonl` 无法独立复现块结束结论；长期改为块结束时发射带 `seq` 关联的纯不可变结论事件（2026-11-20 审阅登记，其余架构整改 AR-01～AR-03、AR-05～AR-09 已落地） | 未做 |
 
@@ -169,7 +167,6 @@ REVIEW §4.1～§4.6 的正文（计划 §4）与本次整并发现的计划未�
 | 编号 | 级别 | 问题与剩余工作 | 状态 |
 | --- | --- | --- | --- |
 | IR2-F-05 | P2 | 悬浮层左侧面板（对手 / 战棋 / 竞技场）的默认落位在 16:9 / 16:10 / 4:3 下压住出牌历史栏，只有 ≥21:9 才让开（`hm-ui/src/overlay/geometry.rs` 的 `overlay_default_panel_pos` 只处理右侧）；IR2 验收要求压住比例 ≤50%。**2026-11-06 用户拍板（§4 D12）**：16:9 及更宽时左侧面板默认宽度收窄到 262 设计宽，16:10、4:3 维持 280，不加拖开提示（§4 D7）。已实施：`ce9573ea`（16:9 及更宽时左侧面板缺省宽 262）；对手面板的出厂 / 复位宽改为“自动”，这条才对它生效（`df7a6cd9`，C 代定的乙，用户 11-08 随 D27 第 4 项一并同意）；`df7a6cd9` 之前保存过设置的，盘上仍是 280 宽，需切到专家模式、在设置 →「悬浮层」组底部点一次「重置悬浮层布局」才改用自动宽（U-5 不做迁移）。现行 262 自动宽只用于全屏悬浮层的对手与战棋面板，竞技场三选一舞台和独立面板窗各自布局。左侧出牌历史栏按 §4 D20：1366×768 / 1280×720 接受约八成遮挡，不再按客户区高收窄。右侧我方面板在默认落位时，若与「结束回合」估算区的水平交叠达到该区宽度的 25%，整块移到估算区下方（§3.10、§4 D16）。剩：分别真机量测左侧历史栏与右侧实际按钮（验收计划 IR2-F-05） | 已实施，待真机 |
-| D1-10 全角标点 | P3 | hm-ui 源码字符串里写死的全角标点会出现在英文界面里；现有 `cargo xtask i18n-audit` 只查键。做法：在 `xtask/src/tasks/i18n_audit.rs` 复用现成的注释 / 字符串 / 测试块遮罩，加一条扫描（原 TS 台账“登记 r16”） | 未做 |
 
 ### 3.8 产品功能、数据来源与合规
 
@@ -179,7 +176,6 @@ REVIEW §4.1～§4.6 的正文（计划 §4）与本次整并发现的计划未�
 | E1-14 | P3 | 运行期自动请求 hearthstone.blizzard.com 的非授权接口（`hm-data/src/cards/official.rs`、`cards/related.rs`、`cards/sets.rs`、`cloud/leaderboard.rs`），暴雪 Developer API 条款禁止对其网站做自动查询，目前只在 NOTICE 里写明。**2026-11-07 第十四轮（§4 D26）关闭**：仅自用，按授权类统一声明处理，接口不改 | 已关闭 |
 | R5（REVIEW §6）、IR2-D-04 | P3 | 战棋战绩照写 `bgLastCombat`，站内没有消费者（「复制盘面」按钮 WP-4C 已删、分页不下发），唯一出口是单局「导出回放」整条记录（`f130d002` 测试锁住）。**2026-11-07 第十二轮（§4 D25）**：维持只随单局导出件给外部模拟器（站内使用要重审 R1）。 | 已裁定 |
 | A10（REVIEW §6） | — | 首启事前同意：内存读取 / 云统计已在引导里给就地开关（外审 U4，默认仍开）；`log.config` 仍在启动时直接写（`hm-app/src/log_config.rs` 的 `ensure_log_config`），C10b 起还会在炉石安装目录写 `client.config` 的日志大小上限（§4 D23，`c625f34a`），引导只事后告知。**2026-11-07 第十二轮（§4 D25）**：维持自动写 `log.config` 与安装目录 `client.config`，定为正式裁决，不补事前确认。 | 已裁定 |
-| IR-G3-04 声明占位分支 | P3 | `cargo xtask notices` 的 SPDX 模板占位分支没有单测：只有 cargo-about 对某个 crate 回退到模板正文时才会走到，现有声明里没有占位，坏了也看不出来；等新依赖触发回退时，第三方声明会带着模板占位出包。做法：给 `xtask/src/tasks/notices.rs` 的 `notices_problems` 补用例（原 TS 台账“登记 r16”） | 未做 |
 
 ### 3.9 审阅 2026-10-11（Codex，基线 c95f4a75）处理
 

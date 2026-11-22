@@ -8,11 +8,13 @@
 //!
 //! 动态键族的证据只认 hm-ui / 宿主 Rust 源码，值域只读 hm-contract 的 serde 枚举。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::LazyLock;
 
+use flate2::read::GzDecoder;
 use regex::Regex;
 use serde_json::{json, Map, Value};
 
@@ -30,7 +32,7 @@ type DomainFn = fn(&Path) -> crate::Result<Vec<String>>;
 /// 动态键族登记。
 ///
 /// `sources` 是生产代码证据（hm-ui 为主，键在宿主 / 契约里拼的指到那里），任一存在即可；只认 Rust 源码
-/// （`.rs`）。`domain` 是 Rust 真源的值域读法（hm-contract 的 serde 枚举）。
+/// （`.rs`）。`domain` 是 Rust 真源的值域读法（hm-contract 的 serde 枚举或随包卡库 / 战棋白名单）。
 struct Family {
     prefix: &'static str,
     sources: &'static [&'static str],
@@ -81,7 +83,10 @@ const FAMILIES: &[Family] = &[
         &["crates/hm-ui/src/overlay/synergy/pool_tooltip/groups.rs"],
     ),
     fam("quality.", &["crates/hm-ui/src/components/card_row.rs"]),
-    fam("race.", &["crates/hm-ui/src/pages/arena.rs"]),
+    Family {
+        domain: Some(race_domain),
+        ..fam("race.", &["crates/hm-ui/src/pages/arena.rs"])
+    },
     fam("result.", &["crates/hm-ui/src/pages/matches/table.rs"]),
     fam("scene.", &["crates/hm-ui/src/overlay/deck/waiting.rs"]),
     fam("school.", &["crates/hm-core/src/counters/badges.rs"]),
@@ -205,6 +210,60 @@ fn marker_domain(root: &Path) -> crate::Result<Vec<String>> {
     )
 }
 
+/// `race.<slug>`（IR-G1c-05）：两份随包卡库快照（enUS / zhCN）中可收集卡的全部种族，
+/// 并上战棋部落白名单 `BG_TRIBE_RACES`（含 `ABERRATION` 与 `MECH`）。新扩展新增可收集种族或战棋部落时，
+/// `i18n-audit --check` 自动核对两份字典是否补齐 `race.*`。
+fn race_domain(root: &Path) -> crate::Result<Vec<String>> {
+    let mut races = BTreeSet::new();
+    for snap in [
+        "data/cards-snapshot-enUS.json.gz",
+        "data/cards-snapshot-zhCN.json.gz",
+    ] {
+        let file = File::open(root.join(snap)).map_err(|e| format!("打开 {snap} 失败：{e}"))?;
+        let val: Value = serde_json::from_reader(GzDecoder::new(file))
+            .map_err(|e| format!("解析 {snap} 失败：{e}"))?;
+        let cards = val
+            .get("cards")
+            .and_then(Value::as_array)
+            .or_else(|| val.as_array())
+            .ok_or_else(|| format!("{snap} 缺少 cards 数组"))?;
+        for card in cards {
+            if card.get("collectible").and_then(Value::as_bool) != Some(true) {
+                continue;
+            }
+            if let Some(race) = card
+                .get("race")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                races.insert(race.to_string());
+            }
+            if let Some(list) = card.get("races").and_then(Value::as_array) {
+                for r in list
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    races.insert(r.to_string());
+                }
+            }
+        }
+    }
+    let tribes_src = util::read_text(&root.join("crates/hm-core/src/bg/tribes.rs"))?;
+    let bg_re = util::js_re(r"pub const BG_TRIBE_RACES:[^=]*=\s*\[([\s\S]*?)\];");
+    let lit_re = util::js_re(r#""([A-Z0-9_]+)""#);
+    if let Some(body) = bg_re
+        .captures(&tribes_src)
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str())
+    {
+        for race in group1(&lit_re, body) {
+            races.insert(race.to_string());
+        }
+    }
+    Ok(races.into_iter().collect())
+}
+
 /// 整份文件都算测试代码的路径（相对仓库根，`/` 分隔）。
 fn is_test_file(rel: &str) -> bool {
     rel.starts_with("test/")
@@ -216,11 +275,78 @@ fn is_test_file(rel: &str) -> bool {
         || rel.ends_with("_tests.rs")
 }
 
-/// `#[cfg(test)]` 之后的条目终点：第一个 `{` 的配对 `}`，或深度 0 的 `;`。
-fn skip_cfg_item(b: &[u8], from: usize) -> usize {
+/// 扫描从 `i` 开始的 Rust 字符串或 raw 字符串字面量，返回 `(内容切片, 结束字节下标)`。
+fn scan_rust_string_at(text: &str, i: usize) -> Option<(&str, usize)> {
+    let b = text.as_bytes();
+    let n = b.len();
+    let ident = |k: Option<usize>| {
+        k.and_then(|k| b.get(k))
+            .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+    };
+    if b[i] == b'"' {
+        let mut j = i + 1;
+        while j < n && b[j] != b'"' {
+            j += if b[j] == b'\\' { 2 } else { 1 };
+        }
+        let end = (j + 1).min(n);
+        let inner = text.get(i + 1..j.min(n)).unwrap_or("");
+        return Some((inner, end));
+    }
+    if b[i] == b'r'
+        && (!ident(i.checked_sub(1)) || (i >= 1 && b[i - 1] == b'b' && !ident(i.checked_sub(2))))
+    {
+        let mut j = i + 1;
+        while b.get(j) == Some(&b'#') {
+            j += 1;
+        }
+        if b.get(j) == Some(&b'"') {
+            let hashes = j - i - 1;
+            let close = format!("\"{}", "#".repeat(hashes));
+            let inner_start = j + 1;
+            let (inner_end, end) = match text[inner_start..].find(&close) {
+                Some(k) => (inner_start + k, inner_start + k + close.len()),
+                None => (n, n),
+            };
+            let inner = text.get(inner_start..inner_end).unwrap_or("");
+            return Some((inner, end));
+        }
+    }
+    None
+}
+
+/// 扫描从 `i` 开始的 Rust 字符字面量（如 `'a'` / `'{'` / `'\''`），命中时返回结束下标。
+fn scan_rust_char_at(text: &str, i: usize) -> Option<usize> {
+    let b = text.as_bytes();
+    if b.get(i) != Some(&b'\'') {
+        return None;
+    }
+    match b.get(i + 1) {
+        Some(b'\\') => b
+            .get(i + 3..)
+            .and_then(|rest| rest.iter().position(|&c| c == b'\''))
+            .map(|k| i + 3 + k + 1),
+        Some(b'\'') | None => None,
+        Some(_) => {
+            let width = text[i + 1..].chars().next().map_or(1, char::len_utf8);
+            (b.get(i + 1 + width) == Some(&b'\'')).then_some(i + 2 + width)
+        }
+    }
+}
+
+/// `#[cfg(test)]` 之后的条目终点：第一个 `{` 的配对 `}`，或深度 0 的 `;`（跳过字符串与字符字面量里的花括号）。
+fn skip_cfg_item(text: &str, from: usize) -> usize {
+    let b = text.as_bytes();
     let mut depth = 0i64;
     let mut j = from;
     while j < b.len() {
+        if let Some((_, end)) = scan_rust_string_at(text, j) {
+            j = end;
+            continue;
+        }
+        if let Some(end) = scan_rust_char_at(text, j) {
+            j = end;
+            continue;
+        }
         match b[j] {
             b';' if depth == 0 => break,
             b'{' => depth += 1,
@@ -235,6 +361,83 @@ fn skip_cfg_item(b: &[u8], from: usize) -> usize {
         j += 1;
     }
     j
+}
+
+/// D1-10：英文界面不应出现渲染层源码里写死的全角标点。
+const FULLWIDTH_PUNCT: &[char] = &[
+    '、', '。', '，', '《', '》', '【', '】', '「', '」', '『', '』', '（', '）', '！', '：', '；',
+    '？', '～', '“', '”', '‘', '’',
+];
+
+/// `fatal.rs` 在字典尚未载入或解析失败时使用的内置双语回退键（英文在前、中文在后，显式留白）。
+const FATAL_BILINGUAL_FALLBACK_KEYS: [&str; 5] = [
+    "fatal.stalled",
+    "overlay.fatalReloading",
+    "overlay.fatalStopped",
+    "fatal.autoReloadEditing",
+    "fatal.autoReload",
+];
+
+fn has_fullwidth_punct(s: &str) -> bool {
+    s.chars().any(|c| FULLWIDTH_PUNCT.contains(&c))
+}
+
+/// 判断带全角标点的字符串字面量是否属于非界面展示的开发日志、编译器属性或 `fatal.rs` 内置双语回退。
+fn is_exempt_fullwidth_literal(rel: &str, before: &str, inner: &str) -> bool {
+    if inner.starts_with("[hm-ui]") {
+        return true;
+    }
+    let trimmed = before.trim_end();
+    if [
+        "reason =",
+        "reason=",
+        "note =",
+        "note=",
+        ".expect(",
+        "panic!(",
+        "unreachable!(",
+        "debug_assert!(",
+        "debug_assert_eq!(",
+    ]
+    .iter()
+    .any(|suffix| trimmed.ends_with(suffix))
+    {
+        return true;
+    }
+    if rel == "crates/hm-ui/src/fatal.rs"
+        && FATAL_BILINGUAL_FALLBACK_KEYS
+            .iter()
+            .any(|k| trimmed.ends_with(&format!("\"{k}\",")))
+    {
+        return true;
+    }
+    false
+}
+
+/// D1-10：扫描 `crates/hm-ui/src/` 生产字符串字面量中的硬编码全角标点（注释、`#[cfg(test)]` 与字符字面量已剥离）。
+fn scan_hm_ui_fullwidth_punct(rel: &str, prod: &str) -> Vec<(String, String)> {
+    if !rel.starts_with("crates/hm-ui/src/") {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let bytes = prod.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if let Some((inner, end)) = scan_rust_string_at(prod, i) {
+            if has_fullwidth_punct(inner) && !is_exempt_fullwidth_literal(rel, &prod[..i], inner) {
+                let sample: String = inner.chars().take(48).collect();
+                out.push((rel.to_string(), format!("\"{sample}\"")));
+            }
+            i = end;
+            continue;
+        }
+        if let Some(end) = scan_rust_char_at(prod, i) {
+            i = end;
+            continue;
+        }
+        i += 1;
+    }
+    out
 }
 
 /// Rust 源码去注释：最小词法，按「代码 / 行注释 / 块注释 / 字符串」走一遍；此前的两条
@@ -341,7 +544,7 @@ fn rust_production_text(text: &str) -> String {
             break;
         };
         out.push_str(&src[i..m.start()]);
-        i = skip_cfg_item(src.as_bytes(), m.end()) + 1;
+        i = skip_cfg_item(src, m.end()) + 1;
     }
     if i < src.len() {
         out.push_str(&src[i..]);
@@ -448,6 +651,7 @@ struct Scan<'a> {
     uses: HashMap<String, HashSet<String>>,
     missing_static: Vec<(String, String)>,
     dynamic: Vec<(String, String)>,
+    fullwidth_punct: Vec<(String, String)>,
 }
 
 impl Scan<'_> {
@@ -511,6 +715,8 @@ impl Scan<'_> {
                     self.missing_static.push((rel.to_string(), key.to_string()));
                 }
             }
+            self.fullwidth_punct
+                .extend(scan_hm_ui_fullwidth_punct(rel, &prod));
         }
         for prefix in group1(&RUST_FORMAT_RE, text) {
             if self.has_zh_prefix(prefix) {
@@ -534,6 +740,7 @@ struct Report {
     missing_static: Vec<(String, String)>,
     unregistered_dynamic: Vec<(String, String)>,
     invalid_families: Vec<String>,
+    fullwidth_punct: Vec<(String, String)>,
     families: Vec<FamilyReport>,
     used_production: Vec<(String, Vec<String>)>,
     test_only: Vec<(String, Vec<String>)>,
@@ -683,6 +890,7 @@ fn analyze(root: &Path) -> crate::Result<Report> {
         uses: HashMap::new(),
         missing_static: Vec::new(),
         dynamic: Vec::new(),
+        fullwidth_punct: Vec::new(),
     };
     for file in source_files(root)? {
         let rel = util::rel_slash(root, &file);
@@ -717,6 +925,7 @@ fn analyze(root: &Path) -> crate::Result<Report> {
         missing_static: dedup_pairs(scan.missing_static),
         unregistered_dynamic: dedup_pairs(unregistered),
         invalid_families,
+        fullwidth_punct: dedup_pairs(scan.fullwidth_punct),
         families,
         used_production,
         test_only,
@@ -739,6 +948,11 @@ fn gate_problems(r: &Report) -> Vec<String> {
         format!("{file} 的动态前缀 {prefix} 未在 DYNAMIC_I18N_FAMILIES 登记")
     }));
     out.extend(r.invalid_families.iter().cloned());
+    out.extend(
+        r.fullwidth_punct
+            .iter()
+            .map(|(file, sample)| format!("{file} 生产字符串含硬编码全角标点（D1-10）：{sample}")),
+    );
     out.extend(
         r.placeholder_mismatch
             .iter()
@@ -800,6 +1014,7 @@ fn report_json(r: &Report) -> Value {
         "missingStatic": r.missing_static.iter().map(|(file, key)| json!({ "file": file, "key": key })).collect::<Vec<_>>(),
         "unregisteredDynamic": r.unregistered_dynamic.iter().map(|(file, prefix)| json!({ "file": file, "prefix": prefix })).collect::<Vec<_>>(),
         "invalidFamilies": r.invalid_families,
+        "fullwidthPunct": r.fullwidth_punct.iter().map(|(file, sample)| json!({ "file": file, "sample": sample })).collect::<Vec<_>>(),
         "families": r.families.iter().map(|f| json!({ "prefix": f.prefix, "source": f.source, "keys": f.keys })).collect::<Vec<_>>(),
         "usedProduction": key_files(&r.used_production),
         "testOnly": key_files(&r.test_only),
@@ -944,6 +1159,7 @@ mod tests {
             uses: HashMap::new(),
             missing_static: Vec::new(),
             dynamic: Vec::new(),
+            fullwidth_punct: Vec::new(),
         };
         let src = [
             "fn live() { tr.fmt_plural(\"a.n\", 1, &[]); UiText::plural(\"c.n\", 2, v); }",
@@ -983,6 +1199,7 @@ mod tests {
             uses: HashMap::new(),
             missing_static: Vec::new(),
             dynamic: Vec::new(),
+            fullwidth_punct: Vec::new(),
         };
         let src = [
             "fn live() { tr.fmt_plural(\"a.n\", 1, &[]); d.format_plural(\"a.typo\", 2, &[]); }",
@@ -1013,6 +1230,7 @@ mod tests {
             uses: HashMap::new(),
             missing_static: Vec::new(),
             dynamic: Vec::new(),
+            fullwidth_punct: Vec::new(),
         }
     }
 
@@ -1042,6 +1260,7 @@ mod tests {
             missing_static: missing,
             unregistered_dynamic: Vec::new(),
             invalid_families: Vec::new(),
+            fullwidth_punct: Vec::new(),
             families: Vec::new(),
             used_production: Vec::new(),
             test_only: Vec::new(),
@@ -1146,6 +1365,7 @@ mod tests {
             missing_static: Vec::new(),
             unregistered_dynamic: Vec::new(),
             invalid_families: Vec::new(),
+            fullwidth_punct: Vec::new(),
             families: Vec::new(),
             used_production: vec![("a.used".to_string(), vec!["crates/x.rs".to_string()])],
             test_only: Vec::new(),
@@ -1251,5 +1471,146 @@ mod tests {
     fn strip_plural_keeps_the_base_key() {
         assert_eq!(strip_plural("a.b.one"), "a.b");
         assert_eq!(strip_plural("a.bone"), "a.bone");
+    }
+
+    /// IR-G1c-05：`race.*` 值域覆盖两份随包快照里的全部可收集种族并上 `BG_TRIBE_RACES`，且两份字典无缺漏无孤儿。
+    #[test]
+    fn race_domain_covers_collectible_snapshot_races_and_bg_tribes() {
+        let root = util::repo_root().expect("定位仓库根目录");
+        let races = race_domain(&root).expect("读取快照与 BG_TRIBE_RACES 种族值域");
+        assert_eq!(
+            races,
+            [
+                "ABERRATION",
+                "ALL",
+                "BEAST",
+                "DEMON",
+                "DRAENEI",
+                "DRAGON",
+                "ELEMENTAL",
+                "MECH",
+                "MECHANICAL",
+                "MURLOC",
+                "NAGA",
+                "PIRATE",
+                "QUILBOAR",
+                "TOTEM",
+                "UNDEAD",
+            ]
+        );
+        for rel in ["locales/zh-CN.json", "locales/en-US.json"] {
+            let map = read_locale(&root, rel).expect("读取语言包");
+            let keys: Vec<String> = sorted_keys(&map)
+                .into_iter()
+                .filter(|k| k.starts_with("race."))
+                .collect();
+            assert_eq!(
+                family_domain_problems("race.", &races, &keys),
+                Vec::<String>::new(),
+                "{rel} 的 race.* 键应与快照可收集种族 ∪ BG_TRIBE_RACES 完全一致"
+            );
+        }
+    }
+
+    /// D1-10：`crates/hm-ui/src/` 生产字符串里的硬编码全角标点进门禁；注释、`#[cfg(test)]`（含串内花括号）、
+    /// 测试文件、非 hm-ui crate、字符字面量、`[hm-ui]` 调试日志、`.expect`/属性原因及 `fatal.rs` 内置双语回退不误报。
+    #[test]
+    fn d1_10_fullwidth_punct_flags_ui_strings_and_ignores_exempt_contexts() {
+        let zh_keys = vec!["fatal.stalled".to_string()];
+        let locale_keys: HashSet<String> = zh_keys.iter().cloned().collect();
+        let mut scan = scan_for(&locale_keys, &zh_keys);
+        let ui_src = [
+            "// 行注释里的全角标点：不应报警",
+            "/* 块注释里的全角标点，不应报警 */",
+            "#[expect(clippy::too_many_lines, reason = \"属性说明：结构要求\")]",
+            "fn view_demo(x: Option<i32>) -> (&'static str, char) {",
+            "    let _ = x.expect(\"内部不变式：不应为空\");",
+            "    log(\"[hm-ui] 调试日志：不面向用户\");",
+            "    let sep = '，';",
+            "    let a = \"状态：就绪\";",
+            "    let b = r#\"提示「卡池」\"#;",
+            "    let _ = (a, b);",
+            "    (\"ASCII, only: ok\", sep)",
+            "}",
+            "#[cfg(test)]",
+            "mod tests {",
+            "    fn t() {",
+            "        let _brace_in_str = \"测试串里的 } 与全角：不该提前结束 cfg(test)\";",
+            "        let _more = \"测试全角，不应报警\";",
+            "    }",
+            "}",
+            "fn after_tests() -> &'static str { \"测试块之后，仍要扫描\" }",
+        ]
+        .join("\n");
+        scan.scan_rust("crates/hm-ui/src/pages/demo.rs", &ui_src);
+        scan.scan_rust("crates/hm-ui/src/pages/demo_tests.rs", &ui_src);
+        scan.scan_rust(
+            "crates/hm-core/src/demo.rs",
+            "fn msg() -> &'static str { \"核心层：不受 hm-ui 门禁限制\" }",
+        );
+        scan.scan_rust(
+            "crates/hm-ui/src/fatal.rs",
+            r#"
+            fn f(dict: &I18n) -> (String, &'static str) {
+                let a = dict.text_or(
+                    "fatal.stalled",
+                    "The interface has stopped responding. 界面已停止响应，请重新载入。",
+                );
+                let bad = "未登记的硬编码：仍应报警";
+                (a, bad)
+            }
+            "#,
+        );
+        let found = dedup_pairs(scan.fullwidth_punct);
+        assert_eq!(
+            found,
+            [
+                (
+                    "crates/hm-ui/src/pages/demo.rs".to_string(),
+                    "\"状态：就绪\"".to_string(),
+                ),
+                (
+                    "crates/hm-ui/src/pages/demo.rs".to_string(),
+                    "\"提示「卡池」\"".to_string(),
+                ),
+                (
+                    "crates/hm-ui/src/pages/demo.rs".to_string(),
+                    "\"测试块之后，仍要扫描\"".to_string(),
+                ),
+                (
+                    "crates/hm-ui/src/fatal.rs".to_string(),
+                    "\"未登记的硬编码：仍应报警\"".to_string(),
+                ),
+            ]
+        );
+        let report = Report {
+            total_keys: 1,
+            placeholder_mismatch: Vec::new(),
+            only_zh: Vec::new(),
+            only_en: Vec::new(),
+            missing_static: Vec::new(),
+            unregistered_dynamic: Vec::new(),
+            invalid_families: Vec::new(),
+            fullwidth_punct: found,
+            families: Vec::new(),
+            used_production: Vec::new(),
+            test_only: Vec::new(),
+            unused: Vec::new(),
+        };
+        let problems = gate_problems(&report);
+        assert_eq!(problems.len(), 4);
+        assert!(
+            problems[0]
+                .contains("crates/hm-ui/src/pages/demo.rs 生产字符串含硬编码全角标点（D1-10）"),
+            "{problems:?}"
+        );
+        let json = report_json(&report);
+        assert_eq!(
+            json["fullwidthPunct"]
+                .as_array()
+                .expect("fullwidthPunct 数组")
+                .len(),
+            4
+        );
     }
 }
