@@ -1,14 +1,55 @@
 //! 对局中活卡动态池、观测发现选项与打出历史池解析。
 
+use std::num::NonZeroI64;
+
 use hm_contract::types::{
     CardQueryContext, DynamicRelatedBranchVM, DynamicRelatedKind, DynamicRelatedVM, MatchSide,
+    PoolSource,
 };
 
 use super::{CardRelatedContext, LiveDynamicCtx};
 use crate::tracker::assemble::Half;
+use crate::tracker::session::{ConstructedSession, SecretCastSlots};
 use crate::tracker::Tracker;
 
 impl Tracker {
+    pub(super) fn replicating_spore_history(&self, side: MatchSide) -> Option<DynamicRelatedVM> {
+        let remembered = self
+            .cs
+            .history
+            .replicating_spore_summons
+            .get(&self.related_player_id(side))?;
+        let cards: Vec<_> = remembered
+            .iter()
+            .filter_map(|(id, &copies)| Some((self.cards.get_by_alias(id)?.to_lite(), copies)))
+            .flat_map(|(card, copies)| std::iter::repeat_n(card, copies))
+            .collect();
+        (!cards.is_empty()).then_some(DynamicRelatedVM {
+            kind: DynamicRelatedKind::Genpool,
+            title_key: Some("pop.earlierPlaySummons".into()),
+            cards,
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn lightbug_bottle_note(
+        &self,
+        entity: i64,
+        side: MatchSide,
+    ) -> Option<hm_contract::presentation::UiText> {
+        use crate::card_id::{BOTTLED_LIGHTBUGS, LIGHTBUG};
+
+        let count = self.cs.lightbug_bottles.get(&entity).copied()??;
+        self.identified_hand_cards(side)
+            .iter()
+            .any(|(id, face)| *id == entity && *face == BOTTLED_LIGHTBUGS)
+            .then_some(())?;
+        let label = &self.cards.get(LIGHTBUG)?.name;
+        Some(hm_contract::presentation::UiText::raw(format!(
+            "{label} × {count}"
+        )))
+    }
+
     pub(super) fn resolve_special_entity_detail(
         &self,
         card_id: &str,
@@ -17,7 +58,12 @@ impl Tracker {
         played_pool: Option<&crate::tracker::session::PlayedPoolEvidence>,
         result: &mut CardRelatedContext,
     ) -> bool {
-        if crate::tracker::carress::tracks_spell_schools(card_id) {
+        if let Some(entity) = effect_entity {
+            if self.populate_kazakus_trial(card_id, query, entity, result) {
+                return true;
+            }
+        }
+        if self.tracks_spell_schools(card_id) {
             if let Some(held) = query.entity_id.filter(|entity| {
                 self.identified_hand_cards(query.side)
                     .iter()
@@ -33,7 +79,7 @@ impl Tracker {
                         .held_school_spells
                         .get(&held)
                         .map_or(&[][..], Vec::as_slice);
-                    result.condition_note = Some(if seen.len() >= 2 {
+                    result.condition_note = Some(if self.school_holder_ready(held, card_id) {
                         UiText::key(if card_id == "BE_171" {
                             "pop.primusReady"
                         } else {
@@ -116,12 +162,152 @@ impl Tracker {
         false
     }
 
+    pub(super) fn soloist_has_company(&self, query: &CardQueryContext) -> bool {
+        let Some(entity) = query.entity_id else {
+            return false;
+        };
+        let in_hand = match query.side {
+            MatchSide::Me => self.cs.my_hand.contains_key(&entity),
+            MatchSide::Opp => self.cs.opp_hand.contains_key(&entity),
+        };
+        let owner = self.related_player_id(query.side);
+        in_hand
+            && owner > 0
+            && self.cs.minions_in_play.iter().any(|(id, minion)| {
+                minion.controller == owner
+                    && !self
+                        .cs
+                        .board
+                        .get(id)
+                        .is_some_and(|state| state.flags.dormant)
+            })
+    }
+
+    pub(in crate::tracker) fn secret_cast_slots(&self, side: MatchSide) -> Option<SecretCastSlots> {
+        self.secret_cast_slots_in(&self.cs, side, self.related_player_id(side))
+    }
+
+    /// The parser can deliver the play after its POWER has already placed the Secret.
+    pub(in crate::tracker) fn opp_secret_cast_slots_before_play(
+        &self,
+        seq: NonZeroI64,
+        controller: i64,
+    ) -> Option<SecretCastSlots> {
+        self.secret_cast_slots_in(
+            self.session_before_root_play(seq.get())?,
+            MatchSide::Opp,
+            controller,
+        )
+    }
+
+    fn secret_cast_slots_in(
+        &self,
+        session: &ConstructedSession,
+        side: MatchSide,
+        owner: i64,
+    ) -> Option<SecretCastSlots> {
+        if owner <= 0 {
+            return None;
+        }
+        if session
+            .secret_zone_owners
+            .values()
+            .filter(|player| **player == owner)
+            .count()
+            >= 5
+        {
+            return Some(SecretCastSlots::Full);
+        }
+        // 28.0.2 was a server hotfix sharing the previous client build. Only later
+        // builds unambiguously include both that fix and The Nighthold's 27.4.1 fix.
+        session
+            .meta
+            .build_number
+            .filter(|build| *build >= 190_145)?;
+        let known = match side {
+            MatchSide::Me => &session.my_secret_cards,
+            MatchSide::Opp => &session.opp_known_secrets,
+        };
+        Some(SecretCastSlots::Open(
+            known
+                .values()
+                .map(|face| self.rules.normalize_secret_id(face))
+                .collect(),
+        ))
+    }
+
+    pub(super) fn restrict_secret_cast_pool(
+        &self,
+        id: &str,
+        ctx: &LiveDynamicCtx<'_>,
+        pool: &mut DynamicRelatedVM,
+    ) {
+        let current;
+        let active = if ctx.played_row {
+            // Playing a location and activating it are distinct actions.
+            if id == "WON_053t4" {
+                return;
+            }
+            ctx.last_play
+                .and_then(|play| play.secret_slots_at_play.as_ref())
+        } else {
+            current = self.secret_cast_slots(ctx.query.side);
+            current.as_ref()
+        };
+        match active {
+            Some(SecretCastSlots::Full) => pool.cards.clear(),
+            // Keysmith with five occupied slots skips its Discover. Its offer set
+            // with spare slots is separate from the random-cast exclusion rules.
+            Some(SecretCastSlots::Open(known)) if id != "GIL_116" && !known.is_empty() => {
+                pool.cards
+                    .retain(|card| !known.contains(&self.rules.normalize_secret_id(&card.card_id)));
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn resolve_live_card_dynamic(
         &self,
         id: &str,
         ctx: &LiveDynamicCtx<'_>,
     ) -> Option<DynamicRelatedVM> {
         let base_id = crate::card_id::strip_set_prefix(id);
+        if base_id == crate::card_id::SHALADRASSIL && ctx.query.side == MatchSide::Me {
+            if let Some(corrupted) = ctx
+                .query
+                .entity_id
+                .filter(|entity| {
+                    self.cs.my_hand.get(entity).is_some_and(|face| face == id)
+                        && !self.cs.pending_hand_exits.contains(entity)
+                })
+                .and_then(|entity| self.cs.hand_powered_up.get(&entity).copied())
+            {
+                return self.shaladrassil_form_pool(corrupted);
+            }
+        }
+        if id == crate::card_id::BEFUDDLED_SUMMONER && ctx.played_row {
+            // Historical rows use their recorded summon results.
+            return None;
+        }
+        if let Some(play) = ctx
+            .last_play
+            .filter(|play| !play.cthun_abilities.is_empty())
+        {
+            let cards: Vec<_> = play
+                .cthun_abilities
+                .iter()
+                .filter_map(|id| self.cards.get_by_alias(id))
+                .map(crate::cards_db::CardData::to_lite)
+                .collect();
+            if !cards.is_empty() {
+                return Some(DynamicRelatedVM {
+                    kind: DynamicRelatedKind::Genpool,
+                    title_key: Some("pop.playedChoice".to_owned()),
+                    cards,
+                    ..Default::default()
+                });
+            }
+        }
         if base_id == "WW_432"
             && ctx
                 .last_play
@@ -131,6 +317,42 @@ impl Tracker {
         }
         if base_id == crate::card_id::CHAINBREAKER_HOGGER && ctx.played_row {
             return self.dynamic_related_for(id, ctx.query.side, Some(ctx.last_play?.entity_id));
+        }
+        if ctx.played_row
+            && matches!(
+                base_id,
+                crate::card_id::ARCHIMONDE | crate::card_id::LYNESSA_SUNSORROW
+            )
+        {
+            let play = ctx.last_play?;
+            let (ids, source) = if base_id == crate::card_id::ARCHIMONDE {
+                (play.archimonde_prior_demons.as_deref()?, PoolSource::Played)
+            } else {
+                (play.lynessa_casts.as_deref()?, PoolSource::Cast)
+            };
+            let cards = ids
+                .iter()
+                .map(|id| {
+                    self.cards
+                        .get_by_alias(id)
+                        .map(crate::cards_db::CardData::to_lite)
+                })
+                .collect::<Option<_>>()?;
+            return Some(DynamicRelatedVM {
+                kind: DynamicRelatedKind::Genpool,
+                cards,
+                pool_source: Some(source),
+                ..DynamicRelatedVM::default()
+            });
+        }
+        if ctx.played_row
+            && matches!(
+                base_id,
+                crate::card_id::REPACKAGE | crate::card_id::REPACKAGED_BOX
+            )
+        {
+            let play = ctx.last_play?;
+            return self.repackage_play_details(base_id, play.entity_id, play.seq?);
         }
         if base_id == crate::card_id::AMALGAM_OF_THE_DEEP && ctx.query.side == MatchSide::Me {
             let entity = ctx.query.entity_id?;
@@ -160,8 +382,58 @@ impl Tracker {
                 return Some(pool);
             }
         }
+        if ctx.played_row && base_id == crate::card_id::VIOLET_TREASUREGILL {
+            // The played row reports its observed cast, independent of the current deck contents.
+            return None;
+        }
         if let Some(evidence) = ctx.played_pool {
             return self.played_pool_related(id, evidence);
+        }
+        if ctx.played_row && crate::card_id::uses_deck_minion_status(base_id) {
+            let has_minion = ctx.last_play.and_then(|play| play.deck_had_minion);
+            return self.deck_minion_pool(id, ctx.query.side, has_minion);
+        }
+        if ctx.played_row && base_id == crate::card_id::DRAGONQUEEN_ALEXSTRASZA {
+            if ctx.last_play.is_some_and(|play| play.deck_had_duplicates) {
+                return None;
+            }
+            return self.related_filter(
+                id,
+                self.rules.gen_pool_of(id)?,
+                ctx.query.side,
+                ctx.effect_entity,
+            );
+        }
+        if ctx.played_row
+            && (crate::card_id::discovers_into_hand_from_deck(id)
+                || crate::card_id::deck_discover_copy_limit(id).is_some()
+                || matches!(
+                    base_id,
+                    crate::card_id::GUITAR_SOLOIST
+                        | crate::card_id::PRISMATIC_LENS
+                        | crate::card_id::SAXOPHONE_SOLOIST
+                        | crate::card_id::AZURE_OATHSTONE
+                        | crate::card_id::HIPSTER
+                ))
+        {
+            return None;
+        }
+        if ctx.played_row && base_id == crate::card_id::HARMONICA_SOLOIST {
+            // Opponent logs can hide all three offers and delay the creator tag.
+            // A Secret entering during this exact battlecry still supports a preview.
+            let play = ctx.last_play?;
+            let seq = play.seq?;
+            let actor = self.cs.secret_hand_origins.values().find_map(|birth| {
+                birth.pending_direct_actor.as_deref().filter(|_| {
+                    birth.source == id
+                        && birth.entity == play.entity_id
+                        && birth.action == Some(seq)
+                })
+            })?;
+            if !self.supports_opponent_creator_pool() {
+                return None;
+            }
+            return self.related_filter_for_birth(id, self.rules.gen_pool_of(id)?, Some(actor));
         }
         // Each of these spells has one generating option. A received card above
         // also covers combined effects, even when no single option was logged.
@@ -201,6 +473,8 @@ impl Tracker {
                         | "JAIL_379"
                         | "BE_251"
                         | "JAIL_377"
+                        | "BOT_254"
+                        | crate::card_id::INFEST_THE_SCULLERY
                         | "TTN_485"
                         | "RLK_545"
                 )
@@ -223,7 +497,7 @@ impl Tracker {
                         | crate::card_id::RAITH_VAN_GEIST
                 )
                 || crate::card_id::is_deck_generation_source(base_id)
-                || crate::card_id::discovers_at_remaining_mana(id))
+                || crate::card_id::discovers_at_resolved_cost(id))
         {
             return None;
         }
@@ -255,6 +529,22 @@ impl Tracker {
                     return None;
                 }
             }
+        }
+        if ctx.played_row
+            && self
+                .rules
+                .card_families()
+                .is_some_and(|f| f.uses_discovery_hero_at_play(id))
+        {
+            let hero = ctx.last_play?.discovery_hero_at_play.as_deref()?;
+            hero.class.as_ref()?;
+            return self.related_filter_for_hero(
+                id,
+                self.rules.gen_pool_of(id)?,
+                ctx.query.side,
+                hero,
+                ctx.effect_entity,
+            );
         }
         self.dynamic_related_inner(
             id,
@@ -307,22 +597,78 @@ impl Tracker {
         }
         let entity = query.entity_id.filter(|entity| *entity > 0)?;
         let player = self.local_player_id()?;
-        let choice = self.cs.discover.as_ref().filter(|choice| {
-            choice.player_id == Some(player)
-                && ((choice.source_entity_id == Some(entity)
-                    && choice.source_card_id.as_deref() == Some(id))
-                    || (choice.originating_entity_id == Some(entity)
-                        && choice.originating_card_id.as_deref() == Some(id)))
-                && !choice.cards.is_empty()
-        })?;
+        if id == crate::card_id::ULUU
+            && self.cs.my_hand.get(&entity).map(String::as_str) == Some(id)
+            && !self.cs.pending_hand_exits.contains(&entity)
+        {
+            if let Some((_, faces)) = self.cs.uluu_choices.get(&entity).filter(|(turn, _)| {
+                *turn == self.cs.game.turn
+                    || (turn.checked_add(1) == Some(self.cs.game.turn)
+                        && self.cs.current_player_at_turn > 0
+                        && self.cs.current_player_at_turn != player)
+            }) {
+                let cards = faces
+                    .iter()
+                    .map(|face| self.cards.get_by_alias(face).map(|card| card.to_lite()))
+                    .collect::<Option<Vec<_>>>()?;
+                return Some(DynamicRelatedVM {
+                    kind: DynamicRelatedKind::Genpool,
+                    title_key: Some("pop.arenaObservedChoices".into()),
+                    cards,
+                    ..Default::default()
+                });
+            }
+        }
+        let choice = self
+            .cs
+            .discover
+            .as_ref()
+            .filter(|choice| {
+                choice.player_id == Some(player)
+                    && ((choice.source_entity_id == Some(entity)
+                        && choice.source_card_id.as_deref() == Some(id))
+                        || (choice.originating_entity_id == Some(entity)
+                            && choice.originating_card_id.as_deref() == Some(id)))
+                    && !choice.cards.is_empty()
+            })
+            .or_else(|| {
+                if id != crate::card_id::FIRST_CORRUPTED {
+                    return None;
+                }
+                self.cs
+                    .minions_in_play
+                    .get(&entity)
+                    .filter(|minion| minion.controller == player && minion.card_id == id)?;
+                self.cs.first_corrupted_offers.get(&entity)
+            })?;
+        // A parent may open the same panel for a spell it triggered. Use the actual
+        // Discover source to describe the selected minion, never its attached Dark Gift.
+        let source = choice
+            .source_card_id
+            .as_deref()
+            .map(crate::card_id::strip_set_prefix);
+        let build = self.cs.meta.build_number;
+        let bonus = source.and_then(|id| crate::card_id::discover_stat_bonus(id, build));
+        let discount = source.and_then(|id| {
+            self.caster_generation_discount(id).or_else(|| {
+                (self.cs.hand_powered_up.get(&entity) == Some(&true)
+                    && !self.cs.pending_hand_exits.contains(&entity))
+                .then(|| crate::card_id::powered_discover_cost_delta(id).map(|delta| -delta))
+                .flatten()
+            })
+        });
+        let offered_face = |id: &str| {
+            let mut face = self.cards.get_by_alias(id)?.to_lite();
+            if face.card_type.as_deref() == Some("MINION") {
+                face.generation_stat_bonus = bonus;
+            }
+            face.generation_discount = discount;
+            Some(face)
+        };
         let cards: Vec<_> = choice
             .cards
             .iter()
-            .filter_map(|option| {
-                self.cards
-                    .get_by_alias(option.displayed_card().1)
-                    .map(|card| card.to_lite())
-            })
+            .filter_map(|option| offered_face(option.displayed_card().1))
             .collect();
         let unknown = choice.cards.len() - cards.len();
         // Keep the actual choices in cards. Each branch shows the two faces of one offer.
@@ -336,11 +682,11 @@ impl Tracker {
                     .iter()
                     .enumerate()
                     .map(|(index, option)| {
-                        let mut faces = Vec::with_capacity(2);
-                        let mut missing = 0;
-                        for id in std::iter::once(option.displayed_card().1)
-                            .chain(option.offered_gift().map(|(_, gift_id)| gift_id))
-                        {
+                        let mut faces: Vec<_> = offered_face(option.displayed_card().1)
+                            .into_iter()
+                            .collect();
+                        let mut missing = i64::from(faces.is_empty());
+                        if let Some((_, id)) = option.offered_gift() {
                             if let Some(card) = self.cards.get_by_alias(id) {
                                 faces.push(card.to_lite());
                             } else {
@@ -579,6 +925,7 @@ impl Tracker {
         use crate::tracker::session::PlayedPoolEvidence;
 
         match evidence {
+            PlayedPoolEvidence::DeckDiscover(pool) => Some((**pool).clone()),
             PlayedPoolEvidence::HandTransforms {
                 effect,
                 hero,
@@ -627,6 +974,25 @@ impl Tracker {
                 play.targets.iter().map(String::as_str),
             ),
             PlayedPoolEvidence::FinsCopies(_) => self.dynamic_related_for(id, MatchSide::Opp, None),
+            PlayedPoolEvidence::TomeDecoded(card_id) => {
+                let decoded = self.cards.get_by_alias(card_id)?;
+                Some(DynamicRelatedVM {
+                    kind: DynamicRelatedKind::Genpool,
+                    title_key: Some("pop.pool_handTransformRevealed".into()),
+                    cards: vec![decoded.to_lite()],
+                    ..Default::default()
+                })
+            }
+            PlayedPoolEvidence::OathstoneAtCast(ids) => Some(DynamicRelatedVM {
+                kind: DynamicRelatedKind::Genpool,
+                pool_source: Some(PoolSource::Died),
+                cards: ids
+                    .iter()
+                    .filter_map(|id| self.cards.get_by_alias(id))
+                    .map(|card| card.to_lite())
+                    .collect(),
+                ..Default::default()
+            }),
             PlayedPoolEvidence::RebornAtBattlecry(ids) => {
                 let cards: Vec<_> = ids
                     .iter()
@@ -724,6 +1090,11 @@ impl Tracker {
             }
             PlayedPoolEvidence::Creator { actor, .. }
             | PlayedPoolEvidence::Alarashi { actor, .. } => {
+                if id == crate::card_id::RITUAL_OF_SUBJUGATION {
+                    if let Some(pool) = self.ritual_copy_pool(actor, None) {
+                        return Some(pool);
+                    }
+                }
                 if id == crate::card_id::MUROZOND {
                     return self.murozond_related(None);
                 }
@@ -731,9 +1102,20 @@ impl Tracker {
                     return self.tinker_related(actor.side, actor.hero.class.as_deref(), true);
                 }
                 let source = actor.displayed_source?;
-                let filter = if id == crate::card_id::ARCHAEDAS {
+                let perjury_trigger = crate::card_id::strip_set_prefix(id)
+                    == crate::card_id::PERJURY
+                    && matches!(
+                        actor.action,
+                        Some(crate::tracker::session::CreatorPoolAction::Trigger(_))
+                    )
+                    && self.supports_opponent_creator_pool();
+                let filter = if matches!(
+                    id,
+                    crate::card_id::ARCHAEDAS | crate::card_id::SAXOPHONE_SOLOIST
+                ) || perjury_trigger
+                {
                     self.rules.gen_pool_of(id)
-                } else if crate::card_id::discovers_at_remaining_mana(id)
+                } else if crate::card_id::discovers_at_resolved_cost(id)
                     || id == crate::card_id::NIGHTMARE_FUEL
                 {
                     self.shared_creator_filter(id, source)
@@ -779,6 +1161,31 @@ impl Tracker {
                 cards: vec![self.cards.get_by_alias(card)?.to_lite()],
                 ..DynamicRelatedVM::default()
             }),
+            PlayedPoolEvidence::OrderedDraws { effect, batches } => {
+                if crate::events::OrderedDraw::from_card(id) != Some(*effect) {
+                    return None;
+                }
+                let slots = batches.values().flatten();
+                let count = slots.clone().count();
+                let cards: Vec<_> = slots
+                    .filter_map(|slot| self.cards.get_by_alias(slot.face.as_deref()?))
+                    .map(|card| card.to_lite())
+                    .collect();
+                let unknown = count - cards.len();
+                Some(DynamicRelatedVM {
+                    kind: DynamicRelatedKind::Drawpool,
+                    title_key: Some(
+                        match effect {
+                            crate::events::OrderedDraw::GuitarSoloist => "pop.soloistCardsDrawn",
+                            crate::events::OrderedDraw::PrismaticLens => "pop.pool_oppDraws",
+                        }
+                        .into(),
+                    ),
+                    unknown_count: (unknown > 0).then_some(unknown as i64),
+                    cards,
+                    ..Default::default()
+                })
+            }
             PlayedPoolEvidence::Ambiguous => None,
         }
     }

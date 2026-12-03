@@ -8,11 +8,14 @@ use crate::card_id::{strip_set_prefix, CHATTY_MACAW};
 use crate::cards_db::{CardData, CardPoolFormat, CardsDb};
 
 use super::gen_pool::{
-    card_matches_gen_pool, discover_source_class_on_empty_pool, gen_pool_card_of,
-    gen_pool_needs_klass, GenPoolCostState, GenPoolSource,
+    card_matches_gen_pool, discover_source_class_on_empty_pool, exclude_gen_pool_self,
+    gen_pool_card_of, gen_pool_needs_klass, GenPoolCostState, GenPoolSource,
 };
 use super::highlights::{enemy_target_quickdraw, HighlightZone};
-use super::pools::{card_matches_draw_pool, deck_list_supports, draw_pool_card_of, DrawPoolFilter};
+use super::pools::{
+    card_matches_draw_pool, deck_list_supports, draw_pool_card_of, BoardAlly, DrawPoolFilter,
+    HandCondition,
+};
 use super::RuleSet;
 
 /// Whether one card supports the other when both are drafted. This uses eligibility,
@@ -52,9 +55,26 @@ pub fn arena_draft_condition(
     left: &str,
     right: &str,
 ) -> Option<ArenaDraftCondition> {
-    const ATTACK_TRIGGER_WEAPONS: &[&str] = &["BE_349", "BE_552", "BE_771"];
+    let families = rules.map(RuleSet::card_families);
     let (left_id, right_id) = (strip_set_prefix(left), strip_set_prefix(right));
-    for (source, partner) in [(left_id, right), (right_id, left)] {
+    for (source, partner) in [(left, right), (right, left)] {
+        if let Some(HandCondition::FriendlyMinion(ally)) =
+            rules.and_then(|rules| rules.hand_condition_of(source))
+        {
+            let requirement = match ally {
+                BoardAlly::Mech => Some(("MECHANICAL", ArenaDraftCondition::ControlMech)),
+                BoardAlly::Murloc => Some(("MURLOC", ArenaDraftCondition::ControlMurloc)),
+                BoardAlly::Treant => None, // Treant suppliers are resolved by ArenaDraftGeneration.
+            };
+            if let Some((race, condition)) = requirement {
+                if cards.get_by_alias(partner).is_some_and(|card| {
+                    card.card_type.as_deref() == Some("MINION") && card.has_race(race)
+                }) {
+                    return Some(condition);
+                }
+            }
+        }
+        let source = strip_set_prefix(source);
         if uses_outcast_in_hand(source)
             && rules
                 .is_some_and(|r| r.highlight_mechanic_contains("GENERATES_OUTCAST_CARD", partner))
@@ -78,9 +98,9 @@ pub fn arena_draft_condition(
     if let (CHATTY_MACAW, other) | (other, CHATTY_MACAW) = (left_id, right_id) {
         return macaw_quickdraw_condition(other);
     }
-    let other = if ATTACK_TRIGGER_WEAPONS.contains(&left_id) {
+    let other = if families.is_some_and(|f| f.is_arena_attack_trigger_weapon(left_id)) {
         Some(right)
-    } else if ATTACK_TRIGGER_WEAPONS.contains(&right_id) {
+    } else if families.is_some_and(|f| f.is_arena_attack_trigger_weapon(right_id)) {
         Some(left)
     } else {
         None
@@ -88,12 +108,7 @@ pub fn arena_draft_condition(
     if let Some(card) = other.and_then(|id| cards.get_by_alias(id)) {
         return match card.card_type.as_deref() {
             Some("WEAPON") => Some(ArenaDraftCondition::WeaponSlot),
-            Some("MINION")
-                if matches!(
-                    strip_set_prefix(&card.id),
-                    "BE_855" | "END_006" | "VAC_927" | "VAC_930" | "WW_407" | "WW_419" | "YOG_521"
-                ) =>
-            {
+            Some("MINION") if families.is_some_and(|f| f.is_arena_hero_attack_minion(&card.id)) => {
                 Some(ArenaDraftCondition::HeroAttackBonus)
             }
             _ => None,
@@ -104,19 +119,9 @@ pub fn arena_draft_condition(
         _ => return None,
     };
     // Tide Pools discovers a spell to hand. These cards benefit if the player casts it.
-    matches!(
-        receiver,
-        "DEEP_004"
-            | "EX1_559"
-            | "TIME_013"
-            | "TTN_800"
-            | "VAC_304"
-            | "YOG_411"
-            | "YOG_518"
-            | "YOG_521"
-            | "YOG_528"
-    )
-    .then_some(ArenaDraftCondition::DiscoverThenCast)
+    families
+        .is_some_and(|f| f.is_arena_tide_pools_payoff(receiver))
+        .then_some(ArenaDraftCondition::DiscoverThenCast)
 }
 
 /// Generation relationships depend on the season, class and drafted deck.
@@ -163,8 +168,8 @@ impl<'a> ArenaDraftGeneration<'a> {
             .collect();
         if season_known && available().any(|id| strip_set_prefix(id) == "DRG_024") {
             if let Some(filter) = rules.gen_pool_of("DRG_024") {
-                result.pirate_names = cards
-                    .collectible_pool(filter, CardPoolFormat::Arena, None)
+                let pirates = cards.collectible_pool(filter, CardPoolFormat::Arena, None);
+                result.pirate_names = exclude_gen_pool_self("DRG_024", filter, pirates)
                     .into_iter()
                     .map(|card| card.name)
                     .collect();
@@ -411,46 +416,41 @@ fn draw_target(source: &str, target: &CardData, filter: &DrawPoolFilter) -> bool
 /// Printed effects shared by the selected Arena cards. The in-game highlight may depend
 /// on earlier plays, but during drafting the question is which cards can supply the effect.
 fn draft_effect(rules: Option<&RuleSet>, source: &str, target: &CardData) -> bool {
+    if source == CHATTY_MACAW {
+        return rules.is_some_and(|r| r.is_enemy_target_spell(target));
+    }
+    let Some(effect) = rules.and_then(|r| r.card_families().arena_draft_effect(source)) else {
+        return false;
+    };
     let minion = target.card_type.as_deref() == Some("MINION");
     let spell = target.card_type.as_deref() == Some("SPELL");
     let school = target.spell_school.as_deref();
-    match source {
-        // Hand cost reduction, next-spell effects, or finding a spell from the deck.
-        "DEEP_004" | "EX1_559" | "TIME_013" | "TTN_735" | "TTN_800" | "TTN_955" | "VAC_304"
-        | "VAC_443" | "VAC_522" | "WW_383" | "WW_384" | "YOG_411" | "YOG_518" | "YOG_521"
-        | "YOG_528" => spell,
-        "WW_027" => minion && target.races.as_ref().is_some_and(|races| !races.is_empty()),
-        "VAC_449" => spell && school.is_some_and(|school| school != "NONE" && !school.is_empty()),
-        CHATTY_MACAW => rules.is_some_and(|r| r.is_enemy_target_spell(target)),
-        "BE_017" | "BE_541" | "BE_852" => minion && target.has_mechanic("DEATHRATTLE"),
-        "BE_012" | "BE_221" | "BE_222" | "BE_993" => spell && school == Some("SHADOW"),
-        "BAR_878" | "BE_143" | "BE_146" => spell && school == Some("HOLY"),
-        "TTN_801" => spell && school == Some("NATURE"),
-        "WW_091" => spell && school == Some("FEL"),
-        "CATA_EVENT_002" => spell && school == Some("FIRE"),
-        "TIME_852" => (minion && target.has_race("DRAGON")) || (spell && school == Some("ARCANE")),
-        "KAR_062" | "TIME_006" | "TIME_EVENT_301" | "WW_822" | "WW_825" => {
-            minion && target.has_race("DRAGON")
+    use super::card_families::ArenaDraftEffect as E;
+    match effect {
+        E::Spell => spell,
+        E::TribalMinion => minion && target.races.as_ref().is_some_and(|races| !races.is_empty()),
+        E::SchooledSpell => spell && school.is_some_and(|school| school != "NONE" && !school.is_empty()),
+        E::DeathrattleMinion => minion && target.has_mechanic("DEATHRATTLE"),
+        E::ShadowSpell => spell && school == Some("SHADOW"),
+        E::HolySpell => spell && school == Some("HOLY"),
+        E::NatureSpell => spell && school == Some("NATURE"),
+        E::FelSpell => spell && school == Some("FEL"),
+        E::FireSpell => spell && school == Some("FIRE"),
+        E::DragonOrArcaneSpell => {
+            (minion && target.has_race("DRAGON")) || (spell && school == Some("ARCANE"))
         }
-        "BE_588" | "TTN_728" | "TTN_730" | "TTN_920" => minion && target.has_race("MECHANICAL"),
-        "RLK_116" | "TIME_616" => minion && target.has_race("UNDEAD"),
-        "BE_565" => minion && target.has_mechanic("RUSH"),
-        // Khaz'goroth's Titanforge ability draws a weapon.
-        "END_002" | "TTN_415" => target.card_type.as_deref() == Some("WEAPON"),
-        "TTN_088" => spell && target.has_mechanic("SECRET"),
-        "WW_387" => target.cost == 1,
-        "WW_404" => minion && target.has_race("NAGA"),
-        "WW_901" => target.cost == 2,
-        "WW_324" | "WW_349" | "WW_356" | "WW_375" | "WW_413" | "WW_437" => {
-            target.has_mechanic("EXCAVATE")
-        }
-        "TIME_EVENT_997" | "VAC_439" => target.card_type.as_deref() == Some("LOCATION"),
-        "WW_433" => target.cost == 3,
-        // Elemental summon, hand buffs, cost reduction, and played-Elemental conditions.
-        "BE_209" | "DEEP_034" | "DEEP_036" | "TTN_095" | "TTN_475" | "VAC_442" | "WW_024"
-        | "WW_025" | "WW_026" | "WW_326" | "WW_424" | "WW_428" | "YOG_519" => {
-            minion && target.has_race("ELEMENTAL")
-        }
-        _ => false,
+        E::DragonMinion => minion && target.has_race("DRAGON"),
+        E::MechMinion => minion && target.has_race("MECHANICAL"),
+        E::UndeadMinion => minion && target.has_race("UNDEAD"),
+        E::RushMinion => minion && target.has_mechanic("RUSH"),
+        E::Weapon => target.card_type.as_deref() == Some("WEAPON"),
+        E::SecretSpell => spell && target.has_mechanic("SECRET"),
+        E::Cost1 => target.cost == 1,
+        E::NagaMinion => minion && target.has_race("NAGA"),
+        E::Cost2 => target.cost == 2,
+        E::Excavate => target.has_mechanic("EXCAVATE"),
+        E::Location => target.card_type.as_deref() == Some("LOCATION"),
+        E::Cost3 => target.cost == 3,
+        E::ElementalMinion => minion && target.has_race("ELEMENTAL"),
     }
 }

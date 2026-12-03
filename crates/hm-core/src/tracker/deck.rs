@@ -5,10 +5,12 @@ use crate::deckstring::{decode_deckstring, extract_deckstring};
 use crate::rules::deck_model::SideboardKind;
 use hm_contract::types::{
     CardLiteVM, CardVM, CreatedCardVM, DeckPosition, DeckPositionNamed, DeckRunes, DeckSource,
-    DeckVM, OwnHandCardVM, SideboardGroupVM,
+    DeckVM, MatchSide, OwnHandCardVM, SideboardGroupVM,
 };
 
-use super::model::{deck_known_vms, known_at_deck_edge, replay_deck_history, sideboard_remaining};
+use super::model::{
+    deck_known_vms_with_cost, known_at_deck_edge, replay_deck_history, sideboard_remaining,
+};
 use super::{DeckCandidate, Tracker};
 
 /// 卡组码解码结果及备牌区条目，
@@ -16,6 +18,120 @@ use super::{DeckCandidate, Tracker};
 pub use crate::deckstring::{DeckDefinition as DecodedDeck, SideboardCard};
 
 impl Tracker {
+    /// Entities currently carrying the public replacement enchantment that sets base cost to five.
+    pub(super) fn fires_of_zin_azshari_targets(&self) -> std::collections::HashSet<i64> {
+        if self.cs.ench_parent.is_empty() || self.cs.ench_cards.is_empty() {
+            return std::collections::HashSet::new();
+        }
+        self.cs
+            .ench_parent
+            .iter()
+            .filter_map(|(enchantment, &target)| {
+                (self.cs.ench_cards.get(enchantment).map(String::as_str) == Some("TSC_944e"))
+                    .then_some(target)
+            })
+            .collect()
+    }
+
+    /// Project public placements alongside identified deck copies. Hidden faces
+    /// belong only to the panel; rules that require actual identities still
+    /// read the card ledger.
+    pub(super) fn visible_deck_cards(
+        &self,
+        side: MatchSide,
+    ) -> Vec<hm_contract::types::DeckKnownCardVM> {
+        use hm_contract::types::{DeckKnownCardVM, DeckKnownSource, UiText};
+        let (ends, count) = match side {
+            MatchSide::Me => (&self.cs.history.deck_ends.mine, self.cs.counts.deck.mine),
+            MatchSide::Opp => (&self.cs.history.deck_ends.opp, self.cs.counts.deck.opp),
+        };
+        let fires_targets = self.fires_of_zin_azshari_targets();
+        let mut rows = deck_known_vms_with_cost(
+            &self.deck_known_with_beatrix(side),
+            &*self.cards,
+            count,
+            |entity, entry, cost| {
+                if let Some(observed) = entry.observed_cost {
+                    return self.observed_old_god_cost(side, entity, &entry.card_id, observed);
+                }
+                let cost = if fires_targets.contains(&entity) {
+                    5
+                } else {
+                    cost
+                };
+                let reduction = self.old_god_cost_reduction(side, &entry.card_id);
+                if reduction > 0 {
+                    cost.saturating_sub(reduction).max(0)
+                } else {
+                    cost
+                }
+            },
+        );
+        let exact_top = ends.top_card();
+        if ends.origins.is_empty() && exact_top.is_none() {
+            return rows;
+        }
+        let mut placed_top = None;
+        let mut placed_bottom = None;
+        for (&entity, origin) in &ends.origins {
+            if !origin.confirmed {
+                continue;
+            }
+            let (source, kind, hidden_name) = origin.effect.description();
+            let row = if let Some(row) = rows.iter_mut().find(|r| r.entity_id == Some(entity)) {
+                if self
+                    .cards
+                    .get_by_alias(&row.card_id)
+                    .and_then(|c| c.card_type.as_deref())
+                    .is_some_and(|face| face != kind)
+                {
+                    continue;
+                }
+                row
+            } else {
+                rows.push(DeckKnownCardVM {
+                    entity_id: Some(entity),
+                    cost: -1,
+                    card_type: Some(kind.into()),
+                    name_text: Some(UiText::key(hidden_name)),
+                    ..Default::default()
+                });
+                rows.last_mut().expect("just inserted")
+            };
+            row.source = DeckKnownSource::PlacedByEffect;
+            row.source_text = self
+                .cards
+                .get_by_alias(source)
+                .map(|card| UiText::raw(card.name.clone()));
+            let edge = ends.exact_edge(entity);
+            match edge {
+                Some(DeckPositionNamed::Top) => placed_top = Some(entity),
+                Some(DeckPositionNamed::Bottom) => placed_bottom = Some(entity),
+                None => {}
+            }
+            row.position = edge
+                .map(DeckPosition::Named)
+                .or_else(|| row.position.filter(|p| matches!(p, DeckPosition::Index(_))));
+        }
+        // An older public face may still carry its last reported edge. Only
+        // one physical copy can occupy the exact location just confirmed.
+        for row in &mut rows {
+            if row.position.is_none() && exact_top.is_some() && row.entity_id == exact_top {
+                row.position = Some(DeckPosition::Named(DeckPositionNamed::Top));
+            }
+            let occupied = match row.position {
+                Some(DeckPosition::Named(DeckPositionNamed::Top)) => placed_top,
+                Some(DeckPosition::Named(DeckPositionNamed::Bottom)) => placed_bottom,
+                _ => None,
+            };
+            if occupied.is_some() && occupied != row.entity_id {
+                row.position = None;
+            }
+        }
+        rows.sort_by_key(|row| super::model::deck_known_order(row.position));
+        rows
+    }
+
     /// 自动检测候选。
     pub(crate) fn auto_candidate(&self) -> Option<DeckCandidate> {
         if !self.settings.auto_detect_deck {
@@ -245,6 +361,14 @@ impl Tracker {
                 || !self.cs.my_secret_cards.is_empty()
                 || !self.cs.history.deck_known.mine.is_empty()
                 || self
+                    .cs
+                    .history
+                    .deck_ends
+                    .mine
+                    .origins
+                    .values()
+                    .any(|origin| origin.confirmed)
+                || self
                     .beatrix_deck_faces(hm_contract::types::MatchSide::Me)
                     .next()
                     .is_some());
@@ -416,11 +540,7 @@ impl Tracker {
                 None
             };
 
-        let deck_known = deck_known_vms(
-            &self.deck_known_with_beatrix(hm_contract::types::MatchSide::Me),
-            &*self.cards,
-            self.cs.counts.deck.mine,
-        );
+        let deck_known = self.visible_deck_cards(hm_contract::types::MatchSide::Me);
         let mut unknown_count = self.unknown_in_deck_count();
         if unknown_count > 0 && !deck_known.is_empty() {
             // The list and the entity ledger can describe the same copies.
@@ -436,7 +556,7 @@ impl Tracker {
                     .map_or(row.card_id.as_str(), |c| c.id.as_str());
                 *listed.entry(face).or_default() += row.count;
             }
-            for row in &deck_known {
+            for row in deck_known.iter().filter(|row| !row.card_id.is_empty()) {
                 let face = self
                     .cards
                     .get_by_alias(&row.card_id)
@@ -497,6 +617,7 @@ impl Tracker {
         if !self.cs.game.in_game || self.cs.my_hand.is_empty() {
             return None;
         }
+        let fires_targets = self.fires_of_zin_azshari_targets();
         let mut hand: Vec<_> = self
             .cs
             .my_hand
@@ -511,23 +632,24 @@ impl Tracker {
                     .get(&entity)
                     .copied()
                     .filter(|cost| *cost >= 0)
-                    .or(base_cost);
+                    .map(|cost| self.observed_old_god_cost(MatchSide::Me, entity, card_id, cost))
+                    .or_else(|| {
+                        let reduction = self.old_god_cost_reduction(MatchSide::Me, card_id);
+                        fires_targets
+                            .contains(&entity)
+                            .then_some(5)
+                            .or(base_cost)
+                            .map(|base| base.saturating_sub(reduction).max(0))
+                    });
                 OwnHandCardVM {
                     condition_met: match crate::card_id::strip_set_prefix(card_id) {
                         "WC_803" => self
                             .healed_this_turn(hm_contract::types::MatchSide::Me)
                             .then(|| hm_contract::presentation::UiText::key("cond.healedThisTurn")),
-                        "TIME_890t" => self
-                            .cs
-                            .minions_in_play
-                            .values()
-                            .any(|m| {
-                                self.cs.my_player_id > 0
-                                    && m.controller == self.cs.my_player_id
-                                    && crate::card_id::strip_set_prefix(&m.card_id) == "TIME_890"
-                            })
-                            .then(|| hm_contract::presentation::UiText::key("cond.controlMedivh")),
-                        _ => self.condition_met_reason(card_id),
+                        _ => self
+                            .medivh_cost_condition(MatchSide::Me, card_id)
+                            .map(hm_contract::presentation::UiText::key)
+                            .or_else(|| self.condition_met_reason_at(card_id, Some(entity))),
                     },
                     entity_id: entity,
                     card_id: card_id.clone(),
@@ -563,8 +685,8 @@ impl Tracker {
                         .cs
                         .hand_temporary
                         .get(&entity)
-                        .copied()
-                        .filter(|value| *value),
+                        .is_some_and(|state| state.active())
+                        .then_some(true),
                 }
             })
             .collect();

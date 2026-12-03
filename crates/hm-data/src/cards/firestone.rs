@@ -25,13 +25,25 @@ const MAX_GROUPS: usize = 400;
 const MAX_GROUP_CARDS: usize = 400;
 
 /// 本机 Firestone 扩展的一份可解包安装。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct FirestoneInstall {
     pub version: String,
     pub dir: PathBuf,
     pub related_js: PathBuf,
     pub main_js: Option<PathBuf>,
+    related_src: Option<String>,
 }
+
+impl PartialEq for FirestoneInstall {
+    fn eq(&self, other: &Self) -> bool {
+        self.version == other.version
+            && self.dir == other.dir
+            && self.related_js == other.related_js
+            && self.main_js == other.main_js
+    }
+}
+
+impl Eq for FirestoneInstall {}
 
 /// 安装发现 / chunk 读取失败，或关联表的形状认不出。错误文本会直接进启动日志，必须带已检查的路径或表名。
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -226,33 +238,75 @@ fn is_numeric_version_dir(name: &str) -> bool {
             .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
 }
 
-fn newest_js(dir: &Path, prefix: &str) -> Result<Option<PathBuf>, FirestoneExtractError> {
-    let entries = std::fs::read_dir(dir).map_err(|e| {
-        FirestoneExtractError::Read(format!("read directory {}: {e}", dir.display()))
-    })?;
-    let mut hits: Vec<(PathBuf, SystemTime, u64)> = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|e| {
-            FirestoneExtractError::Read(format!("enumerate directory {}: {e}", dir.display()))
-        })?;
+/// Webpack uses numbered chunks; newer bundles keep the plain related-card table in a worker.
+fn install_scripts(
+    files_dir: &Path,
+) -> Result<(PathBuf, Option<PathBuf>, String), FirestoneExtractError> {
+    let read_error = |path: &Path, err: std::io::Error| {
+        FirestoneExtractError::Read(format!("{}: {err}", path.display()))
+    };
+    let mut main_scripts = Vec::new();
+    let mut chunks = Vec::new();
+    for entry in std::fs::read_dir(files_dir).map_err(|e| read_error(files_dir, e))? {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(err) => {
+                tracing::warn!(
+                    "[firestone] skip unreadable dir entry in {}: {err}",
+                    files_dir.display()
+                );
+                continue;
+            }
+        };
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if !name.starts_with(prefix) || !name.ends_with(".js") {
+        if !name.ends_with(".js") {
             continue;
         }
-        let meta = entry.metadata().map_err(|e| {
-            FirestoneExtractError::Read(format!("stat {}: {e}", entry.path().display()))
-        })?;
-        if meta.is_file() {
-            hits.push((
-                entry.path(),
-                meta.modified().unwrap_or(UNIX_EPOCH),
-                meta.len(),
-            ));
+        let main = name.starts_with("main.") || name.starts_with("main-");
+        let chunk = name.starts_with("worker-")
+            || name.split_once('.').is_some_and(|(n, _)| n.parse::<u32>().is_ok());
+        if !(main || chunk) {
+            continue;
+        }
+        let path = entry.path();
+        let meta = match entry.metadata() {
+            Ok(meta) => meta,
+            Err(err) => {
+                tracing::warn!("[firestone] skip unreadable metadata {}: {err}", path.display());
+                continue;
+            }
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        if main {
+            main_scripts.push((meta.modified().unwrap_or(UNIX_EPOCH), path));
+        } else {
+            chunks.push((meta.len(), path));
         }
     }
-    hits.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.2.cmp(&a.2)));
-    Ok(hits.into_iter().next().map(|(path, _, _)| path))
+    main_scripts.sort();
+    let main_js = main_scripts.pop().map(|(_, path)| path);
+    // Prefer the small, standalone table over worker/main variants that lower the same
+    // declaration into __spreadProps calls. Hashes and chunk numbers vary on every release.
+    chunks.sort();
+    for path in chunks.iter().map(|(_, path)| path).chain(main_js.iter()) {
+        let src = match std::fs::read_to_string(path) {
+            Ok(src) => src,
+            Err(err) => {
+                tracing::warn!("[firestone] skip unreadable script {}: {err}", path.display());
+                continue;
+            }
+        };
+        if declaration_open(&src, "RELATED_CARDS_DATA", '{').is_some() {
+            return Ok((path.clone(), main_js, src));
+        }
+    }
+    Err(FirestoneExtractError::Discovery(format!(
+        "{}: no script contains the related-card table",
+        files_dir.display()
+    )))
 }
 
 /// 在给定扩展根目录中发现最新可解包安装。
@@ -298,25 +352,11 @@ pub fn discover_firestone_in_roots(
         };
         let dir = root.join(&version);
         let files_dir = dir.join("Files");
-        let related_js = match newest_js(&files_dir, "64.") {
-            Ok(Some(path)) => path,
-            Ok(None) => {
-                diagnostics.push(format!(
-                    "{}: latest version {version} has no Files/64.*.js",
-                    root.display()
-                ));
-                continue;
-            }
+        let (related_js, main_js, related_src) = match install_scripts(&files_dir) {
+            Ok(scripts) => scripts,
             Err(e) => {
                 diagnostics.push(e.to_string());
                 continue;
-            }
-        };
-        let main_js = match newest_js(&files_dir, "main.") {
-            Ok(path) => path,
-            Err(e) => {
-                diagnostics.push(e.to_string());
-                None
             }
         };
         installs.push(FirestoneInstall {
@@ -324,6 +364,7 @@ pub fn discover_firestone_in_roots(
             dir,
             related_js,
             main_js,
+            related_src: Some(related_src),
         });
     }
     installs.sort_by(|a, b| compare_firestone_version(&a.version, &b.version));
@@ -456,7 +497,7 @@ pub fn special_pool_key_of(ids: &[&str], groups: &IndexMap<String, Vec<String>>)
 pub fn parse_card_ids(src: &str) -> IndexMap<String, String> {
     let mut out = IndexMap::new();
     static RE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"CardIds\["([^"]+)"\]\s*=\s*"([^"]+)""#).expect("常量正则必然可编译")
+        Regex::new(r#"\bCardIds[0-9]*\["([^"]+)"\]\s*=\s*"([^"]+)""#).expect("常量正则必然可编译")
     });
     for caps in RE.captures_iter(src) {
         let (Some(name), Some(id)) = (caps.get(1), caps.get(2)) else {
@@ -470,29 +511,39 @@ pub fn parse_card_ids(src: &str) -> IndexMap<String, String> {
     out
 }
 
-/// 还原 JS 字符串里的 `\uXXXX`：表里写 `CardIds["FoodFight_Entr\u00E9eToken_VAC_533t"]`，引用处写的是 `é`。
+/// esbuild writes accented enum names with \xHH in strings and \uHHHH in identifiers.
 fn unescape_js(name: &str) -> String {
-    let mut out = String::with_capacity(name.len());
-    let mut rest = name;
-    while let Some(i) = rest.find("\\u") {
-        out.push_str(&rest[..i]);
-        let decoded = rest
-            .get(i + 2..i + 6)
-            .and_then(|hex| u32::from_str_radix(hex, 16).ok())
-            .and_then(char::from_u32);
-        match decoded {
-            Some(c) => {
-                out.push(c);
-                rest = &rest[i + 6..];
-            }
-            None => {
-                out.push_str("\\u");
-                rest = &rest[i + 2..];
-            }
-        }
+    static ESCAPE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\\(?:u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2}))").expect("constant regex")
+    });
+    ESCAPE.replace_all(name, |caps: &regex::Captures<'_>| {
+        let hex = caps.get(1).or_else(|| caps.get(2)).expect("one capture");
+        u32::from_str_radix(hex.as_str(), 16).ok().and_then(char::from_u32)
+            .map_or_else(|| caps[0].to_owned(), |c| c.to_string())
+    }).into_owned()
+}
+
+/// A card in the generated tables is either a literal ID or an enum member.
+fn card_reference<'a>(token: &'a str, card_ids: &'a IndexMap<String, String>) -> Option<&'a str> {
+    let token = token.trim();
+    if let Some(id) = token
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .or_else(|| token.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+    {
+        return is_card_id(id).then_some(id);
     }
-    out.push_str(rest);
-    out
+    let after = token
+        .strip_prefix("CardIds")
+        .or_else(|| token.split_once(".CardIds").map(|(_, rest)| rest))?;
+    let name = after
+        .trim_start_matches(|c: char| c.is_ascii_digit())
+        .strip_prefix('.')?;
+    if name.contains('\\') {
+        card_ids.get(&unescape_js(name)).map(String::as_str)
+    } else {
+        card_ids.get(name).map(String::as_str)
+    }
 }
 
 /// 单张牌的具名常量（`const IMP_FORMANT = card_ids_1.CardIds.ImpFormantToken_CAP_400t2t;`）：相关牌表会写成
@@ -503,14 +554,14 @@ fn parse_scalar_card_ids(
 ) -> IndexMap<String, Vec<String>> {
     static RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r"(?:const\s+|exports\.)([A-Z][A-Z0-9_]*)\s*=\s*[\w$]+\.CardIds\.([\p{L}\p{N}_]+)\s*;",
+            r#"(?:const\s+|var\s+|let\s+|exports\.)([A-Z][A-Z0-9_]*)\s*=\s*((?:[\w$]+\.)?CardIds[0-9]*\.[\p{L}\p{N}_\\]+|"[A-Za-z][A-Za-z0-9_]+"|'[A-Za-z][A-Za-z0-9_]+')\s*;"#,
         )
         .expect("constant regex")
     });
     RE.captures_iter(src)
         .filter_map(|caps| {
-            let id = card_ids.get(caps.get(2)?.as_str())?;
-            is_card_id(id).then(|| (caps[1].to_string(), vec![id.clone()]))
+            let id = card_reference(caps.get(2)?.as_str(), card_ids)?;
+            Some((caps[1].to_string(), vec![id.to_owned()]))
         })
         .collect()
 }
@@ -552,6 +603,97 @@ pub fn matching_bracket(
     None
 }
 
+/// 按逗号拆开 JS 列表体（跳过字符串、注释与嵌套括号内的逗号）。
+fn split_js_list_items(body: &str) -> Vec<&str> {
+    let bytes = body.as_bytes();
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    let mut depth = 0i32;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' | b'\'' | b'`' => {
+                let quote = bytes[i];
+                i += 1;
+                while i < bytes.len() && bytes[i] != quote {
+                    if bytes[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                i += 2;
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i += 1;
+            }
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => {
+                out.push(body[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if start <= body.len() {
+        out.push(body[start..].trim());
+    }
+    out
+}
+
+fn strip_js_comments(src: &str) -> String {
+    let bytes = src.as_bytes();
+    let mut out = String::with_capacity(src.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' | b'\'' | b'`' => {
+                let start = i;
+                let quote = bytes[i];
+                i += 1;
+                while i < bytes.len() && bytes[i] != quote {
+                    if bytes[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                let end = (i + 1).min(bytes.len());
+                out.push_str(&src[start..end]);
+                i = end;
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                i += 2;
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(bytes.len());
+            }
+            _ => {
+                let ch = src[i..].chars().next().expect("valid utf-8 boundary");
+                out.push(ch);
+                i += ch.len_utf8();
+            }
+        }
+    }
+    out
+}
+
 fn parse_list_body(
     body: &str,
     card_ids: &IndexMap<String, String>,
@@ -559,51 +701,38 @@ fn parse_list_body(
 ) -> Option<Vec<String>> {
     static FN_RE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\bfunction\b|=>").expect("constant regex"));
-    // 展开可带模块前缀（`...exports.CREWMATES`、`...reference_data_1.EXCAVATE_TREASURE_1_IDS`）
-    static SPREAD_RE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\.\.\.(?:[\w$]+\.)?([A-Z][A-Z0-9_]*)").expect("constant regex")
-    });
-    // `CardIds` 的名字可含非 ASCII 字母（`FoodFight_EntréeToken_VAC_533t`）
-    static REF_RE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?:[\w$]+)\.CardIds\.([\p{L}\p{N}_]+)").expect("constant regex")
-    });
-    if FN_RE.is_match(body) {
+    let clean = strip_js_comments(body);
+    if FN_RE.is_match(&clean) {
         return None;
     }
-    let mut out = Vec::new();
-    let mut seen = IndexSet::new();
-    for caps in SPREAD_RE.captures_iter(body) {
-        if let Some(group) = caps.get(1).and_then(|m| named.get(m.as_str())) {
-            for id in group {
-                if is_card_id(id) && seen.insert(id.clone()) {
-                    out.push(id.clone());
+    let mut ids = IndexSet::new();
+    for raw_token in split_js_list_items(&clean) {
+        if raw_token.is_empty() {
+            continue;
+        }
+        // BUDDIES_TRIBE_REQUIREMENTS contains { buddy: card, tribe: race } records.
+        let field = raw_token.trim_start_matches('{').trim_start();
+        let token = field
+            .strip_prefix("buddy:")
+            .map_or(raw_token, |rest| rest.trim().trim_end_matches('}').trim());
+        if let Some(id) = card_reference(token, card_ids) {
+            ids.insert(id.to_owned());
+        } else {
+            let reference = token.strip_prefix("...").unwrap_or(token);
+            let name = reference.rsplit('.').next().unwrap_or(reference);
+            if is_group_name(name) {
+                if let Some(group) = named.get(name) {
+                    ids.extend(group.iter().cloned());
                 }
             }
         }
     }
-    for caps in REF_RE.captures_iter(body) {
-        if let Some(id) = caps.get(1).and_then(|m| card_ids.get(m.as_str())) {
-            if is_card_id(id) && seen.insert(id.clone()) {
-                out.push(id.clone());
-            }
-        }
-    }
-    let ident = body.trim();
-    if is_group_name(ident) {
-        if let Some(group) = named.get(ident) {
-            for id in group {
-                if is_card_id(id) && seen.insert(id.clone()) {
-                    out.push(id.clone());
-                }
-            }
-        }
-    }
-    Some(out)
+    Some(ids.into_iter().collect())
 }
 
 fn collect_named_list_bodies(src: &str) -> IndexMap<String, String> {
     static RE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?:const\s+|exports\.)([A-Z][A-Z0-9_]*)\s*=\s*\[").expect("constant regex")
+        Regex::new(r"(?:const\s+|var\s+|let\s+|exports\.)([A-Z][A-Z0-9_]*)\s*=\s*\[").expect("constant regex")
     });
     let mut out = IndexMap::new();
     for caps in RE.captures_iter(src) {
@@ -643,13 +772,46 @@ fn parse_named_card_lists(
             break;
         }
     }
+    // A worker also contains arrays from unrelated libraries, including XML event names.
+    // When the enum is present it is the authority on whether a value is a card.
+    let known_ids: IndexSet<_> = card_ids.values().collect();
+    named.retain(|_, ids| {
+        if !known_ids.is_empty() {
+            ids.retain(|id| known_ids.contains(id));
+        }
+        !ids.is_empty()
+    });
     named
 }
 
-/// `exports.<名字> = { … }` 的对象体（不含两侧花括号）。
+/// Locate an assigned literal without evaluating the extension.
+fn declaration_open(src: &str, name: &str, bracket: char) -> Option<usize> {
+    let bytes = src.as_bytes();
+    for prefix in ["exports.", "var ", "const ", "let "] {
+        let mut offset = 0usize;
+        let head = format!("{prefix}{name}");
+        while let Some(rel) = src[offset..].find(&head) {
+            let mut i = offset + rel + head.len();
+            while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
+                i += 1;
+            }
+            if bytes.get(i) == Some(&b'=') {
+                i += 1;
+                while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
+                    i += 1;
+                }
+                if bytes.get(i) == Some(&(bracket as u8)) {
+                    return Some(i);
+                }
+            }
+            offset += rel + head.len();
+        }
+    }
+    None
+}
+
 fn object_body<'a>(src: &'a str, export_name: &str) -> Option<&'a str> {
-    let needle = format!("exports.{export_name} = {{");
-    let open = src.find(&needle)? + needle.len() - 1;
+    let open = declaration_open(src, export_name, '{')?;
     let close = matching_bracket(src, open, '{', '}')?;
     Some(&src[open + 1..close])
 }
@@ -730,33 +892,31 @@ fn filtered_fable_packages(
     expression: &str,
     card_ids: &IndexMap<String, String>,
 ) -> Option<Vec<String>> {
-    let conditions = expression
-        .strip_prefix("FABLE_PACKAGES.filter(p => ")?
-        .split_once(").flat()")?;
-    if !matches!(conditions.1.trim_start().chars().next(), None | Some(',')) {
+    let (predicate, suffix) = expression.strip_prefix("FABLE_PACKAGES.filter(")?.split_once(").flat()")?;
+    if !matches!(suffix.trim_start().chars().next(), None | Some(',')) {
         return None;
     }
-    let module = src
-        .split_once("const FABLE_PACKAGES = ")?
-        .1
-        .split_once(".fablePackages;")?
-        .0;
-    if module.is_empty()
-        || !module
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-    {
+    static BINDING: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?:const|var)\s+FABLE_PACKAGES\s*=\s*(\w+\.)?fablePackages;").expect("constant regex")
+    });
+    let binding = BINDING.captures(src)?;
+    let module = binding.get(1).map_or("", |m| m.as_str());
+    let (param, clauses) = predicate.split_once("=>")?;
+    let param = param.trim();
+    let param = param.strip_prefix('(').and_then(|s| s.strip_suffix(')')).unwrap_or(param).trim();
+    if param.is_empty() || !param.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
         return None;
     }
-    let prefix = format!("p !== {module}.");
-    let mut excluded: IndexSet<&str> = conditions
-        .0
-        .split("&&")
-        .map(|part| part.trim().strip_prefix(&prefix))
-        .collect::<Option<_>>()?;
+    let mut excluded = IndexSet::new();
+    for clause in clauses.split("&&") {
+        let (left, right) = clause.split_once("!==")?;
+        if left.trim() != param {
+            return None;
+        }
+        excluded.insert(right.trim().strip_prefix(module)?);
+    }
     let exported_array = |name: &str| {
-        let needle = format!("exports.{name} = [");
-        let open = src.find(&needle)? + needle.len() - 1;
+        let open = declaration_open(src, name, '[')?;
         let close = matching_bracket(src, open, '[', ']')?;
         Some(&src[open + 1..close])
     };
@@ -768,7 +928,8 @@ fn filtered_fable_packages(
             (Some(&rest[1..end]), &rest[end + 1..])
         } else {
             let end = rest.find(',').unwrap_or(rest.len());
-            let name = rest[..end].trim().strip_prefix("exports.")?;
+            let name = rest[..end].trim();
+            let name = name.strip_prefix("exports.").unwrap_or(name);
             let bundle = if excluded.shift_remove(name) {
                 None
             } else {
@@ -777,9 +938,8 @@ fn filtered_fable_packages(
             (bundle, &rest[end..])
         };
         if let Some(bundle) = bundle {
-            for member in bundle.split(',') {
-                let (_, name) = member.trim().split_once(".CardIds.")?;
-                ids.push(card_ids.get(name)?.clone());
+            for member in bundle.split(',').map(str::trim).filter(|member| !member.is_empty()) {
+                ids.push(card_reference(member, card_ids)?.to_owned());
             }
         }
         rest = match tail.trim() {
@@ -797,7 +957,10 @@ fn parse_related_object(
     named: &IndexMap<String, Vec<String>>,
 ) -> Result<IndexMap<String, Vec<String>>, FirestoneExtractError> {
     static KEY_RE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\[(?:[\w$]+)\.CardIds\.([\p{L}\p{N}_]+)\]\s*:").expect("constant regex")
+        Regex::new(
+            r#"\[((?:[\w$]+\.)?CardIds[0-9]*\.[\p{L}\p{N}_\\]+|"[A-Za-z][A-Za-z0-9_]+"|'[A-Za-z][A-Za-z0-9_]+')\]\s*:"#,
+        )
+        .expect("constant regex")
     });
     static IDENT_RE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^([A-Z][A-Z0-9_]*)").expect("constant regex"));
@@ -807,7 +970,7 @@ fn parse_related_object(
         let (Some(key), Some(full)) = (caps.get(1), caps.get(0)) else {
             continue;
         };
-        let Some(source_id) = card_ids.get(key.as_str()) else {
+        let Some(source_id) = card_reference(key.as_str(), card_ids) else {
             continue;
         };
         let mut i = full.end();
@@ -834,10 +997,10 @@ fn parse_related_object(
                 .and_then(|m| named.get(m.as_str()).cloned()),
         };
         let Some(ids) = ids else { continue };
-        let merged = out.entry(source_id.clone()).or_default();
+        let merged = out.entry(source_id.to_owned()).or_default();
         let mut seen: IndexSet<String> = merged.iter().cloned().collect();
         for id in ids {
-            if id != *source_id && seen.insert(id.clone()) {
+            if id != source_id && seen.insert(id.clone()) {
                 merged.push(id);
                 if merged.len() >= MAX_RELATED_PER_SOURCE {
                     break;
@@ -937,9 +1100,15 @@ pub fn extract_firestone_pack_from_source(
 pub fn extract_firestone_pack_from_install(
     install: &FirestoneInstall,
 ) -> Result<FirestonePack, FirestoneExtractError> {
-    let related_js = std::fs::read_to_string(&install.related_js).map_err(|e| {
-        FirestoneExtractError::Read(format!("{}: {e}", install.related_js.display()))
-    })?;
+    let owned_related;
+    let related_js = if let Some(cached) = install.related_src.as_deref() {
+        cached
+    } else {
+        owned_related = std::fs::read_to_string(&install.related_js).map_err(|e| {
+            FirestoneExtractError::Read(format!("{}: {e}", install.related_js.display()))
+        })?;
+        &owned_related
+    };
     let main_js = install
         .main_js
         .as_ref()
@@ -951,7 +1120,7 @@ pub fn extract_firestone_pack_from_install(
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0.0, |d| d.as_millis() as f64);
-    extract_firestone_pack_from_source(&related_js, &install.version, main_js.as_deref(), now)
+    extract_firestone_pack_from_source(related_js, &install.version, main_js.as_deref(), now)
 }
 
 #[cfg(test)]
@@ -1220,5 +1389,37 @@ mod tests {
             extract(&rootless),
             Err(FirestoneExtractError::Shape(_))
         ));
+    }
+
+    #[test]
+    fn extractor_handles_numbered_card_ids_let_single_quotes_and_unreadable_chunks() {
+        let js = r#"
+            CardIds2["Alpha_CAP_001"] = "CAP_001";
+            CardIds2["Beta_CAP_002"] = "CAP_002";
+            CardIds2["Gamma_CAP_003"] = "CAP_003";
+            let SCALAR_ONE = mod_1.CardIds2.Beta_CAP_002;
+            let GROUP_ONE=[mod_1.CardIds2.Gamma_CAP_003, /* note */ 'CAP_002'];
+            let RELATED_CARDS_DATA={
+                [mod_1.CardIds2.Alpha_CAP_001]: [SCALAR_ONE, ...GROUP_ONE],
+                ['CAP_002']: [{ tribe: 'BEAST', buddy: mod_1.CardIds2.Alpha_CAP_001 }]
+            };
+        "#;
+        let pack = extract_firestone_pack_from_source(js, "19.6.0", None, 1.0)
+            .expect("numbered CardIds2 / let / single quotes");
+        assert_eq!(pack.related["CAP_001"], ["CAP_002", "CAP_003"]);
+        assert_eq!(pack.related["CAP_002"], ["CAP_001"]);
+
+        // 坏 UTF-8 分片不得中止扫描；仍应找到后面的合法分片并复用已读源码。
+        let dir = tempfile::tempdir().unwrap();
+        let files = dir.path().join("19.6.0").join("Files");
+        std::fs::create_dir_all(&files).unwrap();
+        std::fs::write(files.join("1.bad.js"), [0xff, 0xfe, 0xfd]).unwrap();
+        std::fs::write(files.join("2.good.js"), js).unwrap();
+        let install = discover_firestone_in_roots(&[dir.path().to_path_buf()]).unwrap();
+        assert_eq!(install.related_js, files.join("2.good.js"));
+        // 删除磁盘文件验证 extract 复用了已读缓存而非二次读盘
+        std::fs::remove_file(&install.related_js).unwrap();
+        let cached_pack = extract_firestone_pack_from_install(&install).unwrap();
+        assert_eq!(cached_pack.related["CAP_001"], ["CAP_002", "CAP_003"]);
     }
 }

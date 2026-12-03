@@ -1,5 +1,7 @@
 //! 生成牌、复制手牌、攻击/揭示池与特殊效果产物记录。
 
+use std::num::NonZeroI64;
+
 use indexmap::IndexMap;
 
 use crate::card_id::{is_the_coin, strip_set_prefix};
@@ -8,7 +10,7 @@ use hm_contract::types::{MatchSide, OppHandOrigin};
 use crate::tracker::session::{AyaCoinTransform, CoinBirth, CreatorPoolActor, PlayedPoolEvidence};
 use crate::tracker::Tracker;
 
-use super::ZoneEv;
+use super::{RevealEv, ZoneEv};
 
 impl Tracker {
     /// 真机开局先发后手的四张库牌，再创建匿名幸运币；皮肤 ID 要到打出时才揭示。
@@ -41,7 +43,7 @@ impl Tracker {
         &self,
         ev: &ZoneEv<'_>,
     ) -> Option<(CoinBirth, Option<AyaCoinTransform>)> {
-        use crate::card_id::{strip_set_prefix, AYA, TIMELESS_CHEST};
+        use crate::card_id::{strip_set_prefix, AYA};
 
         let block = ev.block_ctx;
         if block.in_game_reset {
@@ -59,17 +61,10 @@ impl Tracker {
         }
         // These effects create only Coins for the matching recipient. A draw
         // or transfer of an existing card never reaches this birth handler.
-        let creates_coin = match id {
-            "CATA_EVENT_402" | "SW_070" | "SW_434" | "TIME_054" | "TTN_002t20" => true,
-            TIMELESS_CHEST | "DAL_771" | "LOOT_144" | "TRL_504" => actor != ev.controller,
-            AYA | "AT_031" | "CFM_669" | "DAL_366t3" | "DRG_027" | "GIL_687" | "JAIL_720"
-            | "JAIL_851" | "JAIL_851e" | "JAIL_851e1" | "JAM_000t3" | "LOE_012" | "LOOT_534"
-            | "TOY_510" | "TTN_002t20e" | "TTN_921" | "TTN_921e" | "VAC_330" | "VAC_460"
-            | "WON_340" | "WORK_019" | "WW_001t18" | "WW_006" | "WW_363" | "WW_901" | "YOD_030" => {
-                actor == ev.controller
-            }
-            _ => false,
-        };
+        let creates_coin = self
+            .rules
+            .card_families()
+            .is_some_and(|families| families.creates_coin_for(id, actor == ev.controller));
         if !creates_coin {
             return None;
         }
@@ -189,21 +184,47 @@ impl Tracker {
         }
     }
 
-    pub(super) fn note_astrobiologist_reveal(&mut self, entity: i64, face: &str) {
+    pub(in crate::tracker) fn player_effect_product(
+        &self,
+        effect: &str,
+        face: &str,
+    ) -> Option<&crate::cards_db::CardData> {
+        self.cards.get_by_alias(face).filter(|card| match effect {
+            crate::card_id::ASTROBIOLOGIST_EFFECT => card.card_type.as_deref() == Some("SPELL"),
+            crate::card_id::LOCK_AND_LOAD_EFFECT => {
+                card.is_constructed_card()
+                    && (card.card_class.as_deref() == Some("HUNTER")
+                        || card.classes.iter().flatten().any(|class| class == "HUNTER"))
+            }
+            "UNG_916e" => card.card_type.as_deref() == Some("MINION") && card.has_race("BEAST"),
+            _ => false,
+        })
+    }
+
+    pub(super) fn note_player_effect_reveal(
+        &mut self,
+        entity: i64,
+        face: &str,
+        creator: Option<&str>,
+    ) {
         let Some(hand) = self.cs.opp_hand.get(&entity) else {
             return;
         };
         let Some(actor) = hand
             .creator_pool_actor
             .as_ref()
-            .filter(|actor| actor.astrobiologist_play.is_some())
+            .filter(|actor| actor.player_effect_play.is_some())
         else {
             return;
         };
         let Some(key) = hand.generation_action else {
             return;
         };
+        let Some(effect) = actor.displayed_source_card_id.as_deref() else {
+            return;
+        };
         if actor.displayed_source != Some(key.0)
+            || creator.is_some_and(|source| source != effect)
             || hand.forged_in_hand
             || self
                 .cs
@@ -211,10 +232,7 @@ impl Tracker {
                 .get(&entity)
                 .is_some_and(|shown| *shown != key.0)
             || hand.visible_card_id().is_some_and(|id| id != face)
-            || !self
-                .cards
-                .get_by_alias(face)
-                .is_some_and(|card| card.card_type.as_deref() == Some("SPELL"))
+            || self.player_effect_product(effect, face).is_none()
         {
             return;
         }
@@ -222,6 +240,200 @@ impl Tracker {
             self.cs.history.opp_play_pools.get_mut(&key)
         {
             revealed.entry(entity).or_insert_with(|| face.to_owned());
+        }
+    }
+
+    pub(super) fn bind_tea_set_pair(&mut self, source: i64, cards: [i64; 2]) {
+        if source <= 0
+            || cards[0] == cards[1]
+            || !cards.iter().all(|id| self.cs.opp_hand.contains_key(id))
+        {
+            return;
+        }
+        for (id, peer) in [(cards[0], cards[1]), (cards[1], cards[0])] {
+            if let Some(hand) = self.cs.opp_hand.get_mut(&id) {
+                hand.tea_set_twin = Some((source, peer));
+            }
+        }
+        for id in cards {
+            if let Some(face) = self.cs.opp_hand.get(&id).and_then(|h| h.card_id.clone()) {
+                self.note_tea_set_face(id, &face, None);
+            }
+        }
+    }
+
+    pub(super) fn bind_fools_gold_pair(
+        &mut self,
+        source: i64,
+        play_seq: NonZeroI64,
+        cards: [i64; 2],
+    ) {
+        use crate::card_id::FOOLS_GOLD;
+        use crate::tracker::session::CreatorPoolAction;
+
+        let results = [(cards[0], "PIRATE"), (cards[1], "ELEMENTAL")];
+        if source <= 0
+            || cards[0] == cards[1]
+            || !cards
+                .iter()
+                .all(|entity| self.cs.opp_hand.contains_key(entity))
+            || results.iter().any(|(entity, race)| {
+                self.cs
+                    .opp_hand
+                    .get(entity)
+                    .and_then(|card| card.visible_card_id())
+                    .and_then(|id| self.cards.get_by_alias(id))
+                    .is_some_and(|face| !face.has_race(race))
+            })
+        {
+            return;
+        }
+        for (entity, race) in results {
+            let bound = self
+                .cs
+                .opp_hand
+                .get(&entity)
+                .and_then(|card| self.confirmed_creator_pool_actor(card, FOOLS_GOLD))
+                .is_some_and(|actor| {
+                    actor.side == MatchSide::Opp
+                        && actor.displayed_source == Some(source)
+                        && actor.displayed_source_card_id.as_deref() == Some(FOOLS_GOLD)
+                        && actor.action == Some(CreatorPoolAction::Play(play_seq))
+                });
+            if let Some(actor) = self
+                .cs
+                .opp_hand
+                .get_mut(&entity)
+                .and_then(|card| card.creator_pool_actor.as_mut())
+                .filter(|_| bound)
+            {
+                actor.fools_gold_race = Some(race);
+            }
+        }
+    }
+
+    pub(super) fn bind_emergency_meeting_group(
+        &mut self,
+        source: i64,
+        play_seq: NonZeroI64,
+        cards: [i64; 3],
+    ) {
+        use crate::card_id::EMERGENCY_MEETING;
+        use crate::rules::gen_pool::{card_matches_gen_pool_shape, gen_pool_card_of};
+        use crate::tracker::session::{CreatorPoolAction, EmergencyMeetingProduct};
+
+        let Some([crew, demon]) = self
+            .rules
+            .gen_pool_of(EMERGENCY_MEETING)
+            .and_then(|pool| pool.any.as_deref())
+        else {
+            return;
+        };
+        let [left, middle, right] = cards;
+        let results = [
+            (left, EmergencyMeetingProduct::Crewmate, crew),
+            (middle, EmergencyMeetingProduct::Demon, demon),
+            (right, EmergencyMeetingProduct::Crewmate, crew),
+        ];
+        if results.iter().any(|&(id, _, filter)| {
+            self.cs
+                .opp_hand
+                .get(&id)
+                .and_then(|card| card.visible_card_id())
+                .and_then(|face| self.cards.get_by_alias(face))
+                .is_some_and(|face| !card_matches_gen_pool_shape(&gen_pool_card_of(face), filter))
+        }) {
+            return;
+        }
+        for (id, product, _) in results {
+            let bound = self
+                .cs
+                .opp_hand
+                .get(&id)
+                .and_then(|card| self.confirmed_creator_pool_actor(card, EMERGENCY_MEETING))
+                .is_some_and(|actor| {
+                    actor.side == MatchSide::Opp
+                        && actor.displayed_source == Some(source)
+                        && actor.action == Some(CreatorPoolAction::Play(play_seq))
+                });
+            if let Some(actor) = self
+                .cs
+                .opp_hand
+                .get_mut(&id)
+                .and_then(|card| card.creator_pool_actor.as_mut())
+                .filter(|_| bound)
+            {
+                actor.emergency_meeting_product = Some(product);
+            }
+        }
+    }
+
+    pub(super) fn invalidate_tea_set_pair(&mut self, entity: i64) {
+        let Some((source, peer)) = self.cs.opp_hand.get(&entity).and_then(|h| h.tea_set_twin)
+        else {
+            return;
+        };
+        for (id, other) in [(entity, peer), (peer, entity)] {
+            if let Some(hand) = self
+                .cs
+                .opp_hand
+                .get_mut(&id)
+                .filter(|h| h.tea_set_twin == Some((source, other)))
+            {
+                hand.tea_set_twin = None;
+                if hand.confirmed_choice.as_ref().is_some_and(|c| {
+                    c.source_entity == source && c.source_card == crate::card_id::THISTLE_TEA_SET
+                }) {
+                    hand.confirmed_choice = None;
+                }
+            }
+        }
+    }
+
+    pub(super) fn note_tea_set_face(&mut self, entity: i64, face: &str, creator: Option<&str>) {
+        let Some(hand) = self.cs.opp_hand.get(&entity) else {
+            return;
+        };
+        let Some((source, peer)) = hand.tea_set_twin else {
+            return;
+        };
+        if face.is_empty() || hand.forged_in_hand {
+            return;
+        }
+        let Some(other) = self
+            .cs
+            .opp_hand
+            .get(&peer)
+            .filter(|h| h.tea_set_twin == Some((source, entity)))
+        else {
+            return;
+        };
+        if other.forged_in_hand {
+            return;
+        }
+        if creator.is_some_and(|id| id != crate::card_id::THISTLE_TEA_SET)
+            || self
+                .cards
+                .get_by_alias(face)
+                .and_then(|card| card.card_type.as_deref())
+                != Some("SPELL")
+            || other.visible_card_id().is_some_and(|known| known != face)
+            || self
+                .cs
+                .opp_hand
+                .get(&entity)
+                .and_then(|h| h.confirmed_choice.as_ref())
+                .is_some_and(|choice| choice.card != face)
+        {
+            self.invalidate_tea_set_pair(entity);
+            return;
+        }
+        if let Some(other) = self.cs.opp_hand.get_mut(&peer) {
+            other.confirmed_choice = Some(crate::tracker::session::ChoiceIdentity {
+                source_entity: source,
+                source_card: crate::card_id::THISTLE_TEA_SET,
+                card: face.to_owned(),
+            });
         }
     }
 
@@ -249,6 +461,12 @@ impl Tracker {
             return;
         };
         if actor.side != MatchSide::Opp
+            || actor.public_hand_birth.is_some_and(|birth| {
+                matches!(
+                    birth.effect,
+                    crate::card_id::PublicHandEffect::SizedCopy { .. }
+                )
+            })
             || actor.displayed_source != Some(source)
             || actor.displayed_source_card_id.as_deref() != Some(creator)
             || actor
@@ -286,11 +504,22 @@ impl Tracker {
         }
         let breakout = creator == BREAKOUT_ARCHITECT;
         let fixed = fixed_public_hand_card(creator).is_some();
-        let mana_discover = crate::card_id::discovers_at_remaining_mana(creator);
+        let direct_copy = card
+            .creator_pool_actor
+            .as_ref()
+            .and_then(|actor| actor.public_hand_birth)
+            .map(|birth| birth.effect)
+            .filter(|effect| {
+                matches!(
+                    effect,
+                    PublicHandEffect::SizedCopy { .. } | PublicHandEffect::DefeatedMinionCopy
+                )
+            });
+        let cost_bound_discover = crate::card_id::discovers_at_resolved_cost(creator);
         let required_effect = match creator {
             BREAKOUT_ARCHITECT => Some(PublicHandEffect::BreakoutSpell),
             _ if fixed => Some(PublicHandEffect::Fixed),
-            _ => None,
+            _ => direct_copy,
         };
         let observed_filter = self.observed_creator_filter(creator, entity);
         let eligible = if creator == crate::card_id::MUROZOND {
@@ -315,7 +544,7 @@ impl Tracker {
                                         == crate::card_id::SPAWNING_POOL
                                 }
                                 Some(CreatorPoolAction::Trigger(_)) => {
-                                    creator == crate::card_id::SUNDANCER
+                                    crate::card_id::fixed_trigger_hand_card(creator).is_some()
                                 }
                                 Some(CreatorPoolAction::Play(_)) => {
                                     crate::card_id::strip_set_prefix(creator)
@@ -325,9 +554,9 @@ impl Tracker {
                                 _ => false,
                             })
                 })
-        } else if mana_discover {
-            // Payment determines the candidates. A public result has its own
-            // evidence in the source play, the hand entity and its later reveal.
+        } else if cost_bound_discover {
+            // The resolution determines the cost. A public result is corroborated
+            // by the source play, the hand entity and its later reveal.
             card.creator_pool_actor.as_ref().is_some_and(|actor| {
                 matches!(
                     actor.action,
@@ -342,7 +571,7 @@ impl Tracker {
         if !eligible || card.private_discover_draw(Some(creator)) {
             return;
         }
-        let actor = if fixed || creator == crate::card_id::MUROZOND {
+        let actor = if fixed || direct_copy.is_some() || creator == crate::card_id::MUROZOND {
             self.confirmed_public_hand_birth(card)
                 .map(|(actor, _, _)| actor)
         } else {
@@ -352,8 +581,9 @@ impl Tracker {
             actor.side == MatchSide::Opp
                 && (actor.hero.class.is_some()
                     || fixed
+                    || direct_copy.is_some()
                     || breakout
-                    || mana_discover
+                    || cost_bound_discover
                     || observed_filter.is_some()
                     || matches!(
                         creator,
@@ -374,6 +604,9 @@ impl Tracker {
         };
         let seq = action.seq();
         let actor = actor.clone();
+        let public_face = (fixed || direct_copy.is_some())
+            .then(|| card.card_id.clone())
+            .flatten();
         if let Some(PublicHandEffect::FabledBundle(Some(power))) =
             actor.public_hand_birth.map(|birth| birth.effect)
         {
@@ -396,6 +629,9 @@ impl Tracker {
             if let Some(card) = self.cs.opp_hand.get_mut(&entity) {
                 card.generation_action.get_or_insert((source, seq));
             }
+        }
+        if let Some(face) = public_face {
+            self.note_fixed_hand_result(entity, &face, None);
         }
     }
 
@@ -506,10 +742,23 @@ impl Tracker {
         let Some((actor, source_id, birth)) = self.confirmed_public_hand_birth(hand) else {
             return;
         };
-        if birth.effect != crate::card_id::PublicHandEffect::Fixed
-            || crate::card_id::fixed_public_hand_card(source_id) != Some(card_id)
-            || creator.is_some_and(|id| id != source_id)
-        {
+        let expected = match birth.effect {
+            crate::card_id::PublicHandEffect::Fixed => {
+                crate::card_id::fixed_public_hand_card(source_id)
+            }
+            crate::card_id::PublicHandEffect::SizedCopy { gigantic } if !hand.forged_in_hand => {
+                self.rules
+                    .card_families()
+                    .and_then(|families| families.sized_play_copy(source_id, gigantic))
+                    .filter(|&face| hand.visible_card_id().is_none_or(|id| id == face))
+            }
+            crate::card_id::PublicHandEffect::DefeatedMinionCopy if !hand.forged_in_hand => birth
+                .target_dbf
+                .and_then(|dbf| self.cards.get_by_dbf(dbf))
+                .map(|card| card.id.as_str()),
+            _ => None,
+        };
+        if expected != Some(card_id) || creator.is_some_and(|id| id != source_id) {
             return;
         }
         let Some((source, action)) = actor.displayed_source.zip(actor.action.as_ref()) else {
@@ -561,9 +810,9 @@ impl Tracker {
             saved.hero == actor.hero
                 && saved.opponent_class == actor.opponent_class
                 && saved.opponent_class_changed == actor.opponent_class_changed
-                && saved.discover_mana == actor.discover_mana
+                && saved.discover_cost == actor.discover_cost
                 && saved.sands_of_time_rewound == actor.sands_of_time_rewound
-                && saved.astrobiologist_play == actor.astrobiologist_play
+                && saved.player_effect_play == actor.player_effect_play
         }) {
             if saved.deck_candidates != actor.deck_candidates {
                 saved.deck_candidates = None;
@@ -603,22 +852,133 @@ impl Tracker {
             opponent_class_changed,
             displayed_source: Some(source),
             displayed_source_card_id: Some(source_id.to_owned()),
-            astrobiologist_play: None,
+            player_effect_play: None,
             dark_gift_proxy: None,
+            creator_proxy: None,
             deck_candidates: None,
+            opponent_deck_spells_at_birth: (action.is_some()
+                && strip_set_prefix(source_id) == crate::card_id::HIPSTER)
+                .then(|| {
+                    self.confirmed_opponent_deck_spells(MatchSide::Opp)
+                        .into_boxed_slice()
+                }),
             confirmed_by_creator: false,
             action,
-            discover_mana: None,
+            discover_cost: None,
             sands_of_time_rewound: None,
+            primus_ability: None,
             moon_blessing: None,
             public_hand_birth: None,
+            fools_gold_race: None,
+            emergency_meeting_product: None,
         }
     }
 
-    pub(super) fn note_received_play_result(&mut self, ev: &ZoneEv<'_>) {
-        let Some(seq) = ev.block_ctx.received_from_opponent_play else {
+    pub(super) fn record_hand_discovery(
+        &mut self,
+        source: i64,
+        source_card: &str,
+        play_seq: NonZeroI64,
+        controller: i64,
+        cards: &[crate::events::HandDiscoveryCard],
+    ) {
+        use crate::events::HandDiscoveryKind;
+        use crate::tracker::session::HandTemporary;
+
+        if controller <= 0 || source <= 0 || self.bg.bg_mode {
             return;
-        };
+        }
+        let temporary_draw = strip_set_prefix(source_card) == crate::card_id::CURSED_CATACOMBS;
+        let mine = controller == self.cs.my_player_id;
+        let opponent = self.is_opponent_controller(controller);
+        let record = self
+            .cs
+            .history
+            .hand_discoveries
+            .entry((source, play_seq))
+            .or_insert_with(|| crate::tracker::session::HandDiscoveryHistory {
+                source: source_card.to_owned(),
+                controller,
+                cards: IndexMap::new(),
+            });
+        if record.source != source_card || record.controller != controller {
+            return;
+        }
+        for card in cards {
+            let counterfeit = card.kind == HandDiscoveryKind::Counterfeit;
+            if card.entity_id <= 0
+                || card.recipient <= 0
+                || counterfeit == (card.recipient == controller)
+                || card
+                    .card_id
+                    .as_deref()
+                    .is_some_and(|face| !card.kind.matches_face(source_card, face))
+            {
+                continue;
+            }
+            let previous = record
+                .cards
+                .entry(card.entity_id)
+                .or_insert_with(|| card.clone());
+            if previous.kind == card.kind
+                && previous.recipient == card.recipient
+                && previous.card_id.is_none()
+            {
+                previous.card_id.clone_from(&card.card_id);
+            }
+            if temporary_draw
+                && card.kind == HandDiscoveryKind::Selected
+                && ((mine && self.cs.my_hand.contains_key(&card.entity_id))
+                    || (opponent && self.cs.opp_hand.contains_key(&card.entity_id)))
+            {
+                self.cs
+                    .hand_temporary
+                    .entry(card.entity_id)
+                    .or_insert(HandTemporary::FromDeckDiscover);
+            }
+        }
+    }
+
+    pub(super) fn note_hand_discovery_reveal(&mut self, ev: &RevealEv<'_>) {
+        if ev.identity_changed == Some(true) {
+            self.forget_unrevealed_hand_discovery(ev.entity_id);
+            return;
+        }
+        if ev.card_id.is_empty() {
+            return;
+        }
+        for record in self.cs.history.hand_discoveries.values_mut() {
+            let Some(card) = record
+                .cards
+                .get_mut(&ev.entity_id)
+                .filter(|card| card.card_id.is_none())
+            else {
+                continue;
+            };
+            if card.recipient == ev.controller && card.kind.matches_face(&record.source, ev.card_id)
+            {
+                card.card_id = Some(ev.card_id.to_owned());
+            }
+        }
+    }
+
+    pub(super) fn forget_unrevealed_hand_discovery(&mut self, entity: i64) {
+        for record in self.cs.history.hand_discoveries.values_mut() {
+            if record
+                .cards
+                .get(&entity)
+                .is_some_and(|card| card.card_id.is_none())
+            {
+                record.cards.swap_remove(&entity);
+            }
+        }
+    }
+
+    pub(super) fn note_received_effect_result(&mut self, ev: &ZoneEv<'_>) {
+        let play = ev.block_ctx.received_from_opponent_play;
+        if play.is_none() && ev.block_ctx.related_pool_trigger_seq.is_none() {
+            return;
+        }
         let (Some(source), Some(face), Some(origin)) = (
             ev.block_ctx.creator_entity_id,
             ev.creator_card_id,
@@ -626,6 +986,12 @@ impl Tracker {
         ) else {
             return;
         };
+        if play.is_some()
+            && ev.to == "HAND"
+            && strip_set_prefix(face) == crate::card_id::GRIFTAH_TRUSTED_VENDOR
+        {
+            return;
+        }
         if !matches!(ev.from, "CREATED" | "SETASIDE")
             || ev.from_controller.is_some()
             || ev.synthesized_snapshot
@@ -644,8 +1010,39 @@ impl Tracker {
         {
             return;
         }
-        let equipped = ev.to == "PLAY" && self.zone_card_type(ev).as_deref() == Some("WEAPON");
-        if ev.to != "HAND" && !equipped {
+        let Some(seq) = play else {
+            if ev.to == "HAND"
+                && ev.controller == self.cs.my_player_id
+                && ev.controller > 0
+                && ev.block_ctx.creator_controller > 0
+                && ev.block_ctx.creator_controller != ev.controller
+                && ev.block_ctx.block_controller == ev.block_ctx.creator_controller
+                && !ev.setup_phase
+                && !ev.during_mulligan
+                && origin
+                    .creator
+                    .as_ref()
+                    .is_some_and(|c| c.entity_id == source.get())
+                && crate::card_id::opponent_trigger_gift_type(face).is_some_and(|kind| {
+                    self.cards.get_by_alias(ev.card_id).is_some_and(|card| {
+                        card.collectible && card.card_type.as_deref() == Some(kind)
+                    })
+                })
+            {
+                self.cs
+                    .history
+                    .received_trigger_gifts
+                    .entry(ev.entity_id)
+                    .or_insert_with(|| crate::tracker::session::TriggerGift {
+                        source_entity: source.get(),
+                        source_card: face.to_owned(),
+                        card_id: ev.card_id.to_owned(),
+                    });
+            }
+            return;
+        };
+        let board_type = (ev.to == "PLAY").then(|| self.zone_card_type(ev)).flatten();
+        if ev.to != "HAND" && !matches!(board_type.as_deref(), Some("MINION" | "WEAPON")) {
             return;
         }
         let record = self
@@ -658,7 +1055,19 @@ impl Tracker {
                 ..Default::default()
             });
         if record.source == face {
-            let products = if equipped {
+            if board_type.as_deref() == Some("MINION") {
+                let (attack, health) = ev.block_ctx.summon_stats;
+                record
+                    .summoned_for_us
+                    .entry(ev.entity_id)
+                    .or_insert_with(|| crate::tracker::session::SummonedMinion {
+                        card_id: ev.card_id.to_owned(),
+                        attack,
+                        health,
+                    });
+                return;
+            }
+            let products = if board_type.as_deref() == Some("WEAPON") {
                 &mut record.equipped_for_us
             } else {
                 &mut record.given_to_us
@@ -666,6 +1075,70 @@ impl Tracker {
             products
                 .entry(ev.entity_id)
                 .or_insert_with(|| ev.card_id.to_owned());
+        }
+    }
+
+    /// A visible hand card can be Temporary in logs recorded before the keyword existed.
+    pub(super) fn note_visible_temporary_hand_birth(&mut self, ev: &ZoneEv<'_>) {
+        use crate::tracker::session::{CreatorPoolAction, HandTemporary};
+        let block = ev.block_ctx;
+        if ev.to != "HAND"
+            || !matches!(ev.from, "CREATED" | "SETASIDE")
+            || ev.card_id.is_empty()
+            || ev.setup_phase
+            || ev.during_mulligan
+            || ev.synthesized_snapshot
+            || ev.identity_changed
+            || ev.from_controller.is_some()
+            || block.in_game_reset
+            || self.bg.bg_mode
+            || ev.controller <= 0
+        {
+            return;
+        }
+        let Some(id) = ev.creator_card_id.filter(|id| {
+            self.rules
+                .card_families()
+                .is_some_and(|families| families.is_temporary_hand_card_creator(id))
+        }) else {
+            return;
+        };
+        let Some(origin) = block.origin.as_deref() else {
+            return;
+        };
+        let Some(creator) = origin.creator.as_ref() else {
+            return;
+        };
+        if origin.definition != crate::events::OriginDefinition::LiveCreationObserved
+            || origin.initial_controller != Some(ev.controller)
+            || origin.identity_changed
+            || creator.controller != ev.controller
+            || block.block_source_entity != Some(creator.entity_id)
+            || origin
+                .displayed_creator
+                .as_ref()
+                .is_some_and(|shown| shown.entity_id != creator.entity_id)
+        {
+            return;
+        }
+        let action = block
+            .location_activation
+            .clone()
+            .map(CreatorPoolAction::Location)
+            .or_else(|| block.direct_created_play_seq.map(CreatorPoolAction::Play))
+            .or_else(|| {
+                block
+                    .related_pool_trigger_seq
+                    .map(CreatorPoolAction::Trigger)
+            });
+        if let Some(action) = action.filter(|action| action.matches_temporary_source(id)) {
+            self.cs
+                .hand_temporary
+                .entry(ev.entity_id)
+                .or_insert(HandTemporary::Generated {
+                    source: creator.entity_id,
+                    action,
+                });
         }
     }
 
@@ -760,12 +1233,16 @@ impl Tracker {
             if ev.card_id.is_empty() {
                 return;
             }
+        } else if source_id == crate::card_id::SAXOPHONE_SOLOIST {
+            if ev.card_id != source_id || !matches!(action, CreatorPoolAction::Play(_)) {
+                return;
+            }
         } else if !self
             .cards
             .get_by_alias(ev.card_id)
             .is_some_and(|card| card.collectible)
-            || if crate::card_id::discovers_at_remaining_mana(source_id) {
-                ev.block_ctx.mana_discover.is_none()
+            || if crate::card_id::discovers_at_resolved_cost(source_id) {
+                ev.block_ctx.cost_bound_discover.is_none()
                     || !matches!(action, CreatorPoolAction::Play(_))
             } else {
                 self.observed_creator_filter(source_id, ev.entity_id)
@@ -787,12 +1264,9 @@ impl Tracker {
         }
         let seq = action.seq();
         let mut actor = self.direct_pool_actor(ev.controller, source, source_id, Some(action));
-        actor.discover_mana = ev
-            .block_ctx
-            .mana_discover
-            .and_then(|pick| pick.mana_after_payment);
-        if source_id == crate::card_id::ASTROBIOLOGIST_EFFECT {
-            actor.astrobiologist_play = self
+        actor.discover_cost = ev.block_ctx.cost_bound_discover.and_then(|pick| pick.cost);
+        if !crate::card_id::player_generator_sources(source_id).is_empty() {
+            actor.player_effect_play = self
                 .cs
                 .opp_hand
                 .get(&ev.entity_id)
@@ -800,7 +1274,7 @@ impl Tracker {
                 .filter(|birth| {
                     birth.displayed_source == Some(source) && birth.action == actor.action
                 })
-                .and_then(|birth| birth.astrobiologist_play);
+                .and_then(|birth| birth.player_effect_play);
         }
         actor.confirmed_by_creator = true;
         self.record_played_creator_pool(actor, false);
@@ -818,7 +1292,53 @@ impl Tracker {
         }
     }
 
+    pub(super) fn note_footsteps_reveal(&mut self, entity: i64, card_id: &str) {
+        if card_id.is_empty() || self.cs.forged_entities.contains(&entity) {
+            return;
+        }
+        let Some((carrier, Some(seq))) = self
+            .cs
+            .opp_hand
+            .get(&entity)
+            .filter(|hand| !hand.forged_in_hand)
+            .and_then(|hand| hand.footsteps_carrier)
+        else {
+            return;
+        };
+        if let Some(choice) = self
+            .cs
+            .history
+            .opp_footsteps_choices
+            .get_mut(&(carrier.get(), seq))
+            .and_then(|list| {
+                list.iter_mut()
+                    .find(|choice| choice.hand == entity && choice.selected.is_none())
+            })
+        {
+            choice.selected = Some(card_id.to_owned());
+        }
+    }
+
     pub(super) fn reject_public_hand_result_creator(&mut self, entity: i64, creator: i64) {
+        if self
+            .cs
+            .opp_hand
+            .get(&entity)
+            .and_then(|hand| hand.tea_set_twin)
+            .is_some_and(|(source, _)| source != creator)
+        {
+            self.invalidate_tea_set_pair(entity);
+        }
+        if creator > 0
+            && self
+                .cs
+                .history
+                .received_trigger_gifts
+                .get(&entity)
+                .is_some_and(|gift| gift.source_entity != creator)
+        {
+            self.cs.history.received_trigger_gifts.shift_remove(&entity);
+        }
         if self
             .cs
             .murozond_members
@@ -830,6 +1350,24 @@ impl Tracker {
         let Some(hand) = self.cs.opp_hand.get_mut(&entity) else {
             return;
         };
+        if let Some((carrier, seq)) = hand
+            .footsteps_carrier
+            .filter(|(id, _)| creator > 0 && id.get() != creator)
+        {
+            hand.footsteps_carrier = None;
+            self.cs
+                .followup_discover_enchants
+                .retain(|_, (_, target)| *target != Some(entity));
+            if let Some(key) = seq.map(|seq| (carrier.get(), seq)) {
+                let choices = &mut self.cs.history.opp_footsteps_choices;
+                if let Some(list) = choices.get_mut(&key) {
+                    list.retain(|choice| choice.hand != entity);
+                    if list.is_empty() {
+                        choices.swap_remove(&key);
+                    }
+                }
+            }
+        }
         if hand
             .trust_fall
             .as_ref()
@@ -857,6 +1395,7 @@ impl Tracker {
                     matches!(
                         birth.effect,
                         crate::card_id::PublicHandEffect::Assembly { .. }
+                            | crate::card_id::PublicHandEffect::DefeatedMinionCopy
                     )
                 })
             {
@@ -1024,8 +1563,8 @@ impl Tracker {
         }
     }
 
-    /// A publicly named discard identifies the generated card without counting it as played.
-    pub(super) fn note_discarded_pool_result(&mut self, ev: &ZoneEv<'_>) {
+    /// A discard or a forced summon can reveal a generated hand card without playing it.
+    pub(super) fn note_generated_hand_exit(&mut self, ev: &ZoneEv<'_>) {
         use crate::tracker::session::CreatorPoolAction;
         if ev.synthesized_snapshot
             || ev.block_ctx.in_game_reset
@@ -1073,7 +1612,7 @@ impl Tracker {
             || origin.forged == Some(true)
             || origin.transformed_from_card.is_some_and(|id| id > 0)
             || origin.transform_count.unwrap_or(0) > 0
-            || (!crate::card_id::discovers_at_remaining_mana(creator)
+            || (!crate::card_id::discovers_at_resolved_cost(creator)
                 && self
                     .observed_creator_filter(creator, ev.entity_id)
                     .is_none())
@@ -1208,6 +1747,19 @@ impl Tracker {
             return;
         }
         let Some(hand) = hand else { return };
+        if hand.creator_pool_actor.as_ref().is_some_and(|actor| {
+            actor.public_hand_birth.is_some_and(|birth| {
+                matches!(
+                    birth.effect,
+                    crate::card_id::PublicHandEffect::SizedCopy { .. }
+                )
+            })
+        }) {
+            if ev.from == "HAND" && ev.from_controller.is_none() {
+                self.note_fixed_hand_result(ev.entity_id, ev.card_id, ev.creator_card_id);
+            }
+            return;
+        }
         if let Some(pool) = self.confirmed_hand_copy_origin(hand) {
             if let Some(seq) = pool.play_seq.filter(|_| {
                 ev.from_controller.is_none()
@@ -1402,7 +1954,7 @@ impl Tracker {
         // own shifting effect keeps its original dbfId across in-hand copies.
         let proven = if origin.forged == Some(true) {
             origin.transform_count == Some(1)
-                && crate::card_id::forged_variant(&original) == Some(ev.card_id)
+                && self.forged_variant(&original) == Some(ev.card_id)
                 && origin
                     .creator
                     .iter()

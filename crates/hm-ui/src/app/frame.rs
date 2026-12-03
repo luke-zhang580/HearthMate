@@ -18,7 +18,7 @@
 //! | `arena_revision` | 竞技场页 `ArenaFrame`（记录刷新） |
 //! | `matches_revision` | 卡组页 `DeckFrame`、卡组库 `LibFrame` / 行统计、战绩页 `FetchFrame` |
 //! | `lang` | 交付时切 `Tr`（`state::apply_delivery`）；壳（`<html lang>` / 标题、语言快捷切换）、状态页、侧栏恢复通知、卡组库、组卡器 `lang_key`、竞技场、战绩页；设置页 |
-//! | `settings` | 壳（`ui_mode` / `last_seen_version`）、皮肤注入、状态页（HTTP 悬浮层、预览开关）、首启（`onboarding_done` / 悬浮层开关 / `counter_modes`）、侧栏、卡组库 / 环境卡组 / 原型矩阵（`cloud_stats_enabled`）、竞技场（`memory_reader_enabled` / `cloud_stats_enabled`）、战绩页（`streamer_mode` / `show_session`）；设置页整页 |
+//! | `settings` | 壳（`ui_mode` / `last_seen_version`）、皮肤注入、状态页（HTTP 悬浮层）、首启（`onboarding_done` / `counter_modes`）、侧栏、卡组库 / 环境卡组 / 原型矩阵（`cloud_stats_enabled`）、竞技场（`memory_reader_enabled` / `cloud_stats_enabled`）、战绩页（`streamer_mode` / `show_session`）；设置页整页 |
 //! | `hs`（[`MainHs`]） | 壳（`app_version` / `update_available`）、关于、状态页（`http_overlay_ready`）、组卡器（`card_sets_degraded`）、竞技场（`arena_offer` / `arena_redraft` / `arena_season`）；设置页（`http_overlay_ready` / `http_overlay_error` / `update_source_configured` / `hotkey_register_failures` / `hs_path_rejected` / `app_version`）；壳的战绩没存上提示（`lost_matches`） |
 //! | `cards_db`（[`MainCardsDb`]） | 卡组页 / 卡组库（分析缓存的卡库代次：`revision` / `status` / `locale` / `count` / `build`）、复盘卡牌缓存（`revision`）、组卡器 `lang_key`（`locale`） |
 //! | `deck`（[`MainDeck`]） | 卡组页（牌表、备牌、剩余张数、来源与战绩）、卡组库（「保存当前卡组」看 `code`） |
@@ -115,12 +115,7 @@ impl Frame for MainState {
 
 /// `AppSettings` 里的整数（`i64`）键；其余的数（含位置 / 尺寸等嵌套对象里的）全是 `f64`。
 /// `tests::settings_wire_map_equals_serialized_settings` 按 `AppSettings` 的序列化结果核对这张表。
-const SETTINGS_INT_KEYS: [&str; 4] = [
-    "httpOverlayPort",
-    "onboardingStep",
-    "overlayHintsSeen",
-    "settingsVersion",
-];
+const SETTINGS_INT_KEYS: [&str; 3] = ["httpOverlayPort", "overlayHintsSeen", "settingsVersion"];
 
 /// 帧里的 `settings` 对象 → `AppSettings` 序列化会给的形态：`f64` 键上写成整数字面量的数（经 JS 往返的帧——`get-state`
 /// 回包、事件回落——里 `1.0` 会变成 `1`）改成浮点数，与宿主契约的 `serde_json::to_value(&AppSettings)` 逐键相等。
@@ -229,7 +224,7 @@ mod tests {
 
     fn settings_of(s: AppSettings) -> MainSettings {
         same_name!(s => MainSettings {
-            overlay_enabled, overlay_preview, overlay_opacity, counter_modes, show_session,
+            overlay_enabled, overlay_opacity, counter_modes, show_session,
             http_overlay_enabled, http_overlay_port, cloud_stats_enabled, memory_reader_enabled,
             streamer_mode, skin_preset, skin_base, skin_bg_mode, skin_bg_color, skin_bg_image,
             skin_bg_mask, skin_bg_blur, skin_bg_fit, skin_accent, skin_class_scheme,

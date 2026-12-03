@@ -1,7 +1,6 @@
 {
   "lang": "zh-CN",
   "overlayEnabled": true,
-  "overlayPreview": false,
   "overlayScale": 1,
   "overlayOpacity": 0.94,
   "overlayFontScale": 1,
@@ -506,7 +505,7 @@
   "skinSemanticScheme": "default",
   "skinAdvancedJson": "{}",
   "onboardingDone": false,
-  "onboardingStep": 0,
+  "onboardingModeSelected": false,
   "uiMode": "normal",
   "prevSettingsSnapshot": "{}",
   "overlayHintsSeen": 0,

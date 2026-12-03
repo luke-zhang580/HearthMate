@@ -194,6 +194,52 @@ fn hungering_ancient_hides_when_any_enchant_cannot_resolve() {
     );
 }
 
+#[test]
+fn hungering_ancient_identifies_the_public_minions_returned_by_its_deathrattle() {
+    let mut t = tracker();
+    let mut p = begun(
+        &mut t,
+        "200:EDR_494:2:PLAY 201:EDR_494:2:PLAY 300::2:DECK 301::2:DECK 302::2:DECK",
+    );
+    for (host, victim, face, enchant) in [
+        (200, 300, "MINION_A", 900),
+        (200, 301, "MINION_B", 901),
+        (201, 302, "MINION_C", 902),
+    ] {
+        log(
+            &mut t,
+            &mut p,
+            &feed_block(host, victim, Some(face), enchant, "EDR_494e", 2),
+        );
+    }
+    assert_eq!(
+        ids(&t, "EDR_494", MatchSide::Opp, Some(200)),
+        want(&["MINION_A", "MINION_B"])
+    );
+    log(
+        &mut t,
+        &mut p,
+        ">DEATHS 1 0\n@200 z=GRAVEYARD\n@900 z=REMOVEDFROMGAME\n@901 z=REMOVEDFROMGAME\n.\n\
+         >TRIGGER 900 0 DEATHRATTLE\n+80\n:p=2\n:z=HAND\n:CREATOR=900\n.\n\
+         >TRIGGER 901 0 DEATHRATTLE\n+81\n:p=2\n:z=HAND\n:DISPLAYED_CREATOR=200\n.\n\
+         >TRIGGER 200 0 DEATHRATTLE\n+82\n:p=2\n:z=HAND\n:CREATOR=200\n.\n\
+         >TRIGGER 902 0 DEATHRATTLE\n+83\n:p=2\n:z=HAND\n:CREATOR=902\n:DISPLAYED_CREATOR=200\n.\n\
+         >DEATHS 1 0\n@201 z=GRAVEYARD\n.\n\
+         >TRIGGER 201 0 DEATHRATTLE\n+84\n:p=2\n:z=HAND\n:CREATOR=201\n.",
+    );
+    let hand = t.opp_vm().hand;
+    for (entity, expected) in [
+        (80, Some("MINION_A")),
+        (81, Some("MINION_B")),
+        (82, None),
+        (83, None),
+        (84, Some("MINION_C")),
+    ] {
+        let slot = hand.iter().find(|row| row.entity_id == entity).unwrap();
+        assert_eq!(slot.card_id.as_deref(), expected, "hand entity {entity}");
+    }
+}
+
 /// 我方霜之哀伤杀两只：悬停武器按附魔顺序列两只（`CORE_RLK_086` 同一张）；一件 `ICC_314t1e` 进墓地即不算，
 /// 全部离场后整块不出。
 #[test]

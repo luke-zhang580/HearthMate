@@ -45,9 +45,8 @@ const HALO_ALPHA_BELOW: f64 = 0.7;
 
 /* ───────────────────────── 纯函数（原生单测） ───────────────────────── */
 
-/// `body[data-phase]` 的值：全屏层看 `overlay.phase`（只在预览开着时挂），独立卡组窗看 `overlay.solo.deckPhase`（独立窗恒按
-/// 可预览算），对手 / 战棋 / 竞技场独立窗不挂（它们没有 `.waiting-card`）。
-pub(crate) fn phase_attr(solo: Option<PanelName>, vm: &OverlayVM) -> Option<&'static str> {
+/// 全屏层取 `overlay.phase`，独立卡组窗取 `overlay.solo.deckPhase`。
+fn phase_attr(solo: Option<PanelName>, vm: &OverlayVM) -> Option<&'static str> {
     let phase = match solo {
         None => vm.phase,
         Some(PanelName::Deck) => vm.solo.deck_phase,

@@ -18,8 +18,7 @@ pub trait SettingsView {
     fn flag(&self, key: &str) -> bool;
     /// 读字符串键；缺失 / 类型不符按空串。
     fn text(&self, key: &str) -> &str;
-    /// 生效的穿透锁定态：落盘的 `clickThroughLocked` 叠首启预览的临时解锁（hm-app
-    /// `SettingsStore::click_through_locked`；状态页读的是生效值，不是盘上原值）。
+    /// 当前配置的鼠标穿透锁定值，由 hm-app 的 `SettingsStore::click_through_locked` 提供。
     fn click_through_locked(&self) -> bool;
 }
 

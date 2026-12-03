@@ -13,11 +13,11 @@ use std::sync::Arc;
 
 use hm_contract::deck_rules::{
     add_one, cap_for, draft_from_decoded, draft_problems_for_format, draft_total, encode_gate,
-    is_builder_class, remove_one, same_deck_card, search_query_ready, sideboard_can_add,
-    sideboard_copy_issue, sideboard_group_issue, sideboard_kind, zilliax_complete, zilliax_module,
-    AddVerdict, DraftCard, DraftProblem, SideboardIssue, BEATRIX_DBF, BUILDER_CLASSES,
-    BUILDER_FORMAT_STANDARD, BUILDER_FORMAT_WILD, DECK_MAX_SIZE, ETC_DBF, KING_DBF, ZILLIAX_DBF,
-    ZILLIAX_MODULES,
+    is_builder_class, old_god_limit_exceeded, remove_one, same_deck_card, search_query_ready,
+    sideboard_can_add, sideboard_copy_issue, sideboard_group_issue, sideboard_kind,
+    zilliax_complete, zilliax_module, AddVerdict, DraftCard, DraftProblem, SideboardIssue,
+    BEATRIX_DBF, BUILDER_CLASSES, BUILDER_FORMAT_STANDARD, BUILDER_FORMAT_WILD, DECK_MAX_SIZE,
+    ETC_DBF, KING_DBF, ZILLIAX_DBF, ZILLIAX_MODULES,
 };
 use hm_contract::ipc::{DeckSideboardCard, DecodeDeckReply, IpcErrorCode, SearchCardsReply};
 use hm_contract::types::{CardDetailVM, CardLiteVM};
@@ -462,12 +462,22 @@ impl BuilderMemory {
     /// 草稿问题（职业取 `#builder-hero`）。
     pub(super) fn problems(&self) -> Vec<DraftProblem> {
         let mut problems = draft_problems_for_format(&self.draft, &self.hero, self.format);
+        if self.read_only {
+            problems.retain(|&problem| problem != DraftProblem::OldGodLimit);
+        } else if matches!(self.format, BUILDER_FORMAT_STANDARD | BUILDER_FORMAT_WILD)
+            && !problems.contains(&DraftProblem::OldGodLimit)
+            && old_god_limit_exceeded(&self.draft, &self.sideboards)
+        {
+            problems.push(DraftProblem::OldGodLimit);
+        }
         if self.has_zilliax() && !zilliax_complete(&self.sideboards) {
             problems.push(DraftProblem::SideboardIncomplete);
         }
         if self.draft.iter().any(|c| {
             matches!(c.dbf_id, ETC_DBF | KING_DBF | BEATRIX_DBF)
-                && self.sideboard_issue(c.dbf_id).is_some()
+                && self
+                    .sideboard_issue(c.dbf_id)
+                    .is_some_and(|issue| issue != SideboardIssue::OldGodLimit)
         }) {
             problems.push(DraftProblem::SideboardIncomplete);
         }
@@ -483,6 +493,7 @@ impl BuilderMemory {
             &self.hero,
             self.format,
         )
+        .filter(|&issue| !self.read_only || issue != SideboardIssue::OldGodLimit)
     }
 
     pub(super) fn sideboard_add_issue(
@@ -737,7 +748,11 @@ impl BuilderMemory {
             None,
         ) {
             self.set_msg(i18n.text(issue.i18n_key()), Tone::Err, false);
-            return AddVerdict::Copies;
+            return if issue == SideboardIssue::OldGodLimit {
+                AddVerdict::OldGodLimit
+            } else {
+                AddVerdict::Copies
+            };
         }
         let verdict = add_one(&mut self.draft, card);
         match verdict.i18n_key() {
@@ -1091,15 +1106,23 @@ impl BuilderMemory {
                 self.draft
                     .iter()
                     .filter(|c| matches!(c.dbf_id, ETC_DBF | KING_DBF | BEATRIX_DBF))
-                    .find_map(|c| self.sideboard_issue(c.dbf_id))
+                    .filter_map(|c| self.sideboard_issue(c.dbf_id))
+                    .find(|&issue| issue != SideboardIssue::OldGodLimit)
                     .map_or("builder.sideboardNotFull", SideboardIssue::i18n_key)
             }
         } else if problems.contains(&DraftProblem::Incomplete) {
             "builder.incompleteSize"
+        } else if problems.contains(&DraftProblem::OldGodLimit) {
+            return i18n.text("builder.oldGodLimit").to_owned();
         } else {
             "builder.uncheckedRules"
         };
-        i18n.format(key, &[("cap", &cap_for(&self.draft).to_string())])
+        let hint = i18n.format(key, &[("cap", &cap_for(&self.draft).to_string())]);
+        if problems.contains(&DraftProblem::OldGodLimit) {
+            format!("{hint} {}", i18n.text("builder.oldGodLimit"))
+        } else {
+            hint
+        }
     }
 }
 

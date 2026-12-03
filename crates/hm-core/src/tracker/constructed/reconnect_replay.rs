@@ -106,6 +106,14 @@ impl Tracker {
             return;
         }
         let cs = &mut self.cs;
+        cs.history.clear_repackaged_live_facts();
+        cs.lightbug_bottles.clear();
+        cs.secret_zone_owners.clear();
+        cs.followup_discover_enchants.clear();
+        cs.stitched_spells.clear();
+        cs.saddle_up_hosts.clear();
+        cs.player_generation_effects.clear();
+        cs.map_offers.clear();
         cs.godfrey_queues.clear();
         cs.two_mana_payers.clear();
         cs.two_mana_payment_order.clear();
@@ -119,6 +127,7 @@ impl Tracker {
         cs.reconnect_board_replay = ReconnectBoardReplay {
             minions: std::mem::take(&mut cs.minions_in_play),
             secrets: std::mem::take(&mut cs.active_secrets),
+            hidden_secret_plays: std::mem::take(&mut cs.hidden_secret_plays),
             secret_creators: std::mem::take(&mut cs.secret_creators),
             secret_hand_origins: std::mem::take(&mut cs.secret_hand_origins),
             opp_known_secrets: std::mem::take(&mut cs.opp_known_secrets),
@@ -173,8 +182,9 @@ impl Tracker {
         let in_hand_before = replay.hand_baseline.as_ref().map(|b| b.contains_key(&eid));
         // A slot previously tracked on the opponent's side cannot carry its
         // exclusions or source to our side after a disconnected transfer.
-        let returned_to_same_side =
-            !replay.secrets.contains_key(&eid) || (ev.controller > 0 && !mine);
+        let returned_to_same_side = (!replay.secrets.contains_key(&eid)
+            && !replay.hidden_secret_plays.contains_key(&eid))
+            || (ev.controller > 0 && !mine);
         if ev.to == "SECRET"
             && returned_to_same_side
             && replay
@@ -238,6 +248,7 @@ impl Tracker {
     pub(super) fn restore_replayed_secret(&mut self, eid: i64) {
         let replay = &mut self.cs.reconnect_board_replay;
         let elims = replay.secrets.shift_remove(&eid);
+        let hidden_play = replay.hidden_secret_plays.shift_remove(&eid);
         let creator = replay.secret_creators.shift_remove(&eid);
         let known = replay.opp_known_secrets.shift_remove(&eid);
         let class = replay.secret_classes.shift_remove(&eid);
@@ -245,6 +256,9 @@ impl Tracker {
         let mine = replay.my_secret_cards.shift_remove(&eid);
         if let Some(set) = elims {
             self.cs.active_secrets.insert(eid, set);
+        }
+        if let Some(seq) = hidden_play {
+            self.cs.hidden_secret_plays.insert(eid, seq);
         }
         if let Some(c) = creator {
             self.cs.secret_creators.insert(eid, c);
@@ -270,6 +284,7 @@ impl Tracker {
     pub(super) fn drop_replayed_secret(&mut self, eid: i64) {
         let replay = &mut self.cs.reconnect_board_replay;
         replay.secrets.shift_remove(&eid);
+        replay.hidden_secret_plays.shift_remove(&eid);
         replay.secret_creators.shift_remove(&eid);
         replay.secret_hand_origins.shift_remove(&eid);
         replay.opp_known_secrets.shift_remove(&eid);
@@ -323,41 +338,42 @@ impl Tracker {
         }
     }
 
-    /// 按已观察到的旧牌库来源结算一次离库；身份未知的原始牌继续挂账。
-    /// 生成牌的空来源代表「?」桶，无需猜初始卡组的哪一行。
+    /// 先按旧牌库记录扣减，再补充新揭示的身份；身份未知的原始牌继续挂账。
+    /// 生成牌的空来源代表「?」桶，即使刚揭示的卡号已有一张明牌，也从未知数扣减。
     pub(in crate::tracker) fn settle_deck_exit(
         &mut self,
         entity_id: i64,
         mine: bool,
         revealed_id: &str,
     ) -> bool {
-        if self.deck_debited(mine).contains(&entity_id) {
-            return false;
-        }
+        let newly_debited = !self.deck_debited(mine).contains(&entity_id);
         let origin = self.deck_origins(mine).get(&entity_id).cloned();
         let generated = self.deck_generated(mine).contains(&entity_id);
         let card_id = origin
             .as_deref()
             .filter(|id| !id.is_empty())
             .unwrap_or(revealed_id);
-        if card_id.is_empty() && !generated {
-            return false;
-        }
-        if mine {
-            let debit_id = if generated && origin.as_deref() == Some("") {
-                ""
-            } else {
-                card_id
-            };
-            self.debit_my_deck_card(entity_id, debit_id);
-        } else if !generated {
-            self.opp_dec_remaining(card_id);
+        if newly_debited {
+            if card_id.is_empty() && !generated {
+                return false;
+            }
+            if mine {
+                let debit_id = if generated && origin.as_deref() == Some("") {
+                    ""
+                } else {
+                    card_id
+                };
+                self.debit_my_deck_card(entity_id, debit_id);
+            } else if !generated {
+                self.opp_dec_remaining(card_id);
+            }
+            self.deck_debited_mut(mine).insert(entity_id);
+            self.drop_deck_known(entity_id);
         }
         if origin.as_ref().is_none_or(String::is_empty) && !revealed_id.is_empty() {
             self.deck_origins_mut(mine)
                 .insert(entity_id, revealed_id.to_string());
         }
-        self.deck_debited_mut(mine).insert(entity_id);
         if self
             .cs
             .pending_deck_exit
@@ -366,8 +382,7 @@ impl Tracker {
         {
             self.cs.pending_deck_exit.shift_remove(&entity_id);
         }
-        self.drop_deck_known(entity_id);
-        true
+        newly_debited
     }
 
     /// FULL_ENTITY 的当前区域没有旧区域：只用既有来源对齐牌库，不推测未观察的打出 / 阵亡。

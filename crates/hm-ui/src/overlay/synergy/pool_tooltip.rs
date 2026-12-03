@@ -31,7 +31,13 @@ struct Group {
     cards: Vec<CardLiteVM>,
     highlight: bool,
     unknown: usize,
-    show_summon_stats: bool,
+    stats_display: Option<StatsDisplay>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StatsDisplay {
+    OnSummon,
+    OnTransform,
 }
 
 /// 池浮层（`#hm-pool-tooltip` / `#hm-played-pool`）的全部状态与命令式 DOM 句柄，

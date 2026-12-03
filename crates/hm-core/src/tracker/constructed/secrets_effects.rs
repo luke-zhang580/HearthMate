@@ -3,16 +3,18 @@
 use indexmap::IndexSet;
 
 use crate::card_id::strip_set_prefix;
-use crate::cards_db::CardPoolFormat;
+use crate::cards_db::{CardPoolFormat, RuneCost};
 use crate::events::{PlayResolution, PlayTargetObservation, SecretAction, SecretActionState};
 use hm_contract::types::{EffectKind, GraveKind, MatchSide, MatchTimelinePlay};
 
 use crate::rules::secrets::{SecretTrigger, SecretTriggerCtx};
 use crate::tracker::model::{
     grave_key, is_hs_secret_card, is_hs_secret_zone_quest, is_non_board_occupancy_type,
+    UldirRuneProgress,
 };
 use crate::tracker::session::{
-    board_entity_state, MinionInPlay, PendingSecretElim, TurnGraved, MAX_PENDING_CASTS,
+    board_entity_state, MinionInPlay, PendingSecretElim, PendingUldirPlay, TurnGraved,
+    MAX_PENDING_CASTS,
 };
 use crate::tracker::{model::EffectEntry, model::GraveEntry, Tracker};
 
@@ -135,8 +137,62 @@ impl Tracker {
         self.cs.opp_known_secrets.shift_remove(&entity_id);
     }
 
+    pub(super) fn reveal_hidden_secret_play(&mut self, entity: i64, controller: i64, id: &str) {
+        if id.is_empty() {
+            return;
+        }
+        let Some(seq) = self.cs.hidden_secret_plays.swap_remove(&entity) else {
+            return;
+        };
+        if controller != self.related_player_id(hm_contract::types::MatchSide::Opp)
+            || !self.is_secret_card(Some(id))
+        {
+            return;
+        }
+        *self.cs.played.opp.entry(id.to_owned()).or_default() += 1;
+        let last = self
+            .cs
+            .history
+            .opp_last_play
+            .entry(id.to_owned())
+            .or_default();
+        if last.seq.is_none_or(|latest| latest < seq) {
+            *last = super::super::session::OppPlay {
+                entity_id: entity,
+                seq: Some(seq),
+                ..Default::default()
+            };
+        }
+    }
+
     /// pipeline 4：奥秘区跟踪。
     pub(super) fn apply_secrets_zone(&mut self, ev: &ZoneEv<'_>) {
+        if ev.identity_changed || ev.from_controller.is_some() {
+            self.cs.hidden_secret_plays.swap_remove(&ev.entity_id);
+        } else if ev.from == "SECRET" && ev.to != "SECRET" {
+            self.reveal_hidden_secret_play(ev.entity_id, ev.controller, ev.card_id);
+            self.cs.hidden_secret_plays.swap_remove(&ev.entity_id);
+        } else if ev.to == "SECRET"
+            && ev.card_id.is_empty()
+            && ev.block_ctx.entering_secret
+            && ev.controller > 0
+            && ev.controller == self.related_player_id(hm_contract::types::MatchSide::Opp)
+            && !ev.synthesized_snapshot
+            && !ev.block_ctx.in_game_reset
+            && super::is_play_move(ev)
+            && !self.rewind_replayed(ev, true)
+        {
+            if let Some(seq) = ev.block_ctx.first_play_zone_seq {
+                self.cs.hidden_secret_plays.insert(ev.entity_id, seq);
+            }
+        }
+        if ev.to == "SECRET" {
+            self.cs
+                .secret_zone_owners
+                .insert(ev.entity_id, ev.controller);
+        } else if !self.cs.secret_zone_owners.is_empty() {
+            self.cs.secret_zone_owners.swap_remove(&ev.entity_id);
+        }
         if ev.to == "SECRET"
             && ev.controller == self.cs.my_player_id
             && self.is_secret_card(Some(ev.card_id))
@@ -563,6 +619,9 @@ impl Tracker {
     /// unknown outcome; inferences of sealed PLAYs land, the rest are dropped.
     pub(in crate::tracker) fn abandon_unsealed_plays(&mut self) {
         self.settle_spell_casts();
+        for play in std::mem::take(&mut self.cs.pending_uldir_plays) {
+            self.apply_uldir_play(&play.targets, play.actor, None);
+        }
         if !self.cs.history.pending_spell_casts.is_empty() {
             self.cs.history.pending_spell_casts.clear();
             self.cs.play_timeline.mark_history_gap();
@@ -885,11 +944,23 @@ impl Tracker {
 
     /// pipeline 6：武器 / 任务 / 地标 / 已识别的玩家附魔。
     pub(super) fn track_effects_zone(&mut self, ev: &ZoneEv<'_>) {
+        self.note_uldir_play(ev);
         if !ev.synthesized_snapshot {
             self.cs.effect_damage_unlisted.shift_remove(&ev.entity_id);
         }
         // 离场：武器 / 地标离开 PLAY
         if ev.from == "PLAY" && ev.to != "PLAY" {
+            if self
+                .cs
+                .effects
+                .get(&ev.entity_id)
+                .is_some_and(|effect| effect.uldir_runes.is_some())
+            {
+                self.cs.pending_uldir_plays.retain_mut(|play| {
+                    play.targets.retain(|&target| target != ev.entity_id);
+                    !play.targets.is_empty()
+                });
+            }
             let kind = self.cs.effects.get(&ev.entity_id).map(|e| e.kind);
             if kind.is_some_and(|kind| !matches!(kind, EffectKind::Quest | EffectKind::Objective)) {
                 self.cs.effects.shift_remove(&ev.entity_id);
@@ -926,6 +997,22 @@ impl Tracker {
                 ev.creator_dbf_id,
             );
             if let Some(kind) = self.play_effect_kind(ev.card_id) {
+                if kind == EffectKind::Location
+                    && ev.card_id == crate::card_id::AMIRDRASSIL
+                    && is_play_move(ev)
+                    && ev.block_ctx.first_play_zone_seq.is_some()
+                    && !ev.synthesized_snapshot
+                    && !ev.identity_changed
+                    && !self.bg.bg_mode
+                    && !self.rewinding(ev)
+                    && !self.cs.script_data_invalid.contains(&(ev.entity_id, 1))
+                {
+                    self.cs.script_data_num1.entry(ev.entity_id).or_insert(1);
+                }
+                let uldir_runes = (kind == EffectKind::Location
+                    && !self.bg.bg_mode
+                    && strip_set_prefix(ev.card_id) == crate::card_id::ULDIR_QUARANTINE)
+                    .then(|| self.uldir_runes_on_entry(ev));
                 self.cs.effects.insert(
                     ev.entity_id,
                     EffectEntry {
@@ -935,6 +1022,7 @@ impl Tracker {
                         kind,
                         cooldown: (kind == EffectKind::Location && !ev.synthesized_snapshot)
                             .then_some(0),
+                        uldir_runes,
                         ..EffectEntry::default()
                     },
                 );
@@ -953,6 +1041,123 @@ impl Tracker {
         // 入场：已知身份的任务 / 持续法术进入 SECRET。
         if ev.to == "SECRET" {
             self.remember_secret_effect(ev.entity_id, Some(ev.card_id), ev.controller);
+        }
+    }
+
+    fn uldir_runes_on_entry(&self, ev: &ZoneEv<'_>) -> UldirRuneProgress {
+        if ev.synthesized_snapshot || self.rewinding(ev) {
+            return UldirRuneProgress::default();
+        }
+        if let Some(progress) = self
+            .cs
+            .effects
+            .get(&ev.entity_id)
+            .filter(|effect| {
+                ev.from == "PLAY"
+                    && !ev.identity_changed
+                    && effect.card_id == ev.card_id
+                    && effect.controller == ev.controller
+            })
+            .and_then(|effect| effect.uldir_runes)
+        {
+            return progress;
+        }
+        UldirRuneProgress {
+            known_since_entry: is_play_move(ev) && !ev.setup_phase && !ev.identity_changed,
+            entered_in_block: ev.block_ctx.block_seq,
+            ..UldirRuneProgress::default()
+        }
+    }
+
+    // Count this play for locations that were already on the board before it.
+    fn note_uldir_play(&mut self, ev: &ZoneEv<'_>) {
+        let actor = ev.from_controller.unwrap_or(ev.controller);
+        if actor <= 0
+            || !is_play_move(ev)
+            || ev.setup_phase
+            || ev.synthesized_snapshot
+            || self.rewinding(ev)
+            || self.bg.bg_mode
+            || (ev.card_id.is_empty() && (ev.to == "SECRET" || ev.block_ctx.entering_secret))
+        {
+            return;
+        }
+        // The parser can hold a hand exit until BLOCK_END. A location that
+        // entered during that PLAY did not witness the card being played.
+        let play_block = ev.block_ctx.first_play_zone_seq.map(|seq| seq.get());
+        let targets: Vec<i64> = self
+            .cs
+            .effects
+            .values()
+            .filter(|effect| {
+                effect.controller == actor
+                    && effect.entity_id != ev.entity_id
+                    && effect.uldir_runes.is_some_and(|progress| {
+                        progress
+                            .entered_in_block
+                            .zip(play_block)
+                            .is_none_or(|(entry, played)| entry < played)
+                    })
+            })
+            .map(|effect| effect.entity_id)
+            .collect();
+        if targets.is_empty() {
+            return;
+        }
+        let runes = self
+            .cards
+            .get_by_alias(ev.card_id)
+            .map(|card| card.rune_cost.unwrap_or_default());
+        match ev.block_ctx.play_target.resolution() {
+            PlayResolution::Sealed {
+                countered: true, ..
+            } => {}
+            PlayResolution::Sealed {
+                countered: false, ..
+            } => self.apply_uldir_play(&targets, actor, runes),
+            PlayResolution::Pending => {
+                self.cs.pending_uldir_plays.push(PendingUldirPlay {
+                    actor,
+                    targets,
+                    runes,
+                    turn: self.cs.game.turn,
+                    observation: ev.block_ctx.play_target.clone(),
+                });
+            }
+            PlayResolution::Abandoned => self.apply_uldir_play(&targets, actor, None),
+        }
+    }
+
+    pub(super) fn settle_uldir_plays(&mut self) {
+        for play in std::mem::take(&mut self.cs.pending_uldir_plays) {
+            match play.observation.resolution() {
+                PlayResolution::Sealed {
+                    countered: true, ..
+                } => {}
+                PlayResolution::Sealed {
+                    countered: false, ..
+                } => self.apply_uldir_play(&play.targets, play.actor, play.runes),
+                PlayResolution::Pending if play.turn == self.cs.game.turn => {
+                    self.cs.pending_uldir_plays.push(play);
+                }
+                PlayResolution::Pending | PlayResolution::Abandoned => {
+                    self.apply_uldir_play(&play.targets, play.actor, None);
+                }
+            }
+        }
+    }
+
+    fn apply_uldir_play(&mut self, targets: &[i64], actor: i64, runes: Option<RuneCost>) {
+        for &entity_id in targets {
+            if let Some(progress) = self
+                .cs
+                .effects
+                .get_mut(&entity_id)
+                .filter(|effect| effect.controller == actor)
+                .and_then(|effect| effect.uldir_runes.as_mut())
+            {
+                progress.observe_play(runes);
+            }
         }
     }
 
@@ -1146,6 +1351,19 @@ impl Tracker {
         {
             self.cs.generated_hand_cost_enchants.shift_remove(&ench_id);
         }
+        if self
+            .cs
+            .stitched_spells
+            .get(&ench_id)
+            .is_some_and(|(host, _)| *host != parent_id || card_id.as_deref() != Some("TOY_822e"))
+        {
+            self.cs.stitched_spells.swap_remove(&ench_id);
+        }
+        if parent_id > 0 && card_id.as_deref() == Some(crate::card_id::SADDLE_UP_ENCHANTMENT) {
+            self.cs.saddle_up_hosts.insert(ench_id, parent_id);
+        } else {
+            self.cs.saddle_up_hosts.swap_remove(&ench_id);
+        }
         let prev = self.cs.ench_parent.get(&ench_id).copied();
         if let Some(prev) = prev {
             if prev != parent_id {
@@ -1215,6 +1433,7 @@ impl Tracker {
 
     /// 移除附魔关联。
     pub(super) fn detach_enchant(&mut self, ench_id: i64) {
+        self.cs.saddle_up_hosts.swap_remove(&ench_id);
         self.cs.generated_hand_cost_enchants.shift_remove(&ench_id);
         let parent = self.cs.ench_parent.shift_remove(&ench_id);
         self.cs.ench_cards.shift_remove(&ench_id);

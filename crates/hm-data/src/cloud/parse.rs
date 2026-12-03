@@ -9,7 +9,9 @@
 //! 强行 `i64` 会丢失这一信息。金标比对按 `hm_golden::json_eq_canonical`，
 //! `150` 与 `150.0` 视为相等。
 
-use crate::cards::{card_id_lookup_keys, mixed_case_core_alias, strip_set_prefix};
+use crate::cards::{
+    card_id_lookup_keys, core_printing_spellings, mixed_case_core_alias, strip_set_prefix,
+};
 use crate::meta::MetaCardStats;
 use indexmap::IndexMap;
 use regex::Regex;
@@ -275,11 +277,13 @@ pub struct ArenaCardCloudStat {
     pub offered_n: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub picked_n: Option<f64>,
-    /// Firestone：6 胜档（缺省回退 3 胜）`picked/offered`。
+    /// 选定高胜档的 `picked/offered`。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pick_rate_high_wins: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub offered_high_n: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub high_win_threshold: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mulligan: Option<ArenaMulliganRates>,
     #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
@@ -323,6 +327,7 @@ struct DraftSample {
     picked_n: Option<f64>,
     pick_rate: Option<f64>,
     offered_high_n: Option<f64>,
+    high_win_threshold: Option<i64>,
     pick_rate_high_wins: Option<f64>,
 }
 
@@ -332,6 +337,7 @@ impl DraftSample {
         stat.picked_n = self.picked_n;
         stat.pick_rate = self.pick_rate;
         stat.offered_high_n = self.offered_high_n;
+        stat.high_win_threshold = self.high_win_threshold;
         stat.pick_rate_high_wins = self.pick_rate_high_wins;
     }
 }
@@ -363,14 +369,14 @@ pub fn arena_stat_id_keys(card_id: &str) -> Vec<String> {
     let counterpart = ARENA_REPRINTS.get(strip_set_prefix(id)).map(String::as_str);
     let mut keys = Vec::new();
     for version in std::iter::once(id).chain(counterpart) {
-        for key in card_id_lookup_keys(version) {
+        let spellings = core_printing_spellings(version).into_iter().flatten();
+        for key in std::iter::once(version.to_owned())
+            .chain(spellings)
+            .chain(card_id_lookup_keys(version))
+            .chain(mixed_case_core_alias(version))
+        {
             if !keys.contains(&key) {
                 keys.push(key);
-            }
-        }
-        if let Some(mixed_case) = mixed_case_core_alias(version) {
-            if !keys.contains(&mixed_case) {
-                keys.push(mixed_case);
             }
         }
     }
@@ -418,10 +424,6 @@ pub fn parse_arena_card_stats(
                 continue;
             };
             let picked_n = finite_non_negative(zero.and_then(|z| z.get("picked")));
-            // 6 胜档缺省回退 3 胜
-            let high = bucket(buckets, "6").or_else(|| bucket(buckets, "3"));
-            let offered_high_n = finite_non_negative(high.and_then(|h| h.get("offered")));
-            let picked_high_n = finite_non_negative(high.and_then(|h| h.get("picked")));
             let mut sample = DraftSample {
                 offered_n,
                 ..DraftSample::default()
@@ -430,10 +432,18 @@ pub fn parse_arena_card_stats(
                 sample.picked_n = Some(picked);
                 sample.pick_rate = Some(100.0 * picked / offered_n);
             }
-            if let Some(high_n) = offered_high_n.filter(|n| *n > 0.0) {
-                sample.offered_high_n = Some(high_n);
-                if let Some(picked_high) = picked_high_n.filter(|p| *p <= high_n) {
-                    sample.pick_rate_high_wins = Some(100.0 * picked_high / high_n);
+            // Prefer the six-win reference. Normal Arena also publishes a four-win
+            // bucket; older responses use three, and Underground can include eight.
+            for (wins, key) in [(6, "6"), (4, "4"), (3, "3"), (8, "8")] {
+                let Some(high) = bucket(buckets, key) else {
+                    continue;
+                };
+                let (offered, rate) = arena_stat_ratio(high, "offered", "picked");
+                if let Some(rate) = rate {
+                    sample.offered_high_n = offered;
+                    sample.pick_rate_high_wins = Some(rate);
+                    sample.high_win_threshold = Some(wins);
+                    break;
                 }
             }
             draft_samples.entry(card_id).or_insert(sample);
@@ -775,18 +785,22 @@ pub use hm_contract::ipc::ArenaRefCard;
 /// [`top_arena_cards_for_class`] 的卡面查询结果。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ArenaCardLookupInfo {
+    /// Card catalog ID when the statistics use a different spelling of the same printing.
+    pub canonical_card_id: Option<String>,
     pub name: Option<String>,
     pub cost: Option<f64>,
     pub card_class: Option<String>,
     pub classes: Vec<String>,
     pub card_type: Option<String>,
+    /// True for a card that can belong to a deck, including collectible hero cards.
+    pub is_deck_card: bool,
 }
 
 /// 从云端竞技场统计筛出某职业 + 中立的可选卡，按 Wilson 下界取前 `limit` 张。
 ///
 /// `klass` 为 `None` 时不过滤职业（全量取前 `limit`）。
-pub fn top_arena_cards_for_class<F>(
-    stats: &IndexMap<String, ArenaCardCloudStat>,
+pub fn top_arena_cards_for_class<'a, F>(
+    stats: impl IntoIterator<Item = (&'a String, &'a ArenaCardCloudStat)>,
     mut lookup: F,
     klass: Option<&str>,
     limit: usize,
@@ -797,7 +811,7 @@ where
     let want = klass
         .filter(|k| !k.is_empty())
         .map(|k| k.to_ascii_uppercase());
-    let mut rows: Vec<ArenaRefCard> = Vec::new();
+    let mut rows = IndexMap::new();
     for (card_id, st) in stats {
         // draft 端点没有 offered 样本的条目不是当前模式可选牌
         let Some(offered_n) = st.offered_n.filter(|n| n.is_finite() && *n > 0.0) else {
@@ -806,8 +820,8 @@ where
         let info = lookup(card_id).unwrap_or_default();
         let card_type = info.card_type.as_deref().unwrap_or("").to_ascii_uppercase();
         if card_id.to_ascii_uppercase().starts_with("HERO_")
-            || card_type == "HERO"
             || card_type == "HERO_POWER"
+            || (card_type == "HERO" && !info.is_deck_card)
         {
             continue;
         }
@@ -856,8 +870,9 @@ where
             Some(w) if classes.contains(w) => w.clone(),
             _ => cc,
         };
-        rows.push(ArenaRefCard {
-            card_id: card_id.clone(),
+        let printing = info.canonical_card_id.unwrap_or_else(|| card_id.clone());
+        let row = ArenaRefCard {
+            card_id: printing.clone(),
             name: info
                 .name
                 .filter(|n| !n.is_empty())
@@ -874,8 +889,15 @@ where
             drawn_n: st.drawn_n.filter(|n| n.is_finite()),
             offered_n,
             wr_lower_bound: wilson_lower_bound(wr, n, WILSON_Z95),
-        });
+        };
+        // Use the exact catalog row when it has enough samples. Alias rows provide a fallback.
+        if card_id == &printing {
+            rows.insert(printing, row);
+        } else {
+            rows.entry(printing).or_insert(row);
+        }
     }
+    let mut rows: Vec<_> = rows.into_values().collect();
     rows.sort_by(|a, b| {
         cmp_desc(b.wr_lower_bound, a.wr_lower_bound)
             .then(cmp_desc(b.n, a.n))

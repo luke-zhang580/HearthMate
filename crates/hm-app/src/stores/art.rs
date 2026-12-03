@@ -11,6 +11,17 @@ impl crate::card_art::ArtSink for Stores {
         Stores::card_art_root(self)
     }
 
+    fn art_printing_id(&self, card_id: &str) -> Option<String> {
+        let prefix = card_id.get(.."CORE_".len())?;
+        if !prefix.eq_ignore_ascii_case("CORE_") {
+            return None;
+        }
+        self.cards_snapshot()
+            .get_by_printing(card_id)
+            .filter(|card| card.id != card_id)
+            .map(|card| card.id.clone())
+    }
+
     fn http(&self) -> Arc<dyn HttpClient> {
         Stores::http(self)
     }

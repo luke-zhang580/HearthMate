@@ -1072,6 +1072,7 @@ fn opponent_deck_edge_uses_the_reported_controller() {
             card_id: "WW_025".into(),
             controller: 2,
             edge: DeckPositionNamed::Top,
+            observed_cost: None,
         }],
     );
     assert!(!t.unreachable_counters().contains(&opp));

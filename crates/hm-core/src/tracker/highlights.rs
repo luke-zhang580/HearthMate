@@ -6,9 +6,10 @@ use crate::cards_db::CardData;
 use crate::events::PlayTarget;
 use crate::rules::highlights::{HighlightContext, HighlightRule, HighlightZone};
 use hm_contract::types::{
-    GraveKind, HighlightTargetVM, HighlightTargetZone, HighlightVM, MatchSide,
+    EffectKind, GraveKind, HighlightTargetVM, HighlightTargetZone, HighlightVM, MatchSide,
 };
 
+use super::model::EffectEntry;
 use super::related::sort_gen_pool;
 use super::Tracker;
 
@@ -46,6 +47,68 @@ impl Tracker {
             .is_some_and(|entry| entry.card_id == id)
     }
 
+    pub(super) fn medivh_cost_condition(
+        &self,
+        side: MatchSide,
+        card_id: &str,
+    ) -> Option<&'static str> {
+        use crate::card_id::strip_set_prefix;
+
+        let owner = self.related_player_id(side);
+        match strip_set_prefix(card_id) {
+            "TIME_890" => self
+                .active_locations(owner)
+                .any(|location| strip_set_prefix(&location.card_id) == "TIME_890t2")
+                .then_some("cond.karazhanInPlay"),
+            "TIME_890t" => (owner > 0
+                && self.cs.minions_in_play.iter().any(|(&entity, minion)| {
+                    minion.controller == owner
+                        && strip_set_prefix(&minion.card_id) == "TIME_890"
+                        && self.board_minion_is_dying_or_dormant(entity) == Some(false)
+                }))
+            .then_some(match side {
+                MatchSide::Me => "cond.controlMedivh",
+                MatchSide::Opp => "cond.medivhInPlay",
+            }),
+            "TIME_890t2" => self
+                .weapon_slot(owner)
+                .flatten()
+                .is_some_and(|weapon| {
+                    strip_set_prefix(&weapon.card_id) == "TIME_890t" && effect_still_in_play(weapon)
+                })
+                .then_some("cond.atieshEquipped"),
+            _ => None,
+        }
+    }
+
+    fn active_locations(&self, owner: i64) -> impl Iterator<Item = &EffectEntry> {
+        self.cs.effects.values().filter(move |effect| {
+            owner > 0
+                && effect.controller == owner
+                && effect.kind == EffectKind::Location
+                && effect_still_in_play(effect)
+        })
+    }
+
+    pub(super) fn erupting_volcano_bonus_ready(&self, entity: i64, side: MatchSide) -> bool {
+        let owner = self.related_player_id(side);
+        let turn = self.cs.game.turn;
+        if turn <= 0
+            || self.cs.current_player_at_turn != owner
+            || self.turn_history.player_changed_before_turn
+        {
+            return false;
+        }
+        self.active_locations(owner)
+            .find(|location| {
+                location.entity_id == entity && location.card_id == crate::card_id::ERUPTING_VOLCANO
+            })
+            .is_some_and(|location| {
+                location.fire_bonus_turn == Some((owner, turn))
+                    || self.played_spell_school_this_turn("FIRE", side, true) == Some(true)
+            })
+    }
+
     fn active_partner_minion(&self, entity: i64, minion: &super::session::MinionInPlay) -> bool {
         self.board_minion_is_dying_or_dormant(entity) == Some(false)
             && !self
@@ -60,6 +123,26 @@ impl Tracker {
                     minion.controller,
                     Some(crate::rules::gen_pool::GenPoolTargeting::Spell),
                 ) == Some(true))
+    }
+
+    fn arcane_dragon_ability_active(&self, side: MatchSide, source: Option<i64>) -> bool {
+        let Some(source) = source else {
+            return false;
+        };
+        let owner = self.related_player_id(side);
+        owner > 0
+            && self.cs.minions_in_play.get(&source).is_some_and(|minion| {
+                minion.controller == owner && self.active_partner_minion(source, minion)
+            })
+            && self.cs.minions_in_play.iter().any(|(&entity, minion)| {
+                entity != source
+                    && minion.controller == owner
+                    && self.board_minion_is_dying_or_dormant(entity) == Some(false)
+                    && self
+                        .cards
+                        .get_by_alias(&minion.card_id)
+                        .is_some_and(|card| card.has_race("DRAGON"))
+            })
     }
 
     /// Only a currently offered, identified face can expose the targets of a particular branch.
@@ -107,6 +190,9 @@ impl Tracker {
         side: MatchSide,
         source_entity: Option<i64>,
     ) -> Option<HighlightVM> {
+        if crate::card_id::soot_spewer_had_no_battlecry(card_id, self.cs.meta.build_number) {
+            return None;
+        }
         let rule = self.rules.highlight_of(card_id)?;
         if let Some(handled) = self.highlight_special_context(card_id, rule, side, source_entity) {
             return handled;
@@ -139,21 +225,37 @@ impl Tracker {
             }
             return Some(Some(self.zone_highlight(rule, side, source_entity)));
         }
+        if rule.context == Some(HighlightContext::ArcaneDragons) {
+            let owner = self.related_player_id(side);
+            if (side == MatchSide::Opp && source_entity.is_none())
+                || source_entity.is_some_and(|entity| {
+                    !self.awaiting_play(side, entity, card_id)
+                        && !self.cs.minions_in_play.get(&entity).is_some_and(|minion| {
+                            minion.controller == owner
+                                && minion.card_id == card_id
+                                && self.active_partner_minion(entity, minion)
+                        })
+                })
+            {
+                return Some(None);
+            }
+            return Some(Some(self.zone_highlight(rule, side, source_entity)));
+        }
         // Lead Singer also separates the seven schools, but does not track prior casts.
-        if super::carress::tracks_spell_schools(card_id) || card_id == "VAC_954" {
+        if self.tracks_spell_schools(card_id) || card_id == "VAC_954" {
             let mut highlight = self.zone_highlight(rule, side, source_entity);
             let seen = source_entity.and_then(|id| self.cs.held_school_spells.get(&id));
+            let ready = source_entity.is_some_and(|id| self.school_holder_ready(id, card_id));
             for target in &mut highlight.targets {
                 let school = self
                     .cards
                     .get_by_alias(&target.card_id)
                     .and_then(|c| c.spell_school.as_ref());
                 target.spell_school = school.cloned();
-                target.secondary |= seen.is_some_and(|seen| {
-                    seen.len() >= 2
-                        || school
-                            .is_some_and(|school| seen.iter().any(|(known, _)| known == school))
-                });
+                target.secondary |= ready
+                    || school.is_some_and(|school| {
+                        seen.is_some_and(|seen| seen.iter().any(|(known, _)| known == school))
+                    });
             }
             return Some(Some(highlight));
         }
@@ -243,7 +345,8 @@ impl Tracker {
                 HighlightContext::FriendlyZones
                 | HighlightContext::FriendlyBoardAbility
                 | HighlightContext::FriendlyReborn
-                | HighlightContext::FriendlyRush,
+                | HighlightContext::FriendlyRush
+                | HighlightContext::PlayedCopiesInDeck,
             ) => {
                 return Some(Some(self.zone_highlight(rule, side, source_entity)));
             }
@@ -625,7 +728,10 @@ impl Tracker {
                     }),
                     Some(HighlightContext::TemporaryCards) => {
                         if entity_id.is_some_and(|entity| {
-                            self.cs.hand_temporary.get(&entity) == Some(&true)
+                            self.cs
+                                .hand_temporary
+                                .get(&entity)
+                                .is_some_and(|state| state.active())
                         }) {
                             Some(false)
                         } else {
@@ -753,6 +859,29 @@ impl Tracker {
                 })
                 .collect(),
         }
+    }
+
+    pub(super) fn held_card_quickdraw(&self, side: MatchSide, entity: i64) -> Option<bool> {
+        let (turn, opening) = match side {
+            MatchSide::Me => {
+                let entry = self.cs.history.my_hand_enter_turn.get(&entity)?;
+                (entry.turn, entry.from_mulligan)
+            }
+            MatchSide::Opp => {
+                let entry = self.cs.opp_hand.get(&entity)?;
+                (
+                    entry.turn,
+                    entry.origin == hm_contract::types::OppHandOrigin::Start,
+                )
+            }
+        };
+        let now = self.cs.game.turn;
+        let quickdraw = !opening && turn == now;
+        // A reconnect can first reveal an older hand entity in the current turn.
+        if now <= 0 || turn > now || (quickdraw && self.cs.play_timeline.has_gap()) {
+            return None;
+        }
+        Some(quickdraw)
     }
 
     /// Cards of the same name may have different costs. An aggregate deck row
@@ -1002,12 +1131,17 @@ impl Tracker {
     ) -> HighlightVM {
         let mut faces = IndexMap::new();
         let mut targets = Vec::new();
+        let played_deck = rule.context == Some(HighlightContext::PlayedCopiesInDeck);
+        let played = played_deck.then(|| self.played_this_game(side)).flatten();
         let equipped_atiesh = rule.context == Some(HighlightContext::Atiesh)
             && exclude.is_some()
             && self
                 .weapon_slot(self.related_player_id(side))
                 .flatten()
                 .is_some_and(|w| Some(w.entity_id) == exclude);
+        let arcane_dragons = rule.context == Some(HighlightContext::ArcaneDragons);
+        let arcane_effect_active =
+            arcane_dragons && self.arcane_dragon_ability_active(side, exclude);
         let silenced = |entity: Option<i64>| {
             entity
                 .and_then(|id| self.cs.board.get(&id))
@@ -1017,7 +1151,14 @@ impl Tracker {
             if exclude.is_some() && entity == exclude {
                 return;
             }
-            let secondary = if rule.context == Some(HighlightContext::OpposingDeck) {
+            if played_deck
+                && !played
+                    .as_ref()
+                    .is_some_and(|ids| ids.contains(&crate::card_id::strip_set_prefix(id)))
+            {
+                return;
+            }
+            let secondary = if played_deck || rule.context == Some(HighlightContext::OpposingDeck) {
                 false
             } else if let Some(secondary) =
                 self.highlight_at_entity(rule, zone, card, entity, side, exclude)
@@ -1055,7 +1196,8 @@ impl Tracker {
                 side,
                 zone: target_zone,
                 entity_id: entity,
-                secondary,
+                secondary: secondary
+                    || (arcane_dragons && (!arcane_effect_active || zone == HighlightZone::Deck)),
                 known_deck_only: target_zone == HighlightTargetZone::Deck && entity.is_some(),
                 ..Default::default()
             });
@@ -1145,7 +1287,10 @@ impl Tracker {
                         | HighlightContext::HealingPartners
                 )
             ) {
-                if let Some(weapon) = self.weapon_slot(owner).flatten() {
+                if let Some(weapon) = self.weapon_slot(owner).flatten().filter(|weapon| {
+                    rule.context != Some(HighlightContext::BeforePlay)
+                        || effect_still_in_play(weapon)
+                }) {
                     if let Some(card) = self.cards.get_by_alias(&weapon.card_id) {
                         add(
                             card,
@@ -1157,11 +1302,11 @@ impl Tracker {
                     }
                 }
             }
-            if rule.context == Some(HighlightContext::HealingPartners) && owner > 0 {
-                for location in self.cs.effects.values().filter(|effect| {
-                    effect.controller == owner
-                        && effect.kind == hm_contract::types::EffectKind::Location
-                }) {
+            if matches!(
+                rule.context,
+                Some(HighlightContext::BeforePlay | HighlightContext::HealingPartners)
+            ) {
+                for location in self.active_locations(owner) {
                     if let Some(card) = self.cards.get_by_alias(&location.card_id) {
                         add(
                             card,
@@ -1462,28 +1607,42 @@ impl Tracker {
             output.get_or_insert_with(HighlightVM::default).scoped_only = true;
         }
         let effective = std::cell::OnceCell::new();
-        let mut add = |id: &str, partner: Option<i64>, zone: HighlightTargetZone| {
-            let mut supplier = id;
-            if let Some(halves) = partner.and_then(|entity| self.detail_assembled_halves(entity)) {
-                let blessing =
-                    self.assemble_effect_card(halves[1], id) == Some(crate::card_id::SUNDANCER);
-                if blessing {
-                    supplier = crate::card_id::SUNDANCER;
-                } else if id == crate::card_id::SUNDANCER {
+        let mut add =
+            |id: &str, partner: Option<i64>, zone: HighlightTargetZone, active_location: bool| {
+                let mut supplier = id;
+                if let Some(halves) = partner.and_then(|entity| self.detail_assembled_halves(entity))
+                {
+                    let blessing =
+                        self.assemble_effect_card(halves[1], id) == Some(crate::card_id::SUNDANCER);
+                    if blessing {
+                        supplier = crate::card_id::SUNDANCER;
+                    } else if id == crate::card_id::SUNDANCER {
+                        return;
+                    }
+                }
+                if crate::card_id::soot_spewer_had_no_battlecry(supplier, self.cs.meta.build_number)
+                {
                     return;
                 }
-            }
-            let Some(rule) = self.rules.highlight_of(supplier).filter(|r| r.reverse_hand) else {
-                return;
-            };
-            let atiesh = rule.context == Some(HighlightContext::Atiesh);
-            let cleric = crate::card_id::strip_set_prefix(supplier) == "WC_803";
-            if (zone == HighlightTargetZone::Board
-                && ((!rule.reverse_active_minion && !atiesh) || cleric))
-                || (cleric && self.healed_this_turn(MatchSide::Me))
-            {
-                return;
-            }
+                if supplier == crate::card_id::ERUPTING_VOLCANO
+                    && printed.spell_school.as_deref() != Some("FIRE")
+                {
+                    return;
+                }
+                let Some(rule) = self.rules.highlight_of(supplier).filter(|r| r.reverse_hand) else {
+                    return;
+                };
+                let atiesh = rule.context == Some(HighlightContext::Atiesh);
+                let arcane_dragons = rule.context == Some(HighlightContext::ArcaneDragons);
+                let cleric = crate::card_id::strip_set_prefix(supplier) == "WC_803";
+                let board_allowed = rule.reverse_active_minion
+                    || atiesh
+                    || (active_location && rule.context != Some(HighlightContext::BeforePlay));
+                if (zone == HighlightTargetZone::Board && (!board_allowed || cleric))
+                    || (cleric && self.healed_this_turn(MatchSide::Me))
+                {
+                    return;
+                }
             let card = if rule.context == Some(HighlightContext::CurrentHandCost) {
                 let Some(&cost) = self.cs.entity_cost.get(&entity) else {
                     return;
@@ -1525,22 +1684,24 @@ impl Tracker {
             } else {
                 secondary
             };
-            let school_partner =
-                super::carress::tracks_spell_schools(supplier) || supplier == "VAC_954";
+            let school_partner = self.tracks_spell_schools(supplier) || supplier == "VAC_954";
             let already_recorded = school_partner
-                && partner
-                    .and_then(|p| self.cs.held_school_spells.get(&p))
-                    .is_some_and(|seen| {
-                        seen.len() >= 2
-                            || seen
-                                .iter()
+                && partner.is_some_and(|entity| {
+                    self.school_holder_ready(entity, supplier)
+                        || self.cs.held_school_spells.get(&entity).is_some_and(|seen| {
+                            seen.iter()
                                 .any(|(school, _)| Some(school) == card.spell_school.as_ref())
-                    });
+                        })
+                });
             let target = HighlightTargetVM {
                 card_id: id.to_owned(),
                 entity_id: partner,
                 zone,
-                secondary: secondary || zone == HighlightTargetZone::Deck || already_recorded,
+                secondary: secondary
+                    || zone == HighlightTargetZone::Deck
+                    || already_recorded
+                    || (arcane_dragons
+                        && !self.arcane_dragon_ability_active(MatchSide::Me, partner)),
                 known_deck_only: zone == HighlightTargetZone::Deck && partner.is_some(),
                 spell_school: if school_partner {
                     card.spell_school.clone()
@@ -1561,7 +1722,7 @@ impl Tracker {
         };
         for (&partner, id) in &self.cs.my_hand {
             if partner != entity && !self.cs.pending_hand_exits.contains(&partner) {
-                add(id, Some(partner), HighlightTargetZone::Hand);
+                add(id, Some(partner), HighlightTargetZone::Hand, false);
             }
         }
         for (&partner, minion) in &self.cs.minions_in_play {
@@ -1569,7 +1730,25 @@ impl Tracker {
                 && minion.controller == self.cs.my_player_id
                 && self.active_partner_minion(partner, minion)
             {
-                add(&minion.card_id, Some(partner), HighlightTargetZone::Board);
+                add(
+                    &minion.card_id,
+                    Some(partner),
+                    HighlightTargetZone::Board,
+                    false,
+                );
+            }
+        }
+        for effect in self.cs.effects.values() {
+            if self.cs.my_player_id > 0
+                && effect.controller == self.cs.my_player_id
+                && effect.kind == hm_contract::types::EffectKind::Location
+            {
+                add(
+                    &effect.card_id,
+                    Some(effect.entity_id),
+                    HighlightTargetZone::Board,
+                    true,
+                );
             }
         }
         if let Some(weapon) = self
@@ -1581,21 +1760,22 @@ impl Tracker {
                 &weapon.card_id,
                 Some(weapon.entity_id),
                 HighlightTargetZone::Board,
+                false,
             );
         }
         if let Some(known) = self.unbound_highlight_deck(MatchSide::Me) {
             for (&entity, entry) in known.iter() {
-                add(&entry.card_id, Some(entity), HighlightTargetZone::Deck);
+                add(&entry.card_id, Some(entity), HighlightTargetZone::Deck, false);
             }
         } else if self.my_related_deck_reliable() {
             for entry in self.deck.entries().values().filter(|e| e.remaining > 0) {
                 if let Some(card) = self.cards.get_by_dbf(entry.dbf_id) {
-                    add(&card.id, None, HighlightTargetZone::Deck);
+                    add(&card.id, None, HighlightTargetZone::Deck, false);
                 }
             }
             for (id, &remaining) in &self.cs.created {
                 if remaining > 0 && id != "?" {
-                    add(id, None, HighlightTargetZone::Deck);
+                    add(id, None, HighlightTargetZone::Deck, false);
                 }
             }
         }
@@ -1668,27 +1848,7 @@ impl Tracker {
         }
         if rule.context == Some(HighlightContext::EnemyTargetSpells) {
             if let Some(required) = crate::rules::highlights::enemy_target_quickdraw(&card.id) {
-                let entity = entity?;
-                let (turn, opening) = match side {
-                    MatchSide::Me => {
-                        let entry = self.cs.history.my_hand_enter_turn.get(&entity)?;
-                        (entry.turn, entry.from_mulligan)
-                    }
-                    MatchSide::Opp => {
-                        let entry = self.cs.opp_hand.get(&entity)?;
-                        (
-                            entry.turn,
-                            entry.origin == hm_contract::types::OppHandOrigin::Start,
-                        )
-                    }
-                };
-                let now = self.cs.game.turn;
-                // A reconnect can first reveal an older hand entity in the current turn.
-                if now <= 0
-                    || turn > now
-                    || (!opening && turn == now && self.cs.play_timeline.has_gap())
-                    || required != (!opening && turn == now)
-                {
+                if self.held_card_quickdraw(side, entity?)? != required {
                     return None;
                 }
             } else if !self.rules.is_enemy_target_spell(card) {
@@ -1722,13 +1882,6 @@ impl Tracker {
             }
             if zone == HighlightZone::Play && card.card_type.as_deref() == Some("LOCATION") {
                 let location = self.cs.effects.get(&entity?)?;
-                if location
-                    .durability
-                    .zip(location.damage)
-                    .is_some_and(|(max, used)| used >= max)
-                {
-                    return None;
-                }
                 return self
                     .highlight_in_zone(rule, zone, card, side)
                     .map(|secondary| secondary || location.cooldown != Some(0));
@@ -1820,6 +1973,13 @@ impl Tracker {
         }
         secondary_match.then_some(true)
     }
+}
+
+fn effect_still_in_play(effect: &EffectEntry) -> bool {
+    effect
+        .durability
+        .zip(effect.damage)
+        .is_none_or(|(max, used)| used < max)
 }
 
 /// Medivh changes the equip cost. Once equipped only damage and healing spells benefit.

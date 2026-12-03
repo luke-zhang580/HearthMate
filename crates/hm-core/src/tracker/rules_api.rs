@@ -520,6 +520,13 @@ pub trait RulesProvider: Send + Sync {
         false
     }
 
+    /// 对手手牌创建者候选池表（含固定费用生成白名单，`opponentCreatorPools.json`）。
+    fn opponent_creator_pools(
+        &self,
+    ) -> Option<&crate::rules::opponent_creator_pools::OpponentCreatorPoolTables> {
+        None
+    }
+
     /// 固定卡牌家族表（碎裂家族 / 发掘宝藏与传说，`cardFamilies.json`）。
     fn card_families(&self) -> Option<&crate::rules::card_families::CardFamilyTables> {
         None
@@ -551,8 +558,12 @@ pub trait RulesProvider: Send + Sync {
 
     /* ─────── 卡组模型（`data/rules/deckModel.json`，都带「不知道」的默认实现） ─────── */
 
-    /// 备牌区主人的类型。先按卡牌 id，查不到再按 dbf；未登记返回 `None`，
-    /// 未登记的主人不输出备牌区分组（剩余张数拿不准就不显示）。
+    /// 竞技场预置的固定备牌，按主人卡号查询。
+    fn arena_sideboard(&self, _owner: &str) -> Option<&[String]> {
+        None
+    }
+
+    /// 备牌区主人的类型。先按卡牌 id，查不到再按 dbf；未登记返回 `None`。
     fn sideboard_kind(&self, owner_card_id: Option<&str>, owner_dbf: i64) -> Option<SideboardKind> {
         let _ = (owner_card_id, owner_dbf);
         None

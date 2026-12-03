@@ -163,6 +163,8 @@ pub trait ArtSink: Send + Sync {
     fn art_fetch(&self) -> &ArtFetchPool;
     /// 卡图缓存根目录（不可变，无锁）。
     fn card_art_root(&self) -> &std::path::Path;
+    /// 同一印次在卡库中的确切写法，用于大小写敏感的卡图回源。
+    fn art_printing_id(&self, card_id: &str) -> Option<String>;
     /// 当前取数客户端。
     fn http(&self) -> std::sync::Arc<dyn hm_data::net::HttpClient>;
     /// 单次回源超时与数据源基址（卡图镜像），一次取 `art` 锁读出。
@@ -561,9 +563,12 @@ fn respond_with_wait<S: ArtSink + 'static>(
     let Some(stores) = stores else {
         return error_response(StatusCode::NOT_FOUND);
     };
-    let Some(art) = hm_data::art::url::parse_card_art_key(&key) else {
+    let Some(mut art) = hm_data::art::url::parse_card_art_key(&key) else {
         return error_response(StatusCode::BAD_REQUEST);
     };
+    if let Some(card_id) = stores.art_printing_id(&art.card_id) {
+        art.card_id = card_id;
+    }
     let pool = stores.art_fetch();
     let held_key = hm_data::art::url::card_art_cache_key(&art);
     // 命中刷新访问时刻：缓存淘汰按最近访问而不是写入时刻。
@@ -742,6 +747,9 @@ mod tests {
         fn card_art_root(&self) -> &std::path::Path {
             &self.root
         }
+        fn art_printing_id(&self, _card_id: &str) -> Option<String> {
+            None
+        }
         fn http(&self) -> std::sync::Arc<dyn hm_data::net::HttpClient> {
             self.http.clone()
         }
@@ -914,6 +922,57 @@ mod tests {
         let res = pending.join().expect("协议请求");
         assert_eq!(res.status(), tauri::http::StatusCode::OK);
         assert_eq!(res.body(), &PNG.to_vec());
+    }
+
+    #[test]
+    fn core_art_uses_the_catalog_spelling_for_tile_and_render() {
+        use hm_data::net::{http_client::StubHttpClient, DataSourceBases};
+        use tauri::http::StatusCode;
+
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = crate::stores::test_stores(dir.path());
+        crate::stores::test_load_cards(
+            &stores,
+            &serde_json::json!([
+                {"id":"Core_LOE_115", "dbfId":113109, "name":"Raven Idol", "cost":1, "set":"CORE"},
+                {"id":"LOE_115", "dbfId":13335, "name":"Raven Idol", "cost":1, "set":"LOE"}
+            ]),
+        );
+        let bases = DataSourceBases::default();
+        let stub = std::sync::Arc::new(StubHttpClient::new());
+        let core_tile = bases.art_tile_url("Core_LOE_115");
+        let core_render = bases.art_render_url("enUS", 256, "Core_LOE_115");
+        let original_tile = bases.art_tile_url("LOE_115");
+        let mut original = PNG.to_vec();
+        original.push(1);
+        stub.route_bytes(&core_tile, PNG);
+        stub.route_bytes(&core_render, PNG);
+        stub.route_bytes(&original_tile, original.clone());
+        stores.set_http_for_test(stub.clone());
+
+        for path in [
+            "/tile/CORE_LOE_115.png",
+            "/tile/Core_LOE_115.png",
+            "/render/enUS/256/CORE_LOE_115.png",
+            "/render/enUS/256/Core_LOE_115.png",
+        ] {
+            let response = super::respond(Some(&stores), path);
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            assert_eq!(response.body().as_slice(), &PNG, "{path}");
+        }
+        assert_eq!(stub.call_count(&core_tile), 1);
+        assert_eq!(stub.call_count(&core_render), 1);
+        assert_eq!(stub.call_count(&bases.art_tile_url("CORE_LOE_115")), 0);
+        assert_eq!(
+            stub.call_count(&bases.art_render_url("enUS", 256, "CORE_LOE_115")),
+            0
+        );
+        assert_eq!(stub.call_count(&original_tile), 0);
+
+        let response = super::respond(Some(&stores), "/tile/LOE_115.png");
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.body(), &original);
+        assert_eq!(stub.call_count(&original_tile), 1);
     }
 
     /// 百分号解码后是非 ASCII 的路径（`/tile/中文`）必须回 400，不得在阻塞池里 panic

@@ -3,11 +3,9 @@
 //! 侧栏胶囊、首启进度落盘、恢复通知 toast 不论当前在哪一页都要在跑；
 //! WASM 主窗只挂当前页，所以这些「不看页签」的部分挂在常驻的侧栏上：
 //! - 胶囊读 `StatusVM.health`（档位 + `pill` 文案，宿主与整页同一份判定）；首启未完成时让位给 `.readiness`；
-//! - 就绪进度读 `OnboardingVM.ready`（加上第 4 步「开过又关掉预览」的会话记忆，`pages::onboarding::session_ready`，
-//!   与结论条「就绪 n / 5」同一口径）；
+//! - 就绪进度直接读宿主的 `OnboardingVM.ready`，与结论条「就绪 n / 4」同一口径；
 //! - 首启的会话记忆与折叠计时器（[`crate::pages::onboarding::install_session`]）；
-//! - 「从备份恢复」结论 toast：按 `restoreToast.id` 去重（内存 + `sessionStorage`，主窗重载也不重复弹）；
-//! - 底部的悬浮层小卡：跟随状态 + 预览 / 锁定。
+//! - 「从备份恢复」结论 toast：按 `restoreToast.id` 去重（内存 + `sessionStorage`，主窗重载也不重复弹）。
 //!
 //! 胶囊只在警告 / 出错时出现，点了回首页。
 
@@ -18,10 +16,8 @@ use js_sys::{Array, Reflect};
 use leptos::prelude::*;
 use wasm_bindgen::JsValue;
 
-use super::actions::{toggle_preview, Env};
-use super::home::{overlay_locked, toggle_lock};
 use super::model::{health_icon, health_str, readiness_width};
-use crate::app::{AppCtx, MainState, Tab};
+use crate::app::{AppCtx, Tab};
 use crate::bridge;
 use crate::feedback::{toast_opts, ToastKind, ToastOpts};
 use crate::i18n::Tr;
@@ -121,11 +117,8 @@ struct SideFrame {
     pill: StatusPillVM,
     /// 首启未完成（`!settings.onboardingDone`）：胶囊让位给就绪进度
     onboarding: bool,
-    /// 宿主算的完成步数（会话记忆的那一步另加）
+    /// 宿主算的完成步数。
     ready: i64,
-    /// 第 4 步宿主侧已完成
-    preview_done: bool,
-    overlay_preview: bool,
 }
 
 /// 胶囊的类：首帧前隐藏、不带档位；首启未完成时让位给就绪进度、正常时不出（都仍带档位、`.hidden`）。
@@ -139,97 +132,7 @@ fn pill_classes(f: Option<&SideFrame>) -> String {
     }
 }
 
-/// 悬浮层小卡读的帧切片。
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct OverlayFrame {
-    enabled: bool,
-    preview: bool,
-    locked: bool,
-    /// 悬浮层正跟着炉石窗口（宿主的游戏窗口行是 ok 档）
-    following: bool,
-}
-
-impl OverlayFrame {
-    fn of(s: &MainState) -> Self {
-        let following = s
-            .status
-            .as_ref()
-            .and_then(|st| st.page.rows.iter().find(|r| r.id == "st-hswindow"))
-            .is_some_and(|r| r.tone == StatusTone::Ok);
-        Self {
-            enabled: s.settings.overlay_enabled,
-            preview: s.settings.overlay_preview,
-            locked: overlay_locked(s),
-            following,
-        }
-    }
-
-    /// 状态那一句：关着 / 跟着炉石 / 等炉石。
-    fn state_key(self) -> &'static str {
-        if !self.enabled {
-            "side.overlay.off"
-        } else if self.following {
-            "side.overlay.following"
-        } else {
-            "side.overlay.waiting"
-        }
-    }
-}
-
-/// 侧栏底部的悬浮层小卡（首帧前不出）。锁定按钮写的是动作：锁着时写「解锁」。
-fn overlay_card(ctx: AppCtx) -> impl IntoView {
-    let tr = ctx.tr;
-    let env = Env::new(ctx);
-    let frame = Memo::new(move |_| ctx.state.with(|s| s.as_deref().map(OverlayFrame::of)));
-    let state_key = move || frame.get().map_or("", OverlayFrame::state_key);
-    let following = move || frame.get().is_some_and(|f| f.enabled && f.following);
-    let preview = move || frame.get().is_some_and(|f| f.preview);
-    let locked = move || frame.get().is_some_and(|f| f.locked);
-    let lock_key = move || if locked() { "act.unlock" } else { "tools.lock" };
-    let busy = env.preview_busy;
-    view! {
-        <div class="side-ovl" id="side-overlay" class:hidden=move || frame.with(Option::is_none)>
-            <div class="side-ovl-head">
-                <span class="t" data-i18n="settings.group.overlay">
-                    {tr.t("settings.group.overlay")}
-                </span>
-                <span class="st" class:ok=following>
-                    {move || {
-                        let key = state_key();
-                        if key.is_empty() { String::new() } else { tr.get(key) }
-                    }}
-                </span>
-            </div>
-            <div class="side-ovl-acts">
-                <button
-                    type="button"
-                    class="btn xs"
-                    class:is-loading=move || busy.get()
-                    disabled=move || busy.get()
-                    aria-pressed=move || if preview() { "true" } else { "false" }
-                    on:click=move |_| toggle_preview(env)
-                >
-                    <svg class="ic sm" aria-hidden="true">
-                        <use href="#i-eye"></use>
-                    </svg>
-                    <span data-i18n="side.overlay.preview">{tr.t("side.overlay.preview")}</span>
-                </button>
-                <button
-                    type="button"
-                    class="btn xs"
-                    on:click=move |_| toggle_lock(tr, frame.get_untracked().is_some_and(|f| f.locked))
-                >
-                    <svg class="ic sm" aria-hidden="true">
-                        <use href=move || if locked() { "#i-unlock" } else { "#i-lock" }></use>
-                    </svg>
-                    <span data-i18n=lock_key>{move || tr.get(lock_key())}</span>
-                </button>
-            </div>
-        </div>
-    }
-}
-
-/// `#health-pill` + `.readiness`（壳在侧栏导航之后放置）。
+/// `#health-pill` 和 `.readiness`，位于侧栏导航之后。
 pub(crate) fn sidebar_status(ctx: AppCtx) -> impl IntoView {
     let tr = ctx.tr;
     onboarding::install_session(ctx);
@@ -244,8 +147,6 @@ pub(crate) fn sidebar_status(ctx: AppCtx) -> impl IntoView {
                 pill: status.health.pill.clone(),
                 onboarding: ob.active,
                 ready: ob.ready,
-                preview_done: onboarding::preview_step_done(ob),
-                overlay_preview: s.settings.overlay_preview,
             })
         })
     });
@@ -259,12 +160,7 @@ pub(crate) fn sidebar_status(ctx: AppCtx) -> impl IntoView {
         })
     });
     let pill_tip = move || pill_label.with(|t| (!t.is_empty()).then(|| t.clone()));
-    let ready = Memo::new(move |_| {
-        frame.with(|f| {
-            f.as_ref()
-                .map(|f| onboarding::session_ready(f.ready, f.preview_done, f.overlay_preview))
-        })
-    });
+    let ready = Memo::new(move |_| frame.with(|f| f.as_ref().map(|f| f.ready)));
     let readiness_hidden = move || !frame.with(|f| f.as_ref().is_some_and(|f| f.onboarding));
     let readiness_text = move || {
         ready
@@ -295,7 +191,6 @@ pub(crate) fn sidebar_status(ctx: AppCtx) -> impl IntoView {
                 <i style:width=bar_width></i>
             </div>
         </div>
-        {overlay_card(ctx)}
     }
 }
 
@@ -371,8 +266,6 @@ mod tests {
             pill: StatusPillVM::default(),
             onboarding,
             ready: 3,
-            preview_done: false,
-            overlay_preview: false,
         };
         assert_eq!(pill_classes(None), "health-pill hidden");
         assert_eq!(pill_classes(Some(&frame(true))), "health-pill warn hidden");
@@ -386,19 +279,5 @@ mod tests {
             "health-pill ok hidden",
             "正常时不出"
         );
-    }
-
-    /// 悬浮层小卡的状态句：关着优先，其次看是否跟着炉石窗口。
-    #[test]
-    fn overlay_state_follows_switch_then_window() {
-        let f = |enabled: bool, following: bool| OverlayFrame {
-            enabled,
-            preview: false,
-            locked: false,
-            following,
-        };
-        assert_eq!(f(false, true).state_key(), "side.overlay.off");
-        assert_eq!(f(true, true).state_key(), "side.overlay.following");
-        assert_eq!(f(true, false).state_key(), "side.overlay.waiting");
     }
 }

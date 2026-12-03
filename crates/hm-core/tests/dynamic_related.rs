@@ -65,6 +65,116 @@ fn with_class(mut c: CardData, klass: &str) -> CardData {
     c
 }
 
+#[test]
+fn shaladrassil_keeps_the_remaining_dreams_with_their_own_cast() {
+    use hm_core::test_support::scenario;
+
+    let mut cards = vec![card("EDR_846", 115090, "莎拉达希尔", 8, "SPELL")];
+    for i in 1..=5 {
+        for id in [format!("DREAM_0{i}"), format!("EDR_846t{i}")] {
+            cards.push(CardData {
+                collectible: false,
+                ..card(
+                    &id,
+                    130000 + i + if id.starts_with("EDR") { 10 } else { 0 },
+                    &id,
+                    2,
+                    "SPELL",
+                )
+            });
+        }
+    }
+    let mut t = Tracker::new(Box::new(tiny_db(cards))).with_rules(Box::new(repo_rules()));
+    let mut p = scenario::game(
+        &mut t,
+        "78:EDR_846:1:HAND 79:EDR_846:1:HAND 80:EDR_846:2:HAND 81:DREAM_05:2:HAND",
+    );
+    let mut metadata = Vec::new();
+    for line in [
+        "BuildNumber=258741",
+        "GameType=GT_RANKED",
+        "FormatType=FT_WILD",
+    ] {
+        scenario::parse(&mut p, &mut metadata, "Game", line);
+    }
+    t.feed_power_events(&metadata, false, true);
+    let pool = |t: &Tracker, side, entity| {
+        let mut ids: Vec<_> = t
+            .card_related_context("EDR_846", Some(&scenario::ctx(side, Some(entity))))
+            .dynamic
+            .expect("dream candidates")
+            .cards
+            .into_iter()
+            .map(|c| c.card_id)
+            .collect();
+        ids.sort();
+        ids
+    };
+    let normal = ["DREAM_01", "DREAM_02", "DREAM_03", "DREAM_04", "DREAM_05"];
+    let corrupted = [
+        "EDR_846t1",
+        "EDR_846t2",
+        "EDR_846t3",
+        "EDR_846t4",
+        "EDR_846t5",
+    ];
+    let both = [normal, corrupted].concat();
+    assert_eq!(pool(&t, MatchSide::Me, 78), both);
+    scenario::power(
+        &mut p,
+        &mut t,
+        "@78 386=1\n@79 POWERED_UP=0\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    assert_eq!(pool(&t, MatchSide::Me, 78), corrupted);
+    assert_eq!(pool(&t, MatchSide::Me, 79), normal);
+    scenario::power(
+        &mut p, &mut t,
+        "@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n>PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n\
+         +90\n:p=2\n:z=HAND\n:CREATOR=80\n+91\n:p=2\n:z=HAND\n:CREATOR=80\n+92\n:p=2\n:z=HAND\n:CREATOR=80\n.\n@80 z=GRAVEYARD\n.\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    assert_eq!(pool(&t, MatchSide::Opp, 91), both);
+    scenario::power(
+        &mut p,
+        &mut t,
+        ">PLAY 81 0\n@81 z=PLAY\n.\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    assert_eq!(pool(&t, MatchSide::Opp, 91), both);
+    scenario::power(
+        &mut p, &mut t,
+        "~90 DREAM_04\n:p=2\n:t=S\n:z=HAND\n>PLAY 90 0\n@90 z=PLAY\n@90 z=GRAVEYARD\n.\n\
+         @80 z=HAND\n>PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n\
+         +100\n:p=2\n:z=HAND\n:CREATOR=80\n+101\n:p=2\n:z=HAND\n.\n.\n@101 DISPLAYED_CREATOR=80\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    assert_eq!(
+        pool(&t, MatchSide::Opp, 91),
+        ["DREAM_01", "DREAM_02", "DREAM_03", "DREAM_05"]
+    );
+    assert_eq!(pool(&t, MatchSide::Opp, 101), both);
+    scenario::power(
+        &mut p, &mut t,
+        "~100 EDR_846t1\n:p=2\n:t=S\n:z=HAND\n>PLAY 100 0\n@100 z=PLAY\n@100 z=GRAVEYARD\n.\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    assert_eq!(
+        pool(&t, MatchSide::Opp, 101),
+        ["EDR_846t2", "EDR_846t3", "EDR_846t4", "EDR_846t5"]
+    );
+    assert_eq!(
+        pool(&t, MatchSide::Opp, 91),
+        ["DREAM_01", "DREAM_02", "DREAM_03", "DREAM_05"]
+    );
+    assert!(t
+        .opp_vm()
+        .hand
+        .iter()
+        .filter(|row| [91, 92, 101].contains(&row.entity_id))
+        .all(|row| row.card_id.is_none() && row.live_creator_pool == Some(true)));
+}
+
 fn deck_cards() -> Vec<CardData> {
     vec![
         // 查询卡本身（弹层里点的那张）
@@ -207,6 +317,171 @@ fn begun(t: &mut Tracker, deal: &str) -> PowerLogParser {
     )
 }
 
+#[test]
+fn befuddled_summoner_reads_the_current_enemy_board_and_keeps_actual_summons_separate() {
+    const SOURCE: &str = "BE_196";
+    for (side, owner, enemy) in [(MatchSide::Me, 1, 2), (MatchSide::Opp, 2, 1)] {
+        let mut tracker = tracker_with(vec![
+            card(SOURCE, 130_092, "Befuddled Summoner", 4, "MINION"),
+            card("CS2_101t", 1652, "Silver Hand Recruit", 1, "MINION"),
+            card("TEST_DORMANT", 9003, "Dormant enemy", 2, "MINION"),
+            card("TEST_LOC", 9004, "Enemy location", 2, "LOCATION"),
+        ]);
+        let mut parser = begun(
+            &mut tracker,
+            &format!("40:{SOURCE}:{owner}:HAND 50:CS2_101t:{enemy}:PLAY 51:CS2_101t:{enemy}:PLAY 52:TEST_DORMANT:{enemy}:PLAY 53:M_2:{enemy}:HAND 54:M_1:{owner}:PLAY"),
+        );
+        tracker.on_power(&PowerEvent::GameMeta {
+            build_number: Some(258741),
+            game_type: Some("GT_RANKED".into()),
+            format_type: Some("FT_WILD".into()),
+            scenario_id: None,
+        });
+        log(
+            &mut tracker,
+            &mut parser,
+            &format!("~40 {SOURCE}\n@40 CARDTYPE=MINION\n@50 CARDTYPE=MINION\n@50 DORMANT=0\n@50 STEALTH=1\n@51 DORMANT=0\n@52 DORMANT=1\n+55 TEST_LOC\n:p={enemy}\n:t=LOCATION\n:z=PLAY"),
+        );
+        let query = CardQueryContext {
+            side,
+            entity_id: Some(40),
+            match_started_at: tracker.match_started_at().unwrap(),
+        };
+        let candidates = |tracker: &Tracker| {
+            tracker
+                .card_related_context(SOURCE, Some(&query))
+                .dynamic
+                .map(|pool| {
+                    pool.cards
+                        .into_iter()
+                        .map(|card| card.card_id)
+                        .collect::<Vec<_>>()
+                })
+        };
+        assert_eq!(
+            candidates(&tracker),
+            Some(vec!["CS2_101t".into(); 2]),
+            "{side:?}"
+        );
+        log(&mut tracker, &mut parser, ">PLAY 40 0\n@40 z=PLAY\n.");
+        assert_eq!(candidates(&tracker), Some(vec!["CS2_101t".into(); 2]));
+
+        log(
+            &mut tracker,
+            &mut parser,
+            &format!("@1 STEP=MAIN_END\n>TRIGGER 40 0\n+70 CS2_101t\n:p={owner}\n:t=M\n:z=PLAY\n:CREATOR=40\n:COPIED_FROM_ENTITY_ID=51\n:ATK=3\n:HEALTH=2\n>ATTACK 70 51\n.\n.\n@51 z=GRAVEYARD"),
+        );
+        assert_eq!(candidates(&tracker), Some(vec!["CS2_101t".into()]));
+        log(&mut tracker, &mut parser, "@40 SILENCED=1");
+        assert!(candidates(&tracker).is_none());
+
+        if side == MatchSide::Opp {
+            let row = tracker.opponent_row_details(
+                SOURCE,
+                Some(&CardQueryContext {
+                    entity_id: None,
+                    ..query
+                }),
+            );
+            assert!(row.dynamic.is_none());
+            assert_eq!(row.later_summons.len(), 1);
+            let summon = &row.later_summons[0];
+            assert_eq!(summon.card_id, "CS2_101t");
+            assert_eq!((summon.attack, summon.health), (Some(3), Some(2)));
+        }
+    }
+}
+
+#[test]
+fn uluu_shows_only_the_current_pair_on_the_held_entity() {
+    let cards = [
+        card("GDB_854", 110_940, "乌鲁，泛天巨兽", 4, "MINION"),
+        card("SW_422b", 65_546, "肥料滋养", 1, "SPELL"),
+        card("OG_047a", 38_332, "脊刺异变", 3, "SPELL"),
+        card("ETC_375b", 97_388, "馨暖嬉笑", 1, "SPELL"),
+        card("NEW1_007a", 1_161, "星辰漂流", 5, "SPELL"),
+    ]
+    .into_iter()
+    .map(|face| with_class(face, "DRUID"))
+    .collect();
+    let mut t = Tracker::new(Box::new(tiny_db(cards)))
+        .with_rules(Box::new(repo_rules()))
+        .with_now(Box::new(|| 1_789_819_200_000));
+    let mut p = begun(&mut t, "187:GDB_854:1:HAND 188:GDB_854:1:HAND");
+    t.on_power(&PowerEvent::GameMeta {
+        build_number: Some(258741),
+        game_type: Some("GT_RANKED".into()),
+        format_type: Some("FT_WILD".into()),
+        scenario_id: None,
+    });
+    let pair = |t: &Tracker, side, entity| {
+        t.card_related_context(
+            "GDB_854",
+            Some(&CardQueryContext {
+                side,
+                entity_id: Some(entity),
+                match_started_at: t.match_started_at().unwrap(),
+            }),
+        )
+        .observed_choices
+        .map(|pool| {
+            pool.cards
+                .into_iter()
+                .map(|card| card.card_id)
+                .collect::<Vec<_>>()
+        })
+    };
+    log(
+        &mut t,
+        &mut p,
+        ">TRIGGER 187 0\n\
+         +196 SW_422b\n:p=1\n:t=S\n:z=SETASIDE\n:CREATOR=187\n@196 PARENT_CARD=187\n\
+         +197 OG_047a\n:p=1\n:t=S\n:z=SETASIDE\n:CREATOR=187\n@197 PARENT_CARD=187\n\
+         @187 CHOOSE_ONE=1\n@187 TAG_SCRIPT_DATA_NUM_1=196\n@187 TAG_SCRIPT_DATA_NUM_2=197\n.",
+    );
+    assert_eq!(
+        pair(&t, MatchSide::Me, 187).unwrap(),
+        ["SW_422b", "OG_047a"]
+    );
+    assert!(pair(&t, MatchSide::Me, 188).is_none());
+    assert!(pair(&t, MatchSide::Opp, 187).is_none());
+    log(
+        &mut t,
+        &mut p,
+        "@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n@1 TURN=4",
+    );
+    assert_eq!(
+        pair(&t, MatchSide::Me, 187).unwrap(),
+        ["SW_422b", "OG_047a"]
+    );
+    log(
+        &mut t,
+        &mut p,
+        "@3 CURRENT_PLAYER=0\n@2 CURRENT_PLAYER=1\n@1 TURN=5",
+    );
+    assert!(pair(&t, MatchSide::Me, 187).is_none());
+    log(
+        &mut t,
+        &mut p,
+        ">TRIGGER 187 0\n@196 PARENT_CARD=0\n@197 PARENT_CARD=0\n\
+         +220 ETC_375b\n:p=1\n:t=S\n:z=SETASIDE\n:CREATOR=187\n@220 PARENT_CARD=187\n\
+         +221 NEW1_007a\n:p=1\n:t=S\n:z=SETASIDE\n@221 PARENT_CARD=188\n\
+         @187 TAG_SCRIPT_DATA_NUM_1=220\n@187 TAG_SCRIPT_DATA_NUM_2=221\n.",
+    );
+    assert!(pair(&t, MatchSide::Me, 187).is_none());
+    log(
+        &mut t,
+        &mut p,
+        ">TRIGGER 187 0\n@221 316=187\n@187 2=220\n@187 3=221\n.",
+    );
+    assert_eq!(
+        pair(&t, MatchSide::Me, 187).unwrap(),
+        ["ETC_375b", "NEW1_007a"]
+    );
+    log(&mut t, &mut p, "@187 z=DECK\n@187 z=HAND");
+    assert!(pair(&t, MatchSide::Me, 187).is_none());
+}
+
 /// 定义块最后一行是续行时补一条 STEP，让解析器封口（与金标 `lines` 同口径）。
 fn close_def(text: &str) -> String {
     let last = text
@@ -228,6 +503,395 @@ fn log(t: &mut Tracker, p: &mut PowerLogParser, text: &str) {
 
 fn names(vm: &hm_contract::types::DynamicRelatedVM) -> Vec<&str> {
     vm.cards.iter().map(|c| c.card_id.as_str()).collect()
+}
+
+#[test]
+fn sanctum_karazhan_shows_its_pool_and_confirmed_final_activation_summons() {
+    let mut tracker = tracker_with(vec![
+        with_class(
+            card("TIME_890t2", 120068, "Karazhan the Sanctum", 10, "LOCATION"),
+            "PRIEST",
+        ),
+        with_class(
+            card("BE_994", 131454, "Stone Trogg", 8, "MINION"),
+            "NEUTRAL",
+        ),
+        with_class(
+            card("DINO_431", 118656, "Atlasaurus", 8, "MINION"),
+            "PRIEST",
+        ),
+        with_class(
+            card("CORE_EX1_414", 69643, "Grommash Hellscream", 8, "MINION"),
+            "WARRIOR",
+        ),
+        card("TEST_SEVEN", 140001, "Seven", 7, "MINION"),
+        card("TEST_EIGHT_SPELL", 140002, "Spell", 8, "SPELL"),
+        with_mechanic(
+            card("TEST_COLOSSAL", 140003, "Colossal", 8, "MINION"),
+            "COLOSSAL",
+        ),
+    ]);
+    let mut parser = begun(&mut tracker, "40:TIME_890t2:2:HAND");
+    log(
+        &mut tracker,
+        &mut parser,
+        "@40 CARDTYPE=LOCATION\n>PLAY 40 0\n@40 z=PLAY\n.",
+    );
+    let query = CardQueryContext {
+        side: MatchSide::Opp,
+        entity_id: None,
+        match_started_at: tracker.match_started_at().unwrap(),
+    };
+    log(
+        &mut tracker,
+        &mut parser,
+        ">PLAY 40 0\n>POWER 40 0\n@40 DAMAGE=2\n>DEATHS 1 0\n@40 z=GRAVEYARD\n.\n\
+         +60 BE_994\n:t=M\n:p=2\n:z=PLAY\n:CREATOR=40\n:CREATOR_DBID=120068\n\
+         +61 DINO_431\n:t=M\n:p=2\n:z=PLAY\n:CREATOR=40\n:CREATOR_DBID=120068\n\
+         +62 TEST_SEVEN\n:t=M\n:p=2\n:z=PLAY\n:CREATOR=41\n:CREATOR_DBID=120068",
+    );
+    assert!(tracker
+        .opponent_row_details("TIME_890t2", Some(&query))
+        .later_summons
+        .is_empty());
+    log(
+        &mut tracker,
+        &mut parser,
+        "@40 LOCATION_ACTION_COOLDOWN=1\n.\n.",
+    );
+    let row = tracker.opponent_row_details("TIME_890t2", Some(&query));
+    assert!(row.played_summons.is_empty() && row.earlier_play_summons.is_empty());
+    assert_eq!(
+        row.later_summons
+            .iter()
+            .map(|card| card.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["BE_994", "DINO_431"]
+    );
+    let pool = row.dynamic.expect("Karazhan's random summon pool");
+    assert_eq!(pool.kind, DynamicRelatedKind::Genpool);
+    let mut ids = names(&pool);
+    ids.sort_unstable();
+    assert_eq!(ids, ["BE_994", "CORE_EX1_414", "DINO_431"]);
+}
+
+#[test]
+fn amirdrassil_uses_each_locations_next_reported_summon_cost() {
+    let cards = vec![
+        with_class(
+            card("FIR_907", 115631, "Amirdrassil", 5, "LOCATION"),
+            "DRUID",
+        ),
+        with_class(card("TREE_ONE", 140010, "One", 1, "MINION"), "ROGUE"),
+        with_class(card("TREE_TWO", 140011, "Two", 2, "MINION"), "WARRIOR"),
+        card("TREE_THREE", 140012, "Three", 3, "MINION"),
+        card("TREE_FOUR", 140013, "Four", 4, "MINION"),
+        with_mechanic(
+            card("TREE_COLOSSAL", 140014, "Colossal", 2, "MINION"),
+            "COLOSSAL",
+        ),
+    ];
+    let mut tracker = Tracker::new(Box::new(tiny_db(cards)))
+        .with_rules(Box::new(repo_rules()))
+        .with_now(Box::new(|| 1_789_819_200_000));
+    let mut parser = begun(&mut tracker, "40:FIR_907:2:HAND\n41:FIR_907:2:HAND");
+    let context = |tracker: &Tracker, entity_id| CardQueryContext {
+        side: MatchSide::Opp,
+        entity_id,
+        match_started_at: tracker.match_started_at().unwrap(),
+    };
+    let pool = |tracker: &Tracker, entity| {
+        tracker
+            .card_related_context("FIR_907", Some(&context(tracker, Some(entity))))
+            .dynamic
+            .map(|pool| {
+                pool.cards
+                    .into_iter()
+                    .map(|face| face.card_id)
+                    .collect::<Vec<_>>()
+            })
+    };
+    assert_eq!(pool(&tracker, 40).unwrap(), ["TREE_ONE"]);
+    log(
+        &mut tracker,
+        &mut parser,
+        "@40 CARDTYPE=LOCATION\n>PLAY 40 0\n@40 z=PLAY\n.",
+    );
+    assert_eq!(pool(&tracker, 40).unwrap(), ["TREE_ONE"]);
+    log(
+        &mut tracker,
+        &mut parser,
+        ">PLAY 40 0\n>POWER 40 0\n\
+         +60 TREE_ONE\n:t=M\n:p=2\n:z=PLAY\n:CREATOR=40\n\
+         @40 TAG_SCRIPT_DATA_NUM_1=2\n@40 LOCATION_ACTION_COOLDOWN=1\n.\n@40 DAMAGE=1\n.",
+    );
+    assert_eq!(pool(&tracker, 40).unwrap(), ["TREE_TWO"]);
+    assert_eq!(pool(&tracker, 41).unwrap(), ["TREE_ONE"]);
+    log(
+        &mut tracker,
+        &mut parser,
+        ">PLAY 40 0\n>POWER 40 0\n@40 TAG_SCRIPT_DATA_NUM_1=3\n\
+         @40 LOCATION_ACTION_COOLDOWN=1\n.\n@40 DAMAGE=2\n.",
+    );
+    assert_eq!(pool(&tracker, 40).unwrap(), ["TREE_THREE"]);
+    let wrong_side = CardQueryContext {
+        side: MatchSide::Me,
+        ..context(&tracker, Some(40))
+    };
+    assert!(tracker
+        .card_related_context("FIR_907", Some(&wrong_side))
+        .dynamic
+        .is_none());
+    let row = tracker.opponent_row_details("FIR_907", Some(&context(&tracker, None)));
+    assert_eq!(
+        row.later_summons
+            .iter()
+            .map(|face| face.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["TREE_ONE"]
+    );
+    log(
+        &mut tracker,
+        &mut parser,
+        "+62 FIR_907\n:t=LOCATION\n:p=2\n:z=PLAY\n@62 HEALTH=3\n@40 TAG_SCRIPT_DATA_NUM_1=-1",
+    );
+    assert!(pool(&tracker, 40).is_none());
+    assert!(pool(&tracker, 62).is_none());
+    log(&mut tracker, &mut parser, "@40 TAG_SCRIPT_DATA_NUM_1=4");
+    assert_eq!(pool(&tracker, 40).unwrap(), ["TREE_FOUR"]);
+    log(
+        &mut tracker,
+        &mut parser,
+        "@62 TAG_SCRIPT_DATA_NUM_1=2\n@40 z=GRAVEYARD",
+    );
+    assert!(pool(&tracker, 40).is_none());
+    assert_eq!(pool(&tracker, 62).unwrap(), ["TREE_TWO"]);
+}
+
+#[test]
+fn dreadseed_numeric_board_tags_restore_keywords_without_counting_another_summon() {
+    let mut tracker = tracker_with(vec![
+        card("EDR_840", 114654, "Grim Harvest", 2, "SPELL"),
+        card("EDR_840t2", 114661, "Serpent Dreadseed", 3, "MINION"),
+    ]);
+    let mut parser = begun(&mut tracker, "40:EDR_840:2:HAND");
+    log(
+        &mut tracker,
+        &mut parser,
+        ">PLAY 40 0\n@40 z=PLAY\n>POWER 40 0\n\
+         +60 EDR_840t2\n:t=M\n:p=2\n:z=PLAY\n:ATK=5\n:HEALTH=5\n:CREATOR=40\n:TAUNT=1\n:LIFESTEAL=1\n\
+         @60 190=0\n@60 685=0\n@60 1518=1\n.\n.",
+    );
+    let board_flags = |tracker: &Tracker| {
+        let seed = tracker
+            .board_vm()
+            .unwrap()
+            .opp
+            .into_iter()
+            .find(|card| card.entity_id == 60)
+            .unwrap();
+        (seed.dormant, seed.taunt, seed.lifesteal)
+    };
+    assert_eq!(board_flags(&tracker), (Some(true), None, None));
+    log(
+        &mut tracker,
+        &mut parser,
+        "@60 DORMANT=0\n@60 190=1\n@60 685=1",
+    );
+    assert_eq!(board_flags(&tracker), (None, Some(true), Some(true)));
+    log(
+        &mut tracker,
+        &mut parser,
+        "@60 DORMANT=1\n@60 1518=0\n@60 TAUNT=0\n@60 LIFESTEAL=0",
+    );
+    assert_eq!(board_flags(&tracker), (None, None, None));
+
+    let query = CardQueryContext {
+        side: MatchSide::Opp,
+        entity_id: None,
+        match_started_at: tracker.match_started_at().unwrap(),
+    };
+    let row = tracker.opponent_row_details("EDR_840", Some(&query));
+    assert!(row.later_summons.is_empty());
+    assert_eq!(row.played_summons.len(), 1);
+    let summon = &row.played_summons[0];
+    assert_eq!(summon.card_id, "EDR_840t2");
+    assert_eq!((summon.attack, summon.health), (Some(5), Some(5)));
+}
+
+#[test]
+fn instant_multiverse_keeps_reused_summon_slots_only_from_the_final_timeline() {
+    let source = "TIME_014";
+    let mut tracker = tracker_with(vec![
+        card(source, 119_688, "瞬时多重宇宙", 6, "SPELL"),
+        card("JAIL_313", 126_111, "偷贩炼金师", 5, "MINION"),
+        card("JAIL_890", 127_155, "被俘的纳斯雷兹姆", 10, "MINION"),
+        card("TIME_601", 120_788, "拾箭龙鹰", 2, "MINION"),
+        card("M_1", 126_503, "原有随从", 1, "MINION"),
+    ]);
+    let mut parser = begun(&mut tracker, "30:M_1:2:PLAY 40:TIME_014:2:HAND");
+    let query = CardQueryContext {
+        side: MatchSide::Opp,
+        entity_id: None,
+        match_started_at: tracker.match_started_at().expect("active match"),
+    };
+    log(
+        &mut tracker,
+        &mut parser,
+        concat!(
+            "@40 CARDTYPE=SPELL\n@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n",
+            ">PLAY 40 0\n@40 z=PLAY\n>POWER 40 0\n",
+            "+60 JAIL_313\n:p=2\n:t=M\n:z=PLAY\n:CREATOR=40\n",
+            ".\n@40 z=GRAVEYARD\n.\n@1 STEP=MAIN_ACTION"
+        ),
+    );
+    let preview = tracker.opponent_row_details(source, Some(&query));
+    assert_eq!(preview.played_summons[0].card_id, "JAIL_313");
+
+    log(
+        &mut tracker,
+        &mut parser,
+        concat!(
+            "@40 USED_REWIND=1\n>GAME_RESET 40 0\n@40 USED_REWIND=1\n.\n",
+            ">PLAY 40 0\n@40 z=PLAY\n>POWER 40 0\n",
+            "FULL_ENTITY - Updating [entityName=Original id=60 zone=PLAY zonePos=2 cardId=JAIL_313 player=2] CardID=JAIL_890\n",
+            ":p=2\n:t=M\n:z=PLAY\n:ATK=6\n:HEALTH=12\n:CREATOR=40\n",
+            "FULL_ENTITY - Updating [entityName=Captive id=60 zone=PLAY zonePos=2 cardId=JAIL_890 player=2] CardID=JAIL_890\n",
+            ":p=2\n:t=M\n:z=PLAY\n:CREATOR=40\n",
+            "FULL_ENTITY - Updating [entityName=Existing id=30 zone=PLAY zonePos=1 cardId=M_1 player=2] CardID=M_1\n",
+            ":p=2\n:t=M\n:z=PLAY\n:CREATOR=40\n",
+            "+62 TIME_601\n:p=2\n:t=M\n:z=PLAY\n:CREATOR=40\n",
+            ".\n@40 z=GRAVEYARD\n.\n@1 STEP=MAIN_ACTION"
+        ),
+    );
+    let final_timeline = tracker.opponent_row_details(source, Some(&query));
+    let summons: Vec<_> = final_timeline
+        .played_summons
+        .iter()
+        .map(|face| face.card_id.as_str())
+        .collect();
+    assert_eq!(summons, ["JAIL_890", "TIME_601"]);
+    assert!(final_timeline.earlier_play_summons.is_empty());
+    let reused = &final_timeline.played_summons[0];
+    assert_eq!((reused.attack, reused.health), (Some(6), Some(12)));
+}
+
+#[test]
+fn spire_of_solitude_details_keep_each_summons_stats_at_creation() {
+    let mut demon = card("JAIL_511t", 126476, "Shivarra Infiltrator", 1, "MINION");
+    demon.attack = Some(1);
+    demon.health = Some(1);
+    let mut tracker = tracker_with(vec![
+        card("JAIL_511", 126129, "Spire of Solitude", 5, "LOCATION"),
+        demon,
+    ]);
+    let mut parser = begun(&mut tracker, "40:JAIL_511:2:HAND");
+    let query = CardQueryContext {
+        side: MatchSide::Opp,
+        entity_id: None,
+        match_started_at: tracker.match_started_at().expect("active match"),
+    };
+    log(
+        &mut tracker,
+        &mut parser,
+        concat!(
+            "@40 CARDTYPE=LOCATION\n>PLAY 40 0\n@40 z=PLAY\n.\n",
+            ">PLAY 40 0\n>POWER 40 0\n@40 LOCATION_ACTION_COOLDOWN=1\n",
+            "+60 JAIL_511t\n:t=M\n:p=2\n:z=PLAY\n:ATK=6\n:HEALTH=6\n:CREATOR=40\n.\n.\n",
+            "@60 ATK=9\n@60 HEALTH=9\n@40 LOCATION_ACTION_COOLDOWN=0\n",
+            ">PLAY 40 0\n>POWER 40 0\n@40 LOCATION_ACTION_COOLDOWN=1\n",
+            "+61 JAIL_511t\n:t=M\n:p=2\n:z=PLAY\n:ATK=3\n:CREATOR=40\n.\n.\n@61 HEALTH=7\n",
+        ),
+    );
+    let row = tracker.opponent_row_details("JAIL_511", Some(&query));
+    assert!(row.played_summons.is_empty());
+    let stats = |card: &hm_contract::types::CardLiteVM| (card.attack, card.health);
+    assert_eq!(row.later_summons.len(), 2);
+    assert_eq!(stats(&row.later_summons[0]), (Some(6), Some(6)));
+    assert_eq!(stats(&row.later_summons[1]), (Some(3), None));
+}
+
+#[test]
+fn army_of_nzoth_shows_the_actual_resurrections_after_play() {
+    let mut soldier = with_mechanic(
+        card("CATA_580t", 127_082, "Soldier of Ragnaros", 1, "MINION"),
+        "DEATHRATTLE",
+    );
+    soldier.attack = Some(2);
+    soldier.health = Some(1);
+    let mut tracker = tracker_with(vec![
+        card("BE_017", 128_389, "N'Zoth, Dream's End", 15, "MINION"),
+        with_mechanic(
+            card("CAP_803", 127_064, "Lingering Spirit", 4, "MINION"),
+            "DEATHRATTLE",
+        ),
+        soldier,
+    ]);
+    let mut parser = begun(&mut tracker, "40:BE_017:2:HAND");
+    log(
+        &mut tracker,
+        &mut parser,
+        concat!(
+            "@1 STEP=MAIN_READY\n@1 TURN=4\n@3 CURRENT_PLAYER=1\n@1 STEP=MAIN_ACTION\n",
+            ">PLAY 40 0\n@40 z=PLAY\n.\n",
+            "+50 CATA_580t\n:t=M\n:p=2\n:z=PLAY\n:ATK=8\n:HEALTH=4\n@50 z=GRAVEYARD\n",
+            ">PLAY 40 0 0\n>POWER 40 0 0\n",
+            "+60 CATA_580t\n:t=M\n:p=2\n:z=PLAY\n:ATK=2\n:HEALTH=1\n:CREATOR=40\n",
+            "+61 CAP_803\n:t=M\n:p=2\n:z=PLAY\n:ATK=3\n:HEALTH=3\n:CREATOR=40\n",
+            "+62 CATA_580t\n:t=M\n:p=1\n:z=PLAY\n:ATK=8\n:HEALTH=4\n:CREATOR=40\n",
+            ".\n@40 ACTIVATABLE_MINION_ABILITY_USED_1=1\n.\n",
+            "@60 ATK=5\n@60 HEALTH=7\n",
+            ">PLAY 40 0 2\n>POWER 40 0 2\n",
+            "+63 CAP_803\n:t=M\n:p=2\n:z=PLAY\n:CREATOR=40\n.\n.\n",
+        ),
+    );
+    let query = CardQueryContext {
+        side: MatchSide::Opp,
+        entity_id: None,
+        match_started_at: tracker.match_started_at().unwrap(),
+    };
+    let row = tracker.opponent_row_details("BE_017", Some(&query));
+    assert_eq!(
+        row.later_summons
+            .iter()
+            .map(|card| (card.card_id.as_str(), card.attack, card.health))
+            .collect::<Vec<_>>(),
+        [
+            ("CATA_580t", Some(2), Some(1)),
+            ("CAP_803", Some(3), Some(3))
+        ]
+    );
+    assert!(row.played_summons.is_empty());
+    assert!(row.earlier_play_summons.is_empty());
+}
+
+#[test]
+fn forged_creation_protocol_reads_the_same_remaining_minions_as_the_printed_spell() {
+    let mut t = tracker_with(vec![
+        card("TTN_430", 97_261, "Creation Protocol", 2, "SPELL"),
+        card("TTN_430t", 97_264, "Forged Creation Protocol", 2, "SPELL"),
+        card("TTN_484", 98_252, "False Disciple", 2, "MINION"),
+        card("WW_384", 101_955, "Benevolent Banker", 3, "MINION"),
+        card("TIME_037", 120_547, "Disciple of the Dove", 3, "MINION"),
+    ]);
+    start(&mut t);
+    t.on_power(&PowerEvent::GameMeta {
+        build_number: Some(258_741),
+        game_type: Some("GT_UNDERGROUND_ARENA".into()),
+        format_type: Some("FT_WILD".into()),
+        scenario_id: None,
+    });
+    import_deck(&mut t, &[(98_252, 1), (101_955, 1), (120_547, 1), (201, 1)]);
+
+    for id in ["TTN_430", "TTN_430t"] {
+        let pool = t
+            .dynamic_related_for(id, MatchSide::Me, None)
+            .unwrap_or_else(|| panic!("{id} deck candidates"));
+        let mut candidates = names(&pool);
+        candidates.sort_unstable();
+        assert_eq!(candidates, ["TIME_037", "TTN_484", "WW_384"], "{id}");
+    }
+    assert_eq!(t.deck.get(120_547).map(|entry| entry.remaining), Some(1));
 }
 
 #[test]
@@ -480,6 +1144,62 @@ fn steamcleaner_shows_only_hidden_shuffled_cards_face_down() {
     assert_eq!(vm.unknown_count, Some(2));
 }
 
+#[test]
+fn steamcleaner_highlights_only_own_added_copies_of_a_shared_face() {
+    use hm_contract::types::{
+        DeckKnownSource,
+        HighlightTargetZone::{AddedDeck, Deck},
+    };
+
+    let mut t = tracker_with(vec![card("REV_946", 209, "Steamcleaner", 5, "MINION")]);
+    import_deck(&mut t, &[(101, 2), (209, 1)]);
+    let mut p = begun(
+        &mut t,
+        "11:REV_946:1:HAND 20:M_1:1:DECK 21:M_1:1:HAND 40:M_2:1:PLAY",
+    );
+    t.note_deck_known(20, 1, "M_1", DeckKnownSource::Reveal, None);
+    log(
+        &mut t,
+        &mut p,
+        ">POWER 40 0\n+51 M_1\n:p=1\n:t=M\n:z=DECK\n:CREATOR=40\n.\n>POWER 40 0\n+52 M_1\n:p=2\n:t=M\n:z=DECK\n:CREATOR=40\n.\n@1 STEP=MAIN_ACTION",
+    );
+
+    let context = CardQueryContext {
+        side: MatchSide::Me,
+        entity_id: Some(11),
+        match_started_at: t.match_started_at().unwrap(),
+    };
+    let detail = t.card_related_context("REV_946", Some(&context));
+    assert_eq!(names(&detail.dynamic.unwrap()), ["M_1"]);
+    let highlight = detail.highlight.unwrap();
+    assert!(highlight.scoped_only);
+    assert!(highlight.cards.is_empty());
+    assert_eq!(
+        highlight
+            .targets
+            .iter()
+            .map(|target| (
+                target.card_id.as_str(),
+                target.side,
+                target.zone,
+                target.entity_id,
+                target.known_deck_only,
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("M_1", MatchSide::Me, AddedDeck, None, false),
+            ("M_1", MatchSide::Me, Deck, Some(51), true),
+        ]
+    );
+
+    log(&mut t, &mut p, "@51 ZONE=GRAVEYARD");
+    let detail = t.card_related_context("REV_946", Some(&context));
+    assert!(detail.dynamic.is_none());
+    let highlight = detail.highlight.unwrap();
+    assert!(highlight.scoped_only);
+    assert!(highlight.targets.is_empty());
+}
+
 fn tracker_with(extra: Vec<CardData>) -> Tracker {
     let mut cards = deck_cards();
     cards.extend(extra);
@@ -582,6 +1302,220 @@ fn lasting_legacy_lists_the_minions_keeping_its_condition_unmet() {
     assert_eq!(condition(&t, "TIME_449"), Some(Vec::new()));
     t.cs.created.insert("?".into(), 1);
     assert_eq!(condition(&t, "TIME_449"), None);
+}
+
+#[test]
+fn yogg_box_filters_at_five_only_when_the_deck_has_no_minions() {
+    let mut t = tracker_with(vec![
+        card("TOY_372", 103_270, "Yogg in the Box", 7, "SPELL"),
+        card("S_FOUR", 61_010, "Four", 4, "SPELL"),
+        card("S_FIVE", 61_011, "Five", 5, "SPELL"),
+    ]);
+    start(&mut t);
+    let assert_pool = |t: &Tracker, has_four| {
+        let pool = t.dynamic_related("TOY_372").expect("Yogg's spell pool");
+        assert_eq!(names(&pool).contains(&"S_FOUR"), has_four);
+        assert!(names(&pool).contains(&"S_FIVE"));
+        assert!(!names(&pool).contains(&"TOY_372"));
+    };
+    assert_pool(&t, true);
+    import_deck(&mut t, &[(101, 1), (201, 1)]);
+    assert_pool(&t, true);
+    import_deck(&mut t, &[(201, 2)]);
+    assert_pool(&t, false);
+    t.cs.created.insert("M_1".into(), 1);
+    assert_pool(&t, true);
+    t.cs.created.shift_remove("M_1");
+    t.cs.created.insert("?".into(), 1);
+    assert_pool(&t, true);
+}
+
+#[test]
+fn yogg_box_played_row_keeps_the_deck_condition_at_that_cast() {
+    let mut t = tracker_with(vec![
+        card("TOY_372", 103_270, "Yogg in the Box", 7, "SPELL"),
+        card("S_FOUR", 61_010, "Four", 4, "SPELL"),
+        card("S_FIVE", 61_011, "Five", 5, "SPELL"),
+    ]);
+    let mut p = begun(&mut t, "30:TOY_372:2:HAND 31:TOY_372:2:HAND");
+    let query = CardQueryContext {
+        side: MatchSide::Opp,
+        entity_id: None,
+        match_started_at: t.match_started_at().expect("active game"),
+    };
+    let assert_pool = |t: &Tracker, has_four, step| {
+        let pool = t
+            .opponent_row_details("TOY_372", Some(&query))
+            .dynamic
+            .expect("Yogg's spell pool on the played row");
+        assert_eq!(names(&pool).contains(&"S_FOUR"), has_four, "{step}");
+        assert!(names(&pool).contains(&"S_FIVE"));
+    };
+    let preview_has_four = |t: &Tracker| {
+        let preview = t
+            .dynamic_related_for("TOY_372", MatchSide::Opp, None)
+            .expect("Yogg's spell pool for the current deck");
+        names(&preview).contains(&"S_FOUR")
+    };
+    log(
+        &mut t,
+        &mut p,
+        "@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n+40 S_1\n:t=S\n:p=2\n:z=DECK",
+    );
+    assert!(!preview_has_four(&t), "deck publicly known");
+    log(
+        &mut t,
+        &mut p,
+        "@30 CARDTYPE=SPELL\n>PLAY 30 0\n@30 z=GRAVEYARD\n>POWER 30 0\n\
+         +41 M_1\n:t=M\n:p=2\n:z=DECK\n.\n.",
+    );
+    assert!(preview_has_four(&t), "minion entered during the first cast");
+    assert_pool(&t, false, "first cast used the prior deck");
+    log(
+        &mut t,
+        &mut p,
+        "@31 CARDTYPE=SPELL\n>PLAY 31 0\n@31 z=GRAVEYARD\n>POWER 31 0\n.\n.",
+    );
+    assert_pool(&t, true, "second cast with a minion");
+    log(&mut t, &mut p, "@41 z=HAND");
+    assert!(!preview_has_four(&t), "minion left after the second cast");
+    assert_pool(&t, true, "minion drawn after second cast");
+}
+
+#[test]
+fn apexis_blast_omits_summon_candidates_when_a_deck_minion_is_known() {
+    let mut t = tracker_with(vec![
+        card("BT_291", 57_217, "Apexis Blast", 5, "SPELL"),
+        card("M_FIVE", 61_012, "Five", 5, "MINION"),
+    ]);
+    let mut p = begun(&mut t, "30:BT_291:2:HAND");
+    let preview = |t: &Tracker, side| {
+        t.dynamic_related_for("BT_291", side, None).map(|pool| {
+            pool.cards
+                .into_iter()
+                .map(|card| card.card_id)
+                .collect::<Vec<_>>()
+        })
+    };
+    let candidates = preview(&t, MatchSide::Me).expect("possible summon pool for an unknown deck");
+    assert!(candidates.iter().any(|id| id == "M_FIVE"));
+    import_deck(&mut t, &[(101, 1), (201, 1)]);
+    t.feed_power_events(
+        &[PowerEvent::Counts {
+            hand: IndexMap::new(),
+            deck: IndexMap::from([("1".to_owned(), 2)]),
+        }],
+        false,
+        true,
+    );
+    assert!(
+        preview(&t, MatchSide::Me).is_none(),
+        "a minion is in the imported deck"
+    );
+    import_deck(&mut t, &[(201, 2)]);
+    assert_eq!(preview(&t, MatchSide::Me), Some(candidates.clone()));
+
+    log(
+        &mut t,
+        &mut p,
+        "@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n+41 M_1\n:t=M\n:p=2\n:z=DECK",
+    );
+    assert!(
+        preview(&t, MatchSide::Opp).is_none(),
+        "a minion is visible in the opposing deck"
+    );
+    let query = CardQueryContext {
+        side: MatchSide::Opp,
+        entity_id: None,
+        match_started_at: t.match_started_at().expect("active game"),
+    };
+    log(
+        &mut t,
+        &mut p,
+        "@30 CARDTYPE=SPELL\n>PLAY 30 0\n@30 z=GRAVEYARD\n>POWER 30 0\n.\n.\n@41 z=HAND",
+    );
+    assert_eq!(preview(&t, MatchSide::Opp), Some(candidates));
+    let old_cast = t.opponent_row_details("BT_291", Some(&query));
+    assert_eq!(old_cast.query_side, Some(MatchSide::Opp));
+    assert!(old_cast.dynamic.is_none());
+}
+
+#[test]
+fn dragonqueen_candidates_use_duplicates_at_the_time_of_play() {
+    let mut t = tracker_with(vec![
+        with_race(
+            card("DRG_089", 55_441, "Dragonqueen Alexstrasza", 9, "MINION"),
+            "DRAGON",
+        ),
+        with_race(card("DRAGON", 61_013, "Dragon", 4, "MINION"), "DRAGON"),
+    ]);
+    let mut p = begun(&mut t, "30:DRG_089:2:HAND 31:DRG_089:2:HAND");
+    let preview = |t: &Tracker, side| t.dynamic_related_for("DRG_089", side, None);
+    let mine = preview(&t, MatchSide::Me).expect("possible Dragons from an unknown deck");
+    assert_eq!(names(&mine), vec!["DRAGON"]);
+    import_deck(&mut t, &[(101, 2)]);
+    t.feed_power_events(
+        &[PowerEvent::Counts {
+            hand: IndexMap::new(),
+            deck: IndexMap::from([("1".to_owned(), 2)]),
+        }],
+        false,
+        true,
+    );
+    assert!(preview(&t, MatchSide::Me).is_none());
+    t.feed_power_events(
+        &[PowerEvent::Counts {
+            hand: IndexMap::new(),
+            deck: IndexMap::from([("1".to_owned(), 1)]),
+        }],
+        false,
+        true,
+    );
+    assert!(
+        preview(&t, MatchSide::Me).is_some(),
+        "two modeled copies cannot fit into the one observed slot"
+    );
+
+    log(
+        &mut t,
+        &mut p,
+        "@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n\
+         +40 M_1\n:t=M\n:p=2\n:z=DECK\n+41 M_1\n:t=M\n:p=2\n:z=DECK",
+    );
+    assert!(preview(&t, MatchSide::Opp).is_none());
+    let query = CardQueryContext {
+        side: MatchSide::Opp,
+        entity_id: None,
+        match_started_at: t.match_started_at().expect("active game"),
+    };
+    let played = |t: &Tracker| t.opponent_row_details("DRG_089", Some(&query));
+    log(
+        &mut t,
+        &mut p,
+        ">PLAY 30 0\n@30 z=PLAY\n>POWER 30 0\n.\n.\n@41 z=HAND",
+    );
+    assert_eq!(
+        names(&preview(&t, MatchSide::Opp).expect("one duplicate was drawn")),
+        vec!["DRAGON"]
+    );
+    assert_eq!(played(&t).query_side, Some(MatchSide::Opp));
+    assert!(played(&t).dynamic.is_none());
+
+    log(
+        &mut t,
+        &mut p,
+        ">PLAY 31 0\n@31 z=PLAY\n>POWER 31 0\n.\n.\n\
+         +42 M_1\n:t=M\n:p=2\n:z=DECK",
+    );
+    assert!(preview(&t, MatchSide::Opp).is_none());
+    assert_eq!(
+        names(
+            &played(&t)
+                .dynamic
+                .expect("second play used the previous deck")
+        ),
+        vec!["DRAGON"]
+    );
 }
 
 /// `card-support-questions.md` Q16 延伸：雷诺按“有两张及以上”列出（洗入的同名牌也算），黑猫列出偶数费的牌，
@@ -829,6 +1763,269 @@ fn gen_pool_reads_the_graveyard() {
     assert_eq!(names(&vm), vec!["M_DR"], "只有亡语随从进复活池");
 }
 
+#[test]
+fn imp_formants_keep_shuffle_and_cross_side_draw_summon_on_their_source() {
+    let mut tracker = tracker_with(vec![
+        card("CAP_404", 127058, "Harsh Sentence", 2, "SPELL"),
+        card("CAP_400t2t", 127024, "Imp-formant", 3, "MINION"),
+    ]);
+    let mut parser = begun(&mut tracker, "30:CAP_404:2:HAND 31:CAP_404:2:HAND");
+    let query = CardQueryContext {
+        side: MatchSide::Opp,
+        entity_id: None,
+        match_started_at: tracker.match_started_at().unwrap(),
+    };
+    log(
+        &mut tracker,
+        &mut parser,
+        "@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n@30 CARDTYPE=SPELL\n\
+         >PLAY 30 0\n@30 z=PLAY\n>POWER 30 0\n\
+         +40 CAP_400t2t\n:p=2\n:t=M\n:z=SETASIDE\n:CREATOR=30\n:CREATOR_DBID=127058\n\
+         @40 CONTROLLER=1\n@40 z=DECK\n\
+         +41 CAP_400t2t\n:p=1\n:t=M\n:z=SETASIDE\n:CREATOR=30\n:CREATOR_DBID=127058\n@41 z=DECK\n\
+         +42 CAP_400t2t\n:p=1\n:t=M\n:z=SETASIDE\n:CREATOR=30\n:CREATOR_DBID=127051\n@42 z=DECK\n\
+         .\n@30 z=GRAVEYARD\n.",
+    );
+    let row = tracker.opponent_row_details("CAP_404", Some(&query));
+    assert_eq!(row.discover_shuffled.len(), 2);
+    assert!(row.later_summons.is_empty());
+    for entity in [40, 41] {
+        let entry = &tracker.cs.history.deck_known.mine[&entity];
+        assert_eq!(entry.card_id, "CAP_400t2t");
+        assert_eq!(entry.position, None);
+    }
+    log(
+        &mut tracker,
+        &mut parser,
+        "@40 z=HAND\n>TRIGGER 40 0 SUMMONED_WHEN_DRAWN\n@40 z=SETASIDE\n\
+         +50 CAP_400t2t\n:p=2\n:t=M\n:z=PLAY\n:ATK=5\n:HEALTH=5\n:CREATOR=40\n:CREATOR_DBID=127024\n.\n\
+         @41 z=HAND\n>TRIGGER 41 0 DEATHRATTLE\n@41 z=SETASIDE\n\
+         +51 CAP_400t2t\n:p=2\n:t=M\n:z=PLAY\n:CREATOR=41\n:CREATOR_DBID=127024\n.\n\
+         @42 z=HAND\n>TRIGGER 42 0 SUMMONED_WHEN_DRAWN\n@42 z=SETASIDE\n\
+         +52 CAP_400t2t\n:p=2\n:t=M\n:z=PLAY\n:CREATOR=42\n:CREATOR_DBID=127024\n.",
+    );
+    let row = tracker.opponent_row_details("CAP_404", Some(&query));
+    let summons: Vec<_> = row
+        .later_summons
+        .iter()
+        .map(|c| c.card_id.as_str())
+        .collect();
+    assert_eq!(summons, ["CAP_400t2t"]);
+    assert_eq!(
+        (row.later_summons[0].attack, row.later_summons[0].health),
+        (Some(5), Some(5))
+    );
+    assert!(row.played_summons.is_empty());
+    log(
+        &mut tracker,
+        &mut parser,
+        "@31 CARDTYPE=SPELL\n>PLAY 31 0\n@31 z=GRAVEYARD\n.",
+    );
+    let row = tracker.opponent_row_details("CAP_404", Some(&query));
+    assert!(row.discover_shuffled.is_empty());
+    assert_eq!(row.earlier_discover_shuffled.len(), 2);
+    assert_eq!(row.later_summons.len(), 1);
+}
+
+#[test]
+fn scramble_for_gear_links_five_copies_and_drawn_casts_to_the_original_play() {
+    let mut tracker = tracker_with(vec![
+        card("JAIL_386", 125893, "Scramble for Gear", 1, "SPELL"),
+        card("JAIL_386t", 127174, "Found Gear!", 1, "SPELL"),
+    ]);
+    let mut parser = begun(&mut tracker, "30:JAIL_386:2:HAND");
+    let query = CardQueryContext {
+        side: MatchSide::Opp,
+        entity_id: None,
+        match_started_at: tracker.match_started_at().unwrap(),
+    };
+    let mut play = String::from(
+        "@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n@30 CARDTYPE=SPELL\n\
+         >PLAY 30 0\n@30 z=PLAY\n>POWER 30 0\n",
+    );
+    for copy in 40..45 {
+        play.push_str(&format!(
+            "+{copy} JAIL_386t\n:p=2\n:t=S\n:z=DECK\n:CREATOR=30\n:CASTS_WHEN_DRAWN=1\n"
+        ));
+    }
+    play.push_str(".\n@30 z=GRAVEYARD\n.");
+    log(&mut tracker, &mut parser, &play);
+    let row = tracker.opponent_row_details("JAIL_386", Some(&query));
+    assert_eq!(row.played_reveals.len(), 5);
+    assert!(row.deck_casts.is_empty());
+    log(
+        &mut tracker,
+        &mut parser,
+        "@40 z=HAND\n>TRIGGER 40 0 CASTS_WHEN_DRAWN\n@40 z=GRAVEYARD\n.\n\
+         @42 z=HAND\n>TRIGGER 42 0 CASTS_WHEN_DRAWN\n@42 z=GRAVEYARD\n.",
+    );
+    let row = tracker.opponent_row_details("JAIL_386", Some(&query));
+    assert_eq!(row.played_reveals.len(), 5);
+    assert_eq!(row.deck_casts.len(), 2);
+    assert!(row
+        .deck_casts
+        .iter()
+        .all(|card| card.card_id == "JAIL_386t"));
+}
+
+#[test]
+fn harsh_sentence_surfaces_the_tax_on_the_other_players_side() {
+    use hm_contract::types::EffectKind;
+
+    let mut tracker = tracker_with(vec![
+        card("CAP_404", 127058, "Harsh Sentence", 2, "SPELL"),
+        card("CAP_404e", 127059, "Harshing My Vibe", 0, "ENCHANTMENT"),
+    ]);
+    let mut parser = begun(&mut tracker, "30:CAP_404:1:HAND 31:CAP_404:2:HAND");
+    assert!(tracker.effects_vm().is_none());
+    log(
+        &mut tracker,
+        &mut parser,
+        concat!(
+            "+40 CAP_404e\n:p=1\n:t=ENCHANTMENT\n:z=PLAY\n:ATTACHED=3\n:CREATOR=30\n",
+            "+41 CAP_404e\n:p=2\n:t=ENCHANTMENT\n:z=PLAY\n:ATTACHED=2\n:CREATOR=31\n",
+            "@1 STEP=MAIN_ACTION",
+        ),
+    );
+    let both = tracker.effects_vm().unwrap();
+    for side in [&both.mine, &both.opp] {
+        assert_eq!(side.len(), 1);
+        assert_eq!(side[0].kind, EffectKind::Temporary);
+        assert_eq!(side[0].card_id, "CAP_404");
+    }
+    log(&mut tracker, &mut parser, "@41 z=GRAVEYARD");
+    let after_expiry = tracker.effects_vm().unwrap();
+    assert!(after_expiry.mine.is_empty());
+    assert_eq!(after_expiry.opp[0].card_id, "CAP_404");
+    log(&mut tracker, &mut parser, "@40 z=GRAVEYARD");
+    assert!(tracker.effects_vm().is_none());
+}
+
+#[test]
+fn tome_translator_history_shows_only_the_form_decoded_by_that_play() {
+    let source = "BE_327";
+    let mut tracker = tracker_with(vec![
+        card(source, 129235, "Tome Translator", 4, "MINION"),
+        card("BE_327t", 129236, "Tome Translator", 4, "MINION"),
+        card("BE_327t2", 129237, "Tome Translator", 4, "MINION"),
+        card("BE_572", 130567, "Tol'vir Vanguard", 2, "MINION"),
+    ]);
+    let mut parser = begun(&mut tracker, "30:BE_327:2:HAND 31:BE_327:2:HAND");
+    log(
+        &mut tracker,
+        &mut parser,
+        "@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n\
+         @30 CARDTYPE=MINION\n>PLAY 30 0\n@30 z=PLAY\n>POWER 30 0\n\
+         +40 BE_572\n:p=2\n:t=M\n:z=PLAY\n:CREATOR=30\n:CREATOR_DBID=129235\n\
+         !30 BE_327t\n:t=M\n:z=PLAY\n.\n.",
+    );
+    let query = CardQueryContext {
+        side: MatchSide::Opp,
+        entity_id: None,
+        match_started_at: tracker.match_started_at().unwrap(),
+    };
+    let row = tracker.opponent_row_details(source, Some(&query));
+    let decoded = row.dynamic.unwrap();
+    assert_eq!(
+        decoded.title_key.as_deref(),
+        Some("pop.pool_handTransformRevealed")
+    );
+    assert_eq!(names(&decoded), ["BE_327t"]);
+    assert!(row.suppress_static_tokens);
+    assert_eq!(row.played_summons[0].card_id, "BE_572");
+
+    log(
+        &mut tracker,
+        &mut parser,
+        "@31 CARDTYPE=MINION\n>PLAY 31 0\n@31 z=PLAY\n.\n\
+         >POWER 31 0\n!31 BE_327t2\n:t=M\n:z=PLAY\n.",
+    );
+    let row = tracker.opponent_row_details(source, Some(&query));
+    assert!(row.dynamic.is_none());
+    assert!(!row.suppress_static_tokens);
+    assert!(row.played_summons.is_empty());
+    assert_eq!(row.earlier_play_summons[0].card_id, "BE_572");
+}
+
+#[test]
+fn azure_oathstone_keeps_each_friendly_dragon_that_died() {
+    let mut tracker = tracker_with(vec![
+        card("TIME_852t3", 119525, "Azure Oathstone", 8, "SPELL"),
+        with_race(card("TEST_DRAGON", 140101, "Dragon", 4, "MINION"), "DRAGON"),
+        with_race(
+            card("TEST_OTHER_DRAGON", 140102, "Other Dragon", 6, "MINION"),
+            "DRAGON",
+        ),
+    ]);
+    let mut parser = begun(
+        &mut tracker,
+        "20:TEST_DRAGON:1:PLAY 21:TEST_DRAGON:1:PLAY 22:TEST_OTHER_DRAGON:2:PLAY \
+         23:TEST_OTHER_DRAGON:1:PLAY 24:M_1:1:PLAY 25:TEST_OTHER_DRAGON:1:HAND",
+    );
+    log(&mut tracker, &mut parser, "@20 z=GRAVEYARD\n@21 z=GRAVEYARD\n@22 z=GRAVEYARD\n@23 z=HAND\n@24 z=GRAVEYARD\n@25 z=GRAVEYARD");
+
+    for (side, expected) in [
+        (MatchSide::Me, &["TEST_DRAGON", "TEST_DRAGON"][..]),
+        (MatchSide::Opp, &["TEST_OTHER_DRAGON"][..]),
+    ] {
+        let pool = tracker
+            .dynamic_related_for("TIME_852t3", side, None)
+            .unwrap();
+        assert_eq!(pool.pool_source, Some(PoolSource::Died));
+        assert_eq!(names(&pool), expected);
+    }
+}
+
+#[test]
+fn azure_oathstone_keeps_its_cast_pool_and_observed_revives_separate() {
+    let source = "TIME_852t3";
+    let mut tracker = tracker_with(vec![
+        card(source, 119525, "Azure Oathstone", 8, "SPELL"),
+        with_race(card("TEST_DRAGON", 140101, "Dragon", 4, "MINION"), "DRAGON"),
+        with_race(
+            card("TEST_LATE_DRAGON", 140102, "Late Dragon", 6, "MINION"),
+            "DRAGON",
+        ),
+    ]);
+    let mut parser = begun(
+        &mut tracker,
+        "20:TEST_DRAGON:2:PLAY 21:TEST_DRAGON:2:PLAY 22:TEST_LATE_DRAGON:2:PLAY \
+         30:TIME_852t3:2:HAND 31:TIME_852t3:2:HAND",
+    );
+    log(&mut tracker, &mut parser, "@20 z=GRAVEYARD\n@21 z=GRAVEYARD\n@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n@30 CARDTYPE=SPELL");
+    log(
+        &mut tracker,
+        &mut parser,
+        ">PLAY 30 0\n@30 z=GRAVEYARD\n>POWER 30 0\n+40 TEST_DRAGON\n:t=M\n:p=2\n:z=PLAY\n:CREATOR=30\n:CREATOR_DBID=119525\n.\n.",
+    );
+    log(&mut tracker, &mut parser, "@22 z=GRAVEYARD");
+    let query = CardQueryContext {
+        side: MatchSide::Opp,
+        entity_id: None,
+        match_started_at: tracker.match_started_at().unwrap(),
+    };
+    let row = tracker.opponent_row_details(source, Some(&query));
+    let pool = row.dynamic.unwrap();
+    assert_eq!(pool.pool_source, Some(PoolSource::Died));
+    assert_eq!(names(&pool), ["TEST_DRAGON", "TEST_DRAGON"]);
+    let actual: Vec<_> = row
+        .played_summons
+        .iter()
+        .map(|c| c.card_id.as_str())
+        .collect();
+    assert_eq!(actual, ["TEST_DRAGON"]);
+
+    log(
+        &mut tracker,
+        &mut parser,
+        "@31 CARDTYPE=SPELL\n>PLAY 31 0\n@31 COUNTER=1\n@31 z=GRAVEYARD\n.",
+    );
+    let without_observed_resolution = tracker.opponent_row_details(source, Some(&query));
+    assert!(without_observed_resolution.dynamic.is_none());
+    assert!(without_observed_resolution.played_summons.is_empty());
+    assert_eq!(without_observed_resolution.earlier_play_summons.len(), 1);
+}
+
 /// 分支结果各带自己的来源。`VAC_457` 两支分别取我方 / 对手墓地，旧 VM 的分支
 /// 没有 `poolSource`，弹层标题退回「发现/生成池」、空态退回收藏池那句文案。
 #[test]
@@ -1065,7 +2262,7 @@ fn assemble_components_respect_source_constraints_and_hide_unknown_pools() {
     );
     let vm = t.dynamic_related("BE_044").unwrap();
     let metadata = vm.assemble.unwrap();
-    assert_eq!(metadata.game_build, "256589");
+    assert_eq!(metadata.game_build, "258741");
     assert!(!metadata.components["BE_861"].en[0].is_empty());
     assert!(!metadata.components["BE_861"].zh[1].is_empty());
     let branches = vm.branches.unwrap();

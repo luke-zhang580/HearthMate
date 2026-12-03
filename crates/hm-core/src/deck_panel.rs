@@ -29,8 +29,8 @@ use hm_contract::jsfmt::{format_mm_ss, js_number_to_string, js_round, js_to_fixe
 use hm_contract::presentation::{StatusTone, UiText, UiTextFormat};
 use hm_contract::types::{
     AppState, CardVM, CloudConstructedVM, CloudSource, CoinPlay, DeckKnownCardVM, DeckKnownSource,
-    DeckPosition, DeckPositionNamed, DeckVM, GameVM, HsVM, MetaStatEntry, MetaStatSource,
-    MetaStatSourceEntry, OppHandOrigin, OppVM, SessionRecapVM, UnsupportedMode,
+    DeckPosition, DeckPositionNamed, DeckVM, GameVM, HsVM, MetaStatSource, OppHandOrigin, OppVM,
+    SessionRecapVM, UnsupportedMode,
 };
 
 /// 悬停给出的累计档：下一抽之外再看 2 / 3 抽内。
@@ -67,9 +67,9 @@ impl DeckPanelSettings {
 /// meta 胜率与来源注记读的几片低频分片（原值：宿主数据面按版本号记忆化的 `Value`，不逐帧反序列化整张表）。
 #[derive(Debug, Clone, Copy, Default)]
 pub struct MetaTables<'a> {
-    /// `AppState.metaStats`：卡 id → [`MetaStatEntry`] 的对象；没有数据时 `None` 或 `null`
+    /// `AppState.metaStats`：卡 id → [`hm_contract::types::MetaStatEntry`] 的对象；没有数据时 `None` 或 `null`
     pub stats: Option<&'a Value>,
-    /// `AppState.metaStatsSources`：卡 id → [`MetaStatSourceEntry`] 的对象
+    /// `AppState.metaStatsSources`：卡 id → [`hm_contract::types::MetaStatSourceEntry`] 的对象
     pub sources: Option<&'a Value>,
     /// `AppState.metaStatsSample`
     pub sample: bool,
@@ -390,17 +390,32 @@ fn lookup_entry<'v>(table: Option<&'v Value>, card_id: &str, skip_null: bool) ->
 
 /// 卡牌胜率行：有胜率则带来源注记与样本数显示，无胜率则省略，不按样本量隐藏。
 fn card_meta(card_id: &str, meta: &MetaTables<'_>, cloud_present: bool) -> Option<CardMetaVM> {
-    let entry: MetaStatEntry =
-        serde_json::from_value(lookup_entry(meta.stats, card_id, false)?.clone()).ok()?;
-    let wr = entry.wr?;
+    let entry = lookup_entry(meta.stats, card_id, false)?.as_object()?;
+    let wr = entry.get("wr")?.as_f64()?;
+    let wr_sliced = match entry.get("wrSliced") {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(b)) => Some(*b),
+        Some(_) => return None,
+    };
+    let wr_n = match entry.get("wrN") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_i64()?),
+    };
     let source = lookup_entry(meta.sources, card_id, true)
-        .and_then(|v| serde_json::from_value::<MetaStatSourceEntry>(v.clone()).ok())
-        .and_then(|s| s.wr);
+        .and_then(Value::as_object)
+        .and_then(|s| s.get("wr"))
+        .and_then(Value::as_str)
+        .and_then(|s| match s {
+            "sample" => Some(MetaStatSource::Sample),
+            "local" => Some(MetaStatSource::Local),
+            "cloud" => Some(MetaStatSource::Cloud),
+            _ => None,
+        });
     Some(CardMetaVM {
         line: UiText::with_vars("meta.wr", [("wr", UiText::raw(meta_num(wr)))]),
-        note: note_kind(source, entry.wr_sliced, meta.sample, cloud_present),
+        note: note_kind(source, wr_sliced, meta.sample, cloud_present),
         // 样本数为 0 时不写。
-        sample_n: entry.wr_n.filter(|n| *n != 0),
+        sample_n: wr_n.filter(|n| *n != 0),
     })
 }
 
@@ -570,8 +585,11 @@ fn decorate_known(card: &mut DeckKnownCardVM) {
         DeckKnownSource::Copied => "overlay.deckKnown.copied",
         DeckKnownSource::ShuffledByMe => "overlay.deckKnown.shuffledByMe",
         DeckKnownSource::Dredge => "overlay.deckKnown.dredge",
+        DeckKnownSource::PlacedByEffect => "overlay.deckKnown.placedByEffect",
     };
-    card.source_text = Some(UiText::key(source));
+    if card.source != DeckKnownSource::PlacedByEffect || card.source_text.is_none() {
+        card.source_text = Some(UiText::key(source));
+    }
     card.position_text = card.position.map(|position| match position {
         DeckPosition::Named(DeckPositionNamed::Top) => UiText::key("overlay.deckPosTop"),
         DeckPosition::Named(DeckPositionNamed::Bottom) => UiText::key("overlay.deckPosBottom"),

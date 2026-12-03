@@ -31,8 +31,8 @@ fn highlight_facts_follow_the_real_loader_build_proof_and_exact_identity() {
     let snapshot = snapshot::CardsSnapshot {
         v: snapshot::CARDS_SNAPSHOT_VERSION,
         locale: "zhCN".into(),
-        build: 256_589,
-        generated_at: "2026-11-08".into(),
+        build: PAST_SETS_BUILD,
+        generated_at: "2026-12-02".into(),
         cards: map_hsjson_cards(&cards).unwrap(),
     };
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
@@ -70,22 +70,22 @@ fn highlight_facts_follow_the_real_loader_build_proof_and_exact_identity() {
     let stub = StubHttpClient::new();
     stub.route_bytes(
         snapshot::HSJSON_LATEST_INDEX_URL,
-        snapshot::hsjson_fixture::latest_index(256_589),
+        snapshot::hsjson_fixture::latest_index(PAST_SETS_BUILD),
     );
     stub.route_json(snapshot::hsjson_cards_url("zhCN"), &cards);
     let mut estimated = db_in(&dir.join("estimated"));
     estimated.load(&stub, "zhCN", true);
-    assert_eq!(estimated.build, Some(256_589));
+    assert_eq!(estimated.build, Some(PAST_SETS_BUILD));
     assert_eq!(estimated.index.exact_build, None);
     assert_eq!(
         hm_core::CardsDb::highlight_tags(&estimated, "EX1_259"),
         None
     );
     let mut changed = card("EX1_259", 630, 3.0);
-    db.load_from_array_with_build(vec![changed.clone()], Some(256_589));
+    db.load_from_array_with_build(vec![changed.clone()], Some(PAST_SETS_BUILD));
     assert_eq!(hm_core::CardsDb::highlight_tags(&db, "EX1_259"), None);
     changed.dbf_id = 629;
-    db.load_from_array_with_build(vec![changed.clone()], Some(256_590));
+    db.load_from_array_with_build(vec![changed.clone()], Some(PAST_SETS_BUILD + 1));
     assert_eq!(hm_core::CardsDb::highlight_tags(&db, "EX1_259"), None);
     db.load_from_array_with_build(vec![changed], None);
     assert_eq!(hm_core::CardsDb::highlight_tags(&db, "EX1_259"), None);
@@ -385,7 +385,7 @@ fn arena_set_legality_answers_only_with_a_healthy_season_list() {
         None,
         "派生出错：拿不准"
     );
-    db.build = Some(256_589);
+    db.build = Some(258_741);
     assert_eq!(
         hm_core::CardsDb::arena_set_legality(&db, "TITANS"),
         Some(true)
@@ -394,7 +394,15 @@ fn arena_set_legality_answers_only_with_a_healthy_season_list() {
         hm_core::CardsDb::arena_set_legality(&db, "REVENDRETH"),
         Some(false)
     );
-    db.build = Some(256_590);
+    assert_eq!(
+        hm_core::CardsDb::arena_set_legality_at_build(&db, "EVENT", Some(258_741)),
+        Some(true)
+    );
+    assert_eq!(
+        hm_core::CardsDb::arena_set_legality_at_build(&db, "EVENT", Some(258_742)),
+        None
+    );
+    db.build = Some(258_742);
     assert_eq!(hm_core::CardsDb::arena_set_legality(&db, "TITANS"), None);
     db.arena_sets_state.last_error = None;
     let suspect: Vec<CardDataWire> = (0..ARENA_SENTINEL_MIN_NEW_SET_CARDS)
@@ -418,10 +426,32 @@ fn arena_set_legality_answers_only_with_a_healthy_season_list() {
 fn alias_and_dbf_lookups() {
     let dir = tmp_dir("alias");
     let mut db = db_in(&dir);
-    db.load_from_array(vec![card("CS2_029", 315, 4.0)]);
+    db.load_from_array(vec![
+        card("CS2_029", 315, 4.0),
+        card("LOE_115", 13_335, 1.0),
+        card("Core_LOE_115", 113_109, 1.0),
+        card("CORE_EX1_096", 69_606, 2.0),
+        card("CORE_EDR_001", 117_307, 2.0),
+        card("EDR_001", 113_328, 6.0),
+    ]);
     assert_eq!(db.get("CS2_029").map(|c| c.dbf_id), Some(315));
     assert_eq!(db.get_by_alias("CORE_CS2_029").map(|c| c.dbf_id), Some(315));
     assert_eq!(db.get_by_dbf(315).map(|c| c.id.as_str()), Some("CS2_029"));
+    assert!(db.get("CORE_LOE_115").is_none());
+    for id in ["Core_LOE_115", "CORE_LOE_115", "core_LOE_115"] {
+        assert_eq!(db.get_by_alias(id).map(|c| c.dbf_id), Some(113_109));
+    }
+    assert_eq!(db.get_by_alias("LOE_115").map(|c| c.dbf_id), Some(13_335));
+    assert_eq!(
+        db.get_by_alias("Core_EX1_096").map(|c| c.dbf_id),
+        Some(69_606)
+    );
+    assert!(db.get_by_alias("Core_EDR_001").is_none());
+    assert_eq!(
+        db.get_by_alias("CORE_EDR_001").map(|c| c.dbf_id),
+        Some(117_307)
+    );
+    assert_eq!(db.get_by_alias("EDR_001").map(|c| c.dbf_id), Some(113_328));
     assert_eq!(hm_core::CardsDb::name_of(&db, "CS2_029"), "name-CS2_029");
     assert_eq!(hm_core::CardsDb::name_of(&db, "NOPE"), "NOPE");
     assert!(db.get_by_alias("").is_none());
@@ -770,11 +800,26 @@ fn core_hidden_shadows_stay_out_of_generation_and_secret_pools() {
         ..CardDataWire::default()
     };
     db.load_from_array(vec![
-        mk("CORE_ICC_910", 1, "CORE_HIDDEN", "Pillager", 6.0, false),
+        mk(
+            "CORE_LOOT_204",
+            102203,
+            "PLACEHOLDER_202204",
+            "Cheat Death",
+            2.0,
+            true,
+        ),
+        CardDataWire {
+            set: None,
+            ..mk("CORE_ICC_910", 1, "", "Pillager", 6.0, false)
+        },
         mk("ICC_910", 2, "ICECROWN", "Pillager", 5.0, false),
         mk("CORE_SEC_1", 3, "CORE_HIDDEN", "Shadow Secret", 2.0, true),
         mk("SEC_1", 4, "LEGACY", "Shadow Secret", 2.0, true),
     ]);
+    assert_eq!(
+        db.get("CORE_LOOT_204").unwrap().set.as_deref(),
+        Some("CORE_HIDDEN")
+    );
     let wild = db.collectible_pool_filtered(&any_class(), CardPoolFormat::Wild, None);
     let ids: Vec<(&str, i64)> = wild.iter().map(|c| (c.id.as_str(), c.cost)).collect();
     assert_eq!(ids, [("SEC_1", 2), ("ICC_910", 5)]);
@@ -783,6 +828,13 @@ fn core_hidden_shadows_stay_out_of_generation_and_secret_pools() {
         secrets.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
         ["SEC_1"]
     );
+    let six_cost = GenPoolFilter {
+        cost: Some(6),
+        ..any_class()
+    };
+    assert!(db
+        .collectible_pool_filtered(&six_cost, CardPoolFormat::Wild, None)
+        .is_empty());
     assert!(UNGENERATABLE_SETS.contains(&"HERO_SKINS"));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -949,7 +1001,7 @@ fn past_pool_is_withheld_when_the_build_is_only_estimated() {
     let mut db = db_in(&dir);
     db.load(&stub, "zhCN", true);
     assert_eq!(db.source, Some(CardsDbSource::Network));
-    assert_eq!(db.build, Some(PAST_SETS_BUILD), "估计值恰好是 256589");
+    assert_eq!(db.build, Some(PAST_SETS_BUILD), "估计值恰好等于已核实版本");
     assert_eq!(db.facts_build, None);
     assert_eq!(
         hm_core::CardsDb::mechanic_facts(&db, "BOT_PAST"),
@@ -966,7 +1018,7 @@ fn past_pool_is_withheld_when_the_build_is_only_estimated() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 
-    // 继承：下载前探不到 build、别名下载后探到 256589；与 256589 目录的卡表逐卡比对记录全同
+    // 继承：下载前探不到 build，下载别名之后才探到已核实版本，逐卡比对记录全同。
     let dir = tmp_dir("past-alias-inherit");
     let stub = StubHttpClient::new();
     stub.route_json(&alias_url, &cards);
@@ -990,7 +1042,7 @@ fn past_pool_is_withheld_when_the_build_is_only_estimated() {
     assert_eq!(
         db.facts_build,
         Some(PAST_SETS_BUILD),
-        "补充事实从 256589 继承"
+        "补充事实从已核实版本继承"
     );
     assert_eq!(
         hm_core::CardsDb::mechanic_facts(&db, "BOT_PAST"),
@@ -999,7 +1051,7 @@ fn past_pool_is_withheld_when_the_build_is_only_estimated() {
     assert_eq!(
         past_pool_ids(&db),
         None,
-        "facts_build 是 256589 也不算：继承不证明卡表就是该 build"
+        "继承的事实版本不证明卡表就是该 build"
     );
     let mut reopened = db_in(&dir);
     assert!(reopened.load_cache_only("zhCN"));
@@ -1075,7 +1127,6 @@ fn quests_and_named_cards_stay_out_of_ordinary_generation_pools() {
         mk("JAIL_500", 3, None),
         mk("PLAIN", 4, None),
         mk("DRG_099", 5, Some("DONT_PICK_FROM_SUBSETS")),
-        mk("BT_850", 6, None),
     ]);
     let ids = |filter: GenPoolFilter| -> Vec<String> {
         db.collectible_pool_filtered(&filter, CardPoolFormat::Wild, None)
@@ -1106,7 +1157,65 @@ fn quests_and_named_cards_stay_out_of_ordinary_generation_pools() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `card-support-questions.md` Q24 的全局排除：Firestone `BAN_LIST_ARENA` 的牌只在竞技场的普通生成里不出。
+#[test]
+fn delayed_battlecry_wakeups_are_only_excluded_from_random_board_pools() {
+    let dir = tmp_dir("random-board");
+    let mut db = db_in(&dir);
+    let minion = |id: &str, dbf_id, mechanics: &[&str]| CardDataWire {
+        id: id.into(),
+        dbf_id,
+        name: id.into(),
+        cost: 4.0,
+        card_type: Some("MINION".into()),
+        set: Some("BLACK_TEMPLE".into()),
+        collectible: Some(true),
+        mechanics: Some(mechanics.iter().map(|tag| (*tag).into()).collect()),
+        ..CardDataWire::default()
+    };
+    db.load_from_array(vec![
+        minion("BT_850", 58_549, &["DORMANT", "BATTLECRY"]),
+        CardDataWire {
+            set: Some("LOOTAPALOOZA".into()),
+            ..minion("LOOT_526", 46_454, &["DORMANT", "BATTLECRY"])
+        },
+        minion("AUTO_WAKE_DORMANT", 2, &["DORMANT"]),
+        minion("COLOSSAL_EXAMPLE", 1, &["COLOSSAL"]),
+    ]);
+    let filter = GenPoolFilter {
+        card_type: Some("MINION".into()),
+        any_class: Some(true),
+        ..GenPoolFilter::default()
+    };
+    let ids = |filter: &GenPoolFilter| {
+        db.collectible_pool_filtered(filter, CardPoolFormat::Wild, None)
+            .into_iter()
+            .map(|c| c.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        ids(&filter),
+        [
+            "AUTO_WAKE_DORMANT",
+            "BT_850",
+            "COLOSSAL_EXAMPLE",
+            "LOOT_526"
+        ]
+    );
+    assert_eq!(
+        ids(&GenPoolFilter {
+            random_to_board: Some(true),
+            any: Some(vec![GenPoolFilter {
+                cost: Some(4),
+                ..GenPoolFilter::default()
+            }]),
+            ..filter
+        }),
+        ["AUTO_WAKE_DORMANT"]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 竞技场单卡禁配只作用于普通生成。围攻城门已有当季法术发现出选证据。
 #[test]
 fn arena_bans_only_apply_to_arena_generation() {
     let dir = tmp_dir("arena-bans");
@@ -1121,7 +1230,10 @@ fn arena_bans_only_apply_to_arena_generation() {
         collectible: Some(true),
         ..CardDataWire::default()
     };
-    db.load_from_array(vec![mk("END_001", 1), mk("PLAIN", 2)]);
+    let mut sidequest = mk("TLC_EVENT_400", 120_648);
+    sidequest.set = Some("EVENT".into());
+    sidequest.mechanics = Some(vec!["SIDE_QUEST".into()]);
+    db.load_from_array(vec![mk("END_001", 1), mk("PLAIN", 2), sidequest]);
     let any = GenPoolFilter {
         any_class: Some(true),
         ..GenPoolFilter::default()
@@ -1132,8 +1244,11 @@ fn arena_bans_only_apply_to_arena_generation() {
             .map(|c| c.id)
             .collect()
     };
-    assert_eq!(ids(&any, CardPoolFormat::Arena), ["PLAIN"]);
-    assert_eq!(ids(&any, CardPoolFormat::Wild), ["END_001", "PLAIN"]);
+    assert_eq!(ids(&any, CardPoolFormat::Arena), ["PLAIN", "TLC_EVENT_400"]);
+    assert_eq!(
+        ids(&any, CardPoolFormat::Wild),
+        ["END_001", "PLAIN", "TLC_EVENT_400"]
+    );
     let named = GenPoolFilter {
         ids: Some(vec!["END_001".into()]),
         ..any
@@ -1290,11 +1405,30 @@ fn search_filters_and_limits() {
     wild.set = Some("GVG".into());
     let mut standard = mk("NEW", "fire standard", 6.0, "HERO", "LEGENDARY");
     standard.set = Some("CORE".into());
-    db.load_from_array(vec![wild, standard]);
+    let mut shadow = mk("CORE_OLD", "fire wild", 0.0, "SPELL", "COMMON");
+    shadow.set = Some("PLACEHOLDER_202204".into());
+    shadow.dbf_id = 180;
+    standard.dbf_id = 181;
+    let mut classic = mk("VAN_OLD", "fire wild", 1.0, "SPELL", "COMMON");
+    classic.set = Some("VANILLA".into());
+    classic.dbf_id = 182;
+    db.load_from_array(vec![shadow, classic, wild, standard]);
+    let hits = db.search_collectible("fire", 30, &SearchFilter::default());
+    assert_eq!(
+        hits.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+        ["OLD", "NEW"],
+        "构筑候选保留狂野原版和现行核心版"
+    );
+    let shadow = db.get_by_dbf(180).expect("历史卡号仍可读取");
+    assert_eq!(shadow.set.as_deref(), Some("CORE_HIDDEN"));
+    assert_eq!(db.builder_card(shadow).deck_eligible, Some(false));
+    let classic = db.get_by_dbf(182).expect("历史经典卡号仍可读取");
+    assert_eq!(classic.id, "VAN_OLD");
+    assert_eq!(db.builder_card(classic).deck_eligible, Some(false));
     assert_eq!(
         db.search_collectible("fire", 1, &SearchFilter::default())[0].id,
         "OLD",
-        "未指定格式仍搜全系列"
+        "狂野保留仍可构筑的旧系列"
     );
     let standard = db.search_collectible(
         "fire",
@@ -1306,6 +1440,118 @@ fn search_filters_and_limits() {
     );
     assert_eq!(standard[0].id, "NEW", "标准过滤必须先于 limit");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn builder_search_applies_wild_bans_only_to_the_requested_format() {
+    let dir = tmp_dir("wild_search");
+    let mut db = db_in(&dir);
+    db.load_from_array(
+        [
+            ("EDR_271", 115_809, "Grove Shaper", "EMERALD_DREAM"),
+            (
+                "JAIL_509",
+                126_125,
+                "Godfrey the Betrayer",
+                "ESCAPEFROM_VIOLET_HOLD",
+            ),
+            (
+                "ETC_541",
+                92_237,
+                "Tony, King of Piracy",
+                "BATTLE_OF_THE_BANDS",
+            ),
+        ]
+        .into_iter()
+        .map(|(id, dbf_id, name, set)| CardDataWire {
+            id: id.into(),
+            dbf_id,
+            name: name.into(),
+            set: Some(set.into()),
+            card_type: Some("MINION".into()),
+            collectible: Some(true),
+            ..CardDataWire::default()
+        })
+        .collect(),
+    );
+    let wild = SearchFilter {
+        wild_only: true,
+        ..SearchFilter::default()
+    };
+    let standard = SearchFilter {
+        standard_only: true,
+        ..SearchFilter::default()
+    };
+    assert!(db.search_collectible("JAIL_509", 30, &wild).is_empty());
+    for id in ["EDR_271", "ETC_541"] {
+        assert_eq!(db.search_collectible(id, 30, &wild)[0].id, id);
+    }
+    for id in ["EDR_271", "JAIL_509"] {
+        assert_eq!(db.search_collectible(id, 30, &standard)[0].id, id);
+        assert_eq!(
+            db.search_collectible(id, 30, &SearchFilter::default())[0].id,
+            id
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn bundled_construction_allows_active_37_2_cards_in_sideboards() {
+    let cache = tempfile::tempdir().unwrap();
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let mut related: crate::cards::related::RelatedData =
+        serde_json::from_slice(&std::fs::read(data.join("related-cards.json")).unwrap()).unwrap();
+    let mut db = CardsDb::new(
+        cache.path(),
+        CardsDbOptions {
+            bundled_dir: Some(data),
+            ..CardsDbOptions::default()
+        },
+    );
+    db.set_related(related.clone());
+
+    for locale in ["zhCN", "enUS"] {
+        db.load(&crate::net::http_client::OfflineHttpClient, locale, false);
+        for (id, class) in [
+            ("BE_EVENT_106", "DRUID"),
+            ("BE_EVENT_107", "WARRIOR"),
+            ("BE_EVENT_108", "ROGUE"),
+        ] {
+            let card = db.get(id).expect("活动牌已存在于随包卡库");
+            assert!(db.construction_of(card.dbf_id).is_some(), "{locale} {id}");
+            let candidates = db.search_collectible(
+                id,
+                20,
+                &SearchFilter {
+                    card_class: Some(class.into()),
+                    wild_only: true,
+                    sideboard_owner: Some(hm_contract::deck_rules::ETC_DBF),
+                    ..SearchFilter::default()
+                },
+            );
+            assert!(candidates.iter().any(|card| card.id == id), "{locale} {id}");
+        }
+    }
+
+    let seal = db.get("BE_EVENT_106").unwrap().dbf_id;
+    let official = related.construction.as_mut().unwrap();
+    official.covered.push(seal);
+    official.covered.sort_unstable();
+    official.covered.dedup();
+    official.cards.insert(
+        seal.to_string(),
+        hm_contract::ipc::DeckConstructionCard {
+            banned_from_sideboard: true,
+            ..Default::default()
+        },
+    );
+    db.set_related(related);
+    assert!(db.construction_of(seal).unwrap().banned_from_sideboard);
+
+    db.set_related(Default::default());
+    db.load_from_array(Vec::new());
+    assert!(db.construction_of(seal).is_none());
 }
 
 #[test]
@@ -1955,6 +2201,113 @@ fn startup_keeps_a_cache_newer_than_the_probed_build() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn forced_refresh_keeps_newer_loaded_cards_and_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let current = json!([{ "id": "NEW_1", "dbfId": 2, "name": "新", "cost": 2 }]);
+    let older = json!([{ "id": "OLD_1", "dbfId": 1, "name": "旧", "cost": 1 }]);
+    seed_cache(dir.path(), 258_741, &current);
+    let mut db = db_in(dir.path());
+    db.load(&StubHttpClient::new(), "zhCN", false);
+    let index = std::sync::Arc::clone(&db.index);
+    let body = std::fs::read(dir.path().join("cards-zhCN-v7.json")).unwrap();
+    let older_url = DataSourceBases::default().hsjson_build_cards_url(256_589, "zhCN");
+    let stub = StubHttpClient::new();
+    stub.route_bytes(
+        snapshot::HSJSON_LATEST_INDEX_URL,
+        snapshot::hsjson_fixture::latest_index(256_589),
+    );
+    stub.route_json(&older_url, &older);
+
+    db.load(&stub, "zhCN", true);
+
+    assert_eq!(db.build, Some(258_741));
+    assert_eq!(db.latest_build, Some(256_589));
+    assert_eq!(db.status, CardsDbStatus::Ready);
+    assert!(db.error.is_none());
+    assert!(std::sync::Arc::ptr_eq(&db.index, &index));
+    assert_eq!(stub.call_count(&older_url), 0);
+    assert_eq!(cached_build(dir.path()), Some(258_741));
+    assert_eq!(
+        std::fs::read(dir.path().join("cards-zhCN-v7.json")).unwrap(),
+        body
+    );
+}
+
+#[test]
+fn forced_refresh_uses_newer_bundle_when_starting_with_an_old_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let older = json!([{ "id": "OLD_1", "dbfId": 1, "name": "旧", "cost": 1 }]);
+    seed_cache(dir.path(), 256_589, &older);
+    let bundled_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let bundled_build = peek_bundled_snapshot_build(Some(&bundled_dir), "zhCN").unwrap();
+    assert!(bundled_build > 256_589);
+    let mut db = CardsDb::new(
+        dir.path(),
+        CardsDbOptions {
+            bundled_dir: Some(bundled_dir),
+            ..CardsDbOptions::default()
+        },
+    );
+    let older_url = DataSourceBases::default().hsjson_build_cards_url(256_589, "zhCN");
+    let stub = StubHttpClient::new();
+    stub.route_bytes(
+        snapshot::HSJSON_LATEST_INDEX_URL,
+        snapshot::hsjson_fixture::latest_index(256_589),
+    );
+    stub.route_json(&older_url, &older);
+
+    db.load(&stub, "zhCN", true);
+
+    assert_eq!(db.build, Some(bundled_build));
+    assert_eq!(db.source, Some(CardsDbSource::Bundled));
+    assert_eq!(db.status, CardsDbStatus::Ready);
+    assert!(db.error.is_none());
+    assert!(db.get("BE_EVENT_108").is_some());
+    assert_eq!(stub.call_count(&older_url), 0);
+    assert_eq!(cached_build(dir.path()), Some(bundled_build));
+}
+
+#[test]
+fn refresh_keeps_newer_cards_when_alias_reprobe_is_older() {
+    for force in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let current = json!([{ "id": "NEW_1", "dbfId": 2, "name": "新", "cost": 2 }]);
+        let older = json!([{ "id": "OLD_1", "dbfId": 1, "name": "旧", "cost": 1 }]);
+        seed_cache(dir.path(), 258_741, &current);
+        let mut db = db_in(dir.path());
+        db.load(&StubHttpClient::new(), "zhCN", false);
+        let index = std::sync::Arc::clone(&db.index);
+        let body = std::fs::read(dir.path().join("cards-zhCN-v7.json")).unwrap();
+        let alias_url = snapshot::hsjson_cards_url("zhCN");
+        let stub = StubHttpClient::new();
+        stub.route_json(&alias_url, &older);
+        let http = SequencedIndex {
+            stub,
+            bodies: Mutex::new(
+                [258_741, 256_589]
+                    .into_iter()
+                    .map(snapshot::hsjson_fixture::latest_index)
+                    .collect(),
+            ),
+        };
+
+        db.load(&http, "zhCN", force);
+
+        assert_eq!(http.stub.call_count(&alias_url), 1);
+        assert_eq!(db.build, Some(258_741), "force={force}");
+        assert_eq!(db.latest_build, Some(256_589));
+        assert_eq!(db.status, CardsDbStatus::Ready);
+        assert!(db.error.is_none());
+        assert!(std::sync::Arc::ptr_eq(&db.index, &index));
+        assert_eq!(cached_build(dir.path()), Some(258_741));
+        assert_eq!(
+            std::fs::read(dir.path().join("cards-zhCN-v7.json")).unwrap(),
+            body
+        );
+    }
+}
+
 /// 镜像没有逐 build 目录、回落到 `latest/` 别名时，下载前后两次探测不一致（下载期间
 /// 上游换了 build）就按**较小**的盖章——别名给的可能还是旧卡表。旧实现拿下载后那次盖章，
 /// 旧卡表被标成新 build。盖小号的代价只是下一轮再下一次；`latest_build` 记新的，状态页与追版本都
@@ -2005,30 +2358,30 @@ fn cached_build_is_a_facts_version_only_when_the_body_is_proven() {
         std::fs::write(dir.join("cards-zhCN-v7.meta.json"), meta.to_string()).expect("写 meta");
         let mut db = db_in(&dir);
         assert!(db.load_cache_only("zhCN"));
-        assert_eq!(db.build, Some(256_589), "比新旧用的 build 照旧");
+        assert_eq!(db.build, Some(PAST_SETS_BUILD), "比新旧用的 build 照旧");
         db.get("TIME_211").expect("卡").has_mechanic("FABLED")
     };
     let validator = |url: String| {
         json!({
-            "url": url, "locale": "zhCN", "build": 256_589,
+            "url": url, "locale": "zhCN", "build": PAST_SETS_BUILD,
             "etag": "\"e\"", "lastModified": null, "cacheHash": hash
         })
     };
-    assert!(!fabled(json!({ "v": 1, "build": 256_589 })), "没有证明");
+    assert!(!fabled(json!({ "v": 1, "build": PAST_SETS_BUILD })), "没有证明");
     assert!(fabled(
-        json!({ "v": 1, "build": 256_589, "bodySha256": hash })
+        json!({ "v": 1, "build": PAST_SETS_BUILD, "bodySha256": hash })
     ));
     assert!(
-        !fabled(json!({ "v": 1, "build": 256_589, "bodySha256": "0".repeat(64) })),
+        !fabled(json!({ "v": 1, "build": PAST_SETS_BUILD, "bodySha256": "0".repeat(64) })),
         "meta 之后正文换过"
     );
-    let build_dir = DataSourceBases::default().hsjson_build_cards_url(256_589, "zhCN");
+    let build_dir = DataSourceBases::default().hsjson_build_cards_url(PAST_SETS_BUILD, "zhCN");
     assert!(fabled(
-        json!({ "v": 1, "build": 256_589, "validator": validator(build_dir) })
+        json!({ "v": 1, "build": PAST_SETS_BUILD, "validator": validator(build_dir) })
     ));
     assert!(
         !fabled(json!({
-            "v": 1, "build": 256_589,
+            "v": 1, "build": PAST_SETS_BUILD,
             "validator": validator(snapshot::hsjson_cards_url("zhCN"))
         })),
         "别名下载的卡表"
@@ -2047,16 +2400,16 @@ fn only_build_directory_downloads_carry_facts() {
         let stub = StubHttpClient::new();
         stub.route_bytes(
             snapshot::HSJSON_LATEST_INDEX_URL,
-            snapshot::hsjson_fixture::latest_index(256_589),
+            snapshot::hsjson_fixture::latest_index(PAST_SETS_BUILD),
         );
         if exact {
-            stub.route_json(sources.hsjson_build_cards_url(256_589, "zhCN"), &cards);
+            stub.route_json(sources.hsjson_build_cards_url(PAST_SETS_BUILD, "zhCN"), &cards);
         } else {
             stub.route_json(snapshot::hsjson_cards_url("zhCN"), &cards);
         }
         let mut db = db_in(&dir);
         db.load(&stub, "zhCN", true);
-        assert_eq!(db.build, Some(256_589), "exact={exact}");
+        assert_eq!(db.build, Some(PAST_SETS_BUILD), "exact={exact}");
         assert_eq!(
             db.get("TIME_211").expect("卡").has_mechanic("FABLED"),
             exact
@@ -2090,12 +2443,13 @@ fn meta_of(dir: &Path) -> Value {
     .expect("json")
 }
 
-/// 卡表不是审阅过的 build 时，按 build 目录取上一份审阅过的 build（256589）的同语言卡表逐卡比对：
+/// 卡表不是审阅过的 build 时，按 build 目录取随包 build的同语言卡表逐卡比对：
 /// 记录相同的卡沿用它的补充事实，新卡与改过的卡事实未知；比对结果随正文摘要记进 meta，重开照用。
 #[test]
 fn uncovered_build_inherits_facts_of_unchanged_cards() {
     let dir = tmp_dir("inherit");
     let sources = DataSourceBases::default();
+    let next_build = PAST_SETS_BUILD + 1;
     let reviewed = json!([
         minion("BE_013", 132_339, 10, "Old God"),
         minion("TIME_211", 119_928, 5, "Fabled"),
@@ -2110,14 +2464,14 @@ fn uncovered_build_inherits_facts_of_unchanged_cards() {
     let stub = StubHttpClient::new();
     stub.route_bytes(
         snapshot::HSJSON_LATEST_INDEX_URL,
-        snapshot::hsjson_fixture::latest_index(257_000),
+        snapshot::hsjson_fixture::latest_index(next_build),
     );
-    stub.route_json(sources.hsjson_build_cards_url(257_000, "zhCN"), &patched);
-    stub.route_json(sources.hsjson_build_cards_url(256_589, "zhCN"), &reviewed);
+    stub.route_json(sources.hsjson_build_cards_url(next_build, "zhCN"), &patched);
+    stub.route_json(sources.hsjson_build_cards_url(PAST_SETS_BUILD, "zhCN"), &reviewed);
     let mut db = db_in(&dir);
     db.load(&stub, "zhCN", true);
-    assert_eq!(db.build, Some(257_000));
-    assert_eq!(db.facts_build, Some(256_589));
+    assert_eq!(db.build, Some(next_build));
+    assert_eq!(db.facts_build, Some(PAST_SETS_BUILD));
     let check = |db: &CardsDb| {
         let facts = |id: &str| hm_core::CardsDb::mechanic_facts(db, id);
         assert_eq!(facts("BE_013"), MechanicFacts::Inherited);
@@ -2171,14 +2525,14 @@ fn uncovered_build_inherits_facts_of_unchanged_cards() {
     assert_eq!(
         meta["factsInherit"],
         json!({
-            "from": 256_589,
+            "from": PAST_SETS_BUILD,
             "bodySha256": hm_core::util::sha256_hex(&body),
             "changed": ["NEW_1", "TIME_211"]
         })
     );
     let mut reopened = db_in(&dir);
     assert!(reopened.load_cache_only("zhCN"));
-    assert_eq!(reopened.facts_build, Some(256_589));
+    assert_eq!(reopened.facts_build, Some(PAST_SETS_BUILD));
     check(&reopened);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -2210,6 +2564,7 @@ impl HttpClient for Conditional {
 #[test]
 fn unreachable_reviewed_table_leaves_facts_unknown() {
     let sources = DataSourceBases::default();
+    let next_build = PAST_SETS_BUILD + 1;
     let patched = json!([minion("BE_013", 132_339, 10, "Old God")]);
     for transient in [true, false] {
         let dir = tmp_dir(if transient {
@@ -2220,22 +2575,22 @@ fn unreachable_reviewed_table_leaves_facts_unknown() {
         let http = Conditional(StubHttpClient::new());
         http.0.route_bytes(
             snapshot::HSJSON_LATEST_INDEX_URL,
-            snapshot::hsjson_fixture::latest_index(257_000),
+            snapshot::hsjson_fixture::latest_index(next_build),
         );
         http.0.route_response(
-            sources.hsjson_build_cards_url(257_000, "zhCN"),
+            sources.hsjson_build_cards_url(next_build, "zhCN"),
             crate::net::http_client::HttpResponse {
                 etag: Some("\"p\"".into()),
                 ..crate::net::http_client::HttpResponse::ok(patched.to_string().into_bytes())
             },
         );
-        let reviewed_url = sources.hsjson_build_cards_url(256_589, "zhCN");
+        let reviewed_url = sources.hsjson_build_cards_url(PAST_SETS_BUILD, "zhCN");
         if transient {
             http.0.route_status(&reviewed_url, 503);
         }
         let mut db = db_in(&dir);
         db.load(&http, "zhCN", true);
-        assert_eq!(db.build, Some(257_000), "transient={transient}");
+        assert_eq!(db.build, Some(next_build), "transient={transient}");
         assert_eq!(db.facts_build, None);
         assert_eq!(
             hm_core::CardsDb::mechanic_facts(&db, "BE_013"),
@@ -2248,7 +2603,7 @@ fn unreachable_reviewed_table_leaves_facts_unknown() {
         if transient {
             assert!(meta.get("factsInherit").is_none(), "{meta}");
         } else {
-            assert_eq!(meta["factsInherit"]["from"], json!(256_589));
+            assert_eq!(meta["factsInherit"]["from"], json!(PAST_SETS_BUILD));
             assert!(meta["factsInherit"].get("changed").is_none(), "{meta}");
         }
         let mut reopened = db_in(&dir);
@@ -2281,15 +2636,16 @@ fn stale_or_foreign_inheritance_records_are_ignored() {
     let dir = tmp_dir("inherit-stale");
     let body = json!([minion("BE_013", 132_339, 10, "Old God")]).to_string();
     let hash = hm_core::util::sha256_hex(body.as_bytes());
+    let next_build = PAST_SETS_BUILD + 1;
     std::fs::write(dir.join("cards-zhCN-v7.json"), &body).expect("写缓存");
     let open = |inherit: Value| {
         let validator = json!({
-            "url": "https://example.invalid/cards.json", "locale": "zhCN", "build": 257_000,
+            "url": "https://example.invalid/cards.json", "locale": "zhCN", "build": next_build,
             "etag": "\"e\"", "lastModified": null, "cacheHash": hash
         });
         std::fs::write(
             dir.join("cards-zhCN-v7.meta.json"),
-            json!({ "v": 1, "build": 257_000, "validator": validator, "factsInherit": inherit })
+            json!({ "v": 1, "build": next_build, "validator": validator, "factsInherit": inherit })
                 .to_string(),
         )
         .expect("写 meta");
@@ -2302,12 +2658,12 @@ fn stale_or_foreign_inheritance_records_are_ignored() {
         )
     };
     assert_eq!(
-        open(json!({ "from": 256_589, "bodySha256": hash, "changed": [] })),
+        open(json!({ "from": PAST_SETS_BUILD, "bodySha256": hash, "changed": [] })),
         (MechanicFacts::Inherited, true)
     );
     for stale in [
-        json!({ "from": 255_026, "bodySha256": hash, "changed": [] }),
-        json!({ "from": 256_589, "bodySha256": "0".repeat(64), "changed": [] }),
+        json!({ "from": 256_589, "bodySha256": hash, "changed": [] }),
+        json!({ "from": PAST_SETS_BUILD, "bodySha256": "0".repeat(64), "changed": [] }),
         Value::Null,
     ] {
         assert_eq!(

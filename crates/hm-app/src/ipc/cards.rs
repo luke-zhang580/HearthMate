@@ -192,7 +192,7 @@ fn card_detail(
         resolved.condition_note = None;
     }
     let (parents, related) = static_relations(db, id, &resolved);
-    let card = db.get(id).map(|c| c.to_lite());
+    let card = db.get_by_printing(id).map(|c| c.to_lite());
     let CardRelatedContext {
         suppress_creator_relations,
         entity_pool_confirmed: _,
@@ -215,17 +215,22 @@ fn card_detail(
         earlier_play_summons,
         played_equips,
         earlier_play_equips,
+        summoned_for_us,
         equipped_for_us,
+        earlier_summoned_for_us,
         earlier_equipped_for_us,
         given_to_us,
         earlier_given_to_us,
         later_summons,
         deck_casts,
         earlier_deck_casts,
+        deck_cast_summons,
+        earlier_deck_cast_summons,
         triggered_deck_casts,
         played_reveals,
         earlier_play_reveals,
         location_reveals,
+        trigger_gifts,
         trigger_reveals,
         condition,
         condition_note,
@@ -250,17 +255,22 @@ fn card_detail(
         earlier_play_summons,
         played_equips,
         earlier_play_equips,
+        summoned_for_us,
         equipped_for_us,
+        earlier_summoned_for_us,
         earlier_equipped_for_us,
         given_to_us,
         earlier_given_to_us,
         later_summons,
         deck_casts,
         earlier_deck_casts,
+        deck_cast_summons,
+        earlier_deck_cast_summons,
         triggered_deck_casts,
         played_reveals,
         earlier_play_reveals,
         location_reveals,
+        trigger_gifts,
         trigger_reveals,
         observed_choices,
         played_choice,
@@ -345,17 +355,22 @@ fn details_payload(
         earlier_play_summons: Vec::new(),
         played_equips: Vec::new(),
         earlier_play_equips: Vec::new(),
+        summoned_for_us: Vec::new(),
         equipped_for_us: Vec::new(),
+        earlier_summoned_for_us: Vec::new(),
         earlier_equipped_for_us: Vec::new(),
         given_to_us: Vec::new(),
         earlier_given_to_us: Vec::new(),
         later_summons: Vec::new(),
         deck_casts: Vec::new(),
         earlier_deck_casts: Vec::new(),
+        deck_cast_summons: Vec::new(),
+        earlier_deck_cast_summons: Vec::new(),
         triggered_deck_casts: Vec::new(),
         played_reveals: Vec::new(),
         earlier_play_reveals: Vec::new(),
         location_reveals: Vec::new(),
+        trigger_gifts: Vec::new(),
         trigger_reveals: Vec::new(),
         observed_choices: None,
         played_choice: None,
@@ -442,7 +457,8 @@ pub(crate) fn search_payload(
         rarity: q.rarity.clone(),
         card_type: q.card_type.clone(),
         cost: q.cost.clone(),
-        standard_only: q.format == 2,
+        standard_only: q.format == hm_contract::deck_rules::BUILDER_FORMAT_STANDARD,
+        wild_only: q.format == hm_contract::deck_rules::BUILDER_FORMAT_WILD,
         sideboard_owner: q.sideboard_owner,
     };
     let (rows, truncated) = stores.with_cards(|db| {
@@ -482,7 +498,7 @@ fn search_card_row(db: &hm_data::cards::CardsDb, c: &hm_core::cards_db::CardData
                 unholy: r.unholy,
             }
         },
-        deck_eligible: c.is_constructed_card(),
+        deck_eligible: c.is_deck_eligible(),
         standard_legal: db.standard_legality(c.set.as_deref()),
         card_id: c.id.clone(),
         name: c.name.clone(),
@@ -1059,6 +1075,44 @@ mod tests {
         cards.iter().map(|c| c.card_id.as_str()).collect()
     }
 
+    #[test]
+    fn details_resolve_the_current_core_printing_spelling() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = test_stores(dir.path());
+        for (name, option) in [("乌鸦神像", "冲破束缚"), ("Raven Idol", "Break Free")] {
+            test_load_cards(
+                &stores,
+                &json!([
+                    { "id": "Core_LOE_115", "dbfId": 113_109, "name": name, "cost": 1,
+                      "type": "SPELL", "set": "CORE", "collectible": true },
+                    { "id": "LOE_115", "dbfId": 13_335, "name": name, "cost": 1,
+                      "type": "SPELL", "set": "LOE", "collectible": true },
+                    { "id": "LOE_115a", "dbfId": 38_112, "name": option, "cost": 1,
+                      "type": "SPELL", "set": "LOE" },
+                ]),
+            );
+            stores.with_cards_mut(|db| {
+                db.set_related(hm_data::cards::related::RelatedData {
+                    children: indexmap::IndexMap::from([("113109".to_owned(), vec![38_112])]),
+                    parents: indexmap::IndexMap::new(),
+                    construction: None,
+                });
+            });
+            stores.with_cards(|db| {
+                let detail = |id| super::card_detail(db, id, CardRelatedContext::default());
+                let current = detail("CORE_LOE_115");
+                let card = current.card.expect("应读到当前核心印次");
+                assert_eq!(
+                    (card.card_id.as_str(), card.name.as_str(), card.cost),
+                    ("Core_LOE_115", name, 1)
+                );
+                assert_eq!(ids(&current.related), ["LOE_115a"]);
+                assert_eq!(detail("LOE_115").card.expect("原版").card_id, "LOE_115");
+                assert!(detail("VAN_LOE_115").card.is_none());
+            });
+        }
+    }
+
     /// 静态母卡 / 衍生物恒按所查的卡取，引擎的解析结果只能换掉衍生物（换进来的不与本卡的母卡重复）。
     /// `effect_id` 为 `None` 而没有分半结果（引擎不可用、上下文被拒）照印刷卡给，不再拿空串去查而把两组都清空；
     /// 拼装牌静态半段未确认时衍生物留空（未知），母卡照给。
@@ -1426,7 +1480,7 @@ mod tests {
             &std::fs::read(out.join("cards-snapshot.json")).expect("frozen cards"),
         )
         .unwrap();
-        assert_eq!(snapshot["build"], 256589);
+        assert_eq!(snapshot["build"], hm_data::cards::db::PAST_SETS_BUILD);
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let cache = tempfile::tempdir().unwrap();
         let mut db = hm_data::cards::CardsDb::new(cache.path(), Default::default());

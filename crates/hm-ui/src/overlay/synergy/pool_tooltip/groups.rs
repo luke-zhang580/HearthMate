@@ -1,8 +1,8 @@
 //! 池浮层分组组装与当前对手/发现手牌预览提取。
 
 use hm_contract::types::{
-    AffectKind, CardDetailVM, DynamicRelatedKind, DynamicRelatedVM, MatchSide, OracleKind,
-    PoolSource, PossibleCardVM,
+    AffectKind, CardDetailVM, CardLiteVM, DynamicRelatedKind, DynamicRelatedVM, MatchSide,
+    OracleKind, PoolSource, PossibleCardVM,
 };
 use leptos::prelude::*;
 
@@ -88,13 +88,14 @@ pub(super) fn groups(ctx: OverlayCtx, detail: &CardDetailVM) -> Vec<Group> {
                 cards: abilities,
                 highlight: false,
                 unknown: 0,
-                show_summon_stats: false,
+                stats_display: None,
             });
         }
     }
     let pools = detail
         .observed_choices
         .iter()
+        .chain(&detail.followup_discovers)
         .chain(
             detail
                 .dynamic
@@ -108,8 +109,7 @@ pub(super) fn groups(ctx: OverlayCtx, detail: &CardDetailVM) -> Vec<Group> {
                 .flatten()
                 .map(|part| &part.dynamic),
         )
-        .chain(detail.next_hand_form.iter())
-        .chain(detail.followup_discovers.iter());
+        .chain(detail.next_hand_form.iter());
     for pool in pools {
         if let Some(branches) = pool.branches.as_ref().filter(|b| !b.is_empty()) {
             for branch in branches {
@@ -169,7 +169,7 @@ pub(super) fn groups(ctx: OverlayCtx, detail: &CardDetailVM) -> Vec<Group> {
                     unknown: usize::try_from(branch.unknown_count.unwrap_or_default())
                         .unwrap_or_default(),
                     highlight: false,
-                    show_summon_stats: false,
+                    stats_display: None,
                 });
             }
         } else {
@@ -179,7 +179,7 @@ pub(super) fn groups(ctx: OverlayCtx, detail: &CardDetailVM) -> Vec<Group> {
                 unknown: usize::try_from(pool.unknown_count.unwrap_or_default())
                     .unwrap_or_default(),
                 highlight: false,
-                show_summon_stats: false,
+                stats_display: None,
             });
         }
     }
@@ -192,7 +192,7 @@ pub(super) fn groups(ctx: OverlayCtx, detail: &CardDetailVM) -> Vec<Group> {
                 cards: Vec::new(),
                 highlight: true,
                 unknown: 0,
-                show_summon_stats: false,
+                stats_display: None,
             },
         );
     }
@@ -202,6 +202,7 @@ pub(super) fn groups(ctx: OverlayCtx, detail: &CardDetailVM) -> Vec<Group> {
                 pool.title_key.as_deref(),
                 Some(
                     "pop.conditionMet"
+                        | "pop.conditionLastTurnSpell"
                         | "pop.conditionNeedsMurloc"
                         | "pop.conditionNeedsTreant"
                         | "pop.conditionNeedsMech"
@@ -215,7 +216,7 @@ pub(super) fn groups(ctx: OverlayCtx, detail: &CardDetailVM) -> Vec<Group> {
                 cards: condition.cards.clone(),
                 highlight: true,
                 unknown: 0,
-                show_summon_stats: false,
+                stats_display: None,
             },
         );
     }
@@ -225,42 +226,88 @@ pub(super) fn groups(ctx: OverlayCtx, detail: &CardDetailVM) -> Vec<Group> {
             cards: hit.cards.clone(),
             highlight: true,
             unknown: 0,
-            show_summon_stats: false,
+            stats_display: None,
         });
     }
-    // Xavius offers a minion from the deck and a Dark Gift. Keep both sets of
-    // cards accessible even when the hover gains or loses a known deck candidate.
-    let xavius = detail
-        .card
-        .as_ref()
-        .is_some_and(|card| card.card_id == "EDR_856");
-    let partial_deck = detail
-        .dynamic
-        .as_ref()
-        .is_some_and(|pool| pool.title_key.as_deref() == Some("pop.confirmedDeckCandidates"));
-    if detail.query_side == Some(MatchSide::Me)
-        && !detail.related.is_empty()
-        && (xavius || partial_deck || result.is_empty())
-    {
-        let label = if xavius
+    // Related tokens and live synergy targets describe different things. A match
+    // in hand must not hide what the hovered card can create. The host already
+    // suppresses static relations for replaced effects and ambiguous entities.
+    if detail.query_side == Some(MatchSide::Me) && !detail.related.is_empty() {
+        let dark_gifts = detail
+            .card
+            .as_ref()
+            .is_some_and(|card| card.card_id == "EDR_856")
             && detail
                 .related
                 .iter()
-                .all(|card| card.card_id.starts_with("EDR_100t"))
-        {
-            "pop.darkGiftChoices"
-        } else {
-            "pop.related"
-        };
-        result.push(Group {
-            label: ctx.tr.get(label),
-            cards: detail.related.clone(),
-            highlight: false,
-            unknown: 0,
-            show_summon_stats: false,
-        });
+                .all(|card| card.card_id.starts_with("EDR_100t"));
+        let mut related = detail.related.clone();
+        if !dark_gifts {
+            for group in result.iter().filter(|group| !group.highlight) {
+                related.retain(|card| !group.cards.iter().any(|c| c.card_id == card.card_id));
+            }
+        }
+        if !related.is_empty() {
+            let label = if dark_gifts {
+                "pop.darkGiftChoices"
+            } else if result.iter().any(|group| !group.highlight) {
+                "pop.otherRelated"
+            } else {
+                "pop.related"
+            };
+            push_related(ctx, &mut result, detail.card.as_ref(), label, related);
+        }
     }
     result
+}
+
+/// Keep the source's choices distinct from secondary products, including
+/// same-name amulets whose effect depends on who receives them.
+pub(super) fn push_related(
+    ctx: OverlayCtx,
+    result: &mut Vec<Group>,
+    source: Option<&CardLiteVM>,
+    default_label: &str,
+    cards: Vec<CardLiteVM>,
+) {
+    let mut push = |label: &str, cards: Vec<CardLiteVM>| {
+        if !cards.is_empty() {
+            result.push(Group {
+                label: ctx.tr.get(label),
+                cards,
+                highlight: false,
+                unknown: 0,
+                stats_display: None,
+            });
+        }
+    };
+    match source.map(|c| c.card_id.as_str()) {
+        Some("DRG_270") => {
+            let (spells, other) = cards.into_iter().partition(|card| {
+                card.card_type.as_deref() == Some("SPELL") && card.card_id.starts_with("DRG_270t")
+            });
+            push("pop.malygosUpgradedSpells", spells);
+            push("pop.otherRelated", other);
+        }
+        Some("VAC_959") => {
+            let mut genuine = Vec::new();
+            let mut forgeries = Vec::new();
+            let mut other = Vec::new();
+            for card in cards {
+                match card.card_id.strip_prefix("VAC_959t") {
+                    Some("01t" | "05t" | "06t" | "07t" | "08t" | "09t" | "10t") => {
+                        genuine.push(card)
+                    }
+                    Some("01" | "05" | "06" | "07" | "08" | "09" | "10") => forgeries.push(card),
+                    _ => other.push(card),
+                }
+            }
+            push("pop.griftahDiscoverAmulets", genuine);
+            push("pop.griftahEnemyAmulets", forgeries);
+            push("pop.otherRelated", other);
+        }
+        _ => push(default_label, cards),
+    }
 }
 
 pub(super) fn match_started(ctx: OverlayCtx) -> Option<i64> {

@@ -1125,7 +1125,10 @@ fn catchup_reload_keeps_the_index_when_offline_or_rejected() {
 fn snapshot_follows_working_db_even_when_cache_persist_fails() {
     use hm_data::net::http_client::StubHttpClient;
     let dir = tempfile::tempdir().expect("临时目录");
-    let s = open(dir.path());
+    let s = Stores::open(
+        StorePaths::new(dir.path(), &dir.path().join("bundled")),
+        &SettingsSnapshot::default(),
+    );
     // 缓存文件的位置被一个同名目录占住：落盘必失败
     std::fs::create_dir_all(dir.path().join("cards").join("cards-zhCN-v7.json")).expect("占位目录");
     let stub = StubHttpClient::new();
@@ -1138,10 +1141,10 @@ fn snapshot_follows_working_db_even_when_cache_persist_fails() {
         .collect();
     rows.push(json!({ "id": "BRAND_NEW_001", "dbfId": 999_001, "name": "新卡", "cost": 3 }));
     stub.route_json(
-        hm_data::cards::snapshot::hsjson_cards_url("zhCN"),
+        hm_data::cards::snapshot::hsjson_build_cards_url(999_999, "zhCN"),
         &serde_json::Value::Array(rows),
     );
-    s.load_cards(&stub, "zhCN", true);
+    assert!(s.load_cards(&stub, "zhCN", true));
     assert!(
         s.with_cards_mut(|db| db.persist_error.is_some()),
         "夹具：落盘失败"
@@ -1250,7 +1253,10 @@ fn data_source_mirrors_come_from_the_endpoint_override_file() {
         r#"{"base":"https://cloud.mirror.cn/api","cardsApiBase":"https://hsjson.mirror.cn/v1/","cardArtBase":"http://insecure.mirror.cn/v1"}"#,
     )
     .expect("写覆盖文件");
-    let s = open(dir.path());
+    let s = Stores::open(
+        StorePaths::new(dir.path(), &dir.path().join("bundled")),
+        &SettingsSnapshot::default(),
+    );
     assert_eq!(s.data_sources().cards_api, "https://hsjson.mirror.cn/v1");
     assert_eq!(
         s.data_sources().card_art,
@@ -1264,10 +1270,10 @@ fn data_source_mirrors_come_from_the_endpoint_override_file() {
         b"<a href=\"/v1/251952/\">".to_vec(),
     );
     stub.route_json(
-        "https://hsjson.mirror.cn/v1/latest/zhCN/cards.json",
+        "https://hsjson.mirror.cn/v1/251952/zhCN/cards.json",
         &json!([{ "id": "CS2_029", "dbfId": 315, "name": "火球术", "cost": 4, "collectible": true }]),
     );
-    s.load_cards(&stub, "zhCN", true);
+    assert!(s.load_cards(&stub, "zhCN", true));
     assert_eq!(s.with_cards(|db| db.count()), 1);
     assert_eq!(
         stub.call_count("https://api.hearthstonejson.com/v1/latest/zhCN/cards.json"),
@@ -1418,6 +1424,81 @@ fn arena_class_table_failures_cool_down_per_mode() {
         .expect("补丁龄变化后重拉");
     assert_eq!(older.key(), "MAGE@last-patch");
     assert_eq!(older.requested(), (true, true));
+}
+
+#[test]
+fn arena_class_request_uses_the_live_mode_and_hero_without_a_matching_draft() {
+    use crate::engine_host::EngineFacts;
+    use crate::store_tasks::claim_arena_class_stats;
+    use hm_contract::types::ArenaMode;
+    use hm_data::net::http_client::StubHttpClient;
+
+    let dir = tempfile::tempdir().expect("临时目录");
+    let stores = open(dir.path());
+    stores.apply_cloud_settings(&SettingsSnapshot {
+        cloud_stats_enabled: true,
+        ..SettingsSnapshot::default()
+    });
+    let patch_at = 1_796_173_200_000;
+    let now = patch_at + 1_000;
+    stores.with_cloud_state_mut_for_test(|state| state.arena_patch_start_ms = Some(patch_at));
+    let http = StubHttpClient::new();
+    for (path, offered) in [("arena", 20), ("arena-underground", 40)] {
+        http.route_json(
+            format!("https://static.zerotoheroes.com/api/arena/stats/draft/{path}/past-3/druid.gz.json?v=6"),
+            &json!({"context": "druid", "stats": [{
+                "cardId": "BE_EVENT_106", "statsByWins": {"0": {"offered": offered, "picked": 2}}
+            }]}),
+        );
+    }
+    let facts = |mode, hero: Option<&str>| EngineFacts {
+        in_game: true,
+        arena_meta_keys: Some((mode, hero.map(str::to_owned))),
+        ..EngineFacts::default()
+    };
+    let normal = facts(ArenaMode::Normal, Some("DRUID"));
+    assert!(stores.arena.current().is_none());
+    let request =
+        claim_arena_class_stats(&stores, &normal, now).expect("普通场没有本地轮次也要补表");
+    assert_eq!(request.key(), "druid@past-3");
+    assert_eq!(request.requested(), (true, false));
+    assert!(claim_arena_class_stats(&stores, &normal, now).is_none());
+
+    stores.with_arena(|arena| arena.set_hero("HERO_08", false, Some(now)));
+    let mode_pending = EngineFacts {
+        in_game: true,
+        ..EngineFacts::default()
+    };
+    assert!(claim_arena_class_stats(&stores, &mode_pending, now).is_none());
+    let underground = facts(ArenaMode::Underground, Some("DRUID"));
+    let underground_request = claim_arena_class_stats(&stores, &underground, now)
+        .expect("同职业普通场请求仍在途时，地下场可以补自己的表");
+    assert_eq!(underground_request.key(), "druid@past-3");
+    assert_eq!(underground_request.requested(), (false, true));
+    assert!(claim_arena_class_stats(&stores, &underground, now).is_none());
+    assert!(stores
+        .cloud()
+        .refresh_arena_class(underground_request, &http, now));
+    assert!(stores.cloud().refresh_arena_class(request, &http, now));
+
+    let cloud = stores.cloud_snapshot();
+    for (mode, expected) in [(ArenaMode::Normal, 20.0), (ArenaMode::Underground, 40.0)] {
+        let input = super::ArenaMetaInput {
+            mode,
+            hero_class: Some("DRUID".into()),
+            cloud_enabled: true,
+        };
+        let (class, _) = Stores::arena_stat_tables(&cloud.state, &input);
+        assert_eq!(class.unwrap()["BE_EVENT_106"].offered_n, Some(expected));
+    }
+    assert!(claim_arena_class_stats(&stores, &facts(ArenaMode::Normal, None), now).is_none());
+    let lobby = EngineFacts {
+        in_game: false,
+        ..underground
+    };
+    let request = claim_arena_class_stats(&stores, &lobby, now).expect("局外预取当前轮次");
+    assert_eq!(request.key(), "mage@past-3");
+    assert_eq!(request.requested(), (true, true));
 }
 
 /// 清空中断后的还原没做完时落的局进重试队列而不是写进待还原的 WAL
@@ -2785,10 +2866,11 @@ fn arena_offer_is_absent_without_memory_candidates() {
     assert!(s.build_arena_offer(&only_scene, true).is_none());
 }
 
-/// 新一轮选秀模式未知（没有对局、没有重抽）时三选一用**普通**表打分——普通是默认
-/// 入口；旧实现先取地下表。
+/// 选秀帧识别到赛制后，按本帧赛制评分。启动时尚无赛制信号则沿用普通表优先。
 #[test]
-fn unknown_mode_offer_scores_with_the_normal_table() {
+fn arena_offer_uses_the_selected_mode_when_the_log_lags() {
+    use hm_contract::types::{ArenaMode, ArenaStatsMode};
+
     let dir = tempfile::tempdir().expect("临时目录");
     let s = open(dir.path());
     test_load_cards(
@@ -2829,14 +2911,94 @@ fn unknown_mode_offer_scores_with_the_normal_table() {
         .expect("有候选");
     assert_eq!(
         offer.stats_mode,
-        Some(hm_contract::types::ArenaStatsMode::Normal),
+        Some(ArenaStatsMode::Normal),
         "模式未知：普通表优先"
     );
     assert_eq!(offer.cards[0].wr, Some(52.0));
+
+    let score_frame = |underground_active, with_choices: bool| {
+        let reader_frame = hm_memory::Frame {
+            attached: true,
+            arena_draft: Some(hm_memory::protocol::ArenaDraft {
+                underground_active,
+                choices: with_choices
+                    .then(|| vec!["CS2_029".into(), "CS2_033".into(), "CS2_024".into()]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let hs = crate::app::EngineHsInput {
+            scene: Some("DRAFT".into()),
+            mem_reader: Some(crate::engine::frame_to_mem_reader(&reader_frame)),
+            ..Default::default()
+        };
+        s.build_arena_offer(&crate::app::arena_offer_input(&hs), true)
+    };
+    s.with_arena(|arena| arena.add_pick("CS2_029", "火球术", Some(2)));
+    assert!(
+        score_frame(Some(false), true).is_none(),
+        "首次确认普通赛制时保留上一抓的去重记录"
+    );
+    let underground = score_frame(Some(true), true).expect("地下场有候选");
+    assert_eq!(underground.stats_mode, Some(ArenaStatsMode::Underground));
+    assert_eq!(underground.cards[0].wr, Some(66.0));
+    let missed_mode = score_frame(None, true).expect("短暂漏读赛制，仍有候选");
+    assert_eq!(missed_mode.stats_mode, Some(ArenaStatsMode::Underground));
+    assert_eq!(missed_mode.cards[0].wr, Some(66.0));
+    assert!(
+        score_frame(Some(false), false).is_none(),
+        "切换赛制时不能回放地下候选"
+    );
+    let normal = score_frame(Some(false), true).expect("普通场有候选");
+    assert_eq!(normal.stats_mode, Some(ArenaStatsMode::Normal));
+    assert_eq!(normal.cards[0].wr, Some(52.0));
+    assert!(s.with_arena(|a| a.set_current_mode(ArenaMode::Underground, None)));
+    let normal = score_frame(Some(false), true).expect("日志仍停在另一种赛制");
+    assert_eq!(normal.stats_mode, Some(ArenaStatsMode::Normal));
+    assert_eq!(normal.cards[0].wr, Some(52.0));
+    assert_eq!(
+        s.with_arena(|a| a.current().and_then(|run| run.mode)),
+        Some(ArenaMode::Underground),
+        "当前选秀帧不能改写另一种赛制的存档"
+    );
+
+    let begin = |key: &str, ts| {
+        s.on_arena_event(
+            &hm_core::log::arena::ArenaEvent::Begin {
+                run_key: Some(key.to_owned()),
+                ts: Some(ts),
+            },
+            false,
+        )
+    };
+    assert!(begin("draft:10", 3));
+    assert!(s.with_arena(|a| a.set_current_mode(ArenaMode::Normal, None)));
+    let normal = score_frame(Some(false), true).expect("另一轮为普通竞技场");
+    assert_eq!(normal.cards[0].wr, Some(52.0));
+
+    assert!(begin("draft:9", 4));
+    assert!(
+        score_frame(None, false).is_none(),
+        "切回已有轮次时不能回放上一轮的候选"
+    );
+    let resumed = score_frame(None, true).expect("旧轮恢复后仍可从存档确定赛制");
+    assert_eq!(resumed.stats_mode, Some(ArenaStatsMode::Underground));
+    assert_eq!(resumed.cards[0].wr, Some(66.0));
+
+    s.with_arena(|arena| arena.add_pick("CS2_029", "火球术", Some(5)));
+    begin("draft:9", 6);
+    assert!(
+        score_frame(None, true).is_none(),
+        "同轮重复开始信号仍保留已选候选的去重状态"
+    );
+
+    s.with_cloud_state_mut_for_test(|state| state.arena_cards = None);
+    let normal = score_frame(Some(false), true).expect("普通表无样本时仍保留选项");
+    assert_eq!(normal.stats_mode, Some(ArenaStatsMode::Normal));
+    assert!(normal.cards[0].wr.is_none());
 }
 
-/// 真机缺陷 #11：选英雄三选一是皮肤卡号（卡牌统计表里没有）——按卡库 `cardClass`（缺卡时按
-/// `HERO_<两位数>`）查职业总胜率，胜率最高的挂推荐；职业表缺该职业时不编数。
+/// 选英雄时，皮肤按卡库职业或英雄编号查职业胜率。三名候选都达到样本门槛后才比较推荐。
 #[test]
 fn hero_choice_offer_uses_class_winrates() {
     let dir = tempfile::tempdir().expect("临时目录");
@@ -2885,6 +3047,61 @@ fn hero_choice_offer_uses_class_winrates() {
     assert_eq!(wr, vec![Some(49.5), Some(53.1), None]);
     assert_eq!(offer.cards[1].n, Some(2000));
     assert_eq!(offer.cards[1].name, "勇士泰兰德");
+    let best: Vec<bool> = offer
+        .cards
+        .iter()
+        .map(|c| c.recommended == Some(true))
+        .collect();
+    assert_eq!(best, vec![false, false, false]);
+}
+
+/// 三名候选英雄全部达到样本门槛时，推荐标记落在职业胜率最高的一张。
+#[test]
+fn hero_choice_offer_recommends_best_when_all_three_meet_sample() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let s = open(dir.path());
+    test_load_cards(
+        &s,
+        &json!([
+            { "id": "HERO_01q", "dbfId": 1, "name": "冬天爷爷麦格尼", "cost": 0,
+              "type": "HERO", "cardClass": "WARRIOR" },
+            { "id": "HERO_09aa", "dbfId": 2, "name": "勇士泰兰德", "cost": 0,
+              "type": "HERO", "cardClass": "PRIEST" },
+            { "id": "HERO_04bs", "dbfId": 3, "name": "圣光乌瑟尔", "cost": 0,
+              "type": "HERO", "cardClass": "PALADIN" }
+        ]),
+    );
+    let row = |class: &str, wr: f64| hm_data::cloud::parse::ArenaClassCloudStat {
+        player_class: class.to_string(),
+        games: 2000.0,
+        wins: wr * 20.0,
+        wr,
+        ..hm_data::cloud::parse::ArenaClassCloudStat::default()
+    };
+    s.with_cloud_state_mut_for_test(|st| {
+        st.arena_class_normal = Some(Arc::new(IndexMap::from([
+            ("warrior".to_string(), row("warrior", 49.5)),
+            ("priest".to_string(), row("priest", 53.1)),
+            ("paladin".to_string(), row("paladin", 51.2)),
+        ])));
+    });
+    s.with_arena(|a| {
+        a.begin_run(Some("draft:9536685331"), Some(1), false);
+    });
+    let offer = s
+        .build_arena_offer(
+            &ArenaOfferInput {
+                choices: Some(vec![
+                    "HERO_01q".into(),
+                    "HERO_09aa".into(),
+                    "HERO_04bs".into(),
+                ]),
+                scene: Some("DRAFT".into()),
+                ..ArenaOfferInput::default()
+            },
+            true,
+        )
+        .expect("三名英雄都有样本时给推荐");
     let best: Vec<bool> = offer
         .cards
         .iter()

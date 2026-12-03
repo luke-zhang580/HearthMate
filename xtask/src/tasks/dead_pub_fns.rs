@@ -56,7 +56,7 @@ const DEAD_PUB_FN_MAX: usize = 0;
 const STRING_ERROR_RESULT_MAX: usize = 14;
 
 /// 生产源码中硬编码卡牌 ID 唯一值棘轮上限（AR-01），只降不升；新逐卡规则一律进 `data/rules/`。
-const HARDCODED_CARD_ID_MAX: usize = 591;
+const HARDCODED_CARD_ID_MAX: usize = 587;
 
 /// 扫描自检：定义方 crate 里扫到的 `pub fn` 不超过这个数就说明扫描坏了（路径 / 正则失灵时棘轮会空转变绿）。
 const MIN_DEFS: usize = 500;

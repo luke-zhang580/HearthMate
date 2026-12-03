@@ -174,6 +174,8 @@ pub enum HighlightTargetZone {
     Hand,
     Deck,
     StartingDeck,
+    /// The aggregate row for added copies in the local deck.
+    AddedDeck,
     Board,
     Graveyard,
 }
@@ -252,7 +254,11 @@ contract! {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub earlier_play_equips: Vec<CardLiteVM>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub summoned_for_us: Vec<CardLiteVM>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub equipped_for_us: Vec<CardLiteVM>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub earlier_summoned_for_us: Vec<CardLiteVM>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub earlier_equipped_for_us: Vec<CardLiteVM>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -268,6 +274,11 @@ contract! {
         /// Public spells cast from the deck by earlier plays represented by this row.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub earlier_deck_casts: Vec<CardLiteVM>,
+        /// Minions created by the confirmed cast of a spell shuffled by this play.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub deck_cast_summons: Vec<CardLiteVM>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub earlier_deck_cast_summons: Vec<CardLiteVM>,
         /// Public spells cast from the deck by independent triggers of this card.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub triggered_deck_casts: Vec<CardLiteVM>,
@@ -283,6 +294,9 @@ contract! {
         /// Publicly played products of the opponent card's independent trigger blocks.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub trigger_reveals: Vec<CardLiteVM>,
+        /// Visible cards given to us by the opponent card's triggers.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub trigger_gifts: Vec<CardLiteVM>,
         /// Current public choice for this exact friendly entity, alongside its full constructed pool.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub observed_choices: Option<DynamicRelatedVM>,

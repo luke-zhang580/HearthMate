@@ -325,10 +325,8 @@ fn write_vars(root: &web_sys::HtmlElement, vars: &hm_contract::skin::SkinVars) {
     LAST_KEYS.with_borrow_mut(|last| write_scoped_vars(root, vars, last));
 }
 
-/// 令牌表的副本，底图地址已按宿主改写（[`host_bg_image_css`]）：注入与设置页预览各改写一次再交给 [`write_scoped_vars`]。
-pub(crate) fn with_host_bg_image(
-    vars: &hm_contract::skin::SkinVars,
-) -> hm_contract::skin::SkinVars {
+/// 复制令牌表，并按宿主改写底图地址。
+fn with_host_bg_image(vars: &hm_contract::skin::SkinVars) -> hm_contract::skin::SkinVars {
     let mut vars = vars.clone();
     if let Some(image) = vars.get_mut(PANEL_IMAGE) {
         *image = host_bg_image_css(image);
@@ -337,7 +335,7 @@ pub(crate) fn with_host_bg_image(
 }
 
 /// 向一个区域原样写一份令牌表（底图地址先经 [`with_host_bg_image`]）；不改页面皮肤、缓存或底图探测状态。
-pub(crate) fn write_scoped_vars(
+fn write_scoped_vars(
     root: &web_sys::HtmlElement,
     vars: &hm_contract::skin::SkinVars,
     last: &mut Vec<String>,

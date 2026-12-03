@@ -156,7 +156,11 @@ fn offer_row(tr: Tr, lang: &str, row: &ArenaDraftRowVM, card: Option<&ArenaOffer
         class,
         card_id: Some(row.card_id.clone()).filter(|id| !id.is_empty()),
         redraft: false,
-        tip: None,
+        tip: row
+            .tip
+            .as_ref()
+            .filter(|_| row.card_id.starts_with("HERO_") || row.pct.is_none())
+            .and_then(|tip| text_opt(tr, lang, Some(tip))),
         gem: gem_class(card.and_then(|c| c.rarity.as_deref())),
         cost: card.map_or(0, |c| c.cost).to_string(),
         name: card.map_or_else(
@@ -303,7 +307,14 @@ fn row_view(r: ListRow) -> AnyView {
         package_mark,
         package_score,
     } = r;
-    let name_tip = Some(name.clone()).filter(|n| !n.is_empty());
+    // Hero rows already carry the full guide. Let the name inherit that anchor,
+    // while keeping truncated name tooltips active on regular Arena cards.
+    let is_hero = card_id
+        .as_deref()
+        .is_some_and(|id| id.starts_with("HERO_") && !id.ends_with("bp"));
+    let name_tip = (redraft || tip.is_none() || !is_hero)
+        .then(|| name.clone())
+        .filter(|n| !n.is_empty());
     let pct_title = pct_tip.clone();
     let package_mark =
         package_mark.map(|t| view! { <span class="arena-offer-package-mark">{t}</span> });
@@ -347,7 +358,7 @@ fn row_view(r: ListRow) -> AnyView {
     .into_any()
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 struct DraftLink {
     drafted: bool,
     ids: Vec<String>,
@@ -356,6 +367,31 @@ struct DraftLink {
 }
 
 impl DraftLink {
+    fn from_option(id: &str, drafted: &[ArenaDraftedCardVM]) -> Self {
+        let mut link = Self {
+            drafted: true,
+            ..Self::default()
+        };
+        for card in drafted {
+            if card.linked_options.iter().any(|option| option == id) {
+                link.ids.push(card.card_id.clone());
+            }
+            if card.discard_options.iter().any(|option| option == id) {
+                link.discard_ids.push(card.card_id.clone());
+            }
+            link.conditional.extend(
+                card.conditional_options
+                    .iter()
+                    .filter(|option| option.card_id == id)
+                    .map(|option| ArenaDraftConditionalOption {
+                        card_id: card.card_id.clone(),
+                        condition: option.condition,
+                    }),
+            );
+        }
+        link
+    }
+
     fn from_drafted(card: &ArenaDraftedCardVM) -> Self {
         Self {
             drafted: false,
@@ -370,6 +406,7 @@ impl DraftLink {
 struct DraftHover {
     pointer: RwSignal<Option<DraftLink>>,
     focus: RwSignal<Option<DraftLink>>,
+    game: Memo<Option<DraftLink>>,
     tr: Tr,
 }
 
@@ -396,6 +433,11 @@ fn linked_row(mut row: ListRow, link: DraftLink, hover: DraftHover) -> AnyView {
             "arena.generateOutcastLink",
         ),
         (ArenaDraftCondition::DrawOutcast, "arena.drawOutcastLink"),
+        (ArenaDraftCondition::ControlMech, "arena.controlMechLink"),
+        (
+            ArenaDraftCondition::ControlMurloc,
+            "arena.controlMurlocLink",
+        ),
         (
             ArenaDraftCondition::ProvideTreant,
             "arena.provideTreantLink",
@@ -436,9 +478,11 @@ fn linked_row(mut row: ListRow, link: DraftLink, hover: DraftHover) -> AnyView {
     let class = move || {
         hover.pointer.with(|pointer| {
             hover.focus.with(|focus| {
+                let game = hover.game.read();
                 let mut cls = String::from("arena-draft-link");
                 if let Some((active, id)) = pointer
                     .as_ref()
+                    .or(game.as_ref())
                     .or(focus.as_ref())
                     .filter(|l| l.drafted == drafted)
                     .zip(id.as_ref())
@@ -583,10 +627,12 @@ fn ready_deck_view(
             );
             let impact_tip = text_opt(tr, "", card.deck_impact_tip.as_ref())
                 .or_else(|| card.deck_impact.map(|_| tr.get("arena.readyDeckImpactTip")));
+            let pick_tip = text_opt(tr, "", card.pick_rate_tip.as_ref());
+            let pick_title = pick_tip.clone();
             let impact_title = impact_tip.clone();
             let tail = view! {
                 <div class="arena-ready-stats">
-                    <span>{pick}</span>
+                    <span data-tip=pick_tip title=pick_title>{pick}</span>
                     <span class:wr-high=card.deck_impact.is_some_and(|v| v >= 1.0)
                           class:wr-low=card.deck_impact.is_some_and(|v| v <= -1.0)
                           data-tip=impact_tip title=impact_title>{impact}</span>
@@ -700,29 +746,9 @@ fn list_body_view(
             let rows = rows
                 .into_iter()
                 .map(|row| {
-                    let mut link = DraftLink {
-                        drafted: true,
-                        ..DraftLink::default()
-                    };
-                    if let Some(id) = &row.card_id {
-                        for card in &drafted {
-                            if card.linked_options.contains(id) {
-                                link.ids.push(card.card_id.clone());
-                            }
-                            if card.discard_options.contains(id) {
-                                link.discard_ids.push(card.card_id.clone());
-                            }
-                            link.conditional.extend(
-                                card.conditional_options
-                                    .iter()
-                                    .filter(|option| &option.card_id == id)
-                                    .map(|option| ArenaDraftConditionalOption {
-                                        card_id: card.card_id.clone(),
-                                        condition: option.condition,
-                                    }),
-                            );
-                        }
-                    }
+                    let link = row.card_id.as_ref().map_or_else(DraftLink::default, |id| {
+                        DraftLink::from_option(id, &drafted)
+                    });
                     linked_row(row, link, hover)
                 })
                 .collect_view();
@@ -773,7 +799,30 @@ pub(super) fn list_root() -> impl IntoView {
             .arena_draft
             .with(|vm| vm.as_ref().map_or_else(Vec::new, |vm| vm.drafted.clone()))
     });
+    let game_option = Memo::new(move |_| {
+        if !ctx.panel_live(PanelName::Arena) {
+            return None;
+        }
+        frame.hs.with(|hs| {
+            let hs = hs.as_ref()?;
+            if hs.scene.as_deref() != Some("DRAFT") {
+                return None;
+            }
+            let mem = hs.mem_reader.as_ref()?;
+            let id = mem.hover_card_id.as_ref()?;
+            let popup = mem.arena_package_popup.as_ref().filter(|p| !p.is_empty());
+            let visible = popup.or(mem.arena_choices.as_ref())?;
+            visible.contains(id).then(|| id.clone())
+        })
+    });
+    let game = Memo::new(move |_| {
+        game_option.with(|id| {
+            id.as_ref()
+                .map(|id| drafted.with(|cards| DraftLink::from_option(id, cards)))
+        })
+    });
     let hover = DraftHover {
+        game,
         pointer: RwSignal::new(None),
         focus: RwSignal::new(None),
         tr,

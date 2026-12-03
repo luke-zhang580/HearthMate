@@ -78,8 +78,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use hm_contract::bg::BgPoolVM;
 use hm_contract::ipc::IpcErrorCode;
 use hm_contract::types::{
-    AppSettings, AppState, CardLiteVM, CardsDbStatus, CardsDbVM, CatchupVM, MatchRecord,
-    MemReaderVM, RankDetail, RankMedal,
+    AppSettings, AppState, ArenaMode, CardLiteVM, CardsDbStatus, CardsDbVM, CatchupVM,
+    MatchRecord, MemReaderVM, RankDetail, RankMedal,
 };
 use hm_core::bg::BgOps;
 use hm_core::log::arena::{ArenaEvent, ArenaLogParser, SessionAnchor};
@@ -1724,6 +1724,10 @@ pub fn frame_to_mem_reader(frame: &hm_memory::Frame) -> MemReaderVM {
             .package_popup
             .as_deref()
             .and_then(score::sanitize_arena_package_popup);
+        vm.arena_selection_mode = draft.underground_active.map(|active| match active {
+            true => ArenaMode::Underground,
+            false => ArenaMode::Normal,
+        });
     }
     if let Some(shop) = frame.bg_shop.as_ref() {
         let shop: Vec<String> = shop
@@ -1758,6 +1762,7 @@ pub(crate) fn drop_untrusted_reads(vm: &mut MemReaderVM) {
     vm.arena_choices = None;
     vm.arena_packages = None;
     vm.arena_package_popup = None;
+    vm.arena_selection_mode = None;
     vm.bg_shop = None;
     vm.hover_card_id = None;
     vm.hover_context = None;

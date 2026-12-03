@@ -83,6 +83,7 @@ impl PowerLogParser {
             prefab: prefab.to_owned(),
             source_entity_id,
             depth: self.play_stack.len(),
+            jar_first_arrival: self.specimen_jar_arrival_marker(source_entity_id),
             expected_targets,
             scion_pick,
             excavate_tier: None,
@@ -136,7 +137,23 @@ impl PowerLogParser {
         if self.is_bg() {
             return;
         }
+        self.note_specimen_jar_targets(&frame);
+        self.note_lightbug_sub_spell(&frame);
         let source = frame.source_entity_id;
+        if frame.prefab == super::hand_discovery::CONCOCTION_MIX_PREFAB
+            && frame.expected_targets == Some(1)
+            && frame.targets.as_slice() == [source]
+            && frame.depth == self.play_stack.len()
+        {
+            self.note_concoction_mix(source);
+        }
+        if frame.prefab == RELIC_IMPROVEMENT_PREFAB
+            && frame.expected_targets == Some(0)
+            && frame.targets.is_empty()
+            && frame.depth == self.play_stack.len()
+        {
+            self.mark_relic_progress(self.controller_of(source), RelicProgress::Improved);
+        }
         // Both cards grant a boon to friendly Bwonsamdi. Zandalar's damage
         // targets enemies, and neither card identifies its own source as the recipient.
         let boon_target = match frame.targets.as_slice() {
@@ -298,9 +315,74 @@ impl PowerLogParser {
                     && self.controller_of(id) == controller
                     && self.tag_int(id, "SILENCED") == 0
                     && self.tag_int(id, "DORMANT") == 0
-                    && (crate::card_id::strip_set_prefix(&entity.card_id) == "BOT_236"
-                        || has_modifier(id))
+                    && (matches!(
+                        crate::card_id::strip_set_prefix(&entity.card_id),
+                        "BOT_236" | "EX1_350"
+                    ) || has_modifier(id))
             })
+    }
+
+    fn note_spell_damage(&mut self, target: i64, amount: i64) {
+        if amount <= 0
+            || self.last_turn <= 0
+            || self.in_game_reset()
+            || !matches!(self.tag_of(target, "CARDTYPE"), Some("MINION" | "HERO"))
+        {
+            return;
+        }
+        let Some(effect) = self.play_stack.last().filter(|effect| {
+            matches!(effect.block_type, BlockType::Power | BlockType::Trigger)
+                && effect.actor_controller > 0
+                && self.controller_of(effect.entity_id) == effect.actor_controller
+                && self.tag_of(effect.entity_id, "CARDTYPE") == Some("SPELL")
+                && !self.card_id_str(effect.entity_id).is_empty()
+                && !self.is_entity_countered(effect.entity_id)
+        }) else {
+            return;
+        };
+        let owner = effect.actor_controller;
+        if self
+            .spell_damage_turns
+            .get(&owner)
+            .is_some_and(|hit| hit.turn == self.last_turn)
+        {
+            return;
+        }
+        self.spell_damage_turns.insert(
+            owner,
+            SpellDamageTurn {
+                turn: self.last_turn,
+                published: false,
+            },
+        );
+        if self.entities.values().any(|entity| {
+            entity.card_id == crate::card_id::UNSTABLE_SPELLCASTER
+                && entity.tags.get("ZONE").is_some_and(|zone| zone == "HAND")
+                && entity
+                    .tags
+                    .get("CONTROLLER")
+                    .and_then(|value| strict_int(value))
+                    == Some(owner)
+        }) {
+            self.publish_spell_damage_turn(owner);
+        }
+    }
+
+    pub(super) fn publish_spell_damage_turn(&mut self, owner: i64) {
+        // Replay events need this fact only once an affected hand card is visible.
+        let Some(proof) = self
+            .spell_damage_turns
+            .get_mut(&owner)
+            .filter(|proof| !proof.published && proof.turn == self.last_turn)
+        else {
+            return;
+        };
+        proof.published = true;
+        self.emit(PowerEvent::PlayerTag {
+            player_id: owner,
+            tag: crate::events::SPELL_DAMAGE_TURN_TAG.into(),
+            value: self.last_turn,
+        });
     }
 
     /// `META_DATA` 头行与随后的 `Info[i]` 行（头行给出 InfoCount，用有界计数器接住）：
@@ -311,6 +393,8 @@ impl PowerLogParser {
             self.close_pending();
             self.damage_meta_targets.clear();
             let count = js_parse_int(&meta[3]).unwrap_or(0).clamp(0, 16);
+            self.begin_lavagorger_history_target(&meta[1], count);
+            self.note_highfather_healing_metadata(&meta[1], &meta[2], count);
             if let Some(frame) = self.sub_spells.last_mut().filter(|frame| {
                 frame.prefab == ARCANOMICON_SPAWN && frame.depth == self.play_stack.len()
             }) {
@@ -345,6 +429,9 @@ impl PowerLogParser {
                 }
             }
             self.pending_joust_infos = if &meta[1] == "JOUST" { count } else { 0 };
+            return true;
+        }
+        if self.note_lavagorger_history_target(t) || self.note_highfather_healing_target(t) {
             return true;
         }
         if let Some((controller, amount)) = self.play_stack.last_mut().and_then(|frame| {
@@ -417,6 +504,7 @@ impl PowerLogParser {
                     (remaining > 1).then_some((amount, remaining - 1, single));
                 if let Some(id) = self.resolve_ref(&info[2]) {
                     if self.damage_meta_targets.insert(id) {
+                        self.note_spell_damage(id, amount);
                         self.emit_damage_taken(id, amount, single);
                     }
                 }

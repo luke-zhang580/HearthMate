@@ -219,6 +219,15 @@ contract! {
         /// Amount deducted from this recipient's card by the generation effect.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub generation_discount: Option<i64>,
+        /// Stat bonus from the Discover effect that produced this specific minion.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub generation_stat_bonus: Option<[i64; 2]>,
+        /// The source passes its own random-pool filter, but a same-card result is unverified.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub unconfirmed_self_candidate: Option<bool>,
+        /// Finale bonus verified on this generated entity, before later buffs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub finale_bonus: Option<[i64; 2]>,
         #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
         pub card_type: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]

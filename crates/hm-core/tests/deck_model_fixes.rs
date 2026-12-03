@@ -89,18 +89,35 @@ fn feed(t: &mut Tracker, evs: &[PowerEvent]) {
 }
 
 fn known_edge(t: &Tracker, mine: bool, edge: hm_contract::types::DeckPositionNamed) -> Vec<String> {
+    use hm_contract::types::{DeckKnownCardVM, DeckPosition, DeckPositionNamed};
     let (known, count) = if mine {
         (&t.cs.history.deck_known.mine, t.cs.counts.deck.mine)
     } else {
         (&t.cs.history.deck_known.opp, t.cs.counts.deck.opp)
     };
-    hm_core::tracker::model::known_at_deck_edge(
-        &hm_core::tracker::model::deck_known_vms(known, &db_of([]), count),
-        edge,
-    )
-    .into_iter()
-    .map(|c| c.card_id)
-    .collect()
+    let vms: Vec<DeckKnownCardVM> = known
+        .iter()
+        .filter(|(_, entry)| !entry.card_id.is_empty())
+        .map(|(&entity, entry)| DeckKnownCardVM {
+            entity_id: Some(entity),
+            card_id: entry.card_id.clone(),
+            name: entry.card_id.clone(),
+            cost: entry.observed_cost.unwrap_or(0),
+            source: entry.source,
+            position: match entry.position {
+                Some(DeckPosition::Index(1)) => Some(DeckPosition::Named(DeckPositionNamed::Top)),
+                Some(DeckPosition::Index(n)) if count > 0 && n == count => {
+                    Some(DeckPosition::Named(DeckPositionNamed::Bottom))
+                }
+                other => other,
+            },
+            ..DeckKnownCardVM::default()
+        })
+        .collect();
+    hm_core::tracker::model::known_at_deck_edge(&vms, edge)
+        .into_iter()
+        .map(|c| c.card_id)
+        .collect()
 }
 
 #[test]
@@ -165,6 +182,82 @@ fn deck_order_position_before_identity_and_counts_is_not_lost() {
         known_edge(&t, true, Top).is_empty(),
         "位置归零不能保留顶牌标记"
     );
+}
+
+#[test]
+fn hidden_top_card_requires_its_own_creator_and_expires_with_the_position() {
+    use hm_contract::types::{DeckKnownSource, DeckPosition, DeckPositionNamed};
+    for (source, card_type) in [
+        ("WORK_014", "MINION"),
+        ("TOT_116", "SPELL"),
+        ("BE_150", "SPELL"),
+    ] {
+        let (mut t, mut parser) = begun(tracker(vec![]), &format!("30:{source}:2:HAND"));
+        log(&mut t, &mut parser, ">PLAY 30 0\n@30 z=PLAY\n>POWER 30 0\n+60\n:p=2\n:z=DECK\n@60 DISPLAYED_CREATOR=30\n.\n.");
+        let rows = t.opp_vm().deck_known;
+        let placed = rows.iter().find(|r| r.entity_id == Some(60)).unwrap();
+        assert_eq!(placed.source, DeckKnownSource::PlacedByEffect, "{source}");
+        assert_eq!(
+            placed.position,
+            Some(DeckPosition::Named(DeckPositionNamed::Top))
+        );
+        assert_eq!(placed.card_type.as_deref(), Some(card_type));
+        assert!(placed.card_id.is_empty());
+        assert_eq!(placed.cost, -1);
+        feed(&mut t, &[PowerEvent::DeckShuffled { player_id: 2 }]);
+        log(&mut t, &mut parser, "@60 DISPLAYED_CREATOR=30");
+        assert!(t
+            .opp_vm()
+            .deck_known
+            .iter()
+            .all(|r| r.entity_id != Some(60)));
+    }
+    let (mut t, mut parser) = begun(tracker(vec![]), "30:BE_150:2:HAND");
+    log(
+        &mut t,
+        &mut parser,
+        ">PLAY 30 0\n@30 z=PLAY\n>POWER 30 0\n+60\n:p=2\n:z=DECK\n@60 DISPLAYED_CREATOR=99\n.\n.",
+    );
+    assert!(t.opp_vm().deck_known.is_empty());
+}
+
+#[test]
+fn returning_a_minion_to_deck_keeps_only_fresh_cost_observations() {
+    const CARD: &str = "BE_013";
+    for (return_to_deck, deck_cost) in [
+        ("@60 z=DECK", None),
+        ("@60 z=DECK\n@60 COST=6", Some(6)),
+        ("%60 BE_013\n:COST=6\n:z=DECK", Some(6)),
+        ("%60 BE_013\n:z=DECK\n:COST=6", Some(6)),
+    ] {
+        let (mut t, mut parser) = begun(
+            tracker(vec![named_card(10, CARD, 132_339, "MINION")]),
+            "60:BE_013:1:HAND",
+        );
+        let hand_cost = |tracker: &Tracker| {
+            tracker
+                .deck_vm()
+                .and_then(|deck| deck.hand)
+                .and_then(|hand| hand.into_iter().find(|card| card.entity_id == 60))
+                .and_then(|card| card.cost)
+        };
+        log(&mut t, &mut parser, "@60 COST=8");
+        assert_eq!(hand_cost(&t), Some(8));
+
+        log(
+            &mut t,
+            &mut parser,
+            &format!("{return_to_deck}\n@1 STEP=MAIN_ACTION"),
+        );
+        assert_eq!(
+            t.cs.history.deck_known.mine[&60].observed_cost, deck_cost,
+            "{return_to_deck}"
+        );
+        assert_eq!(hand_cost(&t), None);
+
+        log(&mut t, &mut parser, "@60 z=HAND\n@1 STEP=MAIN_ACTION");
+        assert_eq!(hand_cost(&t), deck_cost.or(Some(10)), "{return_to_deck}");
+    }
 }
 
 /// 2026-10-30 术士对牧师：保留真实日志的先创建后揭示、LINKED_ENTITY 与选择行顺序；省去个人信息。
@@ -249,6 +342,176 @@ fn deck_order_imp_gangster_bottom_and_frame_up_top_follow_real_log_order() {
 }
 
 #[test]
+fn sphere_moves_only_the_linked_deck_copy_after_the_choice() {
+    use hm_contract::types::{DeckPosition, DeckPositionNamed};
+
+    let (mut tracker, mut parser) = begun(
+        tracker(vec![
+            named_card(1, "SCH_259", 59_151, "WEAPON"),
+            named_card(2, "A", 31, "MINION"),
+            named_card(3, "B", 32, "SPELL"),
+        ]),
+        "30::2:DECK 31::2:DECK 32::2:DECK 34::1:DECK 42:SCH_259:2:PLAY",
+    );
+    log(
+        &mut tracker,
+        &mut parser,
+        "~30 A\n~31 A\n~32 B\n~34 A\n@30 ZONE_POSITION=1\n@31 ZONE_POSITION=2\n\
+         @32 ZONE_POSITION=3\n@34 ZONE_POSITION=1\n\
+         >TRIGGER 42 0 TRIGGER_VISUAL\n+51 \n:p=2\n:z=SETASIDE\n+52 \n:p=2\n:z=SETASIDE\n.",
+    );
+    let edge = |t: &Tracker, named| {
+        t.opp_vm()
+            .deck_known
+            .iter()
+            .filter(|row| row.position == Some(DeckPosition::Named(named)))
+            .filter_map(|row| row.entity_id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(edge(&tracker, DeckPositionNamed::Top), [30]);
+    let offer = [
+        "D 10:00:01.0000000 GameState.DebugPrintEntityChoices() - id=13 Player=Bob#222 TaskList=1 ChoiceType=GENERAL CountMin=1 CountMax=1".to_owned(),
+        "D 10:00:01.0000000 GameState.DebugPrintEntityChoices() - Source=[entityName=Sphere id=42 zone=PLAY zonePos=0 cardId=SCH_259 player=2]".to_owned(),
+        "D 10:00:01.0000000 GameState.DebugPrintEntityChoices() - Entities[0]=[entityName=UNKNOWN ENTITY id=51 zone=SETASIDE zonePos=0 cardId= player=2]".to_owned(),
+        "D 10:00:01.0000000 GameState.DebugPrintEntityChoices() - Entities[1]=[entityName=UNKNOWN ENTITY id=52 zone=SETASIDE zonePos=0 cardId= player=2]".to_owned(),
+        "D 10:00:02.0000000 GameState.DebugPrintEntitiesChosen() - id=13 Player=Bob#222 EntitiesCount=1".to_owned(),
+        "D 10:00:02.0000000 GameState.DebugPrintEntitiesChosen() - Entities[0]=[entityName=UNKNOWN ENTITY id=52 zone=SETASIDE zonePos=0 cardId= player=2]".to_owned(),
+    ];
+    feed(&mut tracker, &parse(&mut parser, &offer));
+    assert_eq!(edge(&tracker, DeckPositionNamed::Top), [30]);
+    log(
+        &mut tracker,
+        &mut parser,
+        "~52 SCH_259t\n:p=2\n:t=S\n:z=GRAVEYARD\n:CREATOR=42\n\
+         ~51 A\n:p=2\n:t=M\n:z=GRAVEYARD\n:CREATOR=42\n:LINKED_ENTITY=30\n\
+         :COPIED_FROM_ENTITY_ID=30\n@42 DAMAGE=1",
+    );
+    assert_eq!(edge(&tracker, DeckPositionNamed::Bottom), [30]);
+    assert_eq!(edge(&tracker, DeckPositionNamed::Top), [31]);
+    assert_eq!(tracker.deck_vm().unwrap().top_known[0].entity_id, Some(34));
+    log(&mut tracker, &mut parser, "@31 z=HAND");
+    assert_eq!(edge(&tracker, DeckPositionNamed::Bottom), [30]);
+    assert!(!tracker.cs.history.deck_known.opp.contains_key(&52));
+}
+
+#[test]
+fn lavagorger_dredge_records_the_original_deck_entity_and_its_cost() {
+    use hm_contract::types::{DeckPosition, DeckPositionNamed};
+
+    let play_choice = |t: &mut Tracker, p: &mut PowerLogParser| {
+        log(
+            t,
+            p,
+            "+85 HERO_01ag\n:p=2\n:t=H\n:z=PLAY\n:ARMOR=2\n@3 HERO_ENTITY=85\n\
+             ~31 A\n:p=2\n:z=DECK\n@31 ZONE_POSITION=1\n\
+             >PLAY 43 0\n@43 z=PLAY\n>POWER 43 0\n+71 \n:p=2\n:z=SETASIDE\n+72 \n:p=2\n:z=SETASIDE",
+        );
+        let mut events = Vec::new();
+        for line in [
+            "id=13 Player=Bob#222 TaskList=1 ChoiceType=GENERAL CountMin=1 CountMax=1",
+            "Source=43",
+            "Entities[0]=71",
+            "Entities[1]=72",
+        ] {
+            scenario::parse(p, &mut events, "EntityChoices", line);
+        }
+        for line in ["id=13 Player=Bob#222 EntitiesCount=1", "Entities[0]=72"] {
+            scenario::parse(p, &mut events, "EntitiesChosen", line);
+        }
+        feed(t, &events);
+        log(t, p, "~71 A\n:p=2\n:t=M\n:z=SETASIDE\n:1565=31\n:COST=9");
+    };
+
+    let armor = "SUB_SPELL_START - SpellPrefabGUID=ReuseFX_Physical_BuffImpact_Armor_Super_Midair:29b87804598da434c835e91af43d9e60 Source=43 TargetCount=1\n\
+                 Targets[0] = 85\n@85 ARMOR=5\nSUB_SPELL_END";
+    let history = "META_DATA - Meta=HISTORY_TARGET Data=0 InfoCount=1\nInfo[0] = 30";
+    let cases = [
+        (
+            "matching observations",
+            ":COST=3\n:1565=30",
+            history,
+            armor,
+            Some(3),
+            true,
+        ),
+        ("armor fallback", ":1565=30", history, armor, Some(3), true),
+        ("history link", ":COST=0", history, "", Some(0), true),
+        (
+            "disagreeing amounts",
+            ":COST=5\n:1565=30",
+            history,
+            armor,
+            None,
+            true,
+        ),
+        (
+            "unrelated armor",
+            ":1565=30",
+            history,
+            "@85 ARMOR=5",
+            None,
+            true,
+        ),
+        (
+            "unrevealed choice",
+            ":1565=30",
+            history,
+            armor,
+            Some(3),
+            true,
+        ),
+        ("conflicting links", ":1565=31", history, armor, None, false),
+        ("other player's deck", ":1565=32", "", armor, None, false),
+    ];
+    for (name, option, history, armor, cost, moved) in cases {
+        let (mut t, mut p) = begun(
+            tracker(vec![
+                named_card(4, "TID_714", 75_631, "MINION"),
+                named_card(7, "A", 31, "MINION"),
+            ]),
+            "30::2:DECK 31::2:DECK 32::1:DECK 43:TID_714:2:HAND",
+        );
+        let mut meta = Vec::new();
+        scenario::parse(&mut p, &mut meta, "Game", "GameType=GT_RANKED");
+        feed(&mut t, &meta);
+        play_choice(&mut t, &mut p);
+        let face = if name == "unrevealed choice" { "" } else { "A" };
+        log(
+            &mut t,
+            &mut p,
+            &format!("~72 {face}\n:p=2\n:t=M\n:z=SETASIDE\n{option}\n{history}\n{armor}\n.\n."),
+        );
+        let rows = t.opp_vm().deck_known;
+        let row = rows
+            .iter()
+            .find(|row| row.position == Some(DeckPosition::Named(DeckPositionNamed::Top)));
+        let expected_top = if moved {
+            (!face.is_empty()).then_some(30)
+        } else {
+            Some(31)
+        };
+        assert_eq!(row.and_then(|row| row.entity_id), expected_top, "{name}");
+        assert!(rows.iter().all(|row| row.entity_id != Some(72)), "{name}");
+        assert_eq!(t.cs.entity_cost.get(&30).copied(), cost, "{name}");
+        if moved {
+            if let Some(row) = row {
+                assert_eq!(row.cost, cost.unwrap_or(7), "{name}");
+            }
+            log(&mut t, &mut p, "@30 z=HAND");
+            let rows = t.opp_vm().deck_known;
+            assert!(
+                rows.iter().any(|row| {
+                    row.entity_id == Some(31)
+                        && row.position == Some(DeckPosition::Named(DeckPositionNamed::Top))
+                }),
+                "{name}"
+            );
+            assert!(rows.iter().all(|row| row.entity_id != Some(30)), "{name}");
+        }
+    }
+}
+
+#[test]
 fn deck_order_shuffle_is_scoped_to_player_and_plain_reveal_has_no_edge() {
     use hm_contract::types::{
         DeckPosition,
@@ -263,6 +526,7 @@ fn deck_order_shuffle_is_scoped_to_player_and_plain_reveal_has_no_edge() {
                 controller: pid,
                 card_id: format!("X{pid}"),
                 edge: Bottom,
+                observed_cost: None,
             }],
         );
     }
@@ -288,6 +552,7 @@ fn deck_order_shuffle_is_scoped_to_player_and_plain_reveal_has_no_edge() {
 fn entity_tag(entity_id: i64, controller: i64, card_id: &str, tag: &str, value: i64) -> PowerEvent {
     PowerEvent::EntityTag {
         pending_two_mana_cancelled: false,
+        cached_cost: false,
         entity_id,
         controller,
         card_id: card_id.into(),
@@ -397,6 +662,160 @@ fn b1_09_board_attack_sum_saturates() {
     assert_eq!(vm.my_board_atk, i64::MAX);
 }
 
+#[test]
+fn constructed_numeric_combat_tags_use_the_named_event_and_clear_the_same_flag() {
+    let (mut t, mut parser) = begun(
+        tracker(vec![named_card(2, "M", 11, "MINION")]),
+        "30:M:1:PLAY",
+    );
+    log(&mut t, &mut parser, "@30 CARDTYPE=MINION");
+    let tags = [
+        ("188", "SILENCED"),
+        ("189", "WINDFURY"),
+        ("190", "TAUNT"),
+        ("191", "STEALTH"),
+        ("194", "DIVINE_SHIELD"),
+        ("197", "CHARGE"),
+        ("217", "DEATHRATTLE"),
+        ("227", "CANT_ATTACK"),
+        ("240", "IMMUNE"),
+        ("260", "FROZEN"),
+        ("363", "POISONOUS"),
+        ("373", "IMMUNE_WHILE_ATTACKING"),
+        ("685", "LIFESTEAL"),
+        ("791", "RUSH"),
+        ("1085", "REBORN"),
+        ("1207", "MEGA_WINDFURY"),
+        ("1211", "ELUSIVE"),
+        ("1518", "DORMANT"),
+        ("2853", "VENOMOUS"),
+    ];
+    for (number, name) in tags {
+        for (encoding, state) in [(number, 1), (name, 0), (name, 1), (number, 0)] {
+            let events = scenario::lines(&mut parser, &format!("@30 {encoding}={state}"));
+            assert!(
+                events.iter().any(|event| matches!(event,
+                PowerEvent::EntityTag { entity_id: 30, tag, value, .. }
+                if tag == name && *value == state)),
+                "{name} via {encoding}={state}: {events:?}"
+            );
+            feed(&mut t, &events);
+        }
+    }
+    let board_flags = |t: &Tracker| {
+        let board = t.board_vm().unwrap();
+        let minion = &board.mine[0];
+        (minion.divine_shield, minion.stealth, minion.frozen)
+    };
+    log(&mut t, &mut parser, "@30 194=1\n@30 STEALTH=1\n@30 260=1");
+    assert_eq!(board_flags(&t), (Some(true), Some(true), Some(true)));
+    log(
+        &mut t,
+        &mut parser,
+        "@30 DIVINE_SHIELD=0\n@30 191=0\n@30 FROZEN=0",
+    );
+    assert_eq!(board_flags(&t), (None, None, None));
+}
+
+#[test]
+fn colossus_freeze_cost_is_an_observation_of_the_live_entity() {
+    let (mut tracker, mut parser) = begun(
+        tracker(vec![
+            named_card(10, "BE_254", 129790, "MINION"),
+            named_card(4, "CS2_182", 90, "MINION"),
+        ]),
+        "",
+    );
+    let label = |tracker: &Tracker, entity| {
+        let board = tracker.board_vm().unwrap();
+        let minion = board
+            .mine
+            .into_iter()
+            .chain(board.opp)
+            .find(|minion| minion.entity_id == entity)
+            .unwrap();
+        minion
+            .keywords
+            .unwrap_or_default()
+            .into_iter()
+            .find(|text| {
+                matches!(
+                    text.key.as_deref(),
+                    Some("overlay.boardFrozen" | "overlay.colossusFrozenSpellMana")
+                )
+            })
+    };
+    let progress = |tracker: &Tracker, entity| {
+        label(tracker, entity)
+            .and_then(|text| text.vars)
+            .and_then(|vars| {
+                vars.get("n")
+                    .and_then(|n| n.raw.as_deref()?.parse::<i64>().ok())
+            })
+    };
+    log(
+        &mut tracker,
+        &mut parser,
+        "+70 BE_254\n:p=1\n:t=M\n:2=15\n:z=PLAY\n@70 260=1\n\
+         +71 BE_254\n:p=2\n:t=M\n:TAG_SCRIPT_DATA_NUM_1=7\n:FROZEN=1\n:z=PLAY\n\
+         +72 BE_254\n:p=1\n:t=M\n:FROZEN=1\n:z=PLAY\n\
+         +73 CS2_182\n:p=2\n:t=M\n:TAG_SCRIPT_DATA_NUM_1=13\n:FROZEN=1\n:z=PLAY\n@1 STEP=MAIN_ACTION",
+    );
+    assert_eq!(progress(&tracker, 70), Some(15));
+    assert_eq!(progress(&tracker, 71), Some(7));
+    for entity in [72, 73] {
+        assert_eq!(
+            label(&tracker, entity).unwrap().key.as_deref(),
+            Some("overlay.boardFrozen")
+        );
+    }
+
+    log(
+        &mut tracker,
+        &mut parser,
+        "@70 TAG_SCRIPT_DATA_NUM_1=13\n@71 2=invalid",
+    );
+    assert_eq!(progress(&tracker, 70), Some(13));
+    assert_eq!(progress(&tracker, 71), None);
+    log(
+        &mut tracker,
+        &mut parser,
+        "@71 2=4\n@71 188=1\n@70 FROZEN=0",
+    );
+    assert_eq!(progress(&tracker, 71), None);
+    assert!(label(&tracker, 70).is_none());
+    log(
+        &mut tracker,
+        &mut parser,
+        "~70 BE_254\n:z=PLAY\n@70 FROZEN=1",
+    );
+    assert_eq!(
+        label(&tracker, 70).unwrap().key.as_deref(),
+        Some("overlay.boardFrozen")
+    );
+
+    log(
+        &mut tracker,
+        &mut parser,
+        "@70 2=5\n@70 z=HAND\n@70 z=PLAY\n@70 260=1",
+    );
+    assert_eq!(progress(&tracker, 70), None);
+    log(
+        &mut tracker,
+        &mut parser,
+        "!70 CS2_182\n:p=1\n:t=M\n:z=PLAY\n:TAG_SCRIPT_DATA_NUM_1=9\n\
+         !70 BE_254\n:p=1\n:t=M\n:z=PLAY\n:FROZEN=1\n@1 STEP=MAIN_ACTION",
+    );
+    assert_eq!(progress(&tracker, 70), None);
+    log(&mut tracker, &mut parser, "@70 2=1");
+    assert_eq!(progress(&tracker, 70), Some(1));
+    log(&mut tracker, &mut parser, "@70 2=0\n@70 260=0\n@70 260=1");
+    assert_eq!(
+        label(&tracker, 70).unwrap().key.as_deref(),
+        Some("overlay.boardFrozen")
+    );
+}
+
 /// 本回合英雄受伤累计 `+= amount` 裸加。
 #[test]
 fn b1_09_damage_on_turn_saturates() {
@@ -431,6 +850,7 @@ fn tag_in(
 ) -> PowerEvent {
     PowerEvent::EntityTag {
         pending_two_mana_cancelled: false,
+        cached_cost: false,
         entity_id,
         controller,
         card_id: card_id.into(),
@@ -929,6 +1349,194 @@ fn repo_rules() -> hm_core::rules::RuleSet {
     rules
 }
 
+#[test]
+fn chromie_freezes_candidates_at_the_observed_draw_without_revealing_the_hand() {
+    let cards = vec![
+        named_card(6, "TIME_103", 121_672, "MINION"),
+        named_card(1, "A", 31, "SPELL"),
+        named_card(2, "B", 32, "SPELL"),
+        named_card(3, "C", 33, "MINION"),
+    ];
+    let (mut t, mut p) = begun(
+        tracker(cards).with_rules(Box::new(repo_rules())),
+        "30::2:DECK 31::2:DECK 41:A:2:HAND 42:TIME_103:2:HAND 43:C:2:HAND",
+    );
+    let code = scenario::deck_code(&hm_core::deckstring::DeckDefinition {
+        format: 2,
+        heroes: vec![637],
+        cards: vec![(31, 1), (32, 1)],
+        sideboards: vec![],
+    });
+    t.import_opponent_deck(&code).unwrap();
+    assert!(t.opp_vm().deck_model_reliable);
+    log(
+        &mut t,
+        &mut p,
+        ">PLAY 41 0\n@41 z=PLAY\n@41 z=GRAVEYARD\n.\n\
+         >PLAY 42 0\n@42 z=PLAY\n.\n@42 z=GRAVEYARD\n\
+         >TRIGGER 42 0 DEATHRATTLE\n@30 z=HAND\n.",
+    );
+    let hand = |t: &Tracker| {
+        t.opp_vm()
+            .hand
+            .into_iter()
+            .find(|card| card.entity_id == 30)
+            .unwrap()
+    };
+    let candidates = |t: &Tracker| {
+        let item = hand(t);
+        assert!(item.card_id.is_none());
+        assert!(item.creator_card_id.is_none());
+        assert_eq!(item.drawer_card_id.as_deref(), Some("TIME_103"));
+        item.possible_cards
+            .unwrap()
+            .into_iter()
+            .map(|card| card.card_id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(candidates(&t), ["A"]);
+    log(&mut t, &mut p, ">PLAY 43 0\n@43 z=PLAY\n.\n@31 z=HAND");
+    assert_eq!(candidates(&t), ["A"]);
+    assert!(t
+        .opp_vm()
+        .hand
+        .iter()
+        .find(|card| card.entity_id == 31)
+        .unwrap()
+        .possible_cards
+        .is_none());
+    log(&mut t, &mut p, "~30 A\n@1 STEP=MAIN_ACTION");
+    assert_eq!(hand(&t).card_id.as_deref(), Some("A"));
+    assert!(hand(&t).possible_cards.is_none());
+}
+
+#[test]
+fn kiljaeden_portal_replaces_only_its_deck_and_keeps_unseen_demons_hidden() {
+    use hm_contract::types::{MatchSide, OppHandOrigin};
+
+    let mut demon = named_card(1, "PORTAL_DEMON", 31, "MINION");
+    demon.races = Some(vec!["DEMON".into()]);
+    let mut kiljaeden = named_card(7, "GDB_145", 112_361, "MINION");
+    kiljaeden.races.clone_from(&demon.races);
+    let mut portal = named_card(0, "GDB_145e", 112_362, "ENCHANTMENT");
+    portal.collectible = false;
+    for (controller, replaced) in [(1, 51), (2, 52)] {
+        let db = MapCardsDb {
+            gen_pool: true,
+            ..db_of([demon.clone(), kiljaeden.clone(), portal.clone()])
+        };
+        let (mut t, mut parser) = begun(
+            Tracker::new(Box::new(db))
+                .with_now(Box::new(|| 1_789_819_200_000))
+                .with_rules(Box::new(repo_rules())),
+            "51:PORTAL_DEMON:1:DECK 52:PORTAL_DEMON:2:DECK",
+        );
+        t.on_power(&PowerEvent::GameMeta {
+            build_number: Some(258_741),
+            game_type: Some("GT_RANKED".into()),
+            format_type: Some("FT_STANDARD".into()),
+            scenario_id: None,
+        });
+        let deck_code = scenario::deck_code(&hm_core::deckstring::DeckDefinition {
+            format: 2,
+            heroes: vec![637],
+            cards: vec![(31, 1)],
+            sideboards: vec![],
+        });
+        t.set_active_deck(&deck_code).unwrap();
+        t.import_opponent_deck(&deck_code).unwrap();
+        log(
+            &mut t,
+            &mut parser,
+            &format!(
+                "+80 GDB_145\n:p={controller}\n:t=M\n:z=HAND\n>PLAY 80 0\n@80 z=PLAY\n.\n\
+                 +81 GDB_145e\n:p={controller}\n:t=ENCHANTMENT\n:z=SETASIDE\n:CREATOR=80\n\
+                 @1 STEP=MAIN_ACTION"
+            ),
+        );
+        assert!(!t.cs.deck_model_tainted.mine);
+        assert!(!t.cs.deck_model_tainted.opp);
+
+        let deck_source = if controller == 1 {
+            ":CREATOR=81\n:CREATOR_DBID=112362\n"
+        } else {
+            ""
+        };
+        let portal_events = scenario::lines(
+            &mut parser,
+            &format!(
+                ">POWER 80 0\n@{replaced} z=SETASIDE\n@81 z=PLAY\n.\n\
+                 >TRIGGER 81 0\n+91 PORTAL_DEMON\n:p={controller}\n:t=M\n:z=SETASIDE\n\
+                 {deck_source}:COST=1\n\
+                 HIDE_ENTITY - Entity=[name=PORTAL_DEMON id=91 zone=SETASIDE zonePos=0 cardId=PORTAL_DEMON player={controller}] tag=ZONE value=DECK\n\
+                 +92 PORTAL_DEMON\n:p={controller}\n:t=M\n:z=DECK\n:CREATOR=81\n\
+                 +93 GDB_145e2\n:p={controller}\n:t=ENCHANTMENT\n:z=SETASIDE\n:CREATOR=81\n\
+                 @93 z=PLAY\n.\n\
+                 @81 3=2"
+            ),
+        );
+        assert!(portal_events.iter().any(|event| matches!(
+            event, PowerEvent::Zone { entity_id: 93, card_id, to, .. }
+                if card_id == "GDB_145e2" && to == "PLAY"
+        )));
+        feed(&mut t, &portal_events);
+        let mine = controller == 1;
+        assert_eq!(t.cs.deck_model_tainted.mine, mine);
+        assert_eq!(t.cs.deck_model_tainted.opp, !mine);
+        let counters = t.counters_vm().unwrap();
+        assert_eq!(counters.my_kiljaeden, mine.then_some(2));
+        assert_eq!(counters.opp_kiljaeden, (!mine).then_some(2));
+        let deck = t.deck_vm().unwrap();
+        assert!(deck.created_cards.is_empty());
+        assert!(deck.other_known.is_none());
+        assert!(t.opp_vm().deck_known.is_empty());
+        if mine {
+            assert_eq!(deck.unknown_count, 2);
+            assert_eq!(deck.cards[0].remaining, 0);
+        }
+
+        let draw = if mine {
+            "~91 PORTAL_DEMON\n:z=HAND\n:t=M\n:COST=1\n@1 STEP=MAIN_ACTION".into()
+        } else {
+            format!(
+                "TAG_CHANGE Entity=[name=PORTAL_DEMON id=91 zone=DECK zonePos=0 cardId=PORTAL_DEMON player={controller}] tag=ZONE value=HAND"
+            )
+        };
+        log(&mut t, &mut parser, &draw);
+        if mine {
+            let deck = t.deck_vm().unwrap();
+            assert_eq!(deck.unknown_count, 1);
+            let hand = deck.hand.unwrap();
+            let drawn = hand.iter().find(|card| card.entity_id == 91).unwrap();
+            assert_eq!(drawn.card_id, "PORTAL_DEMON");
+            assert_eq!(drawn.acquired, Some(true));
+            assert_eq!(drawn.creator_name.as_deref(), Some("卡GDB_145e"));
+        } else {
+            let hand = t.opp_vm().hand;
+            let drawn = hand.iter().find(|card| card.entity_id == 91).unwrap();
+            assert!(drawn.card_id.is_none());
+            assert_eq!(drawn.origin, OppHandOrigin::Drawn);
+            assert_eq!(drawn.creator_card_id.as_deref(), Some("GDB_145e"));
+            assert_eq!(drawn.live_creator_pool, Some(true));
+            let related = t.card_related_context(
+                "GDB_145e",
+                Some(&hm_contract::types::CardQueryContext {
+                    side: MatchSide::Opp,
+                    entity_id: Some(91),
+                    match_started_at: t.match_started_at().unwrap(),
+                }),
+            );
+            assert_eq!(related.dynamic.unwrap().cards[0].card_id, "PORTAL_DEMON");
+        }
+        let side = if mine { MatchSide::Me } else { MatchSide::Opp };
+        for source in ["GDB_145", "GDB_145e"] {
+            let pool = t.dynamic_related_for(source, side, None).unwrap();
+            assert_eq!(pool.cards.len(), 1);
+            assert_eq!(pool.cards[0].card_id, "PORTAL_DEMON");
+        }
+    }
+}
+
 /// `player` 在自己的 PLAY 块里把手牌 `id`（伪装随从）打到 `to_side` 一侧。
 /// `ctrl_first`：块内 CONTROLLER 先于 ZONE 改变（另一种顺序是 ZONE 先变）。
 fn disguised_play(
@@ -1363,6 +1971,62 @@ fn b2_16_deck_transform_cards_taint_my_deck_model() {
             Some(true),
             "{taint} 打出后我方卡组模型标记为已污染"
         );
+    }
+}
+
+#[test]
+fn neutral_only_transform_keeps_a_fully_accounted_class_deck_reliable() {
+    for (source, source_dbf) in [("EDR_873", 116495), ("DRG_062", 55407)] {
+        for player in [1, 2] {
+            for (class, multi_class, reliable) in [
+                (Some("MAGE"), false, true),
+                (Some("NEUTRAL"), true, true),
+                (Some("NEUTRAL"), false, false),
+                (None, false, false),
+            ] {
+                let remaining = CardData {
+                    card_class: class.map(str::to_owned),
+                    classes: multi_class.then(|| vec!["MAGE".into(), "SHAMAN".into()]),
+                    ..named_card(2, "REMAINING", 11, "MINION")
+                };
+                let source_card = CardData {
+                    card_class: Some("NEUTRAL".into()),
+                    ..named_card(4, source, source_dbf, "MINION")
+                };
+                let code = scenario::deck_code(&DecodedDeck {
+                    heroes: vec![7],
+                    cards: vec![(11, 29), (source_dbf, 1)],
+                    sideboards: Vec::new(),
+                    format: 1,
+                });
+                let mut t =
+                    tracker(vec![remaining, source_card]).with_rules(Box::new(repo_rules()));
+                if player == 1 {
+                    t.set_active_deck(&code).expect("bind local deck");
+                }
+                let mut deal = vec![format!("10:{source}:{player}:DECK")];
+                deal.extend((100..129).map(|entity| format!("{entity}::{player}:DECK")));
+                let (mut t, mut p) = begun(t, &deal.join(" "));
+                if player == 2 {
+                    t.import_opponent_deck(&code).expect("import opponent deck");
+                }
+                log(&mut t, &mut p, "@10 z=HAND");
+                let deck_reliable = |t: &Tracker| {
+                    if player == 1 {
+                        t.deck_vm().expect("local deck").model_tainted.is_none()
+                    } else {
+                        t.opp_vm().deck_model_reliable
+                    }
+                };
+                assert!(deck_reliable(&t), "{source}: player {player} before play");
+                log(&mut t, &mut p, &play(10));
+                assert_eq!(
+                    deck_reliable(&t),
+                    reliable,
+                    "{source}: player {player}, class {class:?}, multi-class {multi_class}"
+                );
+            }
+        }
     }
 }
 

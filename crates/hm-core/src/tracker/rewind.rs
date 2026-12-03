@@ -16,6 +16,13 @@ pub(super) struct ActionCheckpoint {
 }
 
 impl Tracker {
+    pub(super) fn session_before_root_play(&self, block_seq: i64) -> Option<&ConstructedSession> {
+        self.action_checkpoint
+            .as_ref()
+            .filter(|saved| saved.block_seq == block_seq)
+            .map(|saved| &saved.cs)
+    }
+
     pub(super) fn checkpoint_action(&mut self, block_seq: i64) {
         if self.bg.bg_mode {
             return;

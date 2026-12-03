@@ -161,8 +161,15 @@ pub struct OppCombatPick<'a> {
 #[must_use]
 pub fn pick_opp_combat_source(heroes: &[BgHeroVM]) -> Option<OppCombatPick<'_>> {
     let truthy = |v: Option<bool>| v.unwrap_or(false);
-    let next = heroes.iter().find(|h| truthy(h.is_next_opponent));
-    let last_combat = heroes.iter().find(|h| truthy(h.is_last_combat_opponent));
+    let is_opp = |h: &&BgHeroVM| !truthy(h.is_mine) && !truthy(h.is_teammate);
+    let next = heroes
+        .iter()
+        .filter(is_opp)
+        .find(|h| truthy(h.is_next_opponent));
+    let last_combat = heroes
+        .iter()
+        .filter(is_opp)
+        .find(|h| truthy(h.is_last_combat_opponent));
 
     for hero in [last_combat, next].into_iter().flatten() {
         if let Some(board) = latest_hero_board(hero.boards.as_ref()) {
@@ -177,6 +184,7 @@ pub fn pick_opp_combat_source(heroes: &[BgHeroVM]) -> Option<OppCombatPick<'_>> 
     // 显式按 (turn, 逆序下标) 取最大，保住「同回合取先出现的英雄」
     if let Some((hero, board)) = heroes
         .iter()
+        .filter(is_opp)
         .filter_map(|h| latest_hero_board(h.boards.as_ref()).map(|b| (h, b)))
         .enumerate()
         .max_by_key(|(i, (_, b))| (b.turn, std::cmp::Reverse(*i)))
@@ -188,7 +196,7 @@ pub fn pick_opp_combat_source(heroes: &[BgHeroVM]) -> Option<OppCombatPick<'_>> 
             cards: board.cards.as_slice(),
         });
     }
-    if let Some(hero) = next {
+    for hero in [last_combat, next].into_iter().flatten() {
         if let Some(cards) = hero.last_board.as_ref().filter(|c| !c.is_empty()) {
             return Some(OppCombatPick {
                 hero,
@@ -197,7 +205,7 @@ pub fn pick_opp_combat_source(heroes: &[BgHeroVM]) -> Option<OppCombatPick<'_>> 
             });
         }
     }
-    heroes.iter().find_map(|h| {
+    heroes.iter().filter(is_opp).find_map(|h| {
         h.last_board
             .as_ref()
             .filter(|c| !c.is_empty())
@@ -207,12 +215,6 @@ pub fn pick_opp_combat_source(heroes: &[BgHeroVM]) -> Option<OppCombatPick<'_>> 
                 cards: cards.as_slice(),
             })
     })
-}
-
-/// 挑一份对手盘面（只要回合与卡牌；口径见 [`pick_opp_combat_source`]）。
-#[must_use]
-pub fn pick_opp_combat_board(heroes: &[BgHeroVM]) -> Option<(i64, Vec<BgBoardCardVM>)> {
-    pick_opp_combat_source(heroes).map(|p| (p.turn, p.cards.to_vec()))
 }
 
 /// 上一场战斗的双方盘面；双方都空时返回 `None`。
@@ -226,21 +228,26 @@ pub fn snapshot_bg_board_export(bg: &BgVM) -> Option<MatchBgCombat> {
         .my_combat_board
         .as_ref()
         .map_or(&[], |b| b.cards.as_slice());
-    let opp = pick_opp_combat_board(&bg.heroes);
-    let opp_cards = opp.as_ref().map_or(&[][..], |(_, c)| c.as_slice());
+    let opp = pick_opp_combat_source(&bg.heroes);
+    let opp_cards = opp.map_or(&[][..], |pick| pick.cards);
     if mine.is_empty() && opp_cards.is_empty() {
         return None;
     }
     let me = bg.heroes.iter().find(|h| h.is_mine.unwrap_or(false));
-    let opponent = bg
-        .heroes
-        .iter()
-        .find(|h| h.is_last_combat_opponent.unwrap_or(false))
-        .or_else(|| {
-            bg.heroes
-                .iter()
-                .find(|h| h.is_next_opponent.unwrap_or(false))
-        });
+    let is_opp = |h: &&BgHeroVM| !h.is_mine.unwrap_or(false) && !h.is_teammate.unwrap_or(false);
+    // 采用备用盘面时，英雄资料也取该盘面的所有者。
+    let opponent = opp.map(|pick| pick.hero).or_else(|| {
+        bg.heroes
+            .iter()
+            .filter(is_opp)
+            .find(|h| h.is_last_combat_opponent.unwrap_or(false))
+            .or_else(|| {
+                bg.heroes
+                    .iter()
+                    .filter(is_opp)
+                    .find(|h| h.is_next_opponent.unwrap_or(false))
+            })
+    });
     let positive = |v: Option<i64>| v.filter(|n| *n > 0);
     let my_health = me.map_or(0, |h| h.health.saturating_add(h.armor));
     let opp_health = opponent.map_or(0, |h| h.health.saturating_add(h.armor));
@@ -269,7 +276,7 @@ pub fn snapshot_bg_board_export(bg: &BgVM) -> Option<MatchBgCombat> {
 
 #[cfg(test)]
 mod board_export_tests {
-    use super::{bg_board_minion_to_json, pick_opp_combat_board, snapshot_bg_board_export};
+    use super::{bg_board_minion_to_json, pick_opp_combat_source, snapshot_bg_board_export};
     use hm_contract::bg::{BgBoardCardVM, BgBoardSnapVM, BgCardRefVM, BgHeroVM};
     use hm_contract::types::BgVM;
 
@@ -342,23 +349,32 @@ mod board_export_tests {
         next.is_next_opponent = Some(true);
         let other = with_board(hero("H_OTHER"), 12, "FROM_OTHER");
 
-        let (turn, cards) =
-            pick_opp_combat_board(&[other.clone(), next.clone(), last]).expect("最近交手优先");
-        assert_eq!((turn, cards[0].card_id.as_str()), (3, "FROM_LAST"));
+        let heroes = [other.clone(), next.clone(), last];
+        let pick = pick_opp_combat_source(&heroes).expect("最近交手优先");
+        assert_eq!(
+            (pick.turn, pick.cards[0].card_id.as_str()),
+            (3, "FROM_LAST")
+        );
 
-        let (_, cards) = pick_opp_combat_board(&[other.clone(), next]).expect("再取下个对手");
-        assert_eq!(cards[0].card_id, "FROM_NEXT");
+        let heroes = [other.clone(), next];
+        let pick = pick_opp_combat_source(&heroes).expect("再取下个对手");
+        assert_eq!(pick.cards[0].card_id, "FROM_NEXT");
 
-        let (_, cards) = pick_opp_combat_board(&[other]).expect("最后取任一有盘英雄");
-        assert_eq!(cards[0].card_id, "FROM_OTHER");
+        let heroes = [other];
+        let pick = pick_opp_combat_source(&heroes).expect("最后取任一有盘英雄");
+        assert_eq!(pick.cards[0].card_id, "FROM_OTHER");
 
         // 都没有 boards 时退回 lastBoard
         let mut only_last_board = hero("H_X");
         only_last_board.last_board = Some(vec![minion("FROM_LASTBOARD", 2, 2)]);
-        let (turn, cards) = pick_opp_combat_board(&[only_last_board]).expect("退回 lastBoard");
-        assert_eq!((turn, cards[0].card_id.as_str()), (0, "FROM_LASTBOARD"));
+        let heroes = [only_last_board];
+        let pick = pick_opp_combat_source(&heroes).expect("退回 lastBoard");
+        assert_eq!(
+            (pick.turn, pick.cards[0].card_id.as_str()),
+            (0, "FROM_LASTBOARD")
+        );
 
-        assert!(pick_opp_combat_board(&[hero("H_EMPTY")]).is_none());
+        assert!(pick_opp_combat_source(&[hero("H_EMPTY")]).is_none());
     }
 
     /// 并列回合取**先出现**的那个英雄（稳定降序排序后取第 0 个的语义）。
@@ -375,12 +391,16 @@ mod board_export_tests {
         };
         let first = with_board("H_FIRST", "FROM_FIRST");
         let second = with_board("H_SECOND", "FROM_SECOND");
-        let (turn, cards) =
-            pick_opp_combat_board(&[first.clone(), second.clone()]).expect("两个都有盘面");
-        assert_eq!((turn, cards[0].card_id.as_str()), (7, "FROM_FIRST"));
+        let heroes = [first.clone(), second.clone()];
+        let pick = pick_opp_combat_source(&heroes).expect("两个都有盘面");
+        assert_eq!(
+            (pick.turn, pick.cards[0].card_id.as_str()),
+            (7, "FROM_FIRST")
+        );
         // 换个顺序，答案必须跟着换——否则说明根本没按顺序挑
-        let (_, cards) = pick_opp_combat_board(&[second, first]).expect("同上");
-        assert_eq!(cards[0].card_id, "FROM_SECOND");
+        let heroes = [second, first];
+        let pick = pick_opp_combat_source(&heroes).expect("同上");
+        assert_eq!(pick.cards[0].card_id, "FROM_SECOND");
     }
 
     #[test]
@@ -426,5 +446,41 @@ mod board_export_tests {
 
         // 双方都空 = 没有可导出的战斗
         assert!(snapshot_bg_board_export(&BgVM::default()).is_none());
+    }
+
+    #[test]
+    fn snapshot_uses_metadata_from_the_hero_whose_board_was_selected() {
+        let mut last = hero("H_LAST");
+        last.is_last_combat_opponent = Some(true);
+        last.tech_level = Some(6);
+
+        let mut next = hero("H_NEXT");
+        next.is_next_opponent = Some(true);
+        next.tech_level = Some(3);
+        next.health = 17;
+        next.armor = 2;
+        next.boards = Some(vec![BgBoardSnapVM {
+            turn: 5,
+            cards: vec![minion("FROM_NEXT", 3, 3)],
+        }]);
+
+        let mut bg = BgVM {
+            heroes: vec![last, next],
+            my_combat_board: Some(BgBoardSnapVM {
+                turn: 7,
+                cards: vec![minion("MY_MINION", 2, 2)],
+            }),
+            ..BgVM::default()
+        };
+        let out = snapshot_bg_board_export(&bg).expect("应导出对手备用盘面");
+        assert_eq!(out.opp[0].card_id, "FROM_NEXT");
+        assert_eq!(out.opp_hero.as_deref(), Some("H_NEXT"));
+        assert_eq!((out.opp_tier, out.opp_health), (Some(3), Some(19)));
+
+        bg.heroes[1].boards = None;
+        let out = snapshot_bg_board_export(&bg).expect("仍可导出我方盘面");
+        assert!(out.opp.is_empty());
+        assert_eq!(out.opp_hero.as_deref(), Some("H_LAST"));
+        assert_eq!((out.opp_tier, out.opp_health), (Some(6), Some(35)));
     }
 }

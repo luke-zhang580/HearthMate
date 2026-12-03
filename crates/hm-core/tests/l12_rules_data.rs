@@ -49,7 +49,8 @@ fn rules() -> RuleSet {
 /// 每行 `附魔 来源卡 unique mode target progress`：`U` / `-` 是 unique 真假；`mode` 缺省写 `permanent`、
 /// `target` 缺省写 `self`；`progress` 写 `标签:总数[:countdown]`（没有总数、原样显示值的写 `标签:-`），
 /// 没有进度写 `-`。
-const PLAYER_EFFECTS: &str = "AT_086e AT_086 - temporary enemy -
+const PLAYER_EFFECTS: &str = "AT_061e AT_061 - temporary self -
+AT_086e AT_086 - temporary enemy -
 AV_109e AV_109 - temporary self -
 BAR_705e BAR_705 U temporary enemy -
 BAR_854e BAR_854 - conditional self -
@@ -70,6 +71,7 @@ BE_EVENT_100e BE_EVENT_100 U temporary self -
 BE_EVENT_101e BE_EVENT_101 U temporary self -
 BT_416e CORE_BT_416 - conditional self -
 BT_753e BT_753 - temporary enemy -
+CAP_404e CAP_404 - temporary enemy -
 CAP_406e CAP_406 - permanent self -
 CATA_001e CORE_CATA_001 - conditional self -
 CATA_180e CATA_180 - conditional self -
@@ -156,6 +158,7 @@ TIME_619e TIME_619t3 - permanent self -
 TIME_619e2 TIME_619t4 - permanent self -
 TIME_619e3 TIME_619t5 - permanent self -
 TIME_716e3 TIME_716 - temporary enemy -
+TIME_EVENT_998e1 TIME_EVENT_998 U temporary self -
 TLC_232e TLC_232 - temporary self -
 TLC_250e TLC_250 - temporary enemy -
 TLC_251e TLC_251 - conditional self -
@@ -289,7 +292,8 @@ fn player_effects_match_the_locked_table() {
         }
     }
     // The three stackable Boons use Firestone's player-enchantment to choice mapping.
-    assert_eq!(seen.len(), 164, "锁表行数");
+    // Temporal Traversal is temporary while its player enchantment is in play.
+    assert_eq!(seen.len(), 167, "锁表行数");
     let (ok, bad) = rules.rule_tables_checked();
     assert!(bad.is_empty(), "{bad:?}");
     let registered = ok

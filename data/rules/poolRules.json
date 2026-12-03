@@ -1,10 +1,10 @@
 {
   "schema": "hearthmate.rules.poolRules/1",
-  "gameBuild": "256589",
+  "gameBuild": "258741",
   "generatedAt": "2026-10-18",
   "pool": {
     "src": "HSJSON enUS cards.json; delta reviewed against HSJSON 256589 and https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml; BE_017 / WON_057 registered explicitly when the card-name fallback was removed (HDT@2698623dc0e91491671a614ae176f9db68831aa7 NzothDreamsEnd)",
-    "verified": "2026-11-06",
+    "verified": "2026-12-02",
     "rules": {
       "BE_017": "deathrattle",
       "WON_057": "resurrect",
@@ -26,7 +26,7 @@
   },
   "drawPool": {
     "src": "HSJSON build 255026 enUS cards.json; PALADIN_AURA ids from hsdata CardDefs build 255026 (be4ef28ef9bd9e613045d495138061ba31a6d2f9); delta reviewed against HSJSON 256589 and https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml; variant identities: HDT@2698623dc0e91491671a614ae176f9db68831aa7 and HSJSON 256589 card text (2026-11-05); deck highlights: HDT@2698623dc0e91491671a614ae176f9db68831aa7 ICardWithHighlight, HSJSON 256589 enUS/zhCN card text, CardDefs 256589 PROTOSS / ZERG / CORPSE_SPENDER tag members (2026-11-06)",
-    "verified": "2026-11-06",
+    "verified": "2026-12-02",
     "rules": {
       "LOOT_539": { "type": "SPELL" },
       "BE_270": {},
@@ -818,6 +818,9 @@
       "TTN_430": {
         "type": "MINION"
       },
+      "TTN_430t": {
+        "type": "MINION"
+      },
       "WW_392": {
         "type": "MINION"
       },
@@ -1049,7 +1052,7 @@
   },
   "deckList": {
     "src": "HSJSON 256589 enUS / zhCN card text (JAM_036 draws five cards and gives the spells to the opponent; TIME_032: you draw the two highest-Cost cards, then the opponent draws the two lowest-Cost cards from your deck); deck highlights: HDT@2698623dc0e91491671a614ae176f9db68831aa7 RelatedCardsSystem/Cards; user decision Q16 round 3 (2026-11-06)",
-    "verified": "2026-11-07",
+    "verified": "2026-12-02",
     "rules": {
       "JAM_036": {"title": "keptAfterDraw", "filter": {"any": [{"type": "MINION"}, {"type": "WEAPON"}, {"type": "LOCATION"}, {"type": "HERO"}]}},
       "TIME_032": {"branches": [{"label": "selfDraws", "filter": {"highestCostCopies": 2}}, {"label": "oppDraws", "filter": {"lowestCostCopies": 2}}]}
@@ -1057,7 +1060,7 @@
   },
   "deckCondition": {
     "src": "HSJSON 256589 enUS / zhCN card text: 'If your deck has no minions / duplicates / Neutral cards / 2-Cost / 3-Cost / 4-Cost cards', 'If your deck has only odd-Cost / even-Cost cards'; Start of Game cards (GIL_826, GIL_692, JAIL_800) not registered; TIME_449 highlight: HDT@2698623dc0e91491671a614ae176f9db68831aa7 RelatedCardsSystem/Cards; multi-class Neutral cards undecided (docs/card-support-questions.md Q23); user decision Q16 round 4 (2026-11-06); review H-77 (2026-11-07) added CFM_020 / ICC_851 / ICC_852 / REV_951, missed in round 4 because of line breaks in the card text; R12 L3a (2026-11-07, user decision 19:40): 'If your deck started with no duplicates' (WW_0700 / DEEP_020 / DEEP_037 / WW_010 / WW_401 / WW_815 / WW_824 / WW_337 / WW_392) and 'started with no spells' (JAIL_806) use startDeck: true = judged on the imported starting deck list, not the current deck; zhCN renders 'started with' as 套牌 (如果你的套牌里没有相同的牌 / 如果你的套牌中没有法术牌 = the deck as built) while current-deck cards such as LOE_011 say 牌库 (如果你的牌库里没有相同的牌), consistent with enUS; decks with a merge sideboard (JAIL_397 Commander Beatrix, deckModel.json) hide the startDeck blocks until a real game settles whether the joined copies count as the starting deck (review G3-B1, 2026-11-07); hand-condition hints (conditionKind, round 12 L3b 2026-11-07): HSJSON 256589 enUS card text 'If you've played another copy of this' (CATA_557) / 'If you've played a Fire spell this turn' (CATA_EVENT_002) / 'If you didn't play a minion last turn' (MEND_041 / MEND_043) / 'if your deck has 25 or more cards' (JAIL_311 / JAIL_456) / 'If the total Cost of your starting minions was 100' (CATA_213), zhCN 如果你使用过本牌的其他复制 / 如果你在本回合中施放过火焰法术 / 如果你在上回合没有使用随从牌 / 如果你的牌库中有25张或以上的牌 / 如果你的套牌中随从牌的法力值消耗之和为100; condition semantics per Firestone 19.3.2 cards/sylvanass-triumph.ts / baleful-blazer.ts / wizened-wildspeaker.ts / heartroot-stones.ts / scrappy-defender.ts / p1ck-p0k3t.ts / vyranoth.ts; schoolThisTurn accepts only FIRE while the pop.conditionSchoolThisTurn title is fixed to Fire (review G3-B5)",
-    "verified": "2026-11-07",
+    "verified": "2026-12-02",
     "rules": {
       "BT_021": {"type": "MINION"},
       "BT_291": {"type": "MINION"},
@@ -1130,13 +1133,18 @@
       "MIS_712": {"conditionKind": "tenManaCrystals"},
       "VAC_950": {"conditionKind": "tenManaCrystals"},
       "CATA_EVENT_002": {"conditionKind": "schoolThisTurn", "school": "FIRE"},
+      "CATA_584": {"conditionKind": "schoolThisTurn", "school": "FIRE"},
       "CATA_213": {"conditionKind": "startMinionCost", "total": 100},
       "TRL_349": {"conditionKind": "equippedWeapon"},
       "BE_169": {"conditionKind": "equippedWeapon"},
       "CS3_022": {"conditionKind": "equippedWeapon"},
       "WC_024": {"conditionKind": "equippedWeapon"},
       "TLC_100": {"conditionKind": "startDistinctCosts", "min": 10},
+      "BT_110": {"conditionKind": "lastTurnSpell"},
+      "BT_114": {"conditionKind": "lastTurnSpell"},
       "BT_115": {"conditionKind": "lastTurnSpell"},
+      "DEEP_010": {"conditionKind": "lastTurnSpell"},
+      "NX2_003": {"conditionKind": "lastTurnSpell"},
       "UNG_937": {"conditionKind": "friendlyMurloc"},
       "BOT_419": {"conditionKind": "friendlyTreant"},
       "LOE_039": {"conditionKind": "friendlyMech"},

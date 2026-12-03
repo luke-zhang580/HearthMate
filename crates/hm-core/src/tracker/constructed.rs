@@ -14,9 +14,11 @@
 //! 7. `track_minions_in_play` —— 场上随从登记最后更新：
 //!    奥秘触发看到的必须是「移动前」的场面
 
+use std::num::NonZeroI64;
+
 use indexmap::{IndexMap, IndexSet};
 
-use crate::card_id::strip_set_prefix;
+use crate::card_id::{strip_set_prefix, ARCANE_SEAL, SPAWN_OF_CTHUN, WHISPERS_OF_THE_OLD_GODS};
 use crate::events::{
     HandRecovery, PlayResolution, PlayTargetObservation, PowerEvent, SecretAction, ZoneBlockCtx,
 };
@@ -50,6 +52,7 @@ mod created_results;
 mod opp_hand_enter;
 mod plays_summons;
 mod secrets_effects;
+mod shaladrassil;
 mod zone_flow;
 /// 最近保留的发现会话数。
 const RECENT_DISCOVERS_MAX: usize = 4;
@@ -195,6 +198,7 @@ pub struct PowerBlockEndEv<'a> {
     pub target_entity_id: Option<i64>,
     /// 块结束时该控制者手牌各实体的 `(实体 id, ZONE_POSITION)`，站位缺失记 0。
     pub hand_positions: &'a [(i64, i64)],
+    pub refreshed_costs: &'a [i64],
 }
 
 /// 纯净圣母 `BE_036`。
@@ -262,12 +266,28 @@ impl Tracker {
 
     fn handle_opp_hand_insight_event(&mut self, ev: &PowerEvent) {
         match ev {
+            PowerEvent::DemonicDynamicsFinale {
+                source,
+                target,
+                controller,
+            } => {
+                if self.is_opponent_controller(*controller) {
+                    self.cs
+                        .history
+                        .demonic_finale_targets
+                        .insert((*source, *target));
+                }
+            }
             PowerEvent::DarkGiftGranted {
                 target,
                 effect,
                 card_id,
                 controller,
             } => {
+                if card_id == "EDR_100t8" && *controller > 0 && !self.bg.bg_mode {
+                    self.deck_ends_mut(*controller)
+                        .confirm_dream_target(*target);
+                }
                 if self.is_opponent_controller(*controller) && self.cards.is_dark_gift(card_id) {
                     self.cs
                         .opp_dark_gifts
@@ -311,6 +331,45 @@ impl Tracker {
                     }
                 }
             }
+            PowerEvent::SuspiciousGuessCopy {
+                hand,
+                received,
+                source,
+                source_card,
+                controller,
+                card_id,
+            } => {
+                if let Some((seq, gift)) = received {
+                    let record = self
+                        .cs
+                        .history
+                        .opp_play_products
+                        .entry((*source, *seq))
+                        .or_insert_with(|| super::session::PlayProducts {
+                            source: source_card.clone(),
+                            ..Default::default()
+                        });
+                    if record.source == *source_card {
+                        record
+                            .given_to_us
+                            .entry(gift.get())
+                            .or_insert_with(|| card_id.clone());
+                    }
+                }
+                if self.is_opponent_controller(*controller) {
+                    if let (Some(slot), Some(source_card)) = (
+                        self.cs.opp_hand.get_mut(hand),
+                        crate::card_id::suspicious_discoverer(source_card),
+                    ) {
+                        slot.confirmed_choice = Some(super::session::ChoiceIdentity {
+                            source_entity: *source,
+                            source_card,
+                            card: card_id.clone(),
+                        });
+                        self.note_created_hand_reveal(*hand, card_id, source_card);
+                    }
+                }
+            }
             PowerEvent::TitanSpawnCopy {
                 hand,
                 source,
@@ -324,6 +383,52 @@ impl Tracker {
                             source_card: crate::card_id::YSHAARJ_TITAN_BANE,
                             card: card_id.clone(),
                         });
+                    }
+                }
+            }
+            PowerEvent::FootstepsHandSource {
+                hand,
+                carrier,
+                marker,
+                controller,
+                play_seq,
+            } => {
+                self.cs
+                    .followup_discover_enchants
+                    .insert(*marker, (*controller, Some(*hand)));
+                if self.is_opponent_controller(*controller) {
+                    if let Some(slot) = self.cs.opp_hand.get_mut(hand) {
+                        let Some(id) = std::num::NonZeroI64::new(*carrier) else {
+                            return;
+                        };
+                        let bound_seq = slot
+                            .footsteps_carrier
+                            .filter(|(previous, _)| *previous == id)
+                            .and_then(|(_, seq)| seq)
+                            .or(*play_seq);
+                        slot.footsteps_carrier = Some((id, bound_seq));
+                        if let Some(seq) = bound_seq {
+                            let list = self
+                                .cs
+                                .history
+                                .opp_footsteps_choices
+                                .entry((*carrier, seq))
+                                .or_default();
+                            if !list.iter().any(|choice| choice.hand == *hand) {
+                                list.push(super::session::FootstepsChoice {
+                                    earlier_source: None,
+                                    hand: *hand,
+                                    hero: slot.generation_hero.clone(),
+                                    unchosen: slot
+                                        .unchosen_options
+                                        .as_ref()
+                                        .filter(|choice| choice.source == *carrier)
+                                        .map(|choice| choice.others.clone())
+                                        .unwrap_or_default(),
+                                    selected: slot.visible_card_id().map(str::to_owned),
+                                });
+                            }
+                        }
                     }
                 }
             }
@@ -354,6 +459,19 @@ impl Tracker {
                 cost_delta,
             } => {
                 if let Some(hand) = self.cs.opp_hand.get_mut(target) {
+                    if let Some((carrier, Some(seq))) =
+                        hand.footsteps_carrier.filter(|(id, _)| id.get() == *source)
+                    {
+                        if let Some(choice) = self
+                            .cs
+                            .history
+                            .opp_footsteps_choices
+                            .get_mut(&(carrier.get(), seq))
+                            .and_then(|list| list.iter_mut().find(|choice| choice.hand == *target))
+                        {
+                            choice.unchosen.clone_from(cards);
+                        }
+                    }
                     hand.unchosen_options = Some(Box::new(super::session::PublicHandChoice {
                         source: *source,
                         source_card: source_card.clone(),
@@ -361,6 +479,54 @@ impl Tracker {
                         cost_delta: *cost_delta,
                         paired_entity: None,
                     }));
+                }
+            }
+            PowerEvent::SoloistSecretOffered {
+                source,
+                controller,
+                play_seq,
+            } => {
+                if self.is_opponent_controller(*controller) {
+                    let actor = self.direct_pool_actor(
+                        *controller,
+                        *source,
+                        crate::card_id::HARMONICA_SOLOIST,
+                        Some(super::session::CreatorPoolAction::Play(*play_seq)),
+                    );
+                    self.record_played_creator_pool(actor, false);
+                }
+            }
+            PowerEvent::DeckDiscoverOffered {
+                source,
+                source_card_id,
+                controller,
+                play_seq,
+                enemy_deck_controller,
+            } => {
+                if source_card_id != crate::card_id::NAIELLE_TRACKING_POWER
+                    && self.is_opponent_controller(*controller)
+                {
+                    let pool = if strip_set_prefix(source_card_id)
+                        == crate::card_id::BENEVOLENT_BANKER
+                    {
+                        if enemy_deck_controller.is_some_and(|owner| owner != self.cs.my_player_id)
+                        {
+                            return;
+                        }
+                        self.banker_deck_related(MatchSide::Opp, enemy_deck_controller.is_some())
+                    } else {
+                        self.dynamic_related_for(source_card_id, MatchSide::Opp, None)
+                            .or_else(|| self.known_deck_gen_pool(source_card_id, MatchSide::Opp))
+                    };
+                    if let Some(pool) = pool {
+                        self.cs
+                            .history
+                            .opp_play_pools
+                            .entry((*source, *play_seq))
+                            .or_insert_with(|| {
+                                super::session::PlayedPoolEvidence::DeckDiscover(Box::new(pool))
+                            });
+                    }
                 }
             }
             PowerEvent::RaithBattlecry {
@@ -383,6 +549,28 @@ impl Tracker {
                                     .collect(),
                             )
                         });
+                }
+            }
+            PowerEvent::AzureOathstoneCast {
+                source,
+                controller,
+                play_seq,
+            } => {
+                let key = (*source, *play_seq);
+                if self.is_opponent_controller(*controller)
+                    && !self.cs.history.opp_play_pools.contains_key(&key)
+                {
+                    if let Some(pool) = self.dynamic_related_for(
+                        crate::card_id::AZURE_OATHSTONE,
+                        MatchSide::Opp,
+                        None,
+                    ) {
+                        let cards = pool.cards.into_iter().map(|card| card.card_id).collect();
+                        self.cs
+                            .history
+                            .opp_play_pools
+                            .insert(key, PlayedPoolEvidence::OathstoneAtCast(cards));
+                    }
                 }
             }
             PowerEvent::HoggerDeckCopies {
@@ -445,17 +633,180 @@ impl Tracker {
         }
     }
 
+    fn note_cthun_abilities(
+        &mut self,
+        card_id: &str,
+        source: i64,
+        controller: i64,
+        block_seq: NonZeroI64,
+        abilities: &[String],
+    ) {
+        if !self.cs.game.in_game || self.bg.bg_mode || controller <= 0 || abilities.is_empty() {
+            return;
+        }
+        if matches!(card_id, ARCANE_SEAL | SPAWN_OF_CTHUN) {
+            self.cs
+                .history
+                .origin_history
+                .starting_cthun_owners
+                .insert(controller);
+        }
+        if self
+            .local_player_id()
+            .is_none_or(|local| local == controller)
+        {
+            return;
+        }
+        if let Some(play) = self
+            .cs
+            .history
+            .opp_last_play
+            .get_mut(card_id)
+            .filter(|play| play.entity_id == source && play.seq == Some(block_seq))
+        {
+            abilities.clone_into(&mut play.cthun_abilities);
+        }
+    }
+
     /// 分派构筑对局事件。
     pub(super) fn cs_handle_game_event(&mut self, ev: &PowerEvent) {
         match ev {
-            PowerEvent::DarkGiftGranted { .. }
+            PowerEvent::DemonicDynamicsFinale { .. }
+            | PowerEvent::DarkGiftGranted { .. }
             | PowerEvent::TrustFallPartner { .. }
+            | PowerEvent::SuspiciousGuessCopy { .. }
             | PowerEvent::TitanSpawnCopy { .. }
+            | PowerEvent::FootstepsHandSource { .. }
             | PowerEvent::IvoryDiscoveryCost { .. }
             | PowerEvent::UnchosenHandOptions { .. }
+            | PowerEvent::SoloistSecretOffered { .. }
+            | PowerEvent::DeckDiscoverOffered { .. }
             | PowerEvent::RaithBattlecry { .. }
+            | PowerEvent::AzureOathstoneCast { .. }
             | PowerEvent::HoggerDeckCopies { .. }
             | PowerEvent::GodfreyQueue { .. } => self.handle_opp_hand_insight_event(ev),
+            PowerEvent::TomeTranslatorDecoded {
+                source,
+                controller,
+                play_seq,
+                card_id,
+            } => {
+                if self.is_opponent_controller(*controller) {
+                    self.cs
+                        .history
+                        .opp_play_pools
+                        .entry((*source, *play_seq))
+                        .or_insert_with(|| PlayedPoolEvidence::TomeDecoded(card_id.clone()));
+                }
+            }
+            PowerEvent::ImpFormantInserted {
+                deck_entity,
+                source,
+                source_card_id,
+                source_controller,
+                play_seq,
+            } => {
+                self.cs
+                    .history
+                    .imp_formants
+                    .entry(*deck_entity)
+                    .or_insert_with(|| super::session::ImpFormantHistory {
+                        source: *source,
+                        source_card_id: source_card_id.clone(),
+                        source_controller: *source_controller,
+                        play_seq: *play_seq,
+                        summoned: IndexMap::new(),
+                    });
+            }
+            PowerEvent::ImpFormantDrawSummon {
+                deck_entity,
+                summoned_entity,
+                controller,
+                stats: (attack, health),
+            } => {
+                if let Some(entry) = self
+                    .cs
+                    .history
+                    .imp_formants
+                    .get_mut(deck_entity)
+                    .filter(|_| *controller > 0)
+                {
+                    entry.summoned.entry(*summoned_entity).or_insert_with(|| {
+                        super::session::SummonedMinion {
+                            card_id: crate::card_id::IMP_FORMANT.into(),
+                            attack: *attack,
+                            health: *health,
+                        }
+                    });
+                }
+            }
+            PowerEvent::ArchaedasHammerSpell {
+                weapon,
+                controller,
+                card_id,
+            } => self.note_archaedas_hammer_spell(*weapon, *controller, card_id),
+            PowerEvent::KazakusTrialComponentResolved {
+                trial,
+                trial_card_id,
+                controller,
+                component,
+                component_card_id,
+            } => self.note_kazakus_trial_resolution(
+                *trial,
+                trial_card_id,
+                *controller,
+                *component,
+                component_card_id,
+            ),
+            PowerEvent::ArcaneSealAbility {
+                source,
+                controller,
+                block_seq,
+                ability_card_id,
+            } => self.note_cthun_abilities(
+                ARCANE_SEAL,
+                *source,
+                *controller,
+                *block_seq,
+                std::slice::from_ref(ability_card_id),
+            ),
+            PowerEvent::CthunAbilitiesResolved {
+                source_card_id,
+                source,
+                controller,
+                block_seq,
+                ability_card_ids,
+            } => self.note_cthun_abilities(
+                source_card_id,
+                *source,
+                *controller,
+                *block_seq,
+                ability_card_ids,
+            ),
+            PowerEvent::CthunAbilitiesTriggered {
+                source_card_id,
+                source,
+                controller,
+                block_seq,
+                ability_card_ids,
+            } => {
+                if self.cs.game.in_game
+                    && !self.bg.bg_mode
+                    && *source > 0
+                    && *controller > 0
+                    && !ability_card_ids.is_empty()
+                {
+                    self.cs
+                        .history
+                        .cthun_triggers
+                        .entry((*source, *block_seq))
+                        .or_insert_with(|| super::session::CthunTriggerReceipt {
+                            source: source_card_id.clone(),
+                            controller: *controller,
+                            abilities: ability_card_ids.clone(),
+                        });
+                }
+            }
             PowerEvent::SpellTargetOption {
                 spell,
                 target,
@@ -477,6 +828,21 @@ impl Tracker {
             PowerEvent::SpellTargetOptionsExpired => {
                 self.cs.spell_target_options.clear();
                 self.cs.spell_target_branches.clear();
+            }
+            PowerEvent::UluuChoices {
+                entity_id,
+                controller,
+                cards,
+            } => {
+                if self.local_player_id() == Some(*controller)
+                    && self.cs.game.turn > 0
+                    && self.cs.my_hand.get(entity_id).map(String::as_str)
+                        == Some(crate::card_id::ULUU)
+                {
+                    self.cs
+                        .uluu_choices
+                        .insert(*entity_id, (self.cs.game.turn, cards.clone()));
+                }
             }
             PowerEvent::Zone {
                 entity_id,
@@ -535,13 +901,49 @@ impl Tracker {
             } => {
                 self.note_late_assembly_donor(*target, *source, *controller, *option, donor);
             }
+            PowerEvent::TeaSetHandPair {
+                source,
+                controller,
+                cards,
+            } => {
+                if self.is_opponent_controller(*controller) {
+                    self.bind_tea_set_pair(*source, *cards);
+                }
+            }
+            PowerEvent::FoolsGoldHandPair {
+                source,
+                controller,
+                play_seq,
+                cards,
+            } => {
+                if self.is_opponent_controller(*controller) {
+                    self.bind_fools_gold_pair(*source, *play_seq, *cards);
+                }
+            }
+            PowerEvent::EmergencyMeetingHandGroup {
+                source,
+                controller,
+                play_seq,
+                cards,
+            } => {
+                if self.is_opponent_controller(*controller) {
+                    self.bind_emergency_meeting_group(*source, *play_seq, *cards);
+                }
+            }
             PowerEvent::IcebeltDrawPair {
                 source,
                 controller,
                 cards,
                 card_types,
+                both_non_minions,
             } => {
-                self.note_icebelt_draws(*source, *controller, *cards, card_types);
+                self.note_icebelt_draws(
+                    *source,
+                    *controller,
+                    *cards,
+                    card_types,
+                    *both_non_minions,
+                );
             }
             PowerEvent::MugZeeOpeningPower {
                 source,
@@ -562,6 +964,21 @@ impl Tracker {
                 copies,
             } => {
                 self.record_beatrix_batch(*source, *controller, copies);
+            }
+            PowerEvent::RepackagedBox {
+                source,
+                source_controller,
+                play_seq,
+                entity,
+                controller,
+                contents,
+            } => {
+                self.record_repackaged_box(
+                    *entity,
+                    *controller,
+                    (*source_controller, *source, *play_seq),
+                    contents,
+                );
             }
             PowerEvent::BeatrixCopyRevealed {
                 source,
@@ -808,6 +1225,31 @@ impl Tracker {
                     *displayed_in_trigger,
                 );
             }
+            PowerEvent::SpecimenJarContents {
+                entity_id,
+                contents_card_id,
+            } => self.note_specimen_jar_contents(*entity_id, contents_card_id),
+            PowerEvent::ReplicatingSporeSummons { controller, cards } => {
+                if *controller <= 0 || self.bg.bg_mode {
+                    return;
+                }
+                let mut observed = indexmap::IndexMap::<_, usize>::new();
+                for card in cards {
+                    *observed.entry(card).or_default() += 1;
+                }
+                let remembered = self
+                    .cs
+                    .history
+                    .replicating_spore_summons
+                    .entry(*controller)
+                    .or_default();
+                // Every cast can repeat earlier minions. Count repeats from one cast, not from
+                // the sum across casts; a crowded board can also show fewer than we knew before.
+                for (card, count) in observed {
+                    let saved = remembered.entry(card.clone()).or_default();
+                    *saved = (*saved).max(count);
+                }
+            }
             PowerEvent::DeckTransformTarget {
                 entity_id,
                 controller,
@@ -831,17 +1273,20 @@ impl Tracker {
                 }
                 self.forget_changed_identity(*entity_id, Some(mine), true);
                 if !mine {
-                    let actor = self.direct_pool_actor(
+                    let mut actor = self.direct_pool_actor(
                         *controller,
                         *source,
                         source_card_id,
                         Some(super::session::CreatorPoolAction::Play(*play_seq)),
                     );
+                    actor.confirmed_by_creator = crate::card_id::strip_set_prefix(source_card_id)
+                        == crate::card_id::ARCH_VILLAIN_RAFAAM;
                     self.cs.history.opp_deck_generation_births.insert(
                         *entity_id,
                         super::session::DeckGenerationBirth {
                             controller: *controller,
                             actor,
+                            creator_proxy: None,
                         },
                     );
                 }
@@ -936,13 +1381,16 @@ impl Tracker {
                 controller,
                 deck_observation: crate::events::LiveDeckReveal::Confirmed,
                 ..
-            } => self.note_deck_known(
-                *entity_id,
-                *controller,
-                card_id,
-                DeckKnownSource::Reveal,
-                None,
-            ),
+            } => {
+                self.move_repackaged_box(*entity_id, *controller, card_id);
+                self.note_deck_known(
+                    *entity_id,
+                    *controller,
+                    card_id,
+                    DeckKnownSource::Reveal,
+                    None,
+                );
+            }
             PowerEvent::Reveal {
                 entity_id,
                 card_id,
@@ -973,6 +1421,11 @@ impl Tracker {
                 zone,
             } => self.on_joust(*entity_id, card_id, *controller, zone),
             PowerEvent::DeckShuffled { player_id } => self.clear_deck_order(*player_id),
+            PowerEvent::DeckTopToBottom {
+                controller,
+                entity_id,
+                card_id,
+            } => self.move_deck_top_to_bottom(*controller, *entity_id, card_id),
             PowerEvent::DrawnSpellCopies {
                 controller,
                 source_entity_id,
@@ -995,8 +1448,15 @@ impl Tracker {
                 controller,
                 card_id,
                 creator_entity_id,
+                cast_seq,
             } => {
-                self.note_shuffled_spell_cast(*entity_id, *controller, card_id, *creator_entity_id);
+                self.note_shuffled_spell_cast(
+                    *entity_id,
+                    *controller,
+                    card_id,
+                    *creator_entity_id,
+                    *cast_seq,
+                );
             }
             PowerEvent::EnemyDeckEffectResult {
                 source_card_id,
@@ -1076,6 +1536,52 @@ impl Tracker {
                     }
                 }
             }
+            PowerEvent::RelicCast {
+                controller,
+                entity_id,
+                card_id,
+                cast_seq,
+                total_observed,
+                xymox,
+            } => self.record_relic_cast(
+                *controller,
+                *entity_id,
+                card_id,
+                *cast_seq,
+                *total_observed,
+                xymox.as_ref(),
+            ),
+            PowerEvent::HandDiscoveryResult {
+                source,
+                source_card_id,
+                play_seq,
+                controller,
+                cards,
+            } => self.record_hand_discovery(*source, source_card_id, *play_seq, *controller, cards),
+            PowerEvent::SymphonyResolved {
+                controller,
+                source_entity_id,
+                play_seq,
+                movement_entity_id,
+                selected,
+                shuffled,
+            } => {
+                if self.is_opponent_controller(*controller) {
+                    self.cs
+                        .history
+                        .opp_shuffle_choices
+                        .entry((*source_entity_id, *play_seq))
+                        .or_default()
+                        .insert(
+                            *movement_entity_id,
+                            super::session::ShuffleOutcome {
+                                source: "ETC_085",
+                                selected: selected.clone(),
+                                shuffled: shuffled.clone(),
+                            },
+                        );
+                }
+            }
             PowerEvent::DiscoverShuffleResult {
                 controller,
                 source_entity_id,
@@ -1134,30 +1640,8 @@ impl Tracker {
                 controller,
                 card_id,
                 edge,
-            } => {
-                // 效果改写了该牌的顺序，旧的绝对序号不能在下次揭示时覆盖新的边缘信息。
-                self.cs.history.deck_positions.shift_remove(entity_id);
-                self.note_deck_known(
-                    *entity_id,
-                    *controller,
-                    card_id,
-                    DeckKnownSource::Reveal,
-                    Some(DeckPosition::Named(*edge)),
-                );
-                let known = if *controller == self.cs.my_player_id {
-                    &mut self.cs.history.deck_known.mine
-                } else {
-                    &mut self.cs.history.deck_known.opp
-                };
-                if let Some(index) = known.get_index_of(entity_id) {
-                    let target = if *edge == hm_contract::types::DeckPositionNamed::Top {
-                        0
-                    } else {
-                        known.len() - 1
-                    };
-                    known.move_index(index, target);
-                }
-            }
+                observed_cost,
+            } => self.note_deck_edge(*entity_id, *controller, card_id, *edge, *observed_cost),
             PowerEvent::ActionCheckpoint {
                 entity_id,
                 block_seq,
@@ -1190,12 +1674,14 @@ impl Tracker {
                 controller,
                 target_entity_id,
                 hand_positions,
+                refreshed_costs,
             } => self.on_power_block_end(PowerBlockEndEv {
                 entity_id: *entity_id,
                 card_id,
                 controller: *controller,
                 target_entity_id: *target_entity_id,
                 hand_positions,
+                refreshed_costs,
             }),
             // 白名单特效的 `SUB_SPELL_END`（黑角烧牌账，`block_source.rs`）
             PowerEvent::SubSpellEnd {
@@ -1229,6 +1715,7 @@ impl Tracker {
                     | PowerEvent::Reveal { .. }
                     | PowerEvent::ControlChange { .. }
                     | PowerEvent::DeckEdge { .. }
+                    | PowerEvent::DeckTopToBottom { .. }
                     | PowerEvent::Joust { .. }
             )
         {
@@ -1300,6 +1787,11 @@ impl Tracker {
                 card_id,
                 controller,
                 ..
+            }
+            | PowerEvent::DeckTopToBottom {
+                entity_id: Some(entity_id),
+                card_id,
+                controller,
             } => known(entity_id, *controller, card_id, None),
             PowerEvent::Joust {
                 entity_id,
@@ -1341,16 +1833,77 @@ impl Tracker {
 
     /* ═══════════ POWER 块结束 ═══════════ */
 
-    /// 白名单卡牌（解析器 `POWER_BLOCK_END_CARD_IDS`）的 POWER 块结束：按卡号分派，每张卡一个独立函数。
+    /// 白名单卡牌（解析器 `POWER_BLOCK_END_CARD_IDS`）的 POWER 块结束，按卡号分派。
     /// 塔雅 `MEND_304` 仍在解析器白名单里，但计次改读游戏给的玩家标签 `EXTRA_ANIMAL_COMPANION`（4629，
     /// `on_player_tag`），这里不再数她的块。
     fn on_power_block_end(&mut self, ev: PowerBlockEndEv<'_>) {
         match strip_set_prefix(ev.card_id) {
             MOTHER => self.note_mother_discount(&ev),
+            WHISPERS_OF_THE_OLD_GODS if self.cs.game.in_game && ev.controller > 0 => {
+                let history = &mut self.cs.history;
+                let reduction = if ev.controller == self.cs.my_player_id {
+                    &mut history.old_god_cost_reduction.mine
+                } else {
+                    &mut history.old_god_cost_reduction.opp
+                };
+                *reduction = reduction.saturating_add(2);
+                for entity in ev.refreshed_costs {
+                    if let Some(read) = history.old_god_cost_reads.get_mut(entity) {
+                        if read.controller == ev.controller {
+                            read.reduction = *reduction;
+                        }
+                    }
+                }
+            }
             _ => {
                 // 其它白名单卡各加一臂、各一个独立函数
             }
         }
+    }
+
+    /// The game-wide reduction is a cost fallback for a known face in hand or deck.
+    pub(super) fn old_god_cost_reduction(&self, side: MatchSide, card_id: &str) -> i64 {
+        let reduction = match side {
+            MatchSide::Me => self.cs.history.old_god_cost_reduction.mine,
+            MatchSide::Opp => self.cs.history.old_god_cost_reduction.opp,
+        };
+        if reduction > 0
+            && self
+                .rules
+                .counter_table_contains(super::rules_api::CounterTable::OldGodIds, card_id)
+        {
+            reduction
+        } else {
+            0
+        }
+    }
+
+    /// An observed cost already includes every reduction at its observation boundary.
+    pub(super) fn observed_old_god_cost(
+        &self,
+        side: MatchSide,
+        entity: i64,
+        card_id: &str,
+        cost: i64,
+    ) -> i64 {
+        let reduction = self.old_god_cost_reduction(side, card_id);
+        if reduction == 0 {
+            return cost;
+        }
+        let Some(read) = self
+            .cs
+            .history
+            .old_god_cost_reads
+            .get(&entity)
+            .filter(|read| {
+                read.cost == cost
+                    && (read.controller == self.cs.my_player_id) == (side == MatchSide::Me)
+            })
+        else {
+            return cost;
+        };
+        cost.saturating_sub(reduction.saturating_sub(read.reduction).max(0))
+            .max(0)
     }
 
     /// 纯净圣母 `BE_036`「战吼：使你手牌中的一张牌法力值消耗减少 (5)，向左右依次递减 (1)」

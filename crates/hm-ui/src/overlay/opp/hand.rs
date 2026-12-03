@@ -146,6 +146,8 @@ pub(super) fn packed(c: &OppHandCardVM) -> bool {
         && c.generation_cost.is_none()
         && c.minimum_discovered_cost.is_none()
         && c.discovered_printed_cost.is_none()
+        && c.generated_printed_cost.is_none()
+        && c.transformed_printed_cost.is_none()
         && c.selected_dark_gifts.as_ref().is_none_or(Vec::is_empty)
         && c.unchosen_options.as_ref().is_none_or(Vec::is_empty)
         && c.possible_cards.as_ref().is_none_or(Vec::is_empty)
@@ -159,7 +161,11 @@ pub(in crate::overlay) fn hidden_hand_cost(tr: Tr, card: &OppHandCardVM) -> Opti
     if let Some(minimum) = card.minimum_discovered_cost {
         return Some(format!("≥{minimum}"));
     }
-    if let Some(cost) = card.discovered_printed_cost {
+    if let Some(cost) = card
+        .discovered_printed_cost
+        .or(card.generated_printed_cost)
+        .or(card.transformed_printed_cost)
+    {
         return Some(cost.to_string());
     }
     card.previous_printed_cost
@@ -185,8 +191,13 @@ pub(in crate::overlay) fn hand_cost_tip(tr: Tr, card: &OppHandCardVM) -> Vec<(St
             "overlay.minimumDiscoveredCost",
             card.minimum_discovered_cost,
         ),
+        ("overlay.generatedPrintedCost", card.generated_printed_cost),
         (cost_label, card.generation_cost),
         ("overlay.previousPrintedCost", card.previous_printed_cost),
+        (
+            "overlay.transformedPrintedCost",
+            card.transformed_printed_cost,
+        ),
     ]
     .into_iter()
     .filter_map(|(key, cost)| Some((tr.get(key), cost?.to_string())))
@@ -209,6 +220,9 @@ pub(in crate::overlay) fn hand_generation_stats_tip(
     }
     let [attack, health] = card.generation_stat_bonus?;
     let label = if card.known_card_type.as_deref() == Some("WEAPON") {
+        if health == 0 {
+            return Some((tr.get("overlay.oppHandWeaponAttack"), format!("{attack:+}")));
+        }
         "overlay.oppHandWeaponBonus"
     } else {
         "overlay.oppHandGenerationBonus"
@@ -362,13 +376,21 @@ pub(super) fn hand_row(tr: Tr, c: &OppHandCardVM) -> HandRow {
         )
     } else {
         let cost = hidden_hand_cost(tr, c);
+        let wide = cost
+            .as_ref()
+            .is_some_and(|s| s.chars().count() > 2 || s.chars().any(|ch| !ch.is_ascii_digit()));
         (
             None,
-            match c.known_rarity.as_deref() {
-                Some("COMMON") => "gem known-rarity r-common",
-                Some("RARE") => "gem known-rarity r-rare",
-                Some("EPIC") => "gem known-rarity r-epic",
-                Some("LEGENDARY") => "gem known-rarity r-legendary",
+            match (c.known_rarity.as_deref(), wide) {
+                (Some("COMMON"), true) => "gem gem-wide known-rarity r-common",
+                (Some("RARE"), true) => "gem gem-wide known-rarity r-rare",
+                (Some("EPIC"), true) => "gem gem-wide known-rarity r-epic",
+                (Some("LEGENDARY"), true) => "gem gem-wide known-rarity r-legendary",
+                (Some("COMMON"), false) => "gem known-rarity r-common",
+                (Some("RARE"), false) => "gem known-rarity r-rare",
+                (Some("EPIC"), false) => "gem known-rarity r-epic",
+                (Some("LEGENDARY"), false) => "gem known-rarity r-legendary",
+                (_, true) => "gem gem-wide",
                 _ if cost.is_some() => "gem",
                 _ => "gem r-unknown back",
             },
@@ -1074,5 +1096,59 @@ mod tests {
             ..OppHandCardVM::default()
         };
         assert_eq!(pool_flag(card.possible_cards.as_ref()), Some("1"));
+    }
+
+    /// 生成/变形后的牌面费用直接显示数字（不误标「原n」）；变形前牌面费用才标「原n」，超 2 字符时挂 `gem-wide`。
+    #[test]
+    fn hidden_printed_costs_keep_accurate_label_and_wide_gem() {
+        let tr = tr_with(&[
+            ("overlay.previousPrintedCostShort", "原{n}"),
+            ("overlay.generatedPrintedCost", "生成牌的牌面费用"),
+            ("overlay.transformedPrintedCost", "变形后的牌面费用"),
+            ("overlay.previousPrintedCost", "变形前牌面费用"),
+        ]);
+        let generated = OppHandCardVM {
+            generated_printed_cost: Some(10),
+            ..OppHandCardVM::default()
+        };
+        let gen_row = hand_row(tr, &generated);
+        assert_eq!((gen_row.gem_class, gen_row.gem.as_str()), ("gem", "10"));
+
+        let transformed = OppHandCardVM {
+            transformed_printed_cost: Some(8),
+            ..OppHandCardVM::default()
+        };
+        let tr_row = hand_row(tr, &transformed);
+        assert_eq!((tr_row.gem_class, tr_row.gem.as_str()), ("gem", "8"));
+
+        let prev_short = OppHandCardVM {
+            previous_printed_cost: Some(5),
+            ..OppHandCardVM::default()
+        };
+        let prev_short_row = hand_row(tr, &prev_short);
+        assert_eq!(
+            (prev_short_row.gem_class, prev_short_row.gem.as_str()),
+            ("gem gem-wide", "原5")
+        );
+
+        let min_cost = OppHandCardVM {
+            minimum_discovered_cost: Some(5),
+            ..OppHandCardVM::default()
+        };
+        let min_row = hand_row(tr, &min_cost);
+        assert_eq!(
+            (min_row.gem_class, min_row.gem.as_str()),
+            ("gem gem-wide", "≥5")
+        );
+
+        let previous = OppHandCardVM {
+            previous_printed_cost: Some(10),
+            ..OppHandCardVM::default()
+        };
+        let prev_row = hand_row(tr, &previous);
+        assert_eq!(
+            (prev_row.gem_class, prev_row.gem.as_str()),
+            ("gem gem-wide", "原10")
+        );
     }
 }

@@ -81,7 +81,6 @@ pub enum SettingKind {
 pub const SETTING_SCHEMA: &[(&str, SettingKind)] = &[
     ("lang", SettingKind::Lang),
     ("overlayEnabled", SettingKind::Bool),
-    ("overlayPreview", SettingKind::Bool),
     ("overlayScale", SettingKind::Num),
     ("overlayOpacity", SettingKind::Num),
     ("overlayFontScale", SettingKind::Num),
@@ -175,7 +174,7 @@ pub const SETTING_SCHEMA: &[(&str, SettingKind)] = &[
     ("skinSemanticScheme", SettingKind::Enum),
     ("skinAdvancedJson", SettingKind::Json),
     ("onboardingDone", SettingKind::Bool),
-    ("onboardingStep", SettingKind::Num),
+    ("onboardingModeSelected", SettingKind::Bool),
     ("uiMode", SettingKind::Enum),
     ("prevSettingsSnapshot", SettingKind::Json),
     ("overlayHintsSeen", SettingKind::Num),
@@ -226,7 +225,6 @@ pub const SETTING_NUM_RANGES: &[(&str, f64, f64, bool)] = &[
     ("httpOverlayPort", 1024.0, 65535.0, true),
     ("skinBgMask", 0.3, 0.9, false),
     ("skinBgBlur", 0.0, 20.0, false),
-    ("onboardingStep", 0.0, 5.0, true),
     ("overlayHintsSeen", 0.0, 9.0, true),
     // 备份占用上限（GB）：0 = 不限，上限 200；步长 0.5 只在设置页控件上（宿主不按步长取整）
     ("backupQuotaGb", 0.0, 200.0, false),
@@ -334,7 +332,7 @@ pub fn clamp_setting_num(key: &str, value: &Value) -> Option<f64> {
 /// 净化后的数值落进设置表时的 JSON 形态。
 ///
 /// **整值必须写成整数**：`Value::from(4.0_f64)` 出 `4.0`，而 `AppSettings` 里 `httpOverlayPort` /
-/// `onboardingStep` / `overlayHintsSeen` 是 `i64`，`4.0` 反序列化直接报 `invalid type: floating point`，
+/// `overlayHintsSeen` 是 `i64`，`4.0` 反序列化直接报 `invalid type: floating point`，
 /// hm-app `SettingsStore::typed` 整份回落出厂值——追踪器会拿着一份假设置跑（引擎装配时真实发生过）。
 #[must_use]
 fn setting_num_value(n: f64) -> Value {
@@ -694,7 +692,22 @@ pub fn sanitize_settings_patch(raw: &Value) -> Map<String, Value> {
 /// 磁盘设置加载的净化。
 #[must_use]
 pub fn sanitize_stored_settings(raw: &Value) -> Map<String, Value> {
-    sanitize_settings(raw, false)
+    let mut out = sanitize_settings(raw, false);
+    // 旧 v3 存档迁移：原 `onboardingStep`（3 = 已选模式，4 = 仅演示过，5 = 两者都完成）
+    // 替换为布尔键 `onboardingModeSelected` 且未升版本号；读盘时保留已完成模式选择的记录。
+    if !out.contains_key("onboardingModeSelected") {
+        let legacy_step = raw.get("onboardingStep").and_then(|v| {
+            v.as_i64().or_else(|| {
+                v.as_f64()
+                    .filter(|n| n.is_finite() && n.fract() == 0.0)
+                    .map(|n| n as i64)
+            })
+        });
+        if matches!(legacy_step, Some(3 | 5)) {
+            out.insert("onboardingModeSelected".to_string(), Value::from(true));
+        }
+    }
+    out
 }
 
 /// 广播给渲染层的设置：密钥换成占位符，空密钥保持空串。
@@ -834,15 +847,8 @@ pub fn couple_tray_patch(current: &Map<String, Value>, patch: &mut Map<String, V
     }
 }
 
-/// 托盘菜单里有勾选态的键（改一项要整表重建）。`overlayPreview` / `onboardingDone` 决定首启预览的临时解锁
-/// （U2，hm-app `SettingsStore::click_through_locked`），「锁定鼠标穿透」的勾选跟着变。
-pub const SETTINGS_TRAY_MENU_KEYS: [&str; 5] = [
-    "overlayEnabled",
-    "clickThroughLocked",
-    "lang",
-    "overlayPreview",
-    "onboardingDone",
-];
+/// 影响托盘菜单显示的设置键。
+pub const SETTINGS_TRAY_MENU_KEYS: [&str; 3] = ["overlayEnabled", "clickThroughLocked", "lang"];
 /// 任一热键改动都要整组重注册。
 pub const SETTINGS_HOTKEY_KEYS: [&str; 7] = [
     "hotkeyToggleOverlay",
@@ -1292,7 +1298,7 @@ mod tests {
             json!(1024)
         );
         assert_eq!(
-            patch(json!({"onboardingStep": 3.4}))["onboardingStep"],
+            patch(json!({"overlayHintsSeen": 3.4}))["overlayHintsSeen"],
             json!(3)
         );
         // 非有限数整体丢弃
@@ -1820,5 +1826,34 @@ mod tests {
             vec![("prevSettingsSnapshot", 16 * 1024, 16 * 1024 + 1)]
         );
         assert!(super::oversized_json_settings(&json!([])).is_empty());
+    }
+
+    /// 旧 v3 存档迁移：legacy `onboardingStep` 为 3 或 5 时保留已完成模式选择；0 与 4 保持未选。
+    #[test]
+    fn legacy_onboarding_step_migrates_mode_selected() {
+        for (step, want_selected) in [(0, false), (3, true), (4, false), (5, true)] {
+            let clean = sanitize_stored_settings(&json!({
+                "settingsVersion": 3,
+                "onboardingDone": false,
+                "onboardingStep": step,
+            }));
+            assert_eq!(
+                clean.get("onboardingModeSelected").and_then(Value::as_bool),
+                want_selected.then_some(true),
+                "legacy step={step}"
+            );
+        }
+        // 新键显式存在时以新键为准，不被旧键覆盖
+        let explicit = sanitize_stored_settings(&json!({
+            "settingsVersion": 3,
+            "onboardingModeSelected": false,
+            "onboardingStep": 5,
+        }));
+        assert_eq!(
+            explicit
+                .get("onboardingModeSelected")
+                .and_then(Value::as_bool),
+            Some(false)
+        );
     }
 }

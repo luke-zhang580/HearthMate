@@ -11,6 +11,7 @@
 
 use std::path::PathBuf;
 
+use hm_contract::types::MatchSide;
 use hm_core::cards_db::CardData;
 use hm_core::deckstring::{encode_deckstring, DeckDefinition};
 use hm_core::events::PowerEvent;
@@ -45,6 +46,7 @@ fn cards() -> Vec<CardData> {
         card("RLK_803", 84003, "MINION", &[]),
         card("TTN_481", 98223, "MINION", &[]),
         card("GDB_128", 111_301, "MINION", &["DEMON"]),
+        card("GDB_854", 110_940, "MINION", &["BEAST"]),
         card("GAME_005", 1746, "SPELL", &[]),
         card("TLC_COIN2", 9001, "SPELL", &[]),
         card("S_INIT", 9101, "SPELL", &[]),
@@ -141,6 +143,25 @@ fn cast(id: i64) -> String {
 
 fn summon(id: i64) -> String {
     format!(">PLAY {id} 0\n@{id} z=PLAY\n.\n")
+}
+
+#[test]
+fn uluu_keeps_its_origin_when_its_hand_trigger_refreshes_its_choices() {
+    for (player, creator, query) in [(1, 80, "TTN_481"), (2, 81, "^TTN_481")] {
+        let start = opening(1, "") + SOURCES + &generate(creator, player, &[(90, "GDB_854", "M")]);
+        for (actor, definition, expected) in [
+            (90, "!90 GDB_854\n:TAG_NOT_SET=0", "GDB_854"),
+            (creator, "!90 GDB_854", "?"),
+            (90, "TRANSFORMING_ENTITY - Id=90 CardID=GDB_854", "?"),
+            (90, "!90 M_GEN\n:t=M", "?"),
+        ] {
+            let flow = format!(
+                "{start}@1 STEP=MAIN_START_TRIGGERS\n>TRIGGER {actor} 0\n{definition}\n.\n{}",
+                summon(90),
+            );
+            check(&[(&flow, &[(query, expected)])]);
+        }
+    }
 }
 
 /// 打出后在块内被反制（CANT_PLAY 别名），进坟场。
@@ -495,6 +516,72 @@ fn each_family_applies_its_own_type_race_and_self_rule() {
             ("RLK_803", "S_GEN"),
         ],
     )]);
+}
+
+#[test]
+fn archimonde_played_row_keeps_the_demons_played_before_each_battlecry() {
+    for chunk in [1, usize::MAX] {
+        let (mut t, mut p) = start();
+        let setup = opening(1, "")
+            + SOURCES
+            + &generate(
+                81,
+                2,
+                &[
+                    (90, "D_GEN", "M"),
+                    (91, "A_GEN", "M"),
+                    (92, "GDB_128", "M"),
+                    (93, "GDB_128", "M"),
+                ],
+            )
+            + &summon(90);
+        scenario::power(&mut p, &mut t, &setup, chunk);
+        let query = scenario::ctx(MatchSide::Opp, None);
+        let played = |t: &Tracker| {
+            let row = t.opponent_row_details("GDB_128", Some(&query));
+            let mut pool: Vec<_> = row
+                .dynamic
+                .expect("known history before the battlecry")
+                .cards
+                .into_iter()
+                .map(|card| card.card_id)
+                .collect();
+            pool.sort();
+            let summons: Vec<_> = row
+                .played_summons
+                .into_iter()
+                .map(|card| card.card_id)
+                .collect();
+            (pool, summons)
+        };
+        scenario::power(
+            &mut p,
+            &mut t,
+            ">PLAY 92 0\n@92 z=PLAY\n>POWER 92 0\n+94 D_GEN\n:t=M\n:p=2\n:z=PLAY\n:CREATOR=92\n.\n.\n",
+            chunk,
+        );
+        let first_battlecry = (vec!["D_GEN".to_owned()], vec!["D_GEN".to_owned()]);
+        assert_eq!(played(&t), first_battlecry);
+
+        scenario::power(&mut p, &mut t, &summon(91), chunk);
+        assert_eq!(played(&t), first_battlecry);
+        let hand =
+            t.card_related_context("GDB_128", Some(&scenario::ctx(MatchSide::Opp, Some(93))));
+        let mut hand_pool: Vec<_> = hand
+            .dynamic
+            .expect("current hand copy has its own preview")
+            .cards
+            .into_iter()
+            .map(|card| card.card_id)
+            .collect();
+        hand_pool.sort();
+        assert_eq!(hand_pool, ["A_GEN", "D_GEN", "GDB_128"]);
+
+        scenario::power(&mut p, &mut t, &summon(93), chunk);
+        let (pool, summons) = played(&t);
+        assert_eq!(pool, ["A_GEN", "D_GEN", "GDB_128"]);
+        assert!(summons.is_empty());
+    }
 }
 
 #[test]

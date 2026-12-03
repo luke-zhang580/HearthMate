@@ -15,6 +15,15 @@ use std::sync::{Arc, Mutex, RwLock};
 
 pub type ArenaClassTable = IndexMap<String, ArenaCardCloudStat>;
 pub const ARENA_CLASS_FETCH_COOLDOWN_MS: i64 = 30 * 60 * 1000;
+
+/// 同一职业和统计窗内，两个赛制可独立补表。
+#[derive(Debug, Clone, Default)]
+struct ArenaClassRequests {
+    key: String,
+    normal: Option<u64>,
+    underground: Option<u64>,
+}
+
 /// 云统计的内存态（各表、时间戳与退避状态收在一起）。
 #[derive(Debug, Clone, Default)]
 pub struct CloudState {
@@ -23,6 +32,7 @@ pub struct CloudState {
     pub bg_trinkets: Option<Arc<IndexMap<String, super::bg_trinkets::BgTrinketCloudStat>>>,
     pub arena_cards: Option<Arc<ArenaClassTable>>,
     pub arena_ug_cards: Option<Arc<ArenaClassTable>>,
+    pub arena_hero_guides: Option<Arc<super::arena_guides::ArenaHeroGuides>>,
     pub arena_class_normal: Option<Arc<IndexMap<String, ArenaClassCloudStat>>>,
     pub arena_class_ug: Option<Arc<IndexMap<String, ArenaClassCloudStat>>>,
     /// Windows of the two class overview tables, which can refresh independently.
@@ -31,8 +41,7 @@ pub struct CloudState {
     /// 职业分表：`职业键 → 卡表`，按当前英雄职业按需拉。
     pub arena_by_class_normal: IndexMap<String, Arc<ArenaClassTable>>,
     pub arena_by_class_ug: IndexMap<String, Arc<ArenaClassTable>>,
-    /// 在途的职业分表拉取键（`职业@时间切片`）；空 = 没有在跑的。
-    pub arena_class_fetch_key: String,
+    arena_class_requests: ArenaClassRequests,
     /// 同键补拉也有独立编号：整轮刷新失效旧请求后，晚到结果不能冒充下一次认领。
     arena_class_request_id: u64,
     pub arena_class_time_slice: String,
@@ -123,6 +132,7 @@ fn same_arena_inputs(a: &CloudState, b: &CloudState) -> bool {
     a.arena_patch_start_ms == b.arena_patch_start_ms
         && same(&a.arena_cards, &b.arena_cards)
         && same(&a.arena_ug_cards, &b.arena_ug_cards)
+        && same(&a.arena_hero_guides, &b.arena_hero_guides)
         && same(&a.arena_class_normal, &b.arena_class_normal)
         && same(&a.arena_class_ug, &b.arena_class_ug)
         && a.arena_class_normal_time == b.arena_class_normal_time
@@ -133,6 +143,34 @@ fn same_arena_inputs(a: &CloudState, b: &CloudState) -> bool {
 }
 
 impl CloudState {
+    fn clear_arena_class_cards(&mut self) {
+        self.arena_by_class_normal.clear();
+        self.arena_by_class_ug.clear();
+        self.arena_class_requests = ArenaClassRequests::default();
+        self.arena_class_request_id = self.arena_class_request_id.wrapping_add(1);
+    }
+
+    fn select_arena_stats_window(&mut self, time: &str) -> bool {
+        if self.arena_class_time_slice == time {
+            return false;
+        }
+        // Both modes' global fallbacks must belong to the active window, even if only
+        // a class request or one mode's refresh has reached the new window.
+        self.arena_cards = None;
+        self.arena_ug_cards = None;
+        self.arena_class_normal = None;
+        self.arena_class_ug = None;
+        self.arena_class_normal_time.clear();
+        self.arena_class_ug_time.clear();
+        self.clear_arena_class_cards();
+        self.arena_class_failed_at.retain(|key, _| {
+            key.rsplit_once('@')
+                .is_some_and(|(_, window)| window == time)
+        });
+        self.arena_class_time_slice = time.to_owned();
+        true
+    }
+
     /// 每次应用云统计设置（`configure`）时重置内存态：保留榜单及其取数状态、发现池 id 与装配文件，
     /// 职业分表请求编号递增以作废旧请求；其余表、时间戳与退避恢复缺省。
     fn reset(&mut self) {
@@ -198,12 +236,14 @@ struct Inner {
     meta_revision: i64,
     leaderboard_revision: i64,
     refreshing: bool,
+    // None while a hero-choice request is in flight for this configuration.
+    arena_guides_due: Option<i64>,
     constructed_due: i64,
 }
 
 #[derive(Debug)]
 pub struct CloudService {
-    inner: Mutex<Inner>,
+    inner: Arc<Mutex<Inner>>,
     published: RwLock<Arc<CloudSnapshot>>,
 }
 
@@ -216,14 +256,58 @@ struct CloudRound {
     arena_patch_start_ms: Option<i64>,
 }
 
+#[derive(Debug)]
+pub struct ArenaGuideFetch {
+    generation: u64,
+    claimed_at: i64,
+    service: CloudStatsService,
+    release: Option<Arc<Mutex<Inner>>>,
+}
+
+impl Drop for ArenaGuideFetch {
+    fn drop(&mut self) {
+        let Some(inner) = self.release.take() else {
+            return;
+        };
+        let mut inner = lock(&inner);
+        if inner.generation == self.generation && inner.arena_guides_due.is_none() {
+            inner.arena_guides_due = Some(self.claimed_at);
+        }
+    }
+}
+
 /// 认领身份由领域生成，宿主只能把作业交回服务执行。
 #[derive(Debug)]
 pub struct ArenaClassFetch {
     round: CloudRound,
     requested: (bool, bool),
     class_ctx: String,
+    time: String,
     key: String,
     request_id: u64,
+    release: Option<Arc<Mutex<Inner>>>,
+}
+
+impl Drop for ArenaClassFetch {
+    fn drop(&mut self) {
+        let Some(inner) = self.release.take() else {
+            return;
+        };
+        let mut inner = lock(&inner);
+        if inner.generation != self.round.generation {
+            return;
+        }
+        let active = &mut inner.state.arena_class_requests;
+        if active.key != self.key {
+            return;
+        }
+        if self.requested.0 && active.normal == Some(self.request_id) {
+            active.normal = None;
+        }
+        if self.requested.1 && active.underground == Some(self.request_id) {
+            active.underground = None;
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -263,7 +347,7 @@ impl CloudService {
             meta: Arc::clone(&meta),
         });
         Self {
-            inner: Mutex::new(Inner {
+            inner: Arc::new(Mutex::new(Inner {
                 config,
                 generation: 0,
                 fetcher,
@@ -273,8 +357,9 @@ impl CloudService {
                 meta_revision: 0,
                 leaderboard_revision: 0,
                 refreshing: false,
+                arena_guides_due: Some(0),
                 constructed_due: 0,
-            }),
+            })),
             published: RwLock::new(snapshot),
         }
     }
@@ -342,6 +427,7 @@ impl CloudService {
         inner.config = config;
         inner.generation += 1;
         inner.state.reset();
+        inner.arena_guides_due = Some(0);
         inner.constructed_due = 0;
         let demo = inner.config.demo_mode;
         let meta = Arc::make_mut(&mut inner.meta);
@@ -575,7 +661,7 @@ impl CloudService {
         now: i64,
         match_archetype: Option<CompleteDeckMatcher<'_>>,
     ) -> CloudRefreshEffects {
-        let mut round = {
+        let (mut round, arena_window_at_start) = {
             let mut inner = lock(&self.inner);
             if !inner.config.enabled {
                 return CloudRefreshEffects::default();
@@ -587,7 +673,10 @@ impl CloudService {
                 return CloudRefreshEffects::default();
             }
             inner.refreshing = true;
-            Self::round(&inner, now)
+            (
+                Self::round(&inner, now),
+                inner.state.arena_class_time_slice.clone(),
+            )
         };
         let _claim = RefreshClaim(self);
         let input = round.input.clone();
@@ -607,6 +696,7 @@ impl CloudService {
         if !input.format.is_empty() {
             resolved.constructed_format = Some(input.format.clone());
         }
+        let arena_time = resolved.arena_time_slice.as_deref().unwrap_or("last-patch");
         c.configure_slice(&resolved);
         let bg = c.bg_hero_stats(http);
         // 饰品统计（`enabled` 为假时服务直接返回 None，不出网）
@@ -666,6 +756,11 @@ impl CloudService {
         let state = &mut inner.state;
         let current_input = state.constructed_input.key() == input_key;
         let current_format = state.constructed_input.format == input.format;
+        // A class request can cross the time boundary while this older round downloads.
+        // Newly fetched patch metadata can move the window; old responses cannot move it back.
+        let arena_window_is_current = state.arena_class_time_slice == arena_time
+            || state.arena_class_time_slice == arena_window_at_start
+            || state.arena_patch_start_ms != patch_date_ms;
         if current_input {
             state.constructed_fetch_complete = true;
         }
@@ -673,8 +768,14 @@ impl CloudService {
             current_input && constructed.stats.as_ref().is_some_and(|m| !m.is_empty());
         let sizes = CloudFetchSizes {
             bg: bg.as_ref().map_or(0, IndexMap::len),
-            arena: arena.as_ref().map_or(0, IndexMap::len),
-            arena_ug: arena_ug.as_ref().map_or(0, IndexMap::len),
+            arena: arena
+                .as_ref()
+                .filter(|_| arena_window_is_current)
+                .map_or(0, IndexMap::len),
+            arena_ug: arena_ug
+                .as_ref()
+                .filter(|_| arena_window_is_current)
+                .map_or(0, IndexMap::len),
             archetypes: if current_format {
                 archetypes.as_ref().map_or(0, IndexMap::len)
             } else {
@@ -708,12 +809,36 @@ impl CloudService {
                 effects.arena_changed = true;
             }
         }
+        let has_arena_cards = arena.is_some() || arena_ug.is_some();
+        let has_arena_data = has_arena_cards || arena_class.is_some() || arena_class_ug.is_some();
+        if arena_window_is_current && has_arena_data {
+            let changed_window = state.select_arena_stats_window(arena_time);
+            // A successful global refresh may mean missing class slices are available again.
+            if has_arena_cards && !changed_window {
+                state.clear_arena_class_cards();
+                state.arena_class_failed_at.clear();
+            }
+            if let Some(table) = arena {
+                state.arena_cards = Some(Arc::new(table));
+            }
+            if let Some(table) = arena_ug {
+                state.arena_ug_cards = Some(Arc::new(table));
+            }
+            if let Some(table) = arena_class {
+                state.arena_class_normal = Some(Arc::new(table));
+                state.arena_class_normal_time = arena_time.to_owned();
+            }
+            if let Some(table) = arena_class_ug {
+                state.arena_class_ug = Some(Arc::new(table));
+                state.arena_class_ug_time = arena_time.to_owned();
+            }
+        }
         if outcome.action == CloudRoundAction::RetryAll {
             state.retry.next_delay_ms();
-            tracing::warn!("[cloud] 本轮全失败，进入退避重试");
+            tracing::warn!("[cloud] 本轮主统计未就绪，进入退避重试");
             // 可能是系统代理刚变（开机自启早于代理软件）——下一轮出网前立即重新比对
             effects.recheck_proxy = true;
-            // 退避、降级及补丁事实一起发布；大表仍共享上一份。
+            // 退避、降级、补丁和已提交的竞技场数据一起发布；无新竞技场数据时保留上一时间窗统计。
             inner.revision += 1;
             self.publish(&inner);
             return effects;
@@ -723,34 +848,6 @@ impl CloudService {
         }
         if bg_trinkets.is_some() {
             state.bg_trinkets = bg_trinkets.map(Arc::new);
-        }
-        let fresh_arena_tables = arena.is_some() || arena_ug.is_some();
-        let arena_time = resolved.arena_time_slice.as_deref().unwrap_or("last-patch");
-        if arena.is_some() {
-            state.arena_cards = arena.map(Arc::new);
-        }
-        if arena_ug.is_some() {
-            state.arena_ug_cards = arena_ug.map(Arc::new);
-        }
-        if arena_class.as_ref().is_some_and(|m| !m.is_empty()) {
-            state.arena_class_normal = arena_class.map(Arc::new);
-            state.arena_class_normal_time = arena_time.to_owned();
-        }
-        if arena_class_ug.as_ref().is_some_and(|m| !m.is_empty()) {
-            state.arena_class_ug = arena_class_ug.map(Arc::new);
-            state.arena_class_ug_time = arena_time.to_owned();
-        }
-        // 新一轮全职业表到手时职业分表一并作废，
-        // 随后由 `ensure_arena_class_stats` 按当前英雄职业重拉。整轮都没拿到新数据
-        // 就别清——清了只是把上一轮的好数据丢掉，下一轮照样拉不到。
-        if fresh_arena_tables {
-            state.arena_by_class_normal.clear();
-            state.arena_by_class_ug.clear();
-            state.arena_class_fetch_key.clear();
-            state.arena_class_request_id = state.arena_class_request_id.wrapping_add(1);
-            state.arena_class_time_slice = arena_time.to_owned();
-            // 新一轮全局表到手：上游可能已补上职业表，冷却一并作废（至多 12 h 一次）
-            state.arena_class_failed_at.clear();
         }
         if current_format && archetypes.is_some() {
             state.archetypes = archetypes.map(Arc::new);
@@ -808,7 +905,66 @@ impl CloudService {
 }
 
 impl CloudService {
+    pub fn claim_arena_guides(&self, now: i64) -> Option<ArenaGuideFetch> {
+        let mut inner = lock(&self.inner);
+        if !inner.config.enabled || inner.arena_guides_due? > now {
+            return None;
+        }
+        inner.arena_guides_due = None;
+        Some(ArenaGuideFetch {
+            generation: inner.generation,
+            claimed_at: now,
+            service: inner.fetcher.clone(),
+            release: Some(Arc::clone(&self.inner)),
+        })
+    }
+
+    pub fn refresh_arena_guides(
+        &self,
+        mut job: ArenaGuideFetch,
+        http: &dyn HttpClient,
+        now: i64,
+    ) -> bool {
+        // A new configuration can issue its own request while this one is downloading.
+        job.service.enabled = true;
+        let loaded = job.service.arena_hero_guides(http);
+        let mut inner = lock(&self.inner);
+        job.release = None;
+        if inner.generation != job.generation {
+            return false;
+        }
+        inner.fetcher.absorb_round(job.service.clone(), false);
+        let retry = now + super::parse::CLOUD_STATS_RETRY_MS;
+        inner.arena_guides_due = Some(
+            loaded
+                .as_ref()
+                .and_then(|(_, until)| *until)
+                .unwrap_or(retry),
+        );
+        let Some((guides, _)) = loaded else {
+            return false;
+        };
+        if inner.state.arena_hero_guides.as_deref() == Some(&guides) {
+            return false;
+        }
+        inner.state.arena_hero_guides = Some(Arc::new(guides));
+        inner.revision += 1;
+        self.publish(&inner);
+        true
+    }
+
     pub fn claim_arena_class_fetch(&self, class_ctx: &str, now: i64) -> Option<ArenaClassFetch> {
+        self.claim_arena_class_fetch_for_mode(class_ctx, None, now)
+    }
+
+    pub fn claim_arena_class_fetch_for_mode(
+        &self,
+        class_ctx: &str,
+        mode: Option<hm_contract::types::ArenaMode>,
+        now: i64,
+    ) -> Option<ArenaClassFetch> {
+        use hm_contract::types::ArenaMode;
+
         let mut inner = lock(&self.inner);
         let Inner {
             config: cfg,
@@ -828,33 +984,40 @@ impl CloudService {
         );
         let time = slice.arena_time_slice.as_deref().unwrap_or("last-patch");
         let key = format!("{class_ctx}@{time}");
-        let unclaimed = |state: &CloudState| {
-            let same_time = state.arena_class_time_slice == time;
-            let cooling = |mode: &str| {
-                same_time
-                    && state
-                        .arena_class_failed_at
-                        .get(&format!("{mode}|{key}"))
-                        .is_some_and(|at| now - *at < ARENA_CLASS_FETCH_COOLDOWN_MS)
-            };
-            let need_normal = (!same_time || !state.arena_by_class_normal.contains_key(class_ctx))
-                && !cooling("arena");
-            let need_ug = (!same_time || !state.arena_by_class_ug.contains_key(class_ctx))
-                && !cooling("underground");
-            ((need_normal || need_ug) && state.arena_class_fetch_key != key)
-                .then_some((need_normal, need_ug))
+        let same_time = state.arena_class_time_slice == time;
+        let same_key = state.arena_class_requests.key == key;
+        let cooling = |mode: &str| {
+            state
+                .arena_class_failed_at
+                .get(&format!("{mode}|{key}"))
+                .is_some_and(|at| now - *at < ARENA_CLASS_FETCH_COOLDOWN_MS)
         };
-        let requested = unclaimed(state)?;
-        let changed_window = state.arena_class_time_slice != time;
-        if changed_window {
-            state.arena_by_class_normal.clear();
-            state.arena_by_class_ug.clear();
-            state.arena_class_failed_at.clear();
-            state.arena_class_time_slice = time.to_string();
+        let need_normal = mode != Some(ArenaMode::Underground)
+            && !(same_key && state.arena_class_requests.normal.is_some())
+            && (!same_time || !state.arena_by_class_normal.contains_key(class_ctx))
+            && !cooling("arena");
+        let need_ug = mode != Some(ArenaMode::Normal)
+            && !(same_key && state.arena_class_requests.underground.is_some())
+            && (!same_time || !state.arena_by_class_ug.contains_key(class_ctx))
+            && !cooling("underground");
+        if !need_normal && !need_ug {
+            return None;
         }
         state.arena_class_request_id = state.arena_class_request_id.wrapping_add(1);
         let request_id = state.arena_class_request_id;
-        state.arena_class_fetch_key.clone_from(&key);
+        let active = &mut state.arena_class_requests;
+        if active.key != key {
+            *active = ArenaClassRequests {
+                key: key.clone(),
+                ..Default::default()
+            };
+        }
+        if need_normal {
+            active.normal = Some(request_id);
+        }
+        if need_ug {
+            active.underground = Some(request_id);
+        }
 
         let mut service = fetcher.clone();
         service.enabled = cfg.enabled;
@@ -867,14 +1030,13 @@ impl CloudService {
                 input: state.constructed_input.clone(),
                 arena_patch_start_ms: state.arena_patch_start_ms,
             },
-            requested,
+            requested: (need_normal, need_ug),
             class_ctx: class_ctx.to_string(),
+            time: time.to_owned(),
             key,
             request_id,
+            release: Some(Arc::clone(&self.inner)),
         };
-        if changed_window {
-            inner.revision += 1;
-        }
         self.publish(&inner);
         Some(job)
     }
@@ -882,11 +1044,12 @@ impl CloudService {
     /// 成功装表、失败记冷却；先验证认领仍有效，旧补表不改变当前数据或端点状态。
     pub fn finish_arena_class_fetch(
         &self,
-        fetch: ArenaClassFetch,
+        mut fetch: ArenaClassFetch,
         fetched: (Option<ArenaClassTable>, Option<ArenaClassTable>),
         now: i64,
     ) -> bool {
         let mut inner = lock(&self.inner);
+        fetch.release = None;
         let Inner {
             config: cfg,
             generation,
@@ -897,8 +1060,10 @@ impl CloudService {
         if *generation != fetch.round.generation {
             return false;
         }
-        if state.arena_class_request_id != fetch.request_id
-            || state.arena_class_fetch_key != fetch.key
+        let active = &mut state.arena_class_requests;
+        if active.key != fetch.key
+            || (fetch.requested.0 && active.normal != Some(fetch.request_id))
+            || (fetch.requested.1 && active.underground != Some(fetch.request_id))
         {
             return false;
         }
@@ -914,10 +1079,27 @@ impl CloudService {
                 slice.arena_time_slice.as_deref().unwrap_or("last-patch")
             )
         {
-            state.arena_class_fetch_key.clear();
+            *active = ArenaClassRequests::default();
             return false;
         }
-        cloud.absorb_round(fetch.round.service, false);
+        if fetch.requested.0 {
+            active.normal = None;
+        }
+        if fetch.requested.1 {
+            active.underground = None;
+        }
+        cloud.absorb_round(fetch.round.service.clone(), false);
+        let has_nonempty = (fetch.requested.0 && fetched.0.as_ref().is_some_and(|m| !m.is_empty()))
+            || (fetch.requested.1 && fetched.1.as_ref().is_some_and(|m| !m.is_empty()));
+        if has_nonempty && state.arena_class_time_slice != fetch.time {
+            // 新时间窗的数据实际落地时再切换时间窗并清旧窗表，避免认领期或离线失败清空已有统计；
+            // 同时保留同一新时间窗下另一条仍在途的兄弟请求槽位。
+            let preserved_active = state.arena_class_requests.clone();
+            let preserved_req_id = state.arena_class_request_id;
+            state.select_arena_stats_window(&fetch.time);
+            state.arena_class_requests = preserved_active;
+            state.arena_class_request_id = preserved_req_id;
+        }
         let mut changed = false;
         for (mode, wanted, table) in [
             ("arena", fetch.requested.0, fetched.0),
@@ -943,7 +1125,6 @@ impl CloudService {
                 }
             }
         }
-        state.arena_class_fetch_key.clear();
         if changed {
             inner.revision += 1;
         }

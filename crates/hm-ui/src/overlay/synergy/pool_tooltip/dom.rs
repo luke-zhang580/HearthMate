@@ -10,7 +10,7 @@ use wasm_bindgen::JsCast;
 use web_sys::{Document, Element};
 
 use super::anchor::AnchorPlacement;
-use super::{Group, PlayedContent, TooltipState};
+use super::{Group, PlayedContent, StatsDisplay, TooltipState};
 use crate::components::card_art_pool_face;
 
 /// 捕获阶段监听容器内 `<img>` 加载失败事件，原地替换为缺图文字节点。
@@ -51,18 +51,28 @@ impl Drop for PoolPageObserver {
 }
 
 #[inline(never)]
-fn anchor_css(anchor: Option<&AnchorPlacement>, auto_bottom: bool) -> String {
-    let Some(a) = anchor else {
-        return String::new();
+fn apply_anchor(el: &Element, anchor: Option<&AnchorPlacement>, auto_bottom: bool) {
+    let Some(el) = el.dyn_ref::<web_sys::HtmlElement>() else {
+        return;
     };
-    let mut out = format!(
-        "left:{};right:{};top:{};--hm-pool-width:{};--hm-pool-height:{};",
-        a.left, a.right, a.top, a.width, a.height
-    );
-    if auto_bottom {
-        out.push_str("bottom:auto;");
+    let empty = AnchorPlacement::default();
+    let placement = anchor.unwrap_or(&empty);
+    for (name, value) in [
+        ("left", placement.left.as_str()),
+        ("right", placement.right.as_str()),
+        ("top", placement.top.as_str()),
+        ("--hm-pool-width", placement.width.as_str()),
+        ("--hm-pool-height", placement.height.as_str()),
+    ] {
+        crate::overlay::layout::write_style(el, name, value);
     }
-    out
+    if auto_bottom {
+        crate::overlay::layout::write_style(
+            el,
+            "bottom",
+            if anchor.is_some() { "auto" } else { "" },
+        );
+    }
 }
 
 #[inline(never)]
@@ -92,7 +102,7 @@ fn append_card_dom(
     tr: crate::i18n::Tr,
     card: Option<&CardLiteVM>,
     lang: &str,
-    show_summon_stats: bool,
+    stats_display: Option<StatsDisplay>,
 ) {
     let Some(card) = card else {
         if let Ok(back) = doc.create_element("div") {
@@ -110,7 +120,7 @@ fn append_card_dom(
     let Some(art) = make_face_el(doc, &card.card_id, &label, lang) else {
         return;
     };
-    let annotation = card
+    let cost_annotation = card
         .retained_cost
         .map(|cost| tr.fmt("pop.retainedHandCost", &[("n", &cost.to_string())]))
         .or_else(|| {
@@ -120,20 +130,66 @@ fn append_card_dom(
         .or_else(|| {
             card.generation_discount
                 .map(|amount| tr.fmt("pop.generatedDiscount", &[("n", &amount.to_string())]))
-        })
-        .or_else(|| {
-            card.attack
-                .zip(card.health)
-                .filter(|_| show_summon_stats)
-                .map(|(attack, health)| format!("{attack}/{health}"))
         });
-    if let Some(stats) = annotation {
-        if let (Ok(wrap), Ok(span)) = (doc.create_element("div"), doc.create_element("span")) {
+    let stat_bonus = (|| {
+        let ([attack, health], full_label, bonus_label) = if let Some(bonus) = card.finale_bonus {
+            (
+                bonus,
+                "pop.finaleGeneratedStats",
+                "pop.finaleGeneratedBonus",
+            )
+        } else {
+            (
+                card.generation_stat_bonus?,
+                "pop.generatedStats",
+                "pop.generatedBonus",
+            )
+        };
+        let bonus = format!("{attack:+}/{health:+}");
+        let base = card.attack.zip(card.health);
+        Some(match base {
+            Some((a, h)) => {
+                let stats = format!("{}/{}", a.saturating_add(attack), h.saturating_add(health));
+                tr.fmt(full_label, &[("bonus", &bonus), ("stats", &stats)])
+            }
+            None => tr.fmt(bonus_label, &[("bonus", &bonus)]),
+        })
+    })();
+    let stats = stats_display.and_then(|display| match (card.attack, card.health) {
+        (Some(attack), Some(health)) => Some(format!("{attack}/{health}")),
+        (Some(attack), None) => Some(tr.fmt("pop.summonAttackOnly", &[("n", &attack.to_string())])),
+        (None, Some(health)) => Some(tr.fmt("pop.summonHealthOnly", &[("n", &health.to_string())])),
+        (None, None) if display == StatsDisplay::OnSummon => Some(tr.get("pop.summonStatsUnknown")),
+        (None, None) => None,
+    });
+    let uncertainty = (card.unconfirmed_self_candidate == Some(true))
+        .then(|| tr.get("pop.unconfirmedSelfCandidate"));
+    if cost_annotation.is_some() || stat_bonus.is_some() || stats.is_some() || uncertainty.is_some()
+    {
+        if let Ok(wrap) = doc.create_element("div") {
             wrap.set_class_name("hm-pool-summon");
-            span.set_class_name("hm-pool-summon-stats");
-            span.set_text_content(Some(&stats));
+            if let Some(display) =
+                stats_display.filter(|_| card.attack.is_some() || card.health.is_some())
+            {
+                let tip_key = match display {
+                    StatsDisplay::OnSummon => "pop.summonStatsAtCreation",
+                    StatsDisplay::OnTransform => "pop.transformStatsAtChange",
+                };
+                let _ = wrap.set_attribute("data-tip", &tr.get(tip_key));
+            }
             let _ = wrap.append_child(&art);
-            let _ = wrap.append_child(&span);
+            for label in cost_annotation
+                .iter()
+                .chain(&stat_bonus)
+                .chain(&stats)
+                .chain(&uncertainty)
+            {
+                if let Ok(span) = doc.create_element("span") {
+                    span.set_class_name("hm-pool-summon-stats");
+                    span.set_text_content(Some(label));
+                    let _ = wrap.append_child(&span);
+                }
+            }
             let _ = grid.append_child(&wrap);
         }
     } else {
@@ -186,7 +242,7 @@ fn append_group_dom(
                     tr,
                     group.cards.get(i),
                     lang,
-                    group.show_summon_stats,
+                    group.stats_display,
                 );
             }
             let _ = section.append_child(&grid);
@@ -214,7 +270,7 @@ fn attach_page_sentinel(
         return;
     };
     let _ = sentinel.set_attribute("aria-hidden", "true");
-    let _ = sentinel.set_attribute("style", "height:1px");
+    sentinel.set_class_name("hm-pool-page-sentinel");
     let _ = section.append_child(&sentinel);
 
     let shown = Rc::new(Cell::new(initial));
@@ -222,7 +278,7 @@ fn attach_page_sentinel(
     let grid_cb = grid.clone();
     let sentinel_cb = sentinel.clone();
     let lang_cb = lang.to_owned();
-    let show_stats = group.show_summon_stats;
+    let stats_display = group.stats_display;
     let callback = Closure::<dyn FnMut(js_sys::Array)>::new(move |entries: js_sys::Array| {
         let hit = entries.iter().any(|entry| {
             entry
@@ -240,7 +296,7 @@ fn attach_page_sentinel(
         shown.set(end);
         if let Some(doc) = crate::bridge::document() {
             for i in start..end {
-                append_card_dom(&doc, &grid_cb, tr, cards.get(i), &lang_cb, show_stats);
+                append_card_dom(&doc, &grid_cb, tr, cards.get(i), &lang_cb, stats_display);
             }
         }
         if end >= count {
@@ -255,7 +311,7 @@ fn attach_page_sentinel(
         });
     } else {
         for i in initial..count {
-            append_card_dom(doc, grid, tr, group.cards.get(i), lang, show_stats);
+            append_card_dom(doc, grid, tr, group.cards.get(i), lang, stats_display);
         }
         let _ = sentinel.set_attribute("hidden", "");
     }
@@ -299,12 +355,7 @@ pub(super) fn update_hover_style(s: &TooltipState) {
     } else {
         s.opp_anchor.as_ref()
     };
-    let css = anchor_css(anchor, true);
-    if css.is_empty() {
-        let _ = el.remove_attribute("style");
-    } else {
-        let _ = el.set_attribute("style", &css);
-    }
+    apply_anchor(el, anchor, true);
 }
 
 #[inline(never)]
@@ -359,6 +410,11 @@ pub(super) fn render_hover_dom(s: &mut TooltipState) {
     } else {
         s.hover.clone()
     };
+    let paired = groups_list.len() == 2
+        && groups_list
+            .iter()
+            .all(|group| group.cards.len().saturating_add(group.unknown) == 1);
+    let _ = el.toggle_attribute_with_force("data-paired", paired);
     for group in &groups_list {
         append_group_dom(
             &doc,
@@ -377,12 +433,7 @@ pub(super) fn update_played_style(s: &TooltipState) {
     let Some(el) = s.played_el.as_ref() else {
         return;
     };
-    let css = anchor_css(s.played_anchor.as_ref(), false);
-    if css.is_empty() {
-        let _ = el.remove_attribute("style");
-    } else {
-        let _ = el.set_attribute("style", &css);
-    }
+    apply_anchor(el, s.played_anchor.as_ref(), false);
 }
 
 #[inline(never)]

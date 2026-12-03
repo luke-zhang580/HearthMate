@@ -1222,6 +1222,7 @@ mod tests {
             attached: true,
             arena_draft: Some(hm_memory::protocol::ArenaDraft {
                 choices: Some(s(&["Default", "m_actor", "CS2_029"])),
+                underground_active: Some(false),
                 ..Default::default()
             }),
             bg_shop: Some(s(&["Default", "m_minions"])),
@@ -1232,9 +1233,11 @@ mod tests {
         assert_eq!(vm.offsets_suspect, Some(true));
         assert!(vm.bg_shop.is_none());
         assert!(vm.arena_choices.is_none());
+        assert!(vm.arena_selection_mode.is_none());
         assert!(vm.hover_card_id.is_none());
         // 锁存放掉之后照常采信
         let vm = super::mem_reader_vm(&frame, false);
+        assert_eq!(vm.arena_selection_mode, Some(ArenaMode::Normal));
         assert_eq!(vm.bg_shop.map(|v| v.len()), Some(2));
     }
 

@@ -79,6 +79,30 @@ fn run(parts: &[&[&str]]) -> Vec<PowerEvent> {
     out
 }
 
+#[test]
+fn anonymous_mulligan_binds_a_late_name_only_to_one_observed_controller() {
+    let picked = "D 10:00:01.0000000 GameState.DebugPrintEntitiesChosen() - id=7 Player=Alice#111 EntitiesCount=0";
+    let offers = [
+        "D 10:00:00.0000000 GameState.DebugPrintEntityChoices() - id=7 Player=UNKNOWN HUMAN PLAYER TaskList= ChoiceType=MULLIGAN CountMin=0 CountMax=3",
+        "D 10:00:00.0000000 GameState.DebugPrintEntityChoices() -   Entities[0]=[entityName=Card id=201 zone=DECK zonePos=0 cardId= player=1]",
+    ];
+    let conflict = "D 10:00:00.0000000 GameState.DebugPrintEntityChoices() -   Entities[1]=[entityName=Card id=202 zone=DECK zonePos=0 cardId= player=2]";
+    let names = |records: Vec<PowerEvent>| {
+        records
+            .into_iter()
+            .filter_map(|ev| match ev {
+                PowerEvent::PlayerName { player_id, name } => Some((player_id, name)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names(run(&[HEAD, &offers, &[picked]])),
+        [(1, "Alice#111".to_owned())]
+    );
+    assert!(names(run(&[HEAD, &offers, &[conflict, picked]])).is_empty());
+}
+
 fn game_over(events: &[PowerEvent]) -> (String, Option<String>, bool) {
     events
         .iter()

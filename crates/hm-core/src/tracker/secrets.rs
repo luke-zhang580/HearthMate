@@ -230,6 +230,11 @@ impl Tracker {
         let action = if wisdomball {
             // End-of-turn weapon casts have their own source and no hand PLAY.
             None
+        } else if crate::card_id::strip_set_prefix(source) == crate::card_id::PERJURY {
+            let Some(seq) = ev.block_ctx.related_pool_trigger_seq else {
+                return;
+            };
+            Some(CreatorPoolAction::Trigger(seq))
         } else if let Some((seq, replaced)) = &ev.block_ctx.orion_secret_trigger {
             Some(CreatorPoolAction::SecretTrigger {
                 seq: *seq,

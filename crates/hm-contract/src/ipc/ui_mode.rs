@@ -12,9 +12,9 @@ use super::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UiModeSource {
-    /// 首启第 5 步：写 `uiMode` + `onboardingStep`（点亮第 5 步那一位）；引导未完成时才连带改模块开关与计数器表
+    /// 首启第 4 步：写 `uiMode` + `onboardingModeSelected`；引导未完成时才连带改模块开关与计数器表
     Onboarding,
-    /// 设置页模式开关：每次都写 `uiMode` + 模块开关 + 计数器表，不碰 `onboardingStep`
+    /// 设置页模式开关：每次都写 `uiMode` + 模块开关 + 计数器表，不碰 `onboardingModeSelected`
     #[default]
     Settings,
 }
@@ -33,9 +33,6 @@ ipc_contract! {
     pub struct SetUiModeRequest {
         pub mode: crate::types::UiMode,
         pub source: UiModeSource,
-        /// 渲染层本会话已发出、尚未回流的「第 4 步预览完成」写入；只在 `onboarding` 时读
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub preview_done: Option<bool>,
         /// 计数器表的待确认写入层；缺省为空
         #[serde(default)]
         pub pending_counter_modes: Vec<CounterModeOverride>,

@@ -1,9 +1,9 @@
 {
   "schema": "hearthmate.rules.startDeckGroups/1",
-  "gameBuild": "256589",
+  "gameBuild": "258741",
   "generatedAt": "2026-11-07",
-  "src": "Firestone 19.3.2 libs/game-state/src/lib/related-cards/dynamic-pools.ts canIncludeStarcraftFaction / canIncludeCthun / canIncludeGalakrond / canIncludeImbue / canIncludeHerald (installed bundle unpacked by thread G, 2026-11-07); members = hsdata CardDefs 256589 collectible cards with tag 3633 (C'Thun group), 3623 (Galakrond group) plus DRG_099 (Firestone GALAKROND mechanic), IMBUE 3626 / HERALD 4309 (Tag or ReferencedTag), ZERG 3457 / PROTOSS 3469 / TERRAN 3458, equal to the collectible members in Firestone 19.3.2 reference data; generatable exceptions SC_405 / SC_406 / SC_409 per Firestone (https://x.com/RidiculousHat/status/1880304533978661025)",
-  "verified": "2026-11-07",
+  "src": "Firestone 19.3.2 libs/game-state/src/lib/related-cards/dynamic-pools.ts canIncludeStarcraftFaction / canIncludeCthun / canIncludeGalakrond / canIncludeImbue / canIncludeHerald (installed bundle unpacked by thread G, 2026-11-07); members = hsdata CardDefs 256589 collectible cards with tag 3633 (C'Thun group), 3623 (Galakrond group) plus DRG_099 (Firestone GALAKROND mechanic), IMBUE 3626 / HERALD 4309 (Tag or ReferencedTag), ZERG 3457 / PROTOSS 3469 / TERRAN 3458, equal to the collectible members in Firestone 19.3.2 reference data; generatable exceptions SC_405 / SC_406 / SC_409 per Firestone (https://x.com/RidiculousHat/status/1880304533978661025). Build 258741 CardDefs and installed Firestone 19.5.8 agree on all seven groups. The three generation exceptions are unchanged",
+  "verified": "2026-12-02",
   "alwaysGeneratable": [
     "SC_405",
     "SC_406",

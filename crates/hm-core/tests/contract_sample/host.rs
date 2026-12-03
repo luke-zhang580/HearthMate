@@ -15,7 +15,7 @@ use hm_contract::types::{
 };
 use indexmap::IndexMap;
 
-use super::map;
+use super::{map, ui_text};
 
 pub(super) fn hs() -> HsVM {
     HsVM {
@@ -145,6 +145,7 @@ pub(super) fn hs() -> HsVM {
             arena_package_popup: Some(vec![
                 "EX1_050".into(),
             ]),
+            arena_selection_mode: None,
             offsets_suspect: Some(false),
             hover_card_id: Some("CS2_029".into()),
             hover_context: Some(hm_contract::types::CardQueryContext {
@@ -228,12 +229,15 @@ pub(super) fn hs() -> HsVM {
                     name: "火球术".into(),
                     cost: 4,
                     wr: Some(56.5),
+                    class_tier: Some("A".into()),
+                    class_guide: Some(ui_text("arena.classGuide")),
                     hero_power_global: Some(ArenaPowerSample { wr: 51.5, n: 2400 }),
                     wr_kind: Some(ArenaWrKind::Deck),
                     wr_tone: Some(WrTone::High),
                     n: Some(1200),
                     pick_rate: Some(41.2),
                     pick_rate_high_wins: Some(48.1),
+                    high_win_threshold: Some(6),
                     pick_rate_impact: Some(6.9),
                     offered_n: Some(3000),
                     wr_lower_bound: Some(54.1),
@@ -260,6 +264,7 @@ pub(super) fn hs() -> HsVM {
             ],
             source: ArenaOfferSource::Memory,
             hero_power_choice: Some(true),
+            power_baseline: Some(ui_text("arena.powerBaseline")),
             stats_mode: Some(ArenaStatsMode::Underground),
             stats_context: Some(ArenaStatContext::Mage),
             class_wr: Some(51.5),

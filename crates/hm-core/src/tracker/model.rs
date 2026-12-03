@@ -2,7 +2,7 @@
 
 use indexmap::{IndexMap, IndexSet};
 
-use crate::cards_db::{CardData, CardsDb};
+use crate::cards_db::{CardData, CardsDb, RuneCost};
 use crate::collate::{compare_card_name, compare_key};
 use crate::events::PlayResolution;
 use crate::rules::deck_affect::{PlayerEffectMode, PlayerEffectRule};
@@ -255,6 +255,26 @@ impl std::ops::Deref for PlayTimeline {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct UldirRuneProgress {
+    pub runes_played: RuneCost,
+    pub known_since_entry: bool,
+    pub entered_in_block: Option<i64>,
+}
+
+impl UldirRuneProgress {
+    pub fn observe_play(&mut self, cost: Option<RuneCost>) {
+        let Some(cost) = cost else {
+            self.known_since_entry = false;
+            return;
+        };
+        let seen = &mut self.runes_played;
+        seen.blood = seen.blood.max(cost.blood);
+        seen.frost = seen.frost.max(cost.frost);
+        seen.unholy = seen.unholy.max(cost.unholy);
+    }
+}
+
 /// 场上持续物一条。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct EffectEntry {
@@ -270,6 +290,9 @@ pub struct EffectEntry {
     pub damage: Option<i64>,
     pub atk: Option<i64>,
     pub cooldown: Option<i64>,
+    /// Controller and turn of a public Fire bonus flag on Erupting Volcano.
+    pub(in crate::tracker) fire_bonus_turn: Option<(i64, i64)>,
+    pub(in crate::tracker) uldir_runes: Option<UldirRuneProgress>,
 }
 
 // 战棋结构（`BgHeroEntry` / `BgBoardSnap` / `BgMinionCombat` / `BG_BOARDS_MAX` 等）
@@ -621,12 +644,11 @@ fn lookup_dbf_in(
     None
 }
 
-/// 把牌库已知牌表转成 VM。
-#[must_use]
-pub fn deck_known_vms(
+pub(super) fn deck_known_vms_with_cost(
     known: &IndexMap<i64, DeckKnownEntry>,
     cards: &dyn CardsDb,
     deck_count: i64,
+    cost_of: impl Fn(i64, &DeckKnownEntry, i64) -> i64,
 ) -> Vec<DeckKnownCardVM> {
     let mut out: Vec<DeckKnownCardVM> = Vec::new();
     for (&entity, entry) in known {
@@ -638,9 +660,7 @@ pub fn deck_known_vms(
             entity_id: Some(entity),
             card_id: entry.card_id.clone(),
             name: card.map_or_else(|| entry.card_id.clone(), |c| c.name.clone()),
-            cost: entry
-                .observed_cost
-                .unwrap_or_else(|| card.map_or(0, |c| c.cost)),
+            cost: cost_of(entity, entry, card.map_or(0, |face| face.cost)),
             rarity: card.and_then(|c| c.rarity.clone()),
             source: entry.source,
             position: match entry.position {
@@ -671,7 +691,7 @@ pub fn deck_known_vms(
 const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 
 /// 排序权重：牌库顶最前、牌库底最后，中间按原始序号。
-fn deck_known_order(position: Option<DeckPosition>) -> i64 {
+pub(super) fn deck_known_order(position: Option<DeckPosition>) -> i64 {
     match position {
         Some(DeckPosition::Named(DeckPositionNamed::Top)) => -1,
         Some(DeckPosition::Named(DeckPositionNamed::Bottom)) => MAX_SAFE_INTEGER,

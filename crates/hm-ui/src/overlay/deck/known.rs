@@ -42,7 +42,11 @@ pub(in crate::overlay) fn known_row(
     CardRowData {
         cost: c.cost,
         rarity: c.rarity.clone(),
-        name: c.name.clone(),
+        name: c
+            .name_text
+            .as_ref()
+            .map_or_else(|| c.name.clone(), |t| ui_text::render(tr, t, lang)),
+        source_chip: None,
         right,
         card_id: card_id_opt(&c.card_id),
         tip_kv,
@@ -172,5 +176,35 @@ mod tests {
             ..c
         };
         assert_eq!(known_row(tr, "zh-CN", &no_pos, true).tip_kv.len(), 1);
+    }
+
+    /// 对手面板带位置的 PlacedByEffect 只在右侧显示位置，不叠加来源芯片挤占卡名；完整来源留在键值提示中。
+    #[test]
+    fn opp_placed_by_effect_avoids_double_right_badge() {
+        let tr = tr_with(&[
+            ("overlay.deckKnown.placedByEffect", "卡牌效果置顶"),
+            ("overlay.deckPosTop", "牌库顶"),
+            ("overlay.deckKnownSource", "来源"),
+            ("overlay.deckKnownPosition", "位置"),
+        ]);
+        let c = DeckKnownCardVM {
+            card_id: "T1".to_owned(),
+            name: "未知恶魔（原始费用不小于5）".to_owned(),
+            cost: 5,
+            source: DeckKnownSource::PlacedByEffect,
+            source_text: Some(UiText::key("overlay.deckKnown.placedByEffect")),
+            position_text: Some(UiText::key("overlay.deckPosTop")),
+            ..DeckKnownCardVM::default()
+        };
+        let row = known_row(tr, "zh-CN", &c, false);
+        assert_eq!(row.source_chip, None);
+        assert_eq!(row.right, "牌库顶");
+        assert_eq!(
+            row.tip_kv,
+            vec![
+                ("来源".to_owned(), "卡牌效果置顶".to_owned()),
+                ("位置".to_owned(), "牌库顶".to_owned()),
+            ]
+        );
     }
 }

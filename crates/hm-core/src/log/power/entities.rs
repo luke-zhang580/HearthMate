@@ -28,6 +28,90 @@ fn forget_transformed_tags(entity: &mut HsEntity) {
 }
 
 impl PowerLogParser {
+    pub(super) fn conceal_kiljaeden_deck_birth(&mut self, def: &mut PendingEntityDefinition) {
+        let id = def.id;
+        if self.is_bg()
+            || !matches!(self.tag_of(id, "ZONE"), Some("DECK" | "SETASIDE"))
+            || !matches!(
+                self.tag_of(id, "CARDTYPE"),
+                None | Some("MINION" | "INVALID")
+            )
+        {
+            return;
+        }
+        use crate::card_id::{KILJAEDEN_PORTAL, KILJAEDEN_PORTAL_DBF};
+        let portal_creator = self.creator_card_id_of(id).map_or_else(
+            || self.tag_int(id, "CREATOR_DBID") == KILJAEDEN_PORTAL_DBF,
+            |creator| creator == KILJAEDEN_PORTAL,
+        );
+        let controller = self.controller_of(id);
+        let portal_trigger = self.play_stack.last().filter(|frame| {
+            frame.block_type == BlockType::Trigger
+                && self.card_id_str(frame.entity_id) == KILJAEDEN_PORTAL
+                && self.tag_of(frame.entity_id, "ZONE") == Some("PLAY")
+                && controller > 0
+                && controller == self.controller_of(frame.entity_id)
+        });
+        let inferred_creator = portal_trigger.filter(|frame| {
+            def.is_create
+                && def.origin_fresh
+                && !def.synthesized_snapshot
+                && !self.in_game_reset()
+                && self.tag_int(id, "CREATOR") <= 0
+                && matches!(self.tag_int(id, "CREATOR_DBID"), 0 | KILJAEDEN_PORTAL_DBF)
+                && matches!(self.tag_int(id, "DISPLAYED_CREATOR"), value if value == 0 || value == frame.entity_id)
+        });
+        let private_definition =
+            def.is_create || def.synthesized_snapshot || portal_trigger.is_some();
+        if !(inferred_creator.is_some() || portal_creator && private_definition) {
+            return;
+        }
+        if let Some(frame) = inferred_creator {
+            // The opponent's log can omit CREATOR from a fresh portal entity.
+            // Keep the physical trigger as its source when this card is drawn.
+            let source = frame.entity_id.to_string();
+            self.write_tag(id, "CREATOR", &source);
+            self.note_origin_tag(id, "CREATOR", &source);
+        }
+        // The portal generates its deck through private definitions. A later
+        // SHOW outside that creation can still reveal this same entity.
+        if let Some(entity) = self.entity_mut(id) {
+            entity.card_id.clear();
+            entity.concealed_face = true;
+            forget_hand_face_tags(entity, true);
+        }
+        self.pending_cost_reads.shift_remove(&id);
+        def.revealed = false;
+        def.live_deck_reveal = false;
+    }
+
+    pub(super) fn conceal_rafaam_hand(
+        &mut self,
+        id: i64,
+        controller: i64,
+        cause: crate::events::HandTransformCause,
+    ) {
+        let Some(entity) = self.entity_mut(id) else {
+            return;
+        };
+        entity.card_id.clear();
+        entity.origin.identity_changed = true;
+        entity.concealed_face = true;
+        entity.rewind_discarded_card_id = None;
+        forget_hand_face_tags(entity, false);
+        forget_transformed_tags(entity);
+        // The origin may still describe the old face, e.g. a Whizbang deck.
+        entity.origin.creator = None;
+        for tag in ["CREATOR", "CREATOR_DBID", CREATOR_CARDID_TAG] {
+            entity.tags.shift_remove(tag);
+        }
+        self.emit(PowerEvent::HiddenHandTransform {
+            entity_id: id,
+            controller,
+            cause: Some(cause),
+        });
+    }
+
     /// A public hand-shift trigger can have no CHANGE_ENTITY in the opponent's log.
     pub(super) fn record_shifting_roll(
         &mut self,
@@ -52,6 +136,7 @@ impl PowerLogParser {
             cause: Some(crate::events::HandTransformCause::HandTrigger {
                 source,
                 mirror: Self::mirror_roll(effect, seq),
+                imposter: effect.and_then(crate::events::HandImposter::from_card),
             }),
         });
     }
@@ -107,6 +192,7 @@ impl PowerLogParser {
         Some(crate::events::HandTransformCause::HandTrigger {
             source,
             mirror: Self::mirror_roll(effect, frame.seq),
+            imposter: effect.and_then(crate::events::HandImposter::from_card),
         })
     }
 
@@ -304,6 +390,8 @@ impl PowerLogParser {
         self.freeze_creator_card_ids(&doomed_set);
         self.entities.retain(|id, _| !doomed_set.contains(id));
         self.terminal_since.retain(|id, _| !doomed_set.contains(id));
+        self.pending_cost_reads
+            .retain(|id| !doomed_set.contains(id));
     }
 
     /// 回收前把 CREATOR→cardId 固化进引用方的实体快照。CREATOR 存的是创建者实体 id，
@@ -350,6 +438,32 @@ impl PowerLogParser {
 }
 
 impl PowerLogParser {
+    pub(super) fn open_entity_creation(&mut self, id: i64, card_id: &str) {
+        self.close_pending();
+        let prior = self.entities.get(&id);
+        let unset_zone = prior.is_none_or(|entity| !entity.tags.contains_key("ZONE"));
+        let fresh = prior.is_none() && id > self.origin_entity_high_water;
+        // A reconnect can repeat a creation record. Existing entities only emit
+        // a zone event when they move, or a reveal when their face is supplied.
+        let revealed = prior.is_some() && !card_id.is_empty() && self.card_id_str(id) != card_id;
+        self.ensure_entity(id);
+        if !card_id.is_empty() {
+            if let Some(entity) = self.entity_mut(id) {
+                entity.card_id = card_id.to_owned();
+                entity.concealed_face = false;
+            }
+        }
+        self.pending_entity = Some(PendingEntityDefinition {
+            id,
+            is_create: unset_zone,
+            origin_fresh: fresh,
+            synthesized_snapshot: self.synthesized_snapshot_active,
+            revealed,
+            zero_fill: self.live_definitions && !card_id.is_empty(),
+            ..Default::default()
+        });
+    }
+
     /// `FULL_ENTITY - Updating` / `SHOW_ENTITY` / `CHANGE_ENTITY` / `TRANSFORMING_ENTITY` 的头行：
     /// 按新 cardId 改写身份并开一个定义块。`TRANSFORMING_ENTITY` 不算完整定义（`full = false`）。
     pub(super) fn open_entity_update(
@@ -364,12 +478,52 @@ impl PowerLogParser {
             return;
         };
         let controller = self.controller_of(id);
+        let zone = self.tag_of(id, "ZONE");
+        let effect_depth = self.direct_effect_frames().len();
+        let opposing_hand = self.opponent_hand_can_transform(id, controller);
+        let golden_kobold = self.golden_kobold_hand_effect(id, controller);
+        let golden_replacement = changes_identity && full && golden_kobold.is_some();
+        let private_kobold_slot = opposing_hand
+            && golden_kobold.is_some()
+            && self.play_stack[effect_depth - 1]
+                .card()
+                .golden_kobold_replacements
+                .contains(&id);
+        let private_rafaam_face = self.local_player_id > 0
+            && controller > 0
+            && controller != self.local_player_id
+            && matches!(zone, Some("HAND" | "DECK"))
+            && self.play_stack[..effect_depth].last().is_some_and(|power| {
+                power.actor_controller == controller
+                    && power
+                        .card()
+                        .rafaam_replacements
+                        .as_ref()
+                        .is_some_and(|slots| slots.contains(&(id, zone == Some("HAND"))))
+            });
+        let new_card = if private_rafaam_face || private_kobold_slot {
+            ""
+        } else {
+            new_card
+        };
+        // Uluu's own in-hand trigger updates its options through a same-face
+        // CHANGE_ENTITY. The card keeps the provenance of the original entity.
+        let refreshes_uluu_choices = changes_identity
+            && full
+            && new_card == crate::card_id::ULUU
+            && self.card_id_str(id) == new_card
+            && zone == Some("HAND")
+            && controller > 0
+            && self.play_stack.last().is_some_and(|trigger| {
+                trigger.block_type == BlockType::Trigger
+                    && trigger.entity_id == id
+                    && trigger.actor_controller == controller
+            });
         if !new_card.is_empty()
             && self.tag_of(id, "ZONE") == Some("DECK")
             && (changes_identity || self.entities.get(&id).is_some_and(|e| e.concealed_face))
         {
-            if let Some(reveals) = self
-                .play_stack
+            if let Some(reveals) = self.play_stack[..effect_depth]
                 .last_mut()
                 .and_then(PlayFrame::card_opt_mut)
                 .and_then(|c| c.deck_transform_reveals.as_mut())
@@ -377,54 +531,67 @@ impl PowerLogParser {
                 reveals.push(id);
             }
         }
-        let opposing_hand = self.opponent_hand_can_transform(id, controller);
         use crate::events::{HandCostEffect, HandCostTransform, HandTransformCause};
-        let transformation = self
-            .play_stack
-            .last()
-            .filter(|frame| {
-                opposing_hand
-                    && frame.entity_id != id
-                    && frame.actor_controller == controller
-                    && matches!(frame.block_type, BlockType::Play | BlockType::Power)
-                    && self.controller_of(frame.entity_id) == controller
-            })
-            .and_then(|frame| {
-                let source = frame.entity_id;
-                let card = self.card_id_str(source);
-                let effect = match card {
-                    "RLK_545" => Some(HandCostEffect::EnergyShaper),
-                    "TTN_485" => Some(HandCostEffect::TheStarsAlign),
-                    crate::card_id::ALARASHI => None,
-                    _ => return None,
-                };
-                let play_seq = self.direct_deck_effect_play(source, card)?;
-                Some(match effect {
-                    None => HandTransformCause::Alarashi { source, play_seq },
-                    Some(effect) => HandTransformCause::RelativeCost(HandCostTransform {
-                        source,
-                        play_seq,
-                        effect,
-                        previous_cost: self
-                            .tag_of(id, "COST")
-                            .and_then(|v| v.parse().ok())
-                            .filter(|&n| n >= 0),
-                    }),
+        let other_transform = || {
+            self.play_stack
+                .last()
+                .filter(|frame| {
+                    opposing_hand
+                        && frame.entity_id != id
+                        && frame.actor_controller == controller
+                        && self.controller_of(frame.entity_id) == controller
                 })
-            })
-            .or_else(|| {
-                opposing_hand
-                    .then(|| self.known_shifting_trigger(id, controller))
-                    .flatten()
-            });
+                .and_then(|frame| {
+                    let source = frame.entity_id;
+                    let card = self.card_id_str(source);
+                    let effect = match card {
+                        "RLK_545" => Some(HandCostEffect::EnergyShaper),
+                        "TTN_485" => Some(HandCostEffect::TheStarsAlign),
+                        crate::card_id::ALARASHI => None,
+                        _ => return None,
+                    };
+                    let play_seq = self.direct_deck_effect_play(source, card)?;
+                    Some(match effect {
+                        None => HandTransformCause::Alarashi {
+                            source,
+                            play_seq,
+                            attack: None,
+                            health: None,
+                        },
+                        Some(effect) => HandTransformCause::RelativeCost(HandCostTransform {
+                            source,
+                            play_seq,
+                            effect,
+                            previous_cost: self
+                                .tag_of(id, "COST")
+                                .and_then(|v| v.parse().ok())
+                                .filter(|&n| n >= 0),
+                        }),
+                    })
+                })
+                .or_else(|| {
+                    opposing_hand
+                        .then(|| self.known_shifting_trigger(id, controller))
+                        .flatten()
+                })
+        };
+        let transformation = if golden_replacement && opposing_hand {
+            golden_kobold
+        } else {
+            other_transform()
+        };
         // The log may name a private transformation result inside the enclosing effect.
         let new_card = if transformation.is_some() {
             ""
         } else {
             new_card
         };
-        let revealed = !new_card.is_empty() && self.card_id_str(id) != new_card;
-        let hidden_hand_change = opposing_hand
+        let revealed =
+            !new_card.is_empty() && (self.card_id_str(id) != new_card || golden_replacement);
+        // Rafaam's opening POWER already invalidated these slots and bound their source.
+        let hidden_hand_change = !private_rafaam_face
+            && !private_kobold_slot
+            && opposing_hand
             && changes_identity
             && new_card.is_empty()
             && (full || transformation.is_some());
@@ -446,6 +613,7 @@ impl PowerLogParser {
         if revealed && !self.is_bg() {
             // 本实体挂起的打出以旧身份入场：Zone 与旧身份的揭示必须先于新身份发出
             self.flush_pending_play_zone_for(id);
+            self.observe_tome_translation(id, new_card, full && changes_identity);
         }
         let displayed_for_new_face = hidden_hand_change
             && self
@@ -462,12 +630,31 @@ impl PowerLogParser {
             None
         };
         if let Some(e) = entity {
-            e.origin.identity_changed |= changes_identity;
+            e.origin.identity_changed |= changes_identity && !refreshes_uluu_choices;
             if revealed || hidden_hand_change {
+                if changes_identity
+                    && (e.card_id == crate::card_id::BOTTLED_LIGHTBUGS
+                        || new_card == crate::card_id::BOTTLED_LIGHTBUGS)
+                {
+                    e.tags.shift_remove("TAG_SCRIPT_DATA_NUM_1");
+                    e.tags.shift_remove("2");
+                }
+                if changes_identity
+                    && (e.card_id == crate::card_id::COLOSSUS_OF_THE_COLD
+                        || new_card == crate::card_id::COLOSSUS_OF_THE_COLD)
+                {
+                    e.tags.shift_remove("TAG_SCRIPT_DATA_NUM_1");
+                }
                 e.card_id = new_card.to_owned();
                 e.concealed_face =
                     hidden_hand_change && (transformation.is_some() || e.concealed_face);
                 e.rewind_discarded_card_id = None;
+                if golden_replacement {
+                    e.origin.creator = None;
+                    for tag in ["CREATOR", "CREATOR_DBID", CREATOR_CARDID_TAG] {
+                        e.tags.shift_remove(tag);
+                    }
+                }
                 if hidden_hand_change {
                     forget_hand_face_tags(e, displayed_for_new_face);
                 }
@@ -476,7 +663,21 @@ impl PowerLogParser {
                 }
             }
         }
-        if hidden_hand_change {
+        if golden_replacement && hidden_hand_change {
+            self.play_stack[effect_depth - 1]
+                .card_mut()
+                .golden_kobold_replacements
+                .push(id);
+        }
+        if golden_replacement && controller == self.local_player_id {
+            // Clear the old hand observation before the replacement definition publishes its face.
+            self.emit(PowerEvent::HiddenHandTransform {
+                entity_id: id,
+                controller,
+                cause: golden_kobold,
+            });
+        }
+        let alarashi_transform = if hidden_hand_change {
             let cause = transformation.or_else(|| {
                 self.play_stack.last().and_then(|frame| {
                     let source = frame.entity_id;
@@ -485,28 +686,37 @@ impl PowerLogParser {
                     {
                         return None;
                     }
+                    let chalk_artist = crate::card_id::CHALK_ARTIST;
+                    if frame.block_type == BlockType::Power
+                        && self.card_id_str(source) == chalk_artist
+                    {
+                        return Some(HandTransformCause::ChalkArtist {
+                            source,
+                            play_seq: self.direct_deck_effect_play(source, chalk_artist)?,
+                        });
+                    }
                     if frame.block_type == BlockType::Trigger
                         && (source == id || self.tag_int(source, "ATTACHED") == id)
                     {
                         Some(HandTransformCause::HandTrigger {
                             source,
                             mirror: None,
+                            imposter: None,
                         })
                     } else {
                         None
                     }
                 })
             });
-            self.emit(PowerEvent::HiddenHandTransform {
-                entity_id: id,
-                controller,
-                cause,
-            });
-        }
+            self.emit_or_defer_hand_transform(id, controller, cause)
+        } else {
+            None
+        };
         self.pending_entity = Some(PendingEntityDefinition {
             id,
             revealed,
             identity_changed: revealed && changes_identity,
+            alarashi_transform,
             rewind_hidden_option: full
                 && new_card.is_empty()
                 && !changes_identity
@@ -524,6 +734,66 @@ impl PowerLogParser {
             },
             ..Default::default()
         });
+    }
+
+    fn golden_kobold_hand_effect(
+        &self,
+        target: i64,
+        controller: i64,
+    ) -> Option<crate::events::HandTransformCause> {
+        if controller <= 0
+            || self.local_player_id <= 0
+            || self.setup_phase
+            || self.mulligan_phase
+            || self.synthesized_snapshot_active
+            || self.tag_of(target, "ZONE") != Some("HAND")
+        {
+            return None;
+        }
+        let power = self.direct_effect_frames().last()?;
+        let source = power.entity_id;
+        if power.block_type != BlockType::Power
+            || source == target
+            || power.actor_controller != controller
+            || self.controller_of(source) != controller
+        {
+            return None;
+        }
+        let card = self.card_id_str(source);
+        let manager_token = match card {
+            crate::card_id::GOLDEN_KOBOLD => false,
+            crate::card_id::GOLDEN_KOBOLD_MANAGER => true,
+            _ => return None,
+        };
+        Some(crate::events::HandTransformCause::GoldenKobold {
+            source,
+            play_seq: self.direct_deck_effect_play(source, card)?,
+            manager_token,
+        })
+    }
+
+    fn emit_or_defer_hand_transform(
+        &mut self,
+        entity_id: i64,
+        controller: i64,
+        cause: Option<crate::events::HandTransformCause>,
+    ) -> Option<PendingAlarashiTransform> {
+        if let Some(crate::events::HandTransformCause::Alarashi {
+            source, play_seq, ..
+        }) = cause
+        {
+            return Some(PendingAlarashiTransform {
+                controller,
+                source,
+                play_seq,
+            });
+        }
+        self.emit(PowerEvent::HiddenHandTransform {
+            entity_id,
+            controller,
+            cause,
+        });
+        None
     }
 
     /// 是否 GameEntity / 玩家实体（其初始 ZONE 赋值不算区移动）。
@@ -578,8 +848,10 @@ impl PowerLogParser {
 
 impl PowerLogParser {
     pub(super) fn emit_entity_tag(&mut self, id: i64, tag: &str, value: &str) {
+        let cached_cost = tag == "COST" && !self.pending_cost_reads.shift_remove(&id);
         let ev = PowerEvent::EntityTag {
             pending_two_mana_cancelled: false,
+            cached_cost,
             entity_id: id,
             controller: self.tag_int(id, "CONTROLLER"),
             card_id: self.card_id_of(id),

@@ -89,8 +89,8 @@ use load::{load_bundled_snapshot_at, peek_bundled_snapshot_build, read_cards_cac
 
 mod pools;
 pub use pools::{
-    generation_restriction_waived, ARENA_GENERATION_RESTRICTED_IDS, GENERATION_RESTRICTED_IDS,
-    GENERATION_RESTRICTED_MECHANICS, UNGENERATABLE_SETS,
+    generatable_printing, generation_restriction_waived, ARENA_GENERATION_RESTRICTED_IDS,
+    GENERATION_RESTRICTED_IDS, GENERATION_RESTRICTED_MECHANICS, UNGENERATABLE_SETS,
 };
 
 mod related_queries;
@@ -125,8 +125,12 @@ pub const ARENA_SETS_37_0: [&str; 7] = [
     "EVENT",
 ];
 
-// 37.0's Arena rotation began on build 254477 and is unchanged in 37.0.2 (256589).
-const ARENA_ROTATION_37_0_BUILDS: std::ops::RangeInclusive<i64> = 254_477..=256_589;
+// The 37.0 Arena rotation started at 254477. Patch 37.2 (258741) changes draft
+// offering weights for Reign of the Black Empire while retaining that rotation.
+const ARENA_ROTATION_37_0_BUILDS: std::ops::RangeInclusive<i64> = 254_477..=258_741;
+
+// Blizzard removed Kith'ix from the draft pool in 37.0.2. Only the draft reference uses this rule.
+const ARENA_DRAFT_BANS_37_0_2: &[&str] = &["BE_090"];
 
 /// 发现池和磁盘缓存都可能仍是上一赛季；只有与官方轮换完全一致时才可替代内置名单。
 fn arena_season_mismatch(sets: &[String]) -> Option<String> {
@@ -203,14 +207,14 @@ pub const KNOWN_COLLECTIBLE_SETS_2026_10: [&str; 49] = [
     "YEAR_OF_THE_DRAGON",
 ];
 
-/// [`PAST_SETS_256589`] 核对到的卡库 build；别的 build 上过去系列池按未知处理。只是**估计**为该 build 的卡表
+/// [`PAST_SETS_258741`] 核对到的卡库 build；别的 build 上过去系列池按未知处理。只是**估计**为该 build 的卡表
 /// （按 `latest/` 别名下载、或 meta 没有正文证明的缓存）也按未知处理，判据是 `CardIndex::exact_build`。
-pub const PAST_SETS_BUILD: i64 = 256_589;
+pub const PAST_SETS_BUILD: i64 = 258_741;
 
-/// build 256589 的过去系列：Firestone 显式 Wild 系列对照 HSJSON 系列码，
+/// build 258741 的过去系列：Firestone 显式 Wild 系列对照 HSJSON 系列码，
 /// 不含旧核心影子版本、皮肤、VANILLA 或当年标准；旧核心独占牌使用 LEGACY 版本。
 /// 只供精确构建查询；不能拿未知新系列当作退环境。
-pub const PAST_SETS_256589: [&str; 38] = [
+pub const PAST_SETS_258741: [&str; 38] = [
     "ALTERAC_VALLEY",
     "BATTLE_OF_THE_BANDS",
     "BLACK_TEMPLE",
@@ -421,6 +425,8 @@ pub struct SearchFilter {
     pub cost: Option<String>,
     /// 先按标准系列过滤，再排序和截断；默认保留所有系列。
     pub standard_only: bool,
+    /// 明确选择狂野时应用当前的狂野构筑禁牌。
+    pub wild_only: bool,
     /// 备牌编辑时在排序/截断前套共享候选规则。
     pub sideboard_owner: Option<i64>,
 }
@@ -728,15 +734,29 @@ impl CardsDb {
             .map(|idx| &self.index.cards[*idx])
     }
 
+    /// Match the same printing across the two Core prefix spellings in card data.
+    #[must_use]
+    pub fn get_by_printing(&self, card_id: &str) -> Option<&CardData> {
+        self.get(card_id).or_else(|| {
+            super::core_printing_spellings(card_id)?
+                .iter()
+                .filter(|spelling| spelling.as_str() != card_id)
+                .find_map(|spelling| self.get(spelling))
+        })
+    }
+
     /// 精确 id 优先，再试剥 `CORE_` / `VAN_` 与复刻前缀。
     #[must_use]
     pub fn get_by_alias(&self, card_id: &str) -> Option<&CardData> {
         if card_id.is_empty() {
             return None;
         }
-        card_id_lookup_keys(card_id)
-            .iter()
-            .find_map(|key| self.get(key))
+        self.get_by_printing(card_id).or_else(|| {
+            card_id_lookup_keys(card_id)
+                .iter()
+                .skip(1)
+                .find_map(|key| self.get_by_printing(key))
+        })
     }
 
     /// 按 dbfId 查询。
@@ -800,6 +820,9 @@ impl CardsDb {
             {
                 continue;
             }
+            if filter.wild_only && hm_contract::deck_rules::is_wild_deck_banned(c.dbf_id) {
+                continue;
+            }
             if !klass.is_empty() && !ignores_class {
                 if e.classes_upper.is_empty() {
                     if e.class_upper != klass && e.class_upper != "NEUTRAL" {
@@ -830,12 +853,19 @@ impl CardsDb {
             if q.chars().count() >= 2 && !e.name_lower.contains(&q) && !e.id_lower.contains(&q) {
                 continue;
             }
+            let sideboard_format = if filter.standard_only {
+                hm_contract::deck_rules::BUILDER_FORMAT_STANDARD
+            } else if filter.wild_only {
+                hm_contract::deck_rules::BUILDER_FORMAT_WILD
+            } else {
+                hm_contract::deck_rules::BUILDER_FORMAT_ANY
+            };
             if owner.as_ref().is_some_and(|owner| {
                 hm_contract::deck_rules::sideboard_candidate(
                     owner,
                     &self.builder_card(c),
                     &klass,
-                    if filter.standard_only { 2 } else { 1 },
+                    sideboard_format,
                 )
                 .is_err()
             }) {
@@ -858,7 +888,7 @@ impl CardsDb {
                 frost: r.frost,
                 unholy: r.unholy,
             }),
-            deck_eligible: Some(c.is_constructed_card()),
+            deck_eligible: Some(c.is_deck_eligible()),
             standard_legal: self.standard_legality(c.set.as_deref()),
             card_id: c.id.clone(),
             name: c.name.clone(),
@@ -914,6 +944,20 @@ impl CardsDb {
     #[must_use]
     pub fn is_arena_set_opt(&self, set: Option<&str>) -> bool {
         set.is_some_and(|s| !s.is_empty() && self.arena_sets().contains(s))
+    }
+
+    pub(crate) fn arena_draft_reference_excludes(&self, card_id: &str) -> bool {
+        // Cloud statistics may mix Core_ spellings or share a draft sample
+        // across printings. Resolve the exact printing, without set fallback.
+        let printing = self
+            .get_by_printing(card_id)
+            .or_else(|| self.get(&card_id.to_ascii_uppercase()));
+        if printing.is_some_and(|card| card.set.as_deref() == Some("CORE_HIDDEN")) {
+            return true;
+        }
+        self.build
+            .is_some_and(|build| build >= 256_589 && ARENA_ROTATION_37_0_BUILDS.contains(&build))
+            && ARENA_DRAFT_BANS_37_0_2.contains(&strip_set_prefix(card_id))
     }
 
     /// 卡牌库加载后的赛季哨兵结论（供协调层挂状态 / 徽标）。
@@ -1151,7 +1195,7 @@ impl hm_core::CardsDb for CardsDb {
     fn past_pool(&self, filter: &GenPoolFilter, klass: Option<&str>) -> Option<Vec<CardData>> {
         // 只认卡表**确定**就是 [`PAST_SETS_BUILD`]（`CardIndex::exact_build`：随包快照 /
         // 按 build 目录下载 / meta 证明正文），不看 [`CardsDb::build`]——按 `latest/` 别名下载的卡表 `build`
-        // 只是保守估计，估计值恰好是 256589 而卡表不是时，系列成员与 Q26 的旧版本排除名单都对不上，池会缺牌
+        // 只是保守估计，恰好等于已核实的版本也不能证明系列成员符合该版名单。混用会使候选池缺牌
         // 或多牌；继承只证明记录相同的那些牌的事实，不证明整张卡表的系列成员与该 build 一致。
         // 拿不准就不给。
         if self.index.exact_build != Some(PAST_SETS_BUILD) {
@@ -1467,7 +1511,7 @@ fn build_search_index(cards: &[CardData]) -> Vec<SearchEntry> {
     cards
         .iter()
         .enumerate()
-        .filter(|(_, c)| c.is_constructed_card() && c.dbf_id != 0)
+        .filter(|(_, c)| c.is_deck_eligible() && c.dbf_id != 0)
         .map(|(idx, c)| {
             let rarity_upper = c.rarity.as_deref().unwrap_or("").to_ascii_uppercase();
             SearchEntry {

@@ -340,6 +340,60 @@ fn a_sealed_cast_is_held_exactly_once() {
 }
 
 #[test]
+fn held_spell_excludes_hand_entries_from_the_same_cast() {
+    let log = "+101 TSC_087
+:t=M
+:p=1
+:z=HAND
++102 M1
+:t=M
+:p=1
+:z=HAND
++103 TSC_087
+:t=M
+:p=1
+:z=HAND
++105 TSC_087
+:t=M
+:p=2
+:z=HAND
++110 FB
+:202=5
+:p=1
+:z=HAND
+>PLAY 110 0
+@110 z=PLAY
+>POWER 110 0
++104 TSC_087
+:t=4
+:p=1
+:z=HAND
+~101 TSC_087
+!102 TSC_087
+@103 z=SETASIDE
+@103 z=HAND
+@105 p=1
+.
+@110 z=GRAVEYARD
+.
++111 SECOND
+:t=5
+:p=1
+:z=HAND
+>PLAY 111 0
+@111 z=PLAY
+@111 z=GRAVEYARD
+.";
+    for chunk in BOTH {
+        let t = table(log, chunk);
+        assert_eq!(t.cs.held_spell_casts[&101].spells, ["FB", "SECOND"]);
+        for id in [102, 103, 104, 105] {
+            assert_eq!(t.cs.held_spell_casts[&id].spells, ["SECOND"], "{id}");
+        }
+    }
+}
+
+#[test]
 fn unsealed_play_is_unknown_once_its_turn_ends() {
     let log = format!("{CAST_OPEN}\n@1 TURN=4\n@3 CURRENT_PLAYER=1");
     let [line, batch] = BOTH.map(|chunk| {

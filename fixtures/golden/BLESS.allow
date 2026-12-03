@@ -1,38 +1,12 @@
-# RULE-02：fixtures/golden/rules/secrets.json 的 conditions / eliminations 从数组改为键控对象（消除插入规则导致的下标漂移）。
-rules changed:conditions
-rules changed:eliminations
+# 竞技场卡牌统计保留高胜选取率实际使用的胜场档位。
+cloud added:=[1].CORE_CS2_029.highWinThreshold
 
-# 补齐 7844607d 引入的延迟离手/英雄事件（events.jsonl）与构筑/战棋/奥秘/计数徽章 VM 变更（G-09 / TEST-01）。
-raw power/*/events.jsonl
-power added:bg.shopSlots
-power added:bgPanel.shopMarks
-power added:bgPool.tiers[*].minions[*].mechanics
-power removed:bgPool.tiers[*]
-power added:board.mine[*].dormant
-power added:board.mine[*].keywords
-power added+changed+removed:counterBadges[*]
-power changed:counters.myNotInDeck
-power changed:deck
-power added:deck.cards[*].linked
-power removed:deck.createdCards[*]
-power added:deck.hand
-power added:deck.otherKnown
-power added:opp.deckKnown[*].entityId
-power added:opp.hand[*].cardId
-power added:opp.hand[*].choiceSourceName
-power added:opp.hand[*].coin
-power added:opp.hand[*].cost
-power added:opp.hand[*].creatorCardId
-power added:opp.hand[*].creatorName
-power added:opp.hand[*].known
-power added:opp.hand[*].name
-power added:opp.hand[*].prepareDiscount
-power added:opp.hand[*].unchosenOptions
-power added:opp.played[*].rarity
-power changed:oppPanel.secrets.floatReady
-power changed+removed:oppPanel.secrets.possible
-power changed:overlay.panels.mulliganStage
-power added+changed+removed:secrets.candidates[*]
-power changed+removed:secrets.possibleCount
-power changed+removed:[*].bgLastCombat.mine[*].enchantCardIds
-power changed+removed:[*].bgLastCombat.mine[*].enchantScriptNums
+# 手牌回库不再转发留在手牌区的费用观测。
+raw power/real-arena-underground-2026-09-10/events.jsonl
+
+# 怨毒的召唤师的直接上场候选使用统一标记。
+rules removed:=poolKinds[184].genPool.branches[1].filter.excludeMechanic
+rules added:=poolKinds[184].genPool.branches[1].filter.randomToBoard
+
+# 粉笔美术家区分牌库抽取与传说随从变形。
+rules changed:=poolKinds[235].genPool

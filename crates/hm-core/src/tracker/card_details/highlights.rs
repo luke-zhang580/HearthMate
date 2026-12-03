@@ -1,11 +1,14 @@
 //! 协同高亮挂载与详情查询实体归属校验。
 
+use std::collections::HashSet;
+
 use hm_contract::types::{
     CardLiteVM, CardQueryContext, DynamicRelatedKind, DynamicRelatedVM, HighlightTargetVM,
-    HighlightTargetZone, MatchSide,
+    HighlightTargetZone, HighlightVM, MatchSide,
 };
 
 use super::CardRelatedContext;
+use crate::tracker::rules_api::CounterTable;
 use crate::tracker::Tracker;
 
 impl Tracker {
@@ -46,6 +49,27 @@ impl Tracker {
                         [("n", UiText::raw(left.to_string()))],
                     )
                 });
+            }
+        }
+        if id == "GDB_227" && entity_id.is_some_and(|entity| self.awaiting_play(side, entity, id)) {
+            let owner = self.related_player_id(side);
+            if let Some(vitals) = self.cs.hero_vitals.get(&owner).filter(|v| v.armor_known) {
+                let key = if vitals.armor >= 2 {
+                    "pop.jettisonSecondDiscover"
+                } else {
+                    "pop.jettisonOneDiscover"
+                };
+                result.condition_note = Some(hm_contract::presentation::UiText::key(key));
+            }
+        }
+        if crate::card_id::strip_set_prefix(id) == crate::card_id::ULDIR_QUARANTINE {
+            result.condition_note = self.uldir_rune_note(entity_id, side);
+        }
+        if let Some(key) = self.medivh_cost_condition(side, id) {
+            if entity_id
+                .is_some_and(|entity| self.identified_hand_cards(side).contains(&(entity, id)))
+            {
+                result.condition_note = Some(hm_contract::presentation::UiText::key(key));
             }
         }
         if !historical_row {
@@ -100,7 +124,26 @@ impl Tracker {
                     };
                 }
             }
-            result.highlight = self.highlight_related(id, side, entity_id);
+            // The row displays the parent card, but after it resolves the
+            // enchantment's own rule describes which cards can trigger it.
+            let source = entity_id
+                .and_then(|entity| self.cs.effects.get(&entity))
+                .filter(|effect| {
+                    effect.controller == self.related_player_id(side)
+                        && self
+                            .rules
+                            .player_effect_of(&effect.card_id)
+                            .is_some_and(|rule| {
+                                rule.card_id == id
+                                    && rule.target
+                                        == crate::rules::deck_affect::PlayerEffectTarget::Controller
+                            })
+                        && self.rules.highlight_of(&effect.card_id).is_some()
+                })
+                .map_or(id, |effect| effect.card_id.as_str());
+            result.highlight = self
+                .steamcleaner_highlight(source, side, result.dynamic.as_ref())
+                .or_else(|| self.highlight_related(source, side, entity_id));
         }
         if let Some(entity) = entity_id {
             self.add_reverse_bottom_highlights(id, entity, side, &mut result.highlight);
@@ -113,6 +156,58 @@ impl Tracker {
             {
                 return;
             }
+        }
+        match id {
+            crate::card_id::ERUPTING_VOLCANO => {
+                self.attach_erupting_volcano_condition(result, entity_id, side, historical_row);
+                return;
+            }
+            crate::card_id::ARCANE_SEAL => {
+                let cthun = crate::card_id::CTHUN_EYE_OF_THE_EMPIRE;
+                if self.start_deck(side).is_some_and(|d| d.ids.contains(cthun))
+                    || self.observed_start_deck_cards(side).any(|id| id == cthun)
+                    || self.observed_setup_deck_copies(side).any(|id| id == cthun)
+                {
+                    result.condition = Some(DynamicRelatedVM {
+                        kind: DynamicRelatedKind::Drawpool,
+                        title_key: Some("pop.conditionMet".into()),
+                        cards: self
+                            .cards
+                            .get(cthun)
+                            .into_iter()
+                            .map(|card| card.to_lite())
+                            .collect(),
+                        ..Default::default()
+                    });
+                }
+                return;
+            }
+            crate::card_id::REMNANT_OF_THE_EMPIRE => {
+                if !historical_row
+                    && entity_id.map_or(side == MatchSide::Me, |entity| {
+                        self.awaiting_play(side, entity, id)
+                    })
+                    && self
+                        .cs
+                        .hero_vitals
+                        .get(&self.related_player_id(side))
+                        .is_some_and(|vitals| vitals.armor_known && vitals.armor >= 3)
+                {
+                    result.condition_note = Some(UiText::key("pop.conditionMet"));
+                }
+                return;
+            }
+            crate::card_id::FALLEN_HORUSATH => {
+                if !historical_row
+                    && entity_id.map_or(side == MatchSide::Me, |entity| {
+                        self.awaiting_play(side, entity, id)
+                    })
+                {
+                    result.condition = self.horusath_ready_condition(side);
+                }
+                return;
+            }
+            _ => {}
         }
         use crate::rules::pools::HandCondition;
         use hm_contract::presentation::UiText;
@@ -153,8 +248,19 @@ impl Tracker {
             }
             return;
         }
-        if side != MatchSide::Me {
+        if side != MatchSide::Me
+            || crate::card_id::soot_spewer_had_no_battlecry(id, self.cs.meta.build_number)
+        {
             return;
+        }
+        if (self
+            .rules
+            .card_families()
+            .is_some_and(|f| f.uses_recent_friendly_undead_death(id))
+            || crate::card_id::uses_entity_battlecry_flag(id))
+            && entity_id.is_none_or(|entity| self.awaiting_play(side, entity, id))
+        {
+            result.condition_note = self.condition_met_reason_at(id, entity_id);
         }
         if let Some(rule @ crate::rules::pools::HandCondition::FriendlyMinion(ally)) =
             self.rules.hand_condition_of(id)
@@ -204,7 +310,12 @@ impl Tracker {
             });
             return;
         }
-        result.condition = self.deck_condition_for(id, MatchSide::Me);
+        if self.rules.hand_condition_of(id) == Some(&HandCondition::LastTurnSpell)
+            && entity_id.is_some_and(|entity| !self.awaiting_play(side, entity, id))
+        {
+            return;
+        }
+        result.condition = self.deck_condition_at(id, MatchSide::Me, entity_id);
         let Some(blockers) = result
             .condition
             .as_ref()
@@ -234,6 +345,140 @@ impl Tracker {
         }
     }
 
+    fn steamcleaner_highlight(
+        &self,
+        source: &str,
+        side: MatchSide,
+        dynamic: Option<&DynamicRelatedVM>,
+    ) -> Option<HighlightVM> {
+        if side != MatchSide::Me || crate::card_id::strip_set_prefix(source) != "REV_946" {
+            return None;
+        }
+        let affected: HashSet<_> = dynamic
+            .filter(|pool| pool.kind == DynamicRelatedKind::Affected)
+            .into_iter()
+            .flat_map(|pool| &pool.cards)
+            .map(|card| card.card_id.as_str())
+            .collect();
+        let matches_affected = |id: &str| {
+            self.cards
+                .get_by_alias(id)
+                .is_some_and(|card| affected.contains(card.id.as_str()))
+        };
+        // Aggregates use the ledger's raw card ID. Known rows also require the matching entity.
+        let added = self
+            .cs
+            .created
+            .iter()
+            .filter(|(id, count)| **count > 0 && matches_affected(id))
+            .map(|(id, _)| HighlightTargetVM {
+                card_id: id.clone(),
+                zone: HighlightTargetZone::AddedDeck,
+                ..Default::default()
+            });
+        let known = self
+            .cs
+            .history
+            .deck_known
+            .mine
+            .iter()
+            .filter(|(entity, entry)| {
+                self.cs.my_deck_generated.contains(*entity) && matches_affected(&entry.card_id)
+            })
+            .map(|(&entity, entry)| HighlightTargetVM {
+                card_id: entry.card_id.clone(),
+                zone: HighlightTargetZone::Deck,
+                entity_id: Some(entity),
+                known_deck_only: true,
+                ..Default::default()
+            });
+        Some(HighlightVM {
+            scoped_only: true,
+            targets: added.chain(known).collect(),
+            ..Default::default()
+        })
+    }
+
+    fn attach_erupting_volcano_condition(
+        &self,
+        result: &mut CardRelatedContext,
+        entity_id: Option<i64>,
+        side: MatchSide,
+        historical_row: bool,
+    ) {
+        let id = crate::card_id::ERUPTING_VOLCANO;
+        if let Some(entity) = entity_id.filter(|entity| self.cs.effects.contains_key(entity)) {
+            result.condition_note = self
+                .erupting_volcano_bonus_ready(entity, side)
+                .then(|| hm_contract::presentation::UiText::key("pop.conditionMet"));
+        } else if !historical_row
+            && entity_id.is_none_or(|entity| self.awaiting_play(side, entity, id))
+        {
+            result.condition = self.deck_condition_for(id, side);
+        }
+    }
+
+    fn horusath_ready_condition(&self, side: MatchSide) -> Option<DynamicRelatedVM> {
+        let (played, countered) = match side {
+            MatchSide::Me => (&self.cs.played.mine, &self.cs.history.countered_played.mine),
+            MatchSide::Opp => (&self.cs.played.opp, &self.cs.history.countered_played.opp),
+        };
+        let mut old_gods = played
+            .iter()
+            .filter(|(id, count)| {
+                **count > countered.get(*id).copied().unwrap_or(0)
+                    && self
+                        .rules
+                        .counter_table_contains(CounterTable::OldGodIds, id)
+            })
+            .map(|(id, _)| id)
+            .peekable();
+        // A known play still proves readiness if part of the match was unobserved.
+        old_gods.peek()?;
+        Some(DynamicRelatedVM {
+            kind: DynamicRelatedKind::Drawpool,
+            title_key: Some("pop.conditionMet".into()),
+            cards: old_gods
+                .filter_map(|id| self.cards.get_by_alias(id))
+                .map(|card| card.to_lite())
+                .collect(),
+            ..Default::default()
+        })
+    }
+
+    fn uldir_rune_note(
+        &self,
+        entity_id: Option<i64>,
+        side: MatchSide,
+    ) -> Option<hm_contract::presentation::UiText> {
+        use hm_contract::presentation::UiText;
+
+        let effect = self.cs.effects.get(&entity_id?)?;
+        if effect.controller <= 0 || effect.controller != self.related_player_id(side) {
+            return None;
+        }
+        let progress = effect.uldir_runes?;
+        let seen = progress.runes_played;
+        let missing: Vec<_> = [
+            ("rune.blood", seen.blood),
+            ("rune.frost", seen.frost),
+            ("rune.unholy", seen.unholy),
+        ]
+        .into_iter()
+        .filter(|&(_, count)| count <= 0)
+        .map(|(key, _)| UiText::key(key))
+        .collect();
+        if missing.is_empty() {
+            return Some(UiText::key("pop.uldirRunesMet"));
+        }
+        progress.known_since_entry.then(|| {
+            UiText::with_vars(
+                "pop.uldirMissingRunes",
+                [("runes", UiText::join_key(missing, "list.sep"))],
+            )
+        })
+    }
+
     /// Only the current hidden hand record can bind a displayed creator to this request.
     pub(super) fn hidden_creator_pool_context(&self, id: &str, query: &CardQueryContext) -> bool {
         if query.side != MatchSide::Opp || self.cs.my_player_id <= 0 {
@@ -248,11 +493,17 @@ impl Tracker {
         if card.card_id.as_deref().is_some_and(|id| !id.is_empty()) {
             return false;
         }
-        let Some(creator) = card.creator_card_id.as_deref().filter(|id| !id.is_empty()) else {
+        let Some(creator) = card
+            .creator_card_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .or_else(|| self.public_hand_creator(entity))
+        else {
             return false;
         };
         self.display_creator(Some(creator)).as_deref() == Some(id)
-            && self.creator_pool_suppressed(creator)
+            && (self.creator_pool_suppressed(creator)
+                || self.excludes_hand_product_pool(creator, entity))
     }
 
     pub(super) fn detail_entity_matches(&self, entity: i64, id: &str, side: MatchSide) -> bool {
@@ -270,14 +521,7 @@ impl Tracker {
             MatchSide::Opp => &self.cs.history.deck_known.opp,
         };
         self.detail_zone_entity_matches(entity, id, side)
-            || (entity > 0
-                && self.cs.my_player_id > 0
-                && self.cs.hero_power_entity.get(&self.related_player_id(side)) == Some(&entity)
-                && self
-                    .cs
-                    .hero_power_cards
-                    .get(&entity)
-                    .is_some_and(|face| face == id))
+            || self.active_hero_power_matches(entity, id, side)
             || (entity > 0
                 && self.cs.my_player_id > 0
                 && known.get(&entity).is_some_and(|c| c.card_id == id))
@@ -288,6 +532,22 @@ impl Tracker {
                 && self
                     .live_assemble_choice(entity)
                     .is_some_and(|c| c.card_id == id))
+    }
+
+    pub(in crate::tracker) fn active_hero_power_matches(
+        &self,
+        entity: i64,
+        id: &str,
+        side: MatchSide,
+    ) -> bool {
+        entity > 0
+            && self.cs.my_player_id > 0
+            && self.cs.hero_power_entity.get(&self.related_player_id(side)) == Some(&entity)
+            && self
+                .cs
+                .hero_power_cards
+                .get(&entity)
+                .is_some_and(|face| face == id)
     }
 
     pub(in crate::tracker) fn detail_zone_entity_matches(

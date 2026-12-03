@@ -114,7 +114,7 @@ impl Tracker {
         let count = unconfirmed.entry(ev.card_id.to_owned()).or_default();
         *count = count.saturating_add(1);
         if mine && ev.being_played {
-            self.record_held_spell(ev.card_id, observation.clone());
+            self.record_held_spell(ev, observation.clone());
         }
         if self.cs.history.pending_spell_casts.len() >= MAX_PENDING_CASTS {
             // Missing BLOCK_END must not become a successful cast merely to
@@ -136,6 +136,7 @@ impl Tracker {
     /// Resolve only this PLAY's successful-spell contributions. Card-play
     /// history, deck/hand movements and unrelated effects are never rolled back.
     pub(in crate::tracker) fn settle_spell_casts(&mut self) {
+        self.settle_uldir_plays();
         for play in std::mem::take(&mut self.cs.history.pending_spell_casts) {
             match play.observation.resolution() {
                 PlayResolution::Sealed { .. } => {}
@@ -179,7 +180,7 @@ impl Tracker {
             };
             self.note_once_per_game_cast(side, &play.card_id);
             if self.rules.deck_taint_on_play(&play.card_id) {
-                self.note_deck_replacement_spell(side, &play.card_id);
+                self.note_deck_replacement(side, &play.card_id);
             }
             if let Some(spent) = play.mana {
                 let total = if play.mine {
@@ -227,9 +228,14 @@ impl Tracker {
         }
     }
 
-    pub(super) fn record_held_spell(&mut self, card_id: &str, observation: PlayTargetObservation) {
+    fn record_held_spell(&mut self, ev: &ZoneEv<'_>, observation: PlayTargetObservation) {
+        let hand_entries = ev
+            .block_ctx
+            .hand_entries_during_play
+            .as_deref()
+            .unwrap_or_default();
         for (eid, record) in &mut self.cs.held_spell_casts {
-            if !self.cs.my_hand.contains_key(eid) {
+            if !self.cs.my_hand.contains_key(eid) || hand_entries.contains(eid) {
                 continue;
             }
             let cap = self.rules.held_oracle_cap(&record.card_id);
@@ -240,7 +246,7 @@ impl Tracker {
                 record.incomplete = true;
             } else if !record.incomplete {
                 record.pending.push(HeldSpellCast {
-                    card_id: card_id.to_owned(),
+                    card_id: ev.card_id.to_owned(),
                     observation: observation.clone(),
                 });
             }

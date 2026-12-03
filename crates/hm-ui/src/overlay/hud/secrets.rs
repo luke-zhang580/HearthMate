@@ -4,12 +4,11 @@
 //! 行构建与交互单源：已确认行 / 候选行的数据（[`known_row`] / [`candidate_row`]）、点击 / 回车排除与恢复
 //! （[`SecretToggle`]）在这里，贴屏浮窗（`secret_cands.rs`）共用同一套，只多一个右键大图。
 //!
-//! 只读宿主：标题「奥秘 ×N（竞技场池 / 预览示例）」、「可能 x/y」、用不用演示数据都在 `OppPanelVM.secrets`；候选已按
-//! 「仍可能在前、已排除沉底」排好（`hm_core::game_view::sort_secret_candidates`），不在这里再排。
+//! 奥秘与候选列表来自宿主。宿主按「仍可能在前、已排除沉底」排序
+//! （`hm_core::game_view::sort_secret_candidates`），本组件沿用该顺序。
 
 use std::time::Duration;
 
-use hm_contract::opp_panel::DEMO_SECRETS;
 use hm_contract::overlay::OverlayFoldKey;
 use hm_contract::types::{CardLiteVM, SecretCardVM, SecretVM};
 use leptos::prelude::*;
@@ -50,23 +49,6 @@ impl SecretSource {
         Self {
             known: vm.known.clone().unwrap_or_default(),
             candidates: vm.candidates.clone(),
-        }
-    }
-
-    /// 预览演示候选取自宿主 DEMO_SECRETS，名字经字典渲染。
-    fn demo(tr: Tr) -> Self {
-        Self {
-            known: Vec::new(),
-            candidates: DEMO_SECRETS
-                .iter()
-                .map(|d| SecretCardVM {
-                    card_id: d.card_id.to_owned(),
-                    name: tr.get(d.name_key),
-                    cost: d.cost,
-                    possible: d.possible,
-                    ..SecretCardVM::default()
-                })
-                .collect(),
         }
     }
 
@@ -355,9 +337,8 @@ fn secrets_view(
     .into_any()
 }
 
-/// 奥秘助手区块（`.secret-block`）。门：`OppPanelVM.sections.secrets`（专家模式且开了 showSecrets）且宿主给了
-/// `OppPanelVM.secrets`；门关着不留节点。**卡组面板里嵌它时由卡组面板再判 `OverlayPanelsVM.secretsInDeck`**
-/// （对手面板关着才退到卡组面板；本组件不知道自己在哪块面板里）。
+/// 奥秘助手区块（`.secret-block`）读取宿主帧的奥秘数据。
+/// 对手面板与卡组面板分别用宿主的显示标记决定是否嵌入此区块。
 /// 区块根 order 由调用方通过属性展开传入。
 #[component]
 pub(crate) fn SecretsSection() -> impl IntoView {
@@ -371,16 +352,10 @@ pub(crate) fn SecretsSection() -> impl IntoView {
                 .and_then(|p| p.secrets.clone())
         })
     });
-    let source = Memo::new(move |_| -> Option<SecretSource> {
-        let demo: Option<bool> = head.with(|h| h.as_ref().map(|h| h.demo));
-        let demo = demo?;
-        if demo {
-            Some(SecretSource::demo(tr))
-        } else {
-            ctx.frame
-                .secrets
-                .with(|s| s.as_ref().map(SecretSource::live))
-        }
+    let source = Memo::new(move |_| {
+        ctx.frame
+            .secrets
+            .with(|s| s.as_ref().map(SecretSource::live))
     });
     let model = Memo::new(move |_| -> Option<SecretsModel> {
         let (title, possible) =
@@ -543,18 +518,6 @@ mod tests {
         // 只翻被点的那张
         flip(&mut pending, "C1", true);
         assert!(!shown_excluded(&pending, &c2));
-    }
-
-    #[test]
-    fn demo_source_follows_host_demo_table() {
-        let tr = zh();
-        let demo = SecretSource::demo(tr);
-        assert!(demo.known.is_empty());
-        let ids: Vec<&str> = demo.candidates.iter().map(|c| c.card_id.as_str()).collect();
-        assert_eq!(ids, ["CORE_EX1_294", "CORE_EX1_289", "CORE_LOOT_101"]);
-        assert_eq!(demo.candidates[0].name, tr.get("overlay.secretsDemoMirror"));
-        assert_eq!(demo.vm_excluded("CORE_LOOT_101"), Some(true));
-        assert_eq!(demo.vm_excluded("nope"), None);
     }
 
     /// 已确认在前、候选照宿主顺序（宿主已把已排除的沉底，这里不再排）。

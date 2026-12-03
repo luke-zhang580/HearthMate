@@ -6,7 +6,7 @@
 //!
 //! 规则一律调 `hm_contract::counters_ui`，前端不复刻：
 //! - 每格显示值 / 「已改动」/ 小节标题 / 总述 / 首帧展开态 = [`counter_table`]（落盘 ⊕ 待确认层）；
-//! - 待确认层是窗口级的同一份（`pages::counter_pending`，首启第 5 步与设置页模式开关的 `set-ui-mode` 也读它）：
+//! - 待确认层是窗口级的同一份（`pages::counter_pending`，首启第 4 步与设置页模式开关的 `set-ui-mode` 也读它）：
 //!   下拉 change → `set` 后以 `merged` 整表提交 `set-setting { counterModes }`；失败 `clear` + toast
 //!   `settings.saveFailed` + 那一格留 tip；新帧到达先 `reconcile` 撤掉已追平的格；
 //! - 搜索逐行命中 = [`counter_row_matches`]；有命中的小节展开、无命中的整节收起。

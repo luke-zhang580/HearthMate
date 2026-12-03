@@ -13,7 +13,7 @@
 //!
 //! 被消灭 / 弃掉的实体本身仍按原路走牌库扣减与墓地收集（[`super::constructed`] 的区移动流水线），这里只
 //! 补「哪个实体干的」这层归属。身份拿不准一律不猜：来源实体解析不出的特效不记；目标手牌身份未知的
-//! 复制不标；同一个囤积者弃过两张不同的牌时回手的那张不标；几张被消灭的牌稀有度不一致时发现池整块不出。
+//! 复制不标；囤积者返还的身份由公开关联或唯一弃牌确认；几张被消灭的牌稀有度不一致时发现池整块不出。
 //!
 //! 三本账都是按事件累计的历史：重连 / 中途接入的缺口期间打出的那只整条缺失。不带实体的查询按方汇总，
 //! 汇总在 `play_timeline.has_gap()` 时整块不出（与通用弃牌池 / 阵亡池同口径：有缺口的历史账不当完整的给）；带实体的查询只看
@@ -21,7 +21,7 @@
 
 use indexmap::IndexMap;
 
-use crate::card_id::strip_set_prefix;
+use crate::card_id::{strip_set_prefix, GEMSTONE_HOARDER};
 use crate::cards_db::CardData;
 use crate::rules::gen_pool::GenPoolFilter;
 use hm_contract::types::{DynamicRelatedKind, DynamicRelatedVM, MatchSide};
@@ -33,8 +33,7 @@ use super::Tracker;
 
 /// 战争大师黑角「战吼：消灭双方牌库中所有消耗 (2) 或更少的牌」。
 const BLACKHORN: &str = "CATA_720";
-/// 宝石囤积者「战吼：选择你手牌中的一张牌弃掉；亡语：拿回来，消耗 (1) 减少」。
-const HOARDER: &str = "CATA_897";
+const HOARDED_GEMSTONE: &str = "CATA_897e3";
 /// 遗宝挖掘工「战吼：消灭你牌库顶的牌，发现一张同稀有度的牌」。
 const EXCAVATOR: &str = "TLC_109";
 /// 恶念变异体「战吼：选择你手牌中的一张邪能法术，获得一张复制」。
@@ -68,12 +67,157 @@ fn icebelt_public_type(kind: &str) -> Option<&'static str> {
 }
 
 impl Tracker {
+    pub(super) fn note_ordered_draw(&mut self, ev: &ZoneEv<'_>) {
+        use super::session::{OrderedDrawSlot, OrderedDrawSource, PlayedPoolEvidence};
+        let Some(cause) = ev.block_ctx.ordered_draw else {
+            return;
+        };
+        let source = cause.source.get();
+        if ev.from != "DECK"
+            || !self.is_opponent_controller(ev.controller)
+            || ev.synthesized_snapshot
+            || ev.setup_phase
+            || ev.identity_changed
+            || ev.from_controller.is_some()
+            || self.assembled_halves(source).is_some()
+        {
+            return;
+        }
+        let hand = self.cs.opp_hand.get_mut(&ev.entity_id);
+        if !cause.casts_when_drawn && ev.to != "GRAVEYARD" && hand.is_none() {
+            return;
+        }
+        let batch = self
+            .cs
+            .history
+            .opp_play_pools
+            .entry((source, cause.play))
+            .or_insert_with(|| PlayedPoolEvidence::OrderedDraws {
+                effect: cause.effect,
+                batches: IndexMap::new(),
+            });
+        let PlayedPoolEvidence::OrderedDraws { effect, batches } = batch else {
+            return;
+        };
+        if *effect != cause.effect {
+            return;
+        }
+        let kind = ev
+            .card_type
+            .and_then(icebelt_public_type)
+            .or_else(|| cause.casts_when_drawn.then_some("SPELL"));
+        batches
+            .entry(cause.power)
+            .or_default()
+            .push(OrderedDrawSlot {
+                entity: ev.entity_id,
+                face: (!ev.card_id.is_empty()).then(|| ev.card_id.to_owned()),
+                kind: kind.map(str::to_owned),
+            });
+        if let Some(hand) = hand {
+            hand.ordered_draw = Some(Box::new(OrderedDrawSource {
+                entity: source,
+                play: cause.play,
+                power: cause.power,
+            }));
+        }
+    }
+
+    pub(super) fn reveal_ordered_draw(&mut self, entity: i64, face: &str) {
+        use super::session::PlayedPoolEvidence;
+        if face.is_empty() {
+            return;
+        }
+        let Some(source) = self
+            .cs
+            .opp_hand
+            .get(&entity)
+            .filter(|h| {
+                !h.forged_in_hand
+                    && h.cost_transform.is_none()
+                    && h.visible_card_id().is_none_or(|id| id == face)
+            })
+            .and_then(|h| h.ordered_draw.as_deref())
+        else {
+            return;
+        };
+        let Some(PlayedPoolEvidence::OrderedDraws { batches, .. }) = self
+            .cs
+            .history
+            .opp_play_pools
+            .get_mut(&(source.entity, source.play))
+        else {
+            return;
+        };
+        if let Some(slot) = batches
+            .get_mut(&source.power)
+            .and_then(|slots| slots.iter_mut().rev().find(|s| s.entity == entity))
+        {
+            if slot.face.is_none() {
+                slot.face = Some(face.to_owned());
+            }
+        }
+    }
+
+    pub(super) fn ordered_draw_type(
+        &self,
+        hand: &super::session::OppHandRec,
+    ) -> Option<&'static str> {
+        use super::session::PlayedPoolEvidence;
+        let source = hand.ordered_draw.as_ref()?;
+        let PlayedPoolEvidence::OrderedDraws { effect, batches } =
+            self.cs
+                .history
+                .opp_play_pools
+                .get(&(source.entity, source.play))?
+        else {
+            return None;
+        };
+        let types = effect.card_types();
+        let slots = batches.get(&source.power)?;
+        if slots.len() > types.len() {
+            return None;
+        }
+        let index = slots.iter().rposition(|s| s.entity == hand.entity_id)?;
+        // Each missing type is skipped. Only show a type shared by every valid subsequence.
+        let mut candidates = (1u8..(1 << types.len())).filter_map(|mask| {
+            if mask.count_ones() as usize != slots.len() {
+                return None;
+            }
+            let mut order = types
+                .iter()
+                .copied()
+                .enumerate()
+                .filter_map(|(bit, kind)| (mask & (1 << bit) != 0).then_some(kind));
+            let candidate = order.clone().nth(index)?;
+            slots
+                .iter()
+                .all(|slot| {
+                    let expected = order.next();
+                    let printed = slot
+                        .face
+                        .as_deref()
+                        .and_then(|id| self.cards.get_by_alias(id))
+                        .and_then(|card| card.card_type.as_deref());
+                    slot.kind
+                        .as_deref()
+                        .into_iter()
+                        .chain(printed)
+                        .all(|known| Some(known) == expected)
+                })
+                .then_some(candidate)
+        });
+        let first = candidates.next()?;
+        candidates.all(|other| other == first).then_some(first)
+    }
+
     pub(super) fn note_icebelt_draws(
         &mut self,
         source: i64,
         owner: i64,
         cards: [i64; 2],
         logged: &[Option<String>; 2],
+        both_non_minions: bool,
     ) {
         use super::session::IcebeltDraw;
         if owner <= 0
@@ -105,10 +249,12 @@ impl Tracker {
         if types == [Some("MINION"); 2] {
             return;
         }
+        let both_non_minions = both_non_minions && !types.contains(&Some("MINION"));
         for (index, entity) in cards.iter().enumerate() {
             let other = 1 - index;
             let evidence = match (types[index], types[other]) {
                 (Some(kind), _) => Some(IcebeltDraw::PublicType(kind)),
+                (None, _) if both_non_minions => Some(IcebeltDraw::NonMinion),
                 (None, Some("MINION")) => Some(IcebeltDraw::NonMinion),
                 (None, None) => Some(IcebeltDraw::Partner(cards[other])),
                 _ => None,
@@ -298,6 +444,7 @@ impl Tracker {
             card.card_id = None;
             if card.ascent.take().is_some() {
                 self.cs.entity_cost.shift_remove(entity);
+                self.cs.history.old_god_cost_reads.shift_remove(entity);
                 if card.creator_card_id.as_deref() == Some(crate::card_id::YOGG_ASCENT) {
                     card.creator_card_id = Some(crate::card_id::AYA.to_owned());
                 }
@@ -472,6 +619,8 @@ impl Tracker {
     /// 区移动里读块发起实体 / PLAY 目标实体。在区移动流水线之后调用：对手手牌登记
     /// （`track_opp_hand_enter`）已经写好，这里只给它补身份。回溯的逆向区移动（GAME_RESET 块）不是效果，不读。
     pub(super) fn note_block_source_zone(&mut self, ev: &ZoneEv<'_>) {
+        use crate::card_id::{HUNGERING_ANCIENT, HUNGERING_ANCIENT_FEED};
+
         if self.bg.bg_mode || ev.synthesized_snapshot {
             return;
         }
@@ -490,7 +639,7 @@ impl Tracker {
         let actor_card = ctx.draw_source_card_id.as_deref().map(strip_set_prefix);
         let owner = ev.from_controller.unwrap_or(ev.controller);
         match (actor_card, ev.from, ev.to) {
-            (Some(HOARDER), "HAND", "GRAVEYARD") if !ev.being_played => {
+            (Some(GEMSTONE_HOARDER), "HAND", "GRAVEYARD") if !ev.being_played => {
                 note_actor_card(
                     &mut self.cs.history.discarded_by_entity,
                     actor,
@@ -498,7 +647,10 @@ impl Tracker {
                     ev.card_id,
                 );
             }
-            (Some(HOARDER), _, "HAND") => self.note_hoarder_return(actor, ev),
+            (Some(GEMSTONE_HOARDER), _, "HAND") => self.note_hoarder_return(actor, ev),
+            (Some(HUNGERING_ANCIENT | HUNGERING_ANCIENT_FEED), _, "HAND") => {
+                self.note_ancient_return(actor, ev)
+            }
             (Some(EXCAVATOR), "DECK", "GRAVEYARD") => {
                 note_actor_card(
                     &mut self.cs.history.excavator_removed,
@@ -512,19 +664,72 @@ impl Tracker {
         }
     }
 
-    /// 囤积者的块里有牌进对手手牌（亡语拿回弃掉的那张）：身份 = 这个囤积者弃掉的牌。我方手牌本来可见，
-    /// 事件带着卡号的（同一实体从墓地回手）也不用补；它弃过两张不同的牌（复读战吼）时分不清是哪张，不标。
-    fn note_hoarder_return(&mut self, hoarder: i64, ev: &ZoneEv<'_>) {
-        if !ev.card_id.is_empty() || ev.controller == self.cs.my_player_id {
+    fn note_ancient_return(&mut self, actor: i64, ev: &ZoneEv<'_>) {
+        use crate::card_id::HUNGERING_ANCIENT_FEED;
+
+        if !ev.card_id.is_empty()
+            || ev.controller <= 0
+            || ev.controller == self.cs.my_player_id
+            || matches!(ev.from, "DECK" | "HAND")
+            || ev.block_ctx.block_controller != ev.controller
+        {
             return;
         }
-        let Some(card_id) = self
-            .cs
-            .history
-            .discarded_by_entity
-            .get(&hoarder)
-            .and_then(|discarded| single_identity(&discarded.cards))
-        else {
+        let creator = ev
+            .block_ctx
+            .creator_entity_id
+            .map(std::num::NonZeroI64::get);
+        let displayed = ev.block_ctx.origin.as_deref().and_then(|origin| {
+            origin
+                .displayed_creator
+                .as_ref()
+                .map(|creator| creator.entity_id)
+                .filter(|&id| id > 0)
+        });
+        let link = ev.block_ctx.ancient_feed_return;
+        let agrees = |id| id == actor || link.is_some_and(|(host, _)| id == host);
+        if creator.or(displayed).is_none()
+            || creator.is_some_and(|id| !agrees(id))
+            || displayed.is_some_and(|id| !agrees(id))
+        {
+            return;
+        }
+        let card_id = if ev.block_ctx.draw_source_card_id.as_deref() == Some(HUNGERING_ANCIENT_FEED)
+        {
+            // A physical Feed Me enchantment points to the single minion returned here.
+            link.and_then(|(_, target)| self.deck_exit_identity(target))
+        } else {
+            // The host identifies a single face when every linked minion is the same card.
+            self.enchant_linked_cards(actor, HUNGERING_ANCIENT_FEED)
+                .and_then(|cards| single_identity(&cards))
+        };
+        if let Some(card) = self.cs.opp_hand.get_mut(&ev.entity_id) {
+            if card.card_id.is_none() {
+                card.card_id = card_id;
+            }
+        }
+    }
+
+    /// 囤积者的返还按附魔指向的公开弃牌实体识别。缺附魔时可用该囤积者唯一的已知弃牌。
+    fn note_hoarder_return(&mut self, hoarder: i64, ev: &ZoneEv<'_>) {
+        if !ev.card_id.is_empty()
+            || ev.controller == self.cs.my_player_id
+            || ev.from == "DECK"
+            || ev
+                .block_ctx
+                .creator_entity_id
+                .is_some_and(|id| id.get() != hoarder)
+        {
+            return;
+        }
+        let linked = self
+            .enchant_linked_cards(hoarder, HOARDED_GEMSTONE)
+            .filter(|cards| !cards.is_empty());
+        let observed = self.cs.history.discarded_by_entity.get(&hoarder);
+        let candidates = linked
+            .as_deref()
+            .or_else(|| observed.map(|entry| entry.cards.as_slice()));
+        let Some(card_id) = candidates.and_then(single_identity) else {
             return;
         };
         if let Some(rec) = self.cs.opp_hand.get_mut(&ev.entity_id) {
@@ -616,7 +821,7 @@ impl Tracker {
                 entity_id,
                 BURNED_TITLE_KEY,
             )),
-            HOARDER => Some(self.actor_cards_related(
+            GEMSTONE_HOARDER => Some(self.actor_cards_related(
                 &self.cs.history.discarded_by_entity,
                 side,
                 entity_id,

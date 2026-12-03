@@ -48,7 +48,7 @@ pub fn parse(text: &str) -> Result<Value, serde_json::Error> {
 }
 
 /// serde 把整数解析成 i64 / u64：改存 f64，与 [`num`] 造出来的数字同一表示（派生的 `==` 才一致）。
-fn numbers_to_f64(v: &mut Value) {
+pub(crate) fn numbers_to_f64(v: &mut Value) {
     match v {
         Value::Number(n) => {
             if let Some(f) = n.as_f64().and_then(Number::from_f64) {

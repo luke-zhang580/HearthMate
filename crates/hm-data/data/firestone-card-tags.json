@@ -1,11 +1,11 @@
 {
   "version": 1,
   "builds": {
-    "19.3.2@2026-11-07": {
-      "source": "Firestone 19.3.2 reference cards (static.firestoneapp.com cards_zhCN.gz.json), cached 2026-11-07; D63 supplement uses exact ZERG/PROTOSS and CREATES_FROM_ANOTHER_CLASS mechanics, otherTags and set identity",
-      "sourceSha256": "438187aca7fd80196e232d2c72b2f6e96c11c585594f2f0bd6c5a4b9cc666af7",
-      "hsBuild": "256589",
-      "patch": "37.0.2",
+    "19.5.8@2026-12-02": {
+      "source": "Firestone cards_enUS.gz.json, fetched 2026-12-02 and verified against HearthstoneJSON 258741. Previous reviewed identities from the 256589 Firestone reference SHA-256 438187aca7fd80196e232d2c72b2f6e96c11c585594f2f0bd6c5a4b9cc666af7; eight cards rechecked after source changes and four identities added.",
+      "sourceSha256": "a579784d11c3e59a7a2ca91d40f094f4b1a1eaeb579ff76000d19232b41e7ec8",
+      "hsBuild": "258741",
+      "patch": "37.2",
       "tags": [
         "END_OF_TURN",
         "EQUIPS_WEAPON",
@@ -2189,6 +2189,12 @@
             "SYNERGY_LATEST_EXPANSION"
           ]
         },
+        "BE_771e": {
+          "dbfId": 136883,
+          "tags": [
+            "SYNERGY_LATEST_EXPANSION"
+          ]
+        },
         "BE_778": {
           "dbfId": 131357,
           "tags": [
@@ -2615,12 +2621,31 @@
             "SYNERGY_LATEST_EXPANSION"
           ]
         },
+        "BE_COIN4": {
+          "dbfId": 136071,
+          "tags": [
+            "IS_COIN",
+            "SYNERGY_LATEST_EXPANSION"
+          ]
+        },
         "BE_EVENT_102": {
           "dbfId": 132673,
           "tags": [
             "DEAL_DAMAGE",
             "SYNERGY_TARGETS_MINION",
             "SYNERGY_TARGETS_MYRMIDON"
+          ]
+        },
+        "BE_EVENT_104": {
+          "dbfId": 132666,
+          "tags": [
+            "REF_DISCOVER"
+          ]
+        },
+        "BE_EVENT_108e": {
+          "dbfId": 134972,
+          "tags": [
+            "SYNERGY_LATEST_EXPANSION"
           ]
         },
         "BG20_GEM": {

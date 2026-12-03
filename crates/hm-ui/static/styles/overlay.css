@@ -259,6 +259,14 @@ body.solo-panel .resize-grip {
   visibility: hidden;
 }
 
+/* 隐藏手牌携带「≥n / 原n」等短标签时放宽宝石宽，避免撑破 20px 固定框。 */
+.row > .gem.gem-wide {
+  width: auto;
+  min-width: var(--gem-w);
+  padding: 0 calc(4px * var(--body-zoom, 1));
+  white-space: nowrap;
+}
+
 .row.q-1 > .gem,
 .row > .gem.q-1 {
   box-shadow:
@@ -1724,6 +1732,13 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-14) * var(--hm-type-scale)));
 }
 
+.arena-guide-label {
+  pointer-events: auto;
+  cursor: help;
+  text-decoration: underline dotted;
+  text-underline-offset: .16em;
+}
+
 /* 评分格填满分配的列宽并居中，relative 为推荐胶囊提供定位包含块。 */
 .arena-draft-card-widget {
   position: relative;
@@ -2678,7 +2693,8 @@ html[data-halo='on'] .hud-pill.secret .ic {
   right: 1.5vw;
   bottom: 15vh;
   box-sizing: border-box;
-  width: var(--hm-pool-width, min(45vw, 550px));
+  width: min(var(--hm-pool-width, clamp(15rem, 45vw, 550px)), var(--hm-hover-content-width, 550px));
+  margin-inline: auto;
   max-width: calc(100vw - 16px);
   max-height: var(--hm-pool-height, min(72vh, 800px));
   overflow: hidden auto;
@@ -2691,6 +2707,22 @@ html[data-halo='on'] .hud-pill.secret .ic {
   z-index: var(--z-pool-tooltip);
   pointer-events: none;
 }
+/* The widest group determines how many card columns this hover needs. */
+#hm-pool-tooltip:has(.hm-pool-grid):not(:has(.hm-pool-grid > :nth-child(3))) {
+  --hm-hover-content-width: calc(380px + 2px + 2 * var(--hm-space-2));
+}
+#hm-pool-tooltip:not([data-paired]):has(.hm-pool-grid):not(:has(.hm-pool-grid > :nth-child(2))) {
+  --hm-hover-content-width: 15rem; /* Leave room for the caption above the card. */
+}
+#hm-pool-tooltip:not(:has(.hm-pool-grid)) {
+  --hm-hover-content-width: 18rem;
+}
+/* Two single cards can share the first screen and keep their own captions. */
+#hm-pool-tooltip[data-paired] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+}
+#hm-pool-tooltip[data-paired] > header { grid-column: 1 / -1; }
 #hm-pool-tooltip[hidden] { display: none; }
 #hm-pool-tooltip[data-scroll="1"] { pointer-events: auto; }
 .hm-hover-pool-controls {
@@ -2721,11 +2753,11 @@ html[data-halo='on'] .hud-pill.secret .ic {
 #hm-pool-tooltip .hm-pool-header { position: static; }
 #hm-pool-tooltip .hm-pool-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(140px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
   justify-items: center;
   width: 100%;
 }
-#hm-pool-tooltip .hm-pool-face { width: min(100%, 190px); }
+#hm-pool-tooltip .hm-pool-grid > :is(.hm-pool-face, .hm-pool-summon) { width: min(100%, 190px); }
 #hm-played-pool section {
   max-height: var(--hm-pool-height, min(72vh, 800px));
   min-width: 0;
@@ -2779,6 +2811,7 @@ html[data-halo='on'] .hud-pill.secret .ic {
 .hm-pool-synergy .hm-pool-face img {
   filter: drop-shadow(0 0 4px var(--hm-accent));
 }
+.hm-pool-page-sentinel { height: 1px; }
 .hm-pool-face-missing {
   text-align: center;
   padding: var(--hm-space-1);
@@ -2791,6 +2824,7 @@ html[data-halo='on'] .hud-pill.secret .ic {
   z-index: var(--z-played-pool);
   max-height: var(--hm-pool-height, calc(100vh - 24px));
   width: min(var(--hm-pool-width, 760px), calc(100vw - 24px));
+  margin-inline: auto;
   box-sizing: border-box;
   container: played-pool / inline-size;
   overflow: auto;
@@ -2810,7 +2844,7 @@ html[data-halo='on'] .hud-pill.secret .ic {
 #hm-played-pool .hm-pool-grid {
   display: grid;
   width: 100%;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 148px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr));
   gap: var(--hm-space-1);
 }
 #hm-played-pool .hm-pool-grid > :is(.hm-pool-face, .hm-pool-summon) {
@@ -2820,6 +2854,7 @@ html[data-halo='on'] .hud-pill.secret .ic {
 .hm-pool-summon {
   display: grid;
   justify-items: center;
+  gap: var(--hm-space-1);
   min-width: 0;
 }
 .hm-pool-summon > .hm-pool-face { width: 100%; }

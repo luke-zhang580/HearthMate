@@ -22,8 +22,8 @@ use hm_contract::arena_draft::{
 use hm_contract::jsfmt::{compact_count, js_number_to_string, js_round, js_to_fixed};
 use hm_contract::presentation::UiText;
 use hm_contract::types::{
-    ArenaOfferCard, ArenaOfferVM, ArenaRedraftCardVM, ArenaRedraftVM, ArenaRun, ArenaStatContext,
-    ArenaStatsMode, ArenaWrKind, MemReaderVM,
+    ArenaChoiceKind, ArenaOfferCard, ArenaOfferVM, ArenaRedraftCardVM, ArenaRedraftVM, ArenaRun,
+    ArenaStatContext, ArenaStatsMode, ArenaWrKind, MemReaderVM,
 };
 
 /// 提示 / 注记 / 建议行各段之间的分隔。
@@ -51,9 +51,12 @@ pub struct ArenaDraftInput<'a> {
 #[must_use]
 pub fn arena_draft_vm(input: &ArenaDraftInput<'_>) -> ArenaDraftVM {
     let redraft_hint = redraft_hint(input.redraft);
+    let kind = input
+        .offer
+        .map_or(ArenaChoiceKind::Card, ArenaOfferVM::choice_kind);
     ArenaDraftVM {
-        stage: stage_vm(input, redraft_hint),
-        list: list_vm(input),
+        stage: stage_vm(input, redraft_hint, kind),
+        list: list_vm(input, kind),
         drafted: Vec::new(),
     }
 }
@@ -112,6 +115,7 @@ pub(super) fn drafted_cards(
             cost: card.map_or(0, |card| card.cost),
             rarity: card.and_then(|card| card.rarity.clone()),
             pick_rate: None,
+            pick_rate_tip: None,
             deck_impact: None,
             deck_impact_tip: None,
             card_id: card_id.clone(),
@@ -135,27 +139,53 @@ pub(super) fn drafted_cards(
 /// 全屏舞台：三张父卡且有统计 → 评分格；三张父卡统计全缺 →
 /// 原因胶囊（不带参考榜指引，那张榜吃同一份云统计）；没有三张父卡但重抽有可标的牌 → 建议行；
 /// 否则 → 五档原因胶囊 + 主窗参考榜指引。
-fn stage_vm(input: &ArenaDraftInput<'_>, redraft_hint: Option<UiText>) -> ArenaDraftStageVM {
+fn stage_vm(
+    input: &ArenaDraftInput<'_>,
+    redraft_hint: Option<UiText>,
+    kind: ArenaChoiceKind,
+) -> ArenaDraftStageVM {
     if let Some(offer) = input.offer {
         let parents = parent_cards(&offer.cards);
-        if parents.len() == 3 && offer.hero_power_choice == Some(true) {
+        if parents.len() == 3 && kind == ArenaChoiceKind::HeroPower {
             return hero_power_stage_vm(offer, &parents, input.cloud_stats_enabled);
         }
-        if parents.len() == 3 && parents.iter().all(|c| c.card_id.starts_with("HERO_")) {
+        if kind == ArenaChoiceKind::Hero {
             return hero_stage_vm(offer, &parents, input.cloud_stats_enabled);
         }
-        if parents.len() == 3 {
-            if stats_missing(&parents) {
+        // 弹层可以和三张父卡同时存在。用弹层的实际顺序摆放子卡，关闭后恢复父卡。
+        let popup = input
+            .mem_reader
+            .and_then(|mem| mem.arena_package_popup.as_deref())
+            .filter(|ids| !ids.is_empty());
+        let visible = if let Some(ids) = popup {
+            let children: Option<Vec<_>> = ids
+                .iter()
+                .map(|id| {
+                    offer
+                        .cards
+                        .iter()
+                        .find(|c| c.is_package_card == Some(true) && &c.card_id == id)
+                })
+                .collect();
+            // 评分与弹层帧未对齐时不把其他卡的数字画到这个位置。
+            children.unwrap_or_default()
+        } else if parents.len() == 3 {
+            parents
+        } else {
+            Vec::new()
+        };
+        if !visible.is_empty() {
+            if stats_missing(&visible) {
                 return ArenaDraftStageVM {
                     kind: ArenaDraftStageKind::Miss,
                     miss: Some(stats_miss_reason(input.cloud_stats_enabled)),
                     ..ArenaDraftStageVM::default()
                 };
             }
-            let with_head = parents.iter().any(|c| c.n.is_some());
+            let with_head = visible.iter().any(|c| c.n.is_some());
             return ArenaDraftStageVM {
                 kind: ArenaDraftStageKind::Offer,
-                cards: parents.iter().map(|c| widget_vm(c, with_head)).collect(),
+                cards: visible.iter().map(|c| widget_vm(c, with_head)).collect(),
                 with_head,
                 note: stage_note(offer),
                 redraft: redraft_hint,
@@ -192,15 +222,16 @@ fn hero_power_stage_vm(
             let name = display_name(&card.name, &card.card_id);
             let mut stats = vec![ArenaDraftStatVM {
                 label: UiText::raw(name),
-                value: card
-                    .wr
-                    .map_or_else(|| "—".to_owned(), |wr| format!("{wr:.1}%")),
+                value: card.wr.map_or_else(
+                    || "—".to_owned(),
+                    |wr| format!("{}%", js_to_fixed(snap_zero(wr, 1), 1)),
+                ),
                 tone: None,
             }];
             if let Some(global) = &card.hero_power_global {
                 stats.push(ArenaDraftStatVM {
                     label: UiText::key("arena.statsGlobal"),
-                    value: format!("{:.1}%", global.wr),
+                    value: format!("{}%", js_to_fixed(snap_zero(global.wr, 1), 1)),
                     tone: None,
                 });
             }
@@ -237,7 +268,7 @@ fn hero_stage_vm(
     parents: &[&ArenaOfferCard],
     cloud_stats_enabled: bool,
 ) -> ArenaDraftStageVM {
-    if stats_missing(parents) {
+    if stats_missing(parents) && parents.iter().all(|c| c.class_guide.is_none()) {
         return ArenaDraftStageVM {
             kind: ArenaDraftStageKind::Miss,
             miss: Some(stats_miss_reason(cloud_stats_enabled)),
@@ -251,18 +282,30 @@ fn hero_stage_vm(
             let klass =
                 crate::arena_pick_score::arena_hero_card_class(Some(c.card_id.as_str()), |_| None);
             let label = klass.map_or_else(|| "arena.hero".to_string(), |k| format!("class.{k}"));
-            let mut tip = vec![UiText::raw(display_name(&c.name, &c.card_id))];
-            tip.extend(c.wr.map(wr_text));
-            tip.extend(c.n.map(|n| sample_text(n.to_string())));
+            let mut stats: Vec<_> = rate_cell(UiText::key(label), c.wr).into_iter().collect();
+            if let Some(tier) = &c.class_tier {
+                stats.push(ArenaDraftStatVM {
+                    label: UiText::key("arena.classTier"),
+                    value: tier.clone(),
+                    tone: None,
+                });
+            }
+            if c.class_guide.is_some() {
+                stats.push(ArenaDraftStatVM {
+                    label: UiText::key("arena.classGuide"),
+                    value: String::new(),
+                    tone: None,
+                });
+            }
             ArenaDraftWidgetVM {
                 card_id: c.card_id.clone(),
                 recommended: c.recommended == Some(true),
-                tip: UiText::join(tip, SEP),
+                tip: hero_tip(c),
                 sample: c
                     .n
                     .filter(|_| with_head)
                     .map(|n| sample_text(compact_count(n as f64))),
-                stats: rate_cell(&label, c.wr).into_iter().collect(),
+                stats,
                 package: None,
             }
         })
@@ -292,9 +335,34 @@ fn parent_cards(cards: &[ArenaOfferCard]) -> Vec<&ArenaOfferCard> {
 
 /// 舞台上的一张父卡（`renderArenaDraftUnderCards` 循环体 + `appendArenaCardHead` + `appendArenaPackageStat`）。
 fn widget_vm(card: &ArenaOfferCard, with_head: bool) -> ArenaDraftWidgetVM {
-    // 整块提示：`[p.name || p.cardId, arenaOfferTip(p)].filter(Boolean).join(' · ')`——评分说明恒有第一段（胜率口径）
+    // Include only the statistics available for this option.
     let mut tip = vec![UiText::raw(display_name(&card.name, &card.card_id))];
     tip.extend(offer_tip_parts(card));
+    let mut stats: Vec<_> = [
+        impact_cell("arena.offerDrawnImpactLabel", card.drawn_impact),
+        impact_cell("arena.offerDeckImpactLabel", card.deck_impact),
+        rate_cell(UiText::key("arena.offerPickRateLabel"), card.pick_rate),
+        rate_cell(
+            hm_contract::arena_draft::high_pick_rate_label(card.high_win_threshold),
+            card.pick_rate_high_wins,
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if stats.is_empty() {
+        let label = if card.wr_kind == Some(ArenaWrKind::Drawn) {
+            "arena.refDrawnWr"
+        } else {
+            "arena.refDeckWr"
+        };
+        stats.extend(rate_cell(UiText::key(label), card.wr));
+        stats.extend(score_label(card.rank_score).map(|value| ArenaDraftStatVM {
+            label: UiText::key("arena.scoreLabel"),
+            value,
+            tone: None,
+        }));
+    }
     ArenaDraftWidgetVM {
         card_id: card.card_id.clone(),
         recommended: card.recommended == Some(true),
@@ -304,22 +372,24 @@ fn widget_vm(card: &ArenaOfferCard, with_head: bool) -> ArenaDraftWidgetVM {
             .n
             .filter(|_| with_head)
             .map(|n| sample_text(compact_count(n as f64))),
-        stats: [
-            impact_cell("arena.offerDrawnImpactLabel", card.drawn_impact),
-            impact_cell("arena.offerDeckImpactLabel", card.deck_impact),
-            rate_cell("arena.offerPickRateLabel", card.pick_rate),
-            rate_cell("arena.offerPickRateHighLabel", card.pick_rate_high_wins),
-        ]
-        .into_iter()
-        .flatten()
-        .collect(),
+        stats,
         package: package_cell(card),
+    }
+}
+
+/// 避免 `-0.004` / `+0.004` 在四舍五入显示为 `0.00` 时仍保留负号或红绿着色。
+fn snap_zero(v: f64, decimals: i32) -> f64 {
+    let threshold = 0.5 * 10_f64.powi(-decimals);
+    if v.abs() < threshold {
+        0.0
+    } else {
+        v
     }
 }
 
 /// 影响值格：有限值写两位小数并按正负零上色；没有值时整格不出。
 fn impact_cell(label_key: &str, value: Option<f64>) -> Option<ArenaDraftStatVM> {
-    let v = value.filter(|v| v.is_finite())?;
+    let v = snap_zero(value.filter(|v| v.is_finite())?, 2);
     Some(ArenaDraftStatVM {
         label: UiText::key(label_key),
         value: js_to_fixed(v, 2),
@@ -339,10 +409,10 @@ fn impact_tone(v: f64) -> ArenaStatTone {
 }
 
 /// 选取率格：有限值写一位小数加 `%`；没有值时整格不出。
-fn rate_cell(label_key: &str, value: Option<f64>) -> Option<ArenaDraftStatVM> {
+fn rate_cell(label: UiText, value: Option<f64>) -> Option<ArenaDraftStatVM> {
     let v = value.filter(|v| v.is_finite())?;
     Some(ArenaDraftStatVM {
-        label: UiText::key(label_key),
+        label,
         value: format!("{}%", js_to_fixed(v, 1)),
         tone: None,
     })
@@ -355,17 +425,21 @@ fn stage_note(offer: &ArenaOfferVM) -> Option<UiText> {
         Some(ctx) => class_stats_text(ctx),
         None => None,
     };
-    join_present([offer.stats_mode.map(mode_text), ctx])
+    join_present([
+        offer.stats_mode.map(mode_text),
+        ctx,
+        offer.power_baseline.clone(),
+    ])
 }
 
 /* ───────────────────────── 独立竞技场窗列表 ───────────────────────── */
 
 /// 独立竞技场窗的列表面板（`renderArenaDraftListPanel`）：没有候选但有重抽参考 → 只给重抽分节；没有候选 →
 /// 等待卡（五档原因）；有候选 → 逐行（统计全缺时顶上一行说明），重抽中尾部再接重抽分节。
-fn list_vm(input: &ArenaDraftInput<'_>) -> ArenaDraftListVM {
+fn list_vm(input: &ArenaDraftInput<'_>, kind: ArenaChoiceKind) -> ArenaDraftListVM {
     let cards = input.offer.map_or(&[][..], |o| o.cards.as_slice());
     let redraft = input.redraft.filter(|r| !r.cards.is_empty());
-    let sub = list_sub(input.offer);
+    let sub = list_sub(input.offer, kind);
     if cards.is_empty() {
         return match redraft {
             Some(r) => ArenaDraftListVM {
@@ -383,33 +457,30 @@ fn list_vm(input: &ArenaDraftInput<'_>) -> ArenaDraftListVM {
         };
     }
     let all: Vec<&ArenaOfferCard> = cards.iter().collect();
-    let hero_power_choice = input
-        .offer
-        .is_some_and(|offer| offer.hero_power_choice == Some(true));
     ArenaDraftListVM {
         kind: ArenaDraftListKind::Offer,
         sub,
         waiting: None,
         stats_miss: stats_missing(&all).then(|| {
-            if hero_power_choice {
+            if kind == ArenaChoiceKind::HeroPower {
                 hero_power_stats_miss(input.cloud_stats_enabled)
             } else {
                 stats_miss_reason(input.cloud_stats_enabled)
             }
         }),
-        rows: cards
-            .iter()
-            .map(|card| row_vm(card, hero_power_choice))
-            .collect(),
+        rows: cards.iter().map(|card| row_vm(card, kind)).collect(),
         redraft: redraft.map(redraft_section),
     }
 }
 
 /// 列表副标题：统计模式 · 样本口径。与舞台注记差一处——职业表之外，只要有候选就写「全职业样本」
 /// （`statsContext` 缺省时也写），没有候选时整句为空。
-fn list_sub(offer: Option<&ArenaOfferVM>) -> Option<UiText> {
+fn list_sub(offer: Option<&ArenaOfferVM>, kind: ArenaChoiceKind) -> Option<UiText> {
     let mode = offer.and_then(|o| o.stats_mode).map(mode_text);
-    if let Some(offer) = offer.filter(|offer| offer.hero_power_choice == Some(true)) {
+    if kind == ArenaChoiceKind::Hero {
+        return join_present([mode, Some(UiText::key("matches.byClass"))]);
+    }
+    if let Some(offer) = offer.filter(|_| kind == ArenaChoiceKind::HeroPower) {
         return join_present([
             Some(UiText::key("arena.heroPower")),
             mode,
@@ -421,11 +492,11 @@ fn list_sub(offer: Option<&ArenaOfferVM>) -> Option<UiText> {
         _ if offer.is_some_and(|o| !o.cards.is_empty()) => Some(UiText::key("arena.statsGlobal")),
         _ => None,
     };
-    join_present([mode, ctx])
+    join_present([mode, ctx, offer.and_then(|o| o.power_baseline.clone())])
 }
 
 /// 列表里的一行候选（`renderArenaDraftListPanel` 循环体）。
-fn row_vm(card: &ArenaOfferCard, hero_power_choice: bool) -> ArenaDraftRowVM {
+fn row_vm(card: &ArenaOfferCard, kind: ArenaChoiceKind) -> ArenaDraftRowVM {
     let right = if card.recommended == Some(true) {
         Some(UiText::key("arena.offerRecommended"))
     } else {
@@ -441,14 +512,40 @@ fn row_vm(card: &ArenaOfferCard, hero_power_choice: bool) -> ArenaDraftRowVM {
                 SEP,
             ))
         }),
-        tip: (card.wr.is_some() || card.hero_power_global.is_some()).then(|| {
-            if hero_power_choice {
+        tip: (card.wr.is_some()
+            || card.hero_power_global.is_some()
+            || card.class_guide.is_some()
+            || card.pick_rate.is_some()
+            || card.pick_rate_high_wins.is_some())
+        .then(|| {
+            if kind == ArenaChoiceKind::HeroPower {
                 hero_power_tip(card)
+            } else if kind == ArenaChoiceKind::Hero {
+                hero_tip(card)
             } else {
                 UiText::join(offer_tip_parts(card), SEP)
             }
         }),
         package: package_score_text(card),
+    }
+}
+
+fn hero_tip(card: &ArenaOfferCard) -> UiText {
+    let mut parts = vec![UiText::raw(display_name(&card.name, &card.card_id))];
+    if let Some(wr) = card.wr {
+        parts.extend([UiText::key("matches.byClass"), wr_text(wr)]);
+    }
+    parts.extend(card.n.map(|n| sample_text(n.to_string())));
+    if let Some(tier) = &card.class_tier {
+        parts.extend([UiText::key("arena.classTier"), UiText::raw(tier)]);
+    }
+    let stats = UiText::join(parts, SEP);
+    match &card.class_guide {
+        Some(guide) => UiText::join(
+            vec![stats, UiText::key("arena.classGuide"), guide.clone()],
+            "\n",
+        ),
+        None => stats,
     }
 }
 
@@ -568,12 +665,13 @@ fn card_has_stats(card: &ArenaOfferCard) -> bool {
 
 /// 评分说明（`arenaOfferTip`）的各段依次排列；空段不出。
 fn offer_tip_parts(card: &ArenaOfferCard) -> Vec<UiText> {
-    let mut parts = vec![UiText::key(if card.wr_kind == Some(ArenaWrKind::Drawn) {
-        "arena.refDrawnWr"
-    } else {
-        "arena.refDeckWr"
-    })];
+    let mut parts = Vec::new();
     if let Some(wr) = card.wr {
+        parts.push(UiText::key(if card.wr_kind == Some(ArenaWrKind::Drawn) {
+            "arena.refDrawnWr"
+        } else {
+            "arena.refDeckWr"
+        }));
         parts.push(wr_text(wr));
     }
     if let Some(n) = card.n {
@@ -591,11 +689,35 @@ fn offer_tip_parts(card: &ArenaOfferCard) -> Vec<UiText> {
             "",
         ));
     }
+    if let Some(rate) = card.pick_rate {
+        parts.push(UiText::join(
+            vec![
+                UiText::key("arena.pickRateAllRuns"),
+                UiText::raw(format!("{}%", js_to_fixed(rate, 1))),
+            ],
+            " ",
+        ));
+    }
+    if let Some(rate) = card.pick_rate_high_wins {
+        parts.push(UiText::join(
+            vec![
+                hm_contract::arena_draft::high_pick_rate_label(card.high_win_threshold),
+                UiText::raw(format!("{}%", js_to_fixed(rate, 1))),
+            ],
+            " ",
+        ));
+    }
     if let Some(v) = card.pick_rate_impact {
-        parts.push(fmt_n("arena.offerPickRateImpact", js_to_fixed(v, 1)));
+        parts.push(fmt_n(
+            "arena.offerPickRateImpact",
+            js_to_fixed(snap_zero(v, 1), 1),
+        ));
     }
     if let Some(v) = card.projected_deck_score {
-        parts.push(fmt_n("arena.offerProjected", js_to_fixed(v, 1)));
+        parts.push(fmt_n(
+            "arena.offerProjected",
+            js_to_fixed(snap_zero(v, 1), 1),
+        ));
     }
     if let Some(label) = score_label(card.rank_score) {
         parts.push(fmt_n("arena.offerScore", label));
@@ -1077,11 +1199,10 @@ mod tests {
         assert_eq!(
             zh_render(&low.tip),
             format!(
-                "狗头人地卜师 · {} · {}",
-                zh_key("arena.refDeckWr"),
+                "狗头人地卜师 · {}",
                 zh_key("meta.sampleN").replace("{n}", "37")
             ),
-            "整块提示不带样本少说明"
+            "只有样本量时，提示仅显示牌名和样本数"
         );
         // 大样本压缩成 2.4k
         let first = &stage.cards[0];
@@ -1140,7 +1261,7 @@ mod tests {
                 .iter()
                 .map(|c| (zh_render(&c.label), c.value.as_str()))
                 .collect::<Vec<_>>(),
-            [(zh_key("arena.offerPickRateHighLabel"), "12.5%")]
+            [(zh_key("arena.refPickRateHigh"), "12.5%")]
         );
         let no_placeholder = stage
             .cards
@@ -1397,6 +1518,9 @@ mod tests {
             .collect();
         assert_eq!(values, vec!["48.2%", "53.8%", "50.0%"]);
         assert!(vm.stage.cards[1].recommended);
+        assert_eq!(vm.list.sub, vm.stage.note);
+        assert_eq!(vm.list.rows[1].tip.as_ref(), Some(&vm.stage.cards[1].tip));
+        assert!(zh_render(&vm.stage.cards[1].tip).contains(&zh_key("matches.byClass")));
         assert_eq!(
             vm.stage.note.as_ref().map(zh_render),
             Some(format!(
@@ -1405,6 +1529,49 @@ mod tests {
                 zh_key("matches.byClass")
             ))
         );
+    }
+
+    #[test]
+    fn opened_package_stage_follows_visible_slots_and_restores_parents() {
+        let mut offer = assist_offer();
+        offer.cards.push(ArenaOfferCard {
+            card_id: "B_2".into(),
+            is_package_card: Some(true),
+            wr: Some(51.2),
+            wr_kind: Some(ArenaWrKind::Drawn),
+            ..Default::default()
+        });
+        let mem = MemReaderVM {
+            arena_package_popup: Some(vec!["B_2".into(), "A_1".into(), "B_2".into()]),
+            ..Default::default()
+        };
+        let stage_for = |offer: &ArenaOfferVM, mem| {
+            arena_draft_vm(&ArenaDraftInput {
+                mem_reader: mem,
+                ..input(Some(offer), None)
+            })
+            .stage
+        };
+        let ids = |stage: &ArenaDraftStageVM| {
+            stage
+                .cards
+                .iter()
+                .map(|w| w.card_id.clone())
+                .collect::<Vec<_>>()
+        };
+        let opened = stage_for(&offer, Some(&mem));
+        assert_eq!(ids(&opened), ["B_2", "A_1", "B_2"]);
+        assert_eq!(opened.cards[0].stats[0].value, "51.2%");
+        assert_eq!(
+            zh_render(&opened.cards[0].stats[0].label),
+            zh_key("arena.refDrawnWr")
+        );
+        assert!(opened.cards.iter().all(|w| !w.recommended));
+        assert_eq!(ids(&stage_for(&offer, None)), ["LEG_A", "LEG_B", "LEG_C"]);
+        offer.cards.retain(|c| c.is_package_card == Some(true));
+        assert_eq!(ids(&stage_for(&offer, Some(&mem))), ids(&opened));
+        offer.cards.pop();
+        assert!(stage_for(&offer, Some(&mem)).cards.is_empty());
     }
 
     #[test]
@@ -1506,7 +1673,7 @@ mod tests {
             ),
         ]
         .join(" · ");
-        let row = row_vm(&c, false);
+        let row = row_vm(&c, ArenaChoiceKind::Card);
         assert_eq!(row.tip.as_ref().map(zh_render), Some(expect.clone()));
         assert_eq!(row.pct.as_ref().map(zh_render).as_deref(), Some("56%"));
         assert_eq!(
@@ -1521,11 +1688,11 @@ mod tests {
             deck_adj: Some(0.0),
             ..card("CS2_033", "")
         };
-        assert_eq!(
-            zh_render(&widget_vm(&bare, false).tip),
-            format!("CS2_033 · {}", zh_key("arena.refDeckWr"))
+        assert_eq!(zh_render(&widget_vm(&bare, false).tip), "CS2_033");
+        assert!(
+            row_vm(&bare, ArenaChoiceKind::Card).tip.is_none(),
+            "没有胜率时列表不挂提示"
         );
-        assert!(row_vm(&bare, false).tip.is_none(), "没有胜率时列表不挂提示");
     }
 
     /// 舞台注记与列表副标题的口径差（`arenaDraftNote` vs `renderArenaDraftListPanel` 的 `ctxLabel`）。
@@ -1707,5 +1874,20 @@ mod tests {
         assert_eq!(zh_render(&wr_text(1e21)), "1e+21%");
         assert_eq!(zh_render(&wr_text(-0.3)), "0%");
         assert_eq!(zh_render(&wr_text(55.5)), "56%");
+    }
+
+    #[test]
+    fn near_zero_impact_snaps_to_unsigned_neutral_zero() {
+        for raw in [-0.004, -1e-15, 0.0, 0.004] {
+            let cell = impact_cell("arena.offerDeckImpactLabel", Some(raw)).unwrap();
+            assert_eq!(cell.value, "0.00", "raw={raw}");
+            assert_eq!(cell.tone, Some(ArenaStatTone::ImpactMid), "raw={raw}");
+        }
+        let neg = impact_cell("arena.offerDeckImpactLabel", Some(-0.006)).unwrap();
+        assert_eq!(neg.value, "-0.01");
+        assert_eq!(neg.tone, Some(ArenaStatTone::ImpactNeg));
+        let pos = impact_cell("arena.offerDeckImpactLabel", Some(0.006)).unwrap();
+        assert_eq!(pos.value, "0.01");
+        assert_eq!(pos.tone, Some(ArenaStatTone::ImpactPos));
     }
 }

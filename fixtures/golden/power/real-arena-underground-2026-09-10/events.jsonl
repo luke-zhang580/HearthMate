@@ -243,7 +243,6 @@
 {"cardId":"TLC_606","cardType":"MINION","controller":1,"entityId":34,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"HAND"}
 {"beingPlayed":false,"cardId":"TLC_606","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":true,"entityId":34,"from":"HAND","premium":1,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"DECK","type":"zone"}
 {"deck":{"1":26,"2":27},"hand":{"1":5,"2":3},"type":"counts"}
-{"cardId":"TLC_606","cardType":"MINION","controller":1,"entityId":34,"tag":"COST","type":"entityTag","value":3,"zone":"DECK"}
 {"cardId":"TLC_600","controller":1,"entityId":25,"tag":"PREMIUM","type":"entityTag","value":1}
 {"beingPlayed":false,"cardId":"TLC_600","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":true,"entityId":25,"from":"DECK","premium":1,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":25,"2":27},"hand":{"1":6,"2":3},"type":"counts"}
@@ -257,7 +256,6 @@
 {"cardId":"TIME_715","cardType":"SPELL","controller":1,"entityId":7,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"HAND"}
 {"beingPlayed":false,"cardId":"TIME_715","cardType":"SPELL","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":true,"entityId":7,"from":"HAND","premium":1,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"DECK","type":"zone"}
 {"deck":{"1":26,"2":27},"hand":{"1":5,"2":3},"type":"counts"}
-{"cardId":"TIME_715","cardType":"SPELL","controller":1,"entityId":7,"tag":"COST","type":"entityTag","value":5,"zone":"DECK"}
 {"playerId":1,"tag":"MULLIGAN_STATE","type":"playerTag","value":1}
 {"playerId":1,"tag":"MULLIGAN_STATE","type":"playerTag","value":1}
 {"choiceId":2,"type":"discoverEnd"}

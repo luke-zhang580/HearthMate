@@ -506,7 +506,7 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         roles: ALL_WINDOWS,
         args: &["onFrame", "audience"],
     },
-    // 普通 / 专家模式的宿主原子写（首启第 5 步与设置页模式开关）。
+    // 普通 / 专家模式的宿主原子写（首启第 4 步与设置页模式开关）。
     // 只有主窗有这两处入口；入参按契约 `SetUiModeRequest` 严格反序列化，形状不对回 invalid
     ChannelPolicy {
         channel: "set-ui-mode",

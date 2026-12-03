@@ -862,6 +862,97 @@ fn b2_05_arena_deck_secret_uses_arena_pool() {
     );
 }
 
+#[test]
+fn keysmith_play_row_uses_slots_before_its_secret_enters_play() {
+    use hm_contract::types::MatchSide;
+
+    for (game_type, format, hero_id, class) in [
+        ("GT_RANKED", "FT_WILD", "HERO_08", "MAGE"),
+        ("GT_RANKED", "FT_STANDARD", "HERO_03", "ROGUE"),
+        ("GT_UNDERGROUND_ARENA", "FT_STANDARD", "HERO_04", "PALADIN"),
+    ] {
+        let mut cards = format_cards();
+        if hero_id != "HERO_08" {
+            cards.push(hero(hero_id, 902, class));
+        }
+        cards.push(CardData {
+            card_class: Some("MAGE".into()),
+            ..card("GIL_116", 46_654, "MINION")
+        });
+        let mut db = db_of(cards);
+        db.gen_pool = true;
+        let mut t = Tracker::new(Box::new(db))
+            .with_now(Box::new(|| 1_789_819_200_000))
+            .with_rules(Box::new(repo_rules()));
+        let mut p = begin(
+            &mut t,
+            "",
+            "@1 STEP=MAIN_READY\n@1 TURN=3\n@2 CURRENT_PLAYER=1",
+            hero_id,
+        );
+        feed(
+            &mut t,
+            vec![
+                json!({"type": "gameMeta", "gameType": game_type, "formatType": format, "buildNumber": 258741}),
+            ],
+        );
+        log(
+            &mut t,
+            &mut p,
+            "@1 TURN=4\n@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n\
+             +100\n:p=2\n:t=M\n:z=HAND\n~100 GIL_116\n\
+             +150\n:p=2\n:t=S\n:z=SECRET\n\
+             +151\n:p=2\n:t=S\n:z=SECRET\n\
+             +152\n:p=2\n:t=S\n:z=SECRET\n\
+             +153\n:p=2\n:t=S\n:z=SECRET\n\
+             @1 STEP=MAIN_ACTION",
+        );
+        let query = |t: &Tracker, entity_id| hm_contract::types::CardQueryContext {
+            side: MatchSide::Opp,
+            entity_id,
+            match_started_at: t.match_started_at().expect("active match"),
+        };
+        let candidates = |detail: hm_core::tracker::card_details::CardRelatedContext| {
+            detail
+                .dynamic
+                .into_iter()
+                .flat_map(|pool| pool.cards)
+                .map(|card| card.card_id)
+                .collect::<Vec<_>>()
+        };
+        let before = candidates(t.card_related_context("GIL_116", Some(&query(&t, Some(100)))));
+        assert!(
+            !before.is_empty(),
+            "{format} {class}: four slots before play"
+        );
+
+        log(
+            &mut t,
+            &mut p,
+            ">PLAY 100 0\n@100 z=PLAY\n>POWER 100 0\n\
+             +154\n:p=2\n:t=S\n:CREATOR=100\n:z=SECRET\n.\n.",
+        );
+        let secrets = t.secrets_vm().expect("five opposing secret slots");
+        assert_eq!(secrets.count, 5);
+        assert!(secrets.known.is_none_or(|cards| cards.is_empty()));
+        let row = t.opponent_row_details("GIL_116", Some(&query(&t, None)));
+        assert!(row.played_choice.is_none());
+        assert_eq!(
+            candidates(row),
+            before,
+            "{format} {class}: Keysmith filled the fifth slot"
+        );
+
+        log(
+            &mut t,
+            &mut p,
+            "@100 z=HAND\n>PLAY 100 0\n@100 z=PLAY\n>POWER 100 0\n.\n.\n@154 z=GRAVEYARD",
+        );
+        assert_eq!(t.secrets_vm().unwrap().count, 4);
+        assert!(candidates(t.opponent_row_details("GIL_116", Some(&query(&t, None)))).is_empty());
+    }
+}
+
 /// 经典模式只取 VANILLA（旧口径狂野全池、且恰恰排除 VANILLA）。
 #[test]
 fn b2_05_classic_uses_vanilla_only() {

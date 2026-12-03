@@ -21,8 +21,10 @@ impl Tracker {
         let from_ctrl = ev.from_controller.unwrap_or(ev.controller);
         let from_mine = from_ctrl == self.cs.my_player_id;
         let mine = ev.controller == self.cs.my_player_id;
+        self.note_shaladrassil_zone(&ev);
         self.on_zone_clear_hand_and_opp_state(&ev, from_ctrl, from_mine);
         self.on_zone_sync_transient_state(&ev, from_ctrl, from_mine, mine);
+        self.note_repackaged_zone(&ev);
         // 重连快照重放以快照为准重建在场 / 在手集合
         let replayed_card_id = self.apply_reconnect_replay(&ev, mine);
         let ev = ZoneEv {
@@ -30,6 +32,7 @@ impl Tracker {
             ..ev
         };
         self.on_zone_record_origins(&ev);
+        self.note_kazakus_trial_zone(&ev);
         // 裂魂者的敌方复制带 CREATOR/CREATOR_DBID 指向 JAIL_430
         let az_copy = self.is_azalina_copy(ev.creator_card_id, ev.creator_dbf_id);
         // 开局发牌阶段生成的牌库不计（以卡组码为准）
@@ -54,21 +57,29 @@ impl Tracker {
         from_ctrl: i64,
         from_mine: bool,
     ) {
-        self.cs.astrobiologist_effects.swap_remove(&ev.entity_id);
-        if ev.card_id == crate::card_id::ASTROBIOLOGIST_EFFECT
-            && ev.to == "PLAY"
+        self.cs.player_generation_effects.swap_remove(&ev.entity_id);
+        if ev.to == "PLAY"
             && !ev.synthesized_snapshot
             && !ev.identity_changed
             && ev.from_controller.is_none()
-            && ev.creator_card_id == Some(crate::card_id::ASTROBIOLOGIST)
         {
-            if let (Some(parent), Some(seq)) = (
-                ev.block_ctx.astrobiologist_parent,
+            let printed = crate::card_id::player_generator_sources(ev.card_id)
+                .iter()
+                .copied()
+                .find(|&id| Some(id) == ev.creator_card_id);
+            if let (Some(card_id), Some(entity), Some(seq)) = (
+                printed,
+                ev.block_ctx.player_effect_parent,
                 ev.block_ctx.direct_created_play_seq,
             ) {
-                self.cs
-                    .astrobiologist_effects
-                    .insert(ev.entity_id, (parent, seq));
+                self.cs.player_generation_effects.insert(
+                    ev.entity_id,
+                    crate::tracker::session::PlayerEffectPlay {
+                        card_id,
+                        entity,
+                        seq,
+                    },
+                );
             }
         }
         if ev.from == "HAND"
@@ -93,6 +104,7 @@ impl Tracker {
             || ev.from_controller.is_some_and(|from| from != ev.controller)
         {
             self.reset_school_holder(ev.entity_id);
+            self.cs.uluu_choices.swap_remove(&ev.entity_id);
         }
         if !matches!(ev.to, "HAND" | "DECK")
             || ev.identity_changed
@@ -110,10 +122,10 @@ impl Tracker {
             && !from_mine
             && from_ctrl == ev.controller
             && ev.from == "HAND"
-            && ev.to == "GRAVEYARD"
+            && matches!(ev.to, "GRAVEYARD" | "PLAY")
             && !is_play_move(ev)
         {
-            self.note_discarded_pool_result(ev);
+            self.note_generated_hand_exit(ev);
         }
         // A discard or a forced summon can publicly name the transformed hand
         // entity for the first time, without a SHOW_ENTITY or a PLAY block.
@@ -127,7 +139,11 @@ impl Tracker {
             && !ev.block_ctx.in_game_reset
             && !ev.card_id.is_empty()
         {
-            self.note_hand_transform_reveal(ev.entity_id, ev.card_id);
+            if from_ctrl == ev.controller && matches!(ev.to, "PLAY" | "GRAVEYARD") {
+                self.note_footsteps_reveal(ev.entity_id, ev.card_id);
+            }
+            self.note_tea_set_face(ev.entity_id, ev.card_id, ev.creator_card_id);
+            self.note_hand_transform_reveal(ev.entity_id, ev.card_id, ev.creator_card_id);
         }
         if from_ctrl > 0
             && !from_mine
@@ -205,10 +221,16 @@ impl Tracker {
         if !matches!(ev.to, "HAND" | "PLAY") {
             self.cs.forget_keywords(ev.entity_id);
         }
+        let controller_changed = ev.from_controller.is_some_and(|old| old != ev.controller);
         if ev.to != "HAND" {
             self.cs.hand_attack.shift_remove(&ev.entity_id);
             self.cs.hand_temporary.shift_remove(&ev.entity_id);
-            self.cs.marshspawn_powered.shift_remove(&ev.entity_id);
+        }
+        if ev.to != "HAND" || controller_changed {
+            self.cs.hand_powered_up.shift_remove(&ev.entity_id);
+        }
+        if ev.to != "PLAY" || controller_changed {
+            self.cs.first_corrupted_offers.swap_remove(&ev.entity_id);
         }
         if ev.to != "PLAY"
             || self
@@ -248,6 +270,23 @@ impl Tracker {
     pub(super) fn on_zone_record_origins(&mut self, ev: &ZoneEv<'_>) {
         self.note_q8_history_zone(ev);
         self.note_entity_link_zone(ev);
+        if ev.card_id == crate::card_id::KILJAEDEN_PORTAL
+            && ev.to == "PLAY"
+            && matches!(ev.from, "CREATED" | "SETASIDE")
+            && self.cs.my_player_id > 0
+            && ev.controller > 0
+            && !self.bg.bg_mode
+            && !ev.identity_changed
+            && !ev.block_ctx.in_game_reset
+        {
+            // The active enchantment confirms the old imported list is gone,
+            // even if the portal was created after that deck reached zero.
+            if ev.controller == self.cs.my_player_id {
+                self.cs.deck_model_tainted.mine = true;
+            } else {
+                self.cs.deck_model_tainted.opp = true;
+            }
+        }
         if ev.to != "SETASIDE" {
             self.cs.history.void_cards.shift_remove(&ev.entity_id);
         } else if ev.from == "DECK"
@@ -368,10 +407,39 @@ impl Tracker {
         // 以恰好 2 费打出的牌：打出者自己 PLAY 块里第一条区移动带的实付
         self.note_two_mana_play(ev);
 
+        let played_draw_candidates = if !self.bg.bg_mode
+            && ev.from == "DECK"
+            && ev.to == "HAND"
+            && ev.card_id.is_empty()
+            && self.is_opponent_controller(ev.controller)
+            && ev.from_controller.is_none()
+            && !ev.setup_phase
+            && !ev.during_mulligan
+            && !ev.synthesized_snapshot
+            && !ev.identity_changed
+            && !ev.block_ctx.in_game_reset
+            && ev.block_ctx.block_controller == ev.controller
+            && ev
+                .block_ctx
+                .draw_source_card_id
+                .as_deref()
+                .is_some_and(|source| {
+                    self.rules
+                        .draw_pool_of(source)
+                        .is_some_and(|filter| filter.played_this_game == Some(true))
+                }) {
+            // Freeze the possible faces before this draw changes the deck ledger.
+            self.opponent_played_draw_candidates()
+        } else {
+            None
+        };
         // ---- ZONE_PIPELINE ----
         self.apply_deck_zone(ev, from_mine, az_copy);
         self.note_secret_from_hand(ev);
         self.apply_hand_zone(ev, from_mine);
+        if ev.identity_changed || (ev.from == "HAND" && ev.to != "HAND") {
+            self.cs.forget_following_ghosts(Some(ev.entity_id));
+        }
         if !mine
             && !ev.synthesized_snapshot
             && !ev.identity_changed
@@ -388,15 +456,28 @@ impl Tracker {
         }
         if ev.to == "PLAY"
             && ev.controller > 0
-            && crate::card_id::followup_discover(ev.card_id).is_some()
+            && self
+                .rules
+                .card_families()
+                .is_some_and(|f| f.is_followup_enchant(ev.card_id))
         {
             self.cs
                 .followup_discover_enchants
-                .insert(ev.entity_id, ev.controller);
-        } else if ev.from == "PLAY" || ev.identity_changed {
+                .insert(ev.entity_id, (ev.controller, None));
+        } else if ev.from == "PLAY" || ev.to != "PLAY" || ev.identity_changed {
             self.cs
                 .followup_discover_enchants
                 .swap_remove(&ev.entity_id);
+        }
+        if ev.identity_changed || ev.to != "PLAY" {
+            self.cs.forget_board_grants(ev.entity_id);
+        }
+        if let Some(binding) = ev.block_ctx.stitched_spell.as_deref() {
+            if !ev.synthesized_snapshot && ev.to == "PLAY" {
+                self.cs
+                    .stitched_spells
+                    .insert(ev.entity_id, binding.clone());
+            }
         }
         self.note_board_copy_zone(ev);
         if ev.card_type == Some("ENCHANTMENT") && matches!(ev.to, "GRAVEYARD" | "REMOVEDFROMGAME") {
@@ -407,13 +488,21 @@ impl Tracker {
             self.cs.entity_pos.shift_remove(&ev.entity_id);
         }
         self.apply_dest_zone(ev, mine, from_mine, az_copy);
+        if let (Some(candidates), Some(hand)) = (
+            played_draw_candidates,
+            self.cs.opp_hand.get_mut(&ev.entity_id),
+        ) {
+            hand.played_draw_candidates = Some(candidates);
+        }
         if ev.to != "HAND" {
             self.cs.cheese_upgrades.swap_remove(&ev.entity_id);
         }
+        self.note_ordered_draw(ev);
         self.apply_secrets_zone(ev);
         self.note_direct_secret_birth(ev);
+        self.note_visible_temporary_hand_birth(ev);
         self.note_public_generated_hand_result(ev);
-        self.note_received_play_result(ev);
+        self.note_received_effect_result(ev);
         self.note_direct_spell_result(ev);
         self.note_deck_cast_result(ev);
         // 墓地收集（双方）
@@ -470,14 +559,32 @@ impl Tracker {
         in_deck: bool,
     ) {
         self.cs.history.entity_drawers.shift_remove(&entity_id);
+        self.cs.held_spell_casts.shift_remove(&entity_id);
         self.cs.aya_choices.shift_remove(&entity_id);
         self.cs.nagaling_spells.shift_remove(&entity_id);
+        self.cs.first_corrupted_offers.swap_remove(&entity_id);
         self.cs.hand_temporary.shift_remove(&entity_id);
-        self.cs.marshspawn_powered.shift_remove(&entity_id);
+        self.cs.hand_powered_up.shift_remove(&entity_id);
         self.cs.forget_keywords(entity_id);
+        if let Some(state) = self.cs.board.get_mut(&entity_id) {
+            state.colossus_thaw_mana = None;
+        }
         self.cs.my_hand_payment.shift_remove(&entity_id);
         self.cs.entity_cost.shift_remove(&entity_id);
+        self.cs.history.old_god_cost_reads.shift_remove(&entity_id);
         self.cs.opp_hand_cost_delta.shift_remove(&entity_id);
+        self.cs
+            .history
+            .deck_ends
+            .mine
+            .origins
+            .swap_remove(&entity_id);
+        self.cs
+            .history
+            .deck_ends
+            .opp
+            .origins
+            .swap_remove(&entity_id);
         self.cs.opp_dark_gifts.swap_remove(&entity_id);
         self.cs.opp_hand_cost_unknown.shift_remove(&entity_id);
         self.cs
@@ -485,31 +592,7 @@ impl Tracker {
             .retain(|_, (target, _)| *target != entity_id);
         self.cs.history.opp_prepared.shift_remove(&entity_id);
         if let Some(hand) = self.cs.opp_hand.get_mut(&entity_id) {
-            hand.creation_cost_delta = None;
-            hand.alarashi_transform = None;
-            hand.cost_transform = None;
-            hand.transform_hero = None;
-            hand.mirror_form = None;
-            hand.unchosen_options = None;
-            hand.ivory_discovery = None;
-            hand.trust_fall = None;
-            hand.pending_discount_source = None;
-            hand.forged_in_hand = false;
-            hand.health_payment_override = None;
-            hand.ascent = None;
-            hand.creator_pool_actor = None;
-            hand.generation_action = None;
-            hand.aya_coin = None;
-            hand.coin_birth = None;
-            hand.runic_discovery = None;
-            hand.shatter = None;
-            hand.attack_pool_pick = None;
-            hand.attack_pool_play_seq = None;
-            hand.recovered_card_id = None;
-            hand.confirmed_choice = None;
-            hand.icebelt_draw = None;
-            hand.identified_by_bwonsamdi_boon = false;
-            hand.arcanomicon_leyline = None;
+            hand.reset_for_identity_change();
         }
         self.cs.hand_attack.shift_remove(&entity_id);
         self.cs.assembled.shift_remove(&entity_id);
@@ -541,8 +624,11 @@ impl Tracker {
         owner_mine: Option<bool>,
         in_deck: bool,
     ) {
+        self.retire_unplayed_shaladrassil_dream(entity_id);
+        self.retire_kazakus_trial(entity_id);
+        self.forget_repackaged_identity(entity_id);
         self.cs.shuffled_hand_products.swap_remove(&entity_id);
-        self.cs.astrobiologist_effects.swap_remove(&entity_id);
+        self.cs.player_generation_effects.swap_remove(&entity_id);
         self.reset_school_holder(entity_id);
         self.cs.history.my_amalgam_plays.swap_remove(&entity_id);
         self.cs.pending_board_copies.swap_remove(&entity_id);
@@ -568,6 +654,7 @@ impl Tracker {
             .opp_drawn_spell_copies
             .swap_remove(&entity_id);
         self.cs.history.ectoplasm_births.swap_remove(&entity_id);
+        self.cs.lightbug_bottles.swap_remove(&entity_id);
         self.cs.history.informant_outcomes.swap_remove(&entity_id);
         self.forget_transformed_entity(entity_id, owner_mine, in_deck);
         self.forget_q8_entity(entity_id, true);
@@ -580,13 +667,60 @@ impl Tracker {
         cause: Option<crate::events::HandTransformCause>,
     ) {
         use crate::events::HandTransformCause;
+        let legendary_replacement = match cause {
+            Some(HandTransformCause::Rafaam {
+                source,
+                play_seq,
+                core_reprint,
+            }) => Some((
+                source,
+                play_seq,
+                if core_reprint {
+                    crate::card_id::ARCH_VILLAIN_RAFAAM_CORE
+                } else {
+                    crate::card_id::ARCH_VILLAIN_RAFAAM
+                },
+            )),
+            Some(HandTransformCause::GoldenKobold {
+                source,
+                play_seq,
+                manager_token,
+            }) => Some((
+                source,
+                play_seq,
+                if manager_token {
+                    crate::card_id::GOLDEN_KOBOLD_MANAGER
+                } else {
+                    crate::card_id::GOLDEN_KOBOLD
+                },
+            )),
+            _ => None,
+        };
+        if self.bg.bg_mode || self.cs.my_player_id <= 0 || controller <= 0 {
+            return;
+        }
+        self.forget_unrevealed_hand_discovery(entity);
+        if controller == self.cs.my_player_id {
+            if let Some(face) = self
+                .cs
+                .my_hand
+                .get_mut(&entity)
+                .filter(|_| legendary_replacement.is_some())
+            {
+                face.clear();
+                self.cs.my_hand_gained.shift_remove(&entity);
+                self.cs.history.my_hand_creator.shift_remove(&entity);
+                self.cs.held_spell_casts.shift_remove(&entity);
+                self.cs.reconnect_held_replay.shift_remove(&entity);
+                self.cs.my_deck_generated.insert(entity);
+                self.forget_changed_identity(entity, Some(true), false);
+                self.cs.coin_entities.shift_remove(&entity);
+                self.cs.forged_entities.shift_remove(&entity);
+            }
+            return;
+        }
         let opponent = self.related_player_id(MatchSide::Opp);
-        if self.bg.bg_mode
-            || self.cs.my_player_id <= 0
-            || controller <= 0
-            || controller == self.cs.my_player_id
-            || (opponent > 0 && controller != opponent)
-        {
+        if opponent > 0 && controller != opponent {
             return;
         }
         // A hand slot and its non-local controller are known even before the opponent's hero.
@@ -609,7 +743,9 @@ impl Tracker {
         let (turn, origin) = (hand.turn, hand.origin);
         let hero = self.generation_hero(controller);
         let alarashi = match cause {
-            Some(HandTransformCause::Alarashi { source, play_seq }) => Some((source, play_seq)),
+            Some(HandTransformCause::Alarashi {
+                source, play_seq, ..
+            }) => Some((source, play_seq)),
             _ => None,
         };
         let retained_cost = self.cs.entity_cost.get(&entity).copied().filter(|cost| {
@@ -651,7 +787,13 @@ impl Tracker {
         } else {
             self.cs.history.opp_hand_buffs.shift_remove(&entity);
         }
-        if let Some((source, seq)) = alarashi {
+        if let Some(HandTransformCause::Alarashi {
+            source,
+            play_seq: seq,
+            attack,
+            health,
+        }) = cause
+        {
             let actor = self.direct_pool_actor(
                 controller,
                 source,
@@ -668,12 +810,16 @@ impl Tracker {
                     forms: IndexMap::new(),
                 });
             if let PlayedPoolEvidence::Alarashi { forms, .. } = record {
-                forms
+                let form = forms
                     .entry(entity)
                     .or_insert(crate::tracker::session::AlarashiForm {
                         cost: retained_cost,
+                        attack: None,
+                        health: None,
                         revealed: None,
                     });
+                form.attack = attack.or(form.attack);
+                form.health = health.or(form.health);
             }
             if let Some(cost) = retained_cost {
                 self.cs.entity_cost.insert(entity, cost);
@@ -703,6 +849,37 @@ impl Tracker {
                 }
             }
         }
+        let replacement_actor = legendary_replacement.map(|(source, seq, card)| {
+            let mut actor = self.direct_pool_actor(
+                controller,
+                source,
+                card,
+                Some(crate::tracker::session::CreatorPoolAction::Play(seq)),
+            );
+            actor.confirmed_by_creator = true;
+            self.cs
+                .history
+                .opp_play_pools
+                .entry((source, seq))
+                .or_insert_with(|| PlayedPoolEvidence::Creator {
+                    actor: Box::new(actor.clone()),
+                    revealed: IndexMap::new(),
+                });
+            actor
+        });
+        let chalk_actor = match cause {
+            Some(HandTransformCause::ChalkArtist { source, play_seq })
+                if origin == OppHandOrigin::Drawn =>
+            {
+                Some(self.direct_pool_actor(
+                    controller,
+                    source,
+                    crate::card_id::CHALK_ARTIST,
+                    Some(crate::tracker::session::CreatorPoolAction::Play(play_seq)),
+                ))
+            }
+            _ => None,
+        };
         let mirror_form = match cause {
             Some(HandTransformCause::HandTrigger {
                 mirror: Some(roll), ..
@@ -720,17 +897,68 @@ impl Tracker {
                 origin,
                 alarashi_transform: alarashi,
                 cost_transform,
+                creator_card_id: legendary_replacement.map(|(_, _, card)| card.to_owned()),
+                creator_pool_actor: replacement_actor.or(chalk_actor),
+                generation_action: legendary_replacement.map(|(source, seq, _)| (source, seq)),
                 transform_hero: cause.map(|_| Box::new(hero)),
+                imposter_form: match cause {
+                    Some(HandTransformCause::HandTrigger { imposter, .. }) => imposter,
+                    _ => None,
+                },
                 mirror_form,
                 ..OppHandRec::default()
             },
         );
     }
 
-    pub(super) fn note_hand_transform_reveal(&mut self, entity: i64, card: &str) {
+    pub(super) fn note_hand_transform_reveal(
+        &mut self,
+        entity: i64,
+        card: &str,
+        raw_creator: Option<&str>,
+    ) {
         let Some(hand) = self.cs.opp_hand.get(&entity) else {
             return;
         };
+        if let Some(creator) = hand
+            .creator_card_id
+            .as_deref()
+            .filter(|creator| crate::card_id::is_legendary_hand_replacement(creator))
+        {
+            let Some(actor) = self
+                .confirmed_creator_pool_actor(hand, creator)
+                .filter(|actor| {
+                    actor.side == MatchSide::Opp
+                        && raw_creator.is_none_or(|id| id == creator)
+                        && self.cards.get_by_alias(card).is_some_and(|face| {
+                            face.card_type.as_deref() == Some("MINION")
+                                && face.rarity.as_deref() == Some("LEGENDARY")
+                        })
+                })
+            else {
+                return;
+            };
+            let (Some(source), Some(crate::tracker::session::CreatorPoolAction::Play(seq))) =
+                (actor.displayed_source, actor.action.as_ref())
+            else {
+                return;
+            };
+            let seq = *seq;
+            let actor = actor.clone();
+            let record = self
+                .cs
+                .history
+                .opp_play_pools
+                .entry((source, seq))
+                .or_insert_with(|| PlayedPoolEvidence::Creator {
+                    actor: Box::new(actor),
+                    revealed: IndexMap::new(),
+                });
+            if let PlayedPoolEvidence::Creator { revealed, .. } = record {
+                revealed.entry(entity).or_insert_with(|| card.to_owned());
+            }
+            return;
+        }
         if let Some(key) = hand.alarashi_transform {
             if let Some(PlayedPoolEvidence::Alarashi { forms, .. }) =
                 self.cs.history.opp_play_pools.get_mut(&key)
@@ -861,12 +1089,14 @@ impl Tracker {
     /// 由区移动之后补发的标签重建。公开实体没给的关键词是未知的，也不回落到牌面；
     /// 未公开实体（无 cardId）的标签本就不可见，缺席不说明什么。
     pub(super) fn forget_snapshot_redefined_state(&mut self, entity_id: i64, card_id: &str) {
-        self.cs.astrobiologist_effects.swap_remove(&entity_id);
+        self.cs.player_generation_effects.swap_remove(&entity_id);
         self.cs.hand_attack.shift_remove(&entity_id);
         self.cs.hand_temporary.shift_remove(&entity_id);
-        self.cs.marshspawn_powered.shift_remove(&entity_id);
+        self.cs.hand_powered_up.shift_remove(&entity_id);
+        self.cs.first_corrupted_offers.swap_remove(&entity_id);
         if let Some(board) = self.cs.board.get_mut(&entity_id) {
             board.flags = BoardFlags::default();
+            board.colossus_thaw_mana = None;
         }
         if self.bg.bg_mode || card_id.is_empty() {
             self.cs.forget_keywords(entity_id);
@@ -926,10 +1156,23 @@ impl Tracker {
             }
         }
         if from_controller != to_controller {
-            self.cs.astrobiologist_effects.swap_remove(&entity_id);
-            self.cs.marshspawn_powered.shift_remove(&entity_id);
+            self.retire_kazakus_trial(entity_id);
+            self.move_repackaged_box(entity_id, to_controller, card_id);
+            if matches!(
+                self.cs.hand_temporary.get(&entity_id),
+                Some(
+                    crate::tracker::session::HandTemporary::Generated { .. }
+                        | crate::tracker::session::HandTemporary::FromDeckDiscover
+                )
+            ) {
+                self.cs.hand_temporary.swap_remove(&entity_id);
+            }
+            self.cs.player_generation_effects.swap_remove(&entity_id);
+            self.cs.hand_powered_up.shift_remove(&entity_id);
+            self.cs.first_corrupted_offers.swap_remove(&entity_id);
             self.cs.opp_dark_gifts.swap_remove(&entity_id);
             self.reset_school_holder(entity_id);
+            self.cs.uluu_choices.swap_remove(&entity_id);
             self.cs.yshaarj_remaining.shift_remove(&entity_id);
             self.move_beatrix_copy(entity_id, to_controller, zone, true);
         }
@@ -944,6 +1187,7 @@ impl Tracker {
             }
         }
         if from_controller != to_controller {
+            self.cs.hidden_secret_plays.swap_remove(&entity_id);
             self.cs
                 .generated_hand_cost_enchants
                 .retain(|enchant, (target, _)| *enchant != entity_id && *target != entity_id);
@@ -961,6 +1205,13 @@ impl Tracker {
         }
         match zone {
             "HAND" => {
+                if from_controller != to_controller {
+                    self.cs.entity_cost.shift_remove(&entity_id);
+                    self.cs.history.old_god_cost_reads.shift_remove(&entity_id);
+                    self.cs.opp_hand_cost_delta.shift_remove(&entity_id);
+                    self.cs.opp_hand_cost_unknown.shift_remove(&entity_id);
+                    self.cs.my_hand_payment.shift_remove(&entity_id);
+                }
                 if to_me {
                     // 对手手牌被偷/换到我手
                     self.cs.opp_hand.shift_remove(&entity_id);
@@ -1001,44 +1252,7 @@ impl Tracker {
                     self.cs.held_spell_casts.shift_remove(&entity_id);
                     self.cs.opp_hand.insert(
                         entity_id,
-                        OppHandRec {
-                            entity_id,
-                            alarashi_transform: None,
-                            cost_transform: None,
-                            transform_hero: None,
-                            mirror_form: None,
-                            turn: self.cs.game.turn,
-                            origin: OppHandOrigin::Created,
-                            opening_coin: false,
-                            aya_coin: None,
-                            coin_birth: None,
-                            attack_pool_pick: None,
-                            unchosen_options: None,
-                            ivory_discovery: None,
-                            trust_fall: None,
-                            ascent: None,
-                            generation_hero: Default::default(),
-                            attack_pool_play_seq: None,
-                            scion_runes: 0,
-                            creation_cost_delta: None,
-                            pending_discount_source: None,
-                            forged_in_hand: false,
-                            health_payment_override: None,
-                            recovered_card_id: None,
-                            confirmed_choice: None,
-                            icebelt_draw: None,
-                            identified_by_bwonsamdi_boon: false,
-                            arcanomicon_leyline: None,
-                            informant_class: None,
-                            creator_pool_actor: None,
-                            generation_action: None,
-                            hand_copy_pool: None,
-                            excavated_treasure: None,
-                            runic_discovery: None,
-                            shatter: None,
-                            card_id: (!card_id.is_empty()).then(|| card_id.to_owned()),
-                            creator_card_id: None,
-                        },
+                        OppHandRec::stolen(entity_id, self.cs.game.turn, card_id),
                     );
                     self.cs.history.stolen_hand.insert(entity_id);
                 }
@@ -1053,6 +1267,9 @@ impl Tracker {
                 }
                 if let Some(eff) = self.cs.effects.get_mut(&entity_id) {
                     eff.controller = to_controller;
+                    if from_controller != to_controller {
+                        eff.uldir_runes = eff.uldir_runes.map(|_| Default::default());
+                    }
                 }
                 if let Some(minion) = self.cs.minions_in_play.get_mut(&entity_id) {
                     minion.controller = to_controller;
@@ -1073,6 +1290,7 @@ impl Tracker {
                 }
             }
             "SECRET" => {
+                self.cs.secret_zone_owners.insert(entity_id, to_controller);
                 if self.cs.effects.get(&entity_id).is_some_and(|effect| {
                     matches!(effect.kind, EffectKind::Quest | EffectKind::Objective)
                 }) || self.secret_effect_kind(Some(card_id)).is_some()

@@ -887,6 +887,7 @@ fn published_inner_payment_wins_over_an_older_pending_outer_payment() {
             PowerEvent::EntityTag {
                 entity_id: 2,
                 pending_two_mana_cancelled: false,
+                cached_cost: false,
                 ..
             }
         )));
@@ -939,6 +940,7 @@ fn split_three_mana_before_zone_keeps_the_previous_counted_payment_cancellable()
             PowerEvent::EntityTag {
                 entity_id: 2,
                 pending_two_mana_cancelled: false,
+                cached_cost: false,
                 ..
             }
         )));

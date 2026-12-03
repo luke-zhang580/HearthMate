@@ -950,6 +950,113 @@ fn assert_sideboard_facts_refresh(mem: &mut BuilderMemory) {
 }
 
 #[test]
+fn black_empire_old_gods_cover_main_and_etc_band() {
+    let warning = "只能携带一张上古之神牌。";
+    let tr = i18n(&[("builder.oldGodLimit", warning)]);
+    let etc = DraftCard {
+        construction: Some(hm_contract::ipc::DeckConstructionCard {
+            sideboard: Some(hm_contract::ipc::SideboardRule {
+                max_sideboard_cards: 3,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..card(ETC_DBF, 4, Some("LEGENDARY"), Some("NEUTRAL"))
+    };
+    let new_god = |dbf_id| DraftCard {
+        construction: Some(Default::default()),
+        deck_eligible: Some(true),
+        ..card(dbf_id, 10, None, Some("NEUTRAL"))
+    };
+    let cthun = new_god(132_339);
+    let yogg = new_god(132_547);
+    let mut mem = BuilderMemory {
+        format: BUILDER_FORMAT_WILD,
+        hero: "MAGE".into(),
+        draft: vec![etc],
+        ..BuilderMemory::default()
+    };
+    assert_eq!(mem.add_card(&cthun, &tr), AddVerdict::Ok);
+    assert_eq!(mem.add_card(&yogg, &tr), AddVerdict::OldGodLimit);
+    assert_eq!(mem.msg.text, warning);
+    assert!(!mem.add_sideboard_card(ETC_DBF, &yogg, false, &tr));
+    assert_eq!(mem.msg.text, warning);
+    assert!(mem.sideboards.is_empty());
+
+    assert!(mem.remove_card(cthun.dbf_id));
+    assert!(mem.add_sideboard_card(ETC_DBF, &yogg, false, &tr));
+    assert_eq!(mem.add_card(&cthun, &tr), AddVerdict::OldGodLimit);
+    assert!(!mem.add_sideboard_card(ETC_DBF, &cthun, false, &tr));
+    assert_eq!(mem.msg.text, warning);
+    assert_eq!(mem.add_card(&yogg, &tr), AddVerdict::Copies);
+    assert!(!mem.problems().contains(&DraftProblem::OldGodLimit));
+    assert!(mem.remove_sideboard_one(ETC_DBF, yogg.dbf_id));
+    assert_eq!(mem.add_card(&cthun, &tr), AddVerdict::Ok);
+}
+
+#[test]
+fn imported_old_god_conflict_warns_without_preventing_edits_or_encoding() {
+    let warning = "只能携带一张上古之神牌。";
+    let tr = i18n(&[("builder.oldGodLimit", warning)]);
+    let mut mem = BuilderMemory {
+        hero: "MAGE".into(),
+        ..BuilderMemory::default()
+    };
+    let main = vec![
+        decoded(ETC_DBF, 1, "ETC_080", "乐队经理", 4),
+        decoded(132_339, 1, "BE_013", "克苏恩", 10),
+        decoded(128_389, 1, "BE_017", "恩佐斯", 10),
+    ];
+    let reply = DecodeDeckReply {
+        format: Some(BUILDER_FORMAT_WILD),
+        sideboards: Some(vec![DeckSideboardCard {
+            owner: ETC_DBF,
+            card: 132_547,
+            count: 1,
+        }]),
+        ..reply_ok(main.clone())
+    };
+    let op = mem.begin_operation();
+    mem.complete_load(op, "IMPORTED", Some(reply.clone()), &tr, str::cmp)
+        .unwrap();
+    let assert_warning = |mem: &BuilderMemory| {
+        assert_eq!(mem.validation_hint(&tr).matches(warning).count(), 1);
+        assert_eq!(
+            mem.problems()
+                .iter()
+                .filter(|&&p| p == DraftProblem::OldGodLimit)
+                .count(),
+            1
+        );
+    };
+    assert_warning(&mem);
+    assert_eq!(
+        mem.add_card(&card(38_505, 10, None, None), &tr),
+        AddVerdict::Ok
+    );
+    assert_eq!(mem.begin_encode(&tr).unwrap().payload.sideboards.len(), 1);
+    assert!(mem.remove_card(128_389));
+    assert_warning(&mem);
+    assert!(mem.remove_sideboard_one(ETC_DBF, 132_547));
+    assert!(!mem.validation_hint(&tr).contains(warning));
+
+    let op = mem.begin_operation();
+    mem.complete_load(
+        op,
+        "READONLY",
+        Some(DecodeDeckReply {
+            format: Some(4),
+            ..reply
+        }),
+        &tr,
+        str::cmp,
+    )
+    .unwrap();
+    assert_eq!(mem.reusable_code().as_deref(), Some("READONLY"));
+    assert!(!mem.problems().contains(&DraftProblem::OldGodLimit));
+}
+
+#[test]
 fn unsupported_format_is_read_only_and_original_code_can_be_copied() {
     let tr = i18n(&[]);
     let mut mem = BuilderMemory {

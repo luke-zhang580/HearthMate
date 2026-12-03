@@ -57,6 +57,8 @@ pub enum HighlightContext {
     HealingPartners,
     /// Spell doubling while equipped and the Medivh discount before equipping.
     Atiesh,
+    /// Azure Dragons affect Arcane spells only while supported by another live Dragon.
+    ArcaneDragons,
     /// Spells cast on minions can change from targeted to untargeted during a match.
     MinionTargetSpells,
     /// Held spells the player can aim at an enemy before playing Chatty Macaw.
@@ -71,6 +73,7 @@ pub enum HighlightContext {
     /// Board ability partners. Silence on either minion leaves only the printed relationship.
     FriendlyBoardAbility,
     CurrentDeckCost,
+    PlayedCopiesInDeck,
     CopiedHand,
     BottomThree,
     OtherClass,
@@ -175,12 +178,14 @@ impl HighlightRule {
                     | FriendlyBoardAbility
                     | HealingPartners
                     | Atiesh
+                    | ArcaneDragons
                     | FriendlyPartnersAndSpellTargets
                     | FriendlyReborn
                     | FriendlyRush
                     | ImpFormants
                     | EntireHand
                     | CurrentDeckCost
+                    | PlayedCopiesInDeck
                     | CopiedHand
             )
         )
@@ -237,6 +242,7 @@ impl HighlightRule {
                             | HighlightContext::CurrentHandCost
                             | HighlightContext::HealingPartners
                             | HighlightContext::Atiesh
+                            | HighlightContext::ArcaneDragons
                             | HighlightContext::CopiedHand
                             | HighlightContext::EntireHand
                     )
@@ -252,7 +258,10 @@ impl HighlightRule {
         if (1..self.zones.len()).any(|i| self.zones[..i].contains(&self.zones[i])) {
             return Err(HighlightRuleError::Shape("zones 有重复"));
         }
-        if self.context == Some(HighlightContext::OpposingDeck) {
+        if matches!(
+            self.context,
+            Some(HighlightContext::OpposingDeck | HighlightContext::PlayedCopiesInDeck)
+        ) {
             return if self.zones == [HighlightZone::Deck]
                 && self.filter.is_none()
                 && self.branches.is_none()
@@ -260,7 +269,7 @@ impl HighlightRule {
                 Ok(())
             } else {
                 Err(HighlightRuleError::Shape(
-                    "对方整副牌库只接受 deck 区域，无额外过滤",
+                    "动态牌库规则只接受 deck 区域，无额外过滤",
                 ))
             };
         }

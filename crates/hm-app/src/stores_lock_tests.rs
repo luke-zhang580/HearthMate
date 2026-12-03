@@ -249,6 +249,7 @@ fn arena_rows_and_offer_readers_with_queued_writers_do_not_deadlock() {
         choices: Some(vec!["CS2_029".into(), "CS2_024".into(), "CS2_023".into()]),
         packages: None,
         package_popup: None,
+        selected_mode: None,
         scene: Some("DRAFT".into()),
     };
     let (r1, r2, w1, w2) = (
@@ -347,12 +348,8 @@ fn satisfied_arena_class_claim_is_deduplicated_with_a_retained_snapshot() {
         assert_eq!(got, Ok(None), "两份表都在：不认领、也不等写锁");
     });
     // 缺表时照常认领一次；同键再问不重复认领
-    assert_eq!(
-        stores
-            .claim_arena_class_fetch("PRIEST")
-            .map(|f| f.requested()),
-        Some((true, true))
-    );
+    let in_flight = stores.claim_arena_class_fetch("PRIEST").expect("认领");
+    assert_eq!(in_flight.requested(), (true, true));
     assert_eq!(
         stores
             .claim_arena_class_fetch("PRIEST")
@@ -360,6 +357,8 @@ fn satisfied_arena_class_claim_is_deduplicated_with_a_retained_snapshot() {
         None,
         "同键拉取在途"
     );
+    drop(in_flight);
+    assert!(stores.claim_arena_class_fetch("PRIEST").is_some());
 }
 
 /// 单线程把每帧 / 竞技场页 / 云刷新会走到的存储入口挨个跑一遍：debug 构建里任何一处反序取锁

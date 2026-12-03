@@ -595,6 +595,14 @@ enum Kind {
     Discover,
     Class,
     Random,
+    RandomSummon,
+    RandomCast,
+}
+
+impl Kind {
+    fn is_any_class_random(self) -> bool {
+        matches!(self, Self::Random | Self::RandomSummon | Self::RandomCast)
+    }
 }
 
 enum Parsed {
@@ -605,8 +613,6 @@ enum Parsed {
 struct Clause {
     kind: Kind,
     body: String,
-    /// 子句以 `Summon` 开头：随机结果直接上场（巨型禁配口径，见 [`apply_summon_policy`]）。
-    summons: bool,
 }
 
 /// 「Discover …. Summon it / them / two copies of it」「Discover … to summon / and summon it」：
@@ -736,10 +742,18 @@ fn same_filter(a: &JsValue, b: &JsValue) -> bool {
     stringify(a, "") == stringify(b, "")
 }
 
-/// Discover 缺省排除自身；随机生成 / 本职业随机可产生自身 → excludeSelf: false
+/// 收藏池的发现、随机获得和随机召唤排除来源。已有实体与直接施放沿用各自的池口径。
 fn with_self_policy(mut filter: JsObject, kind: Kind) -> JsObject {
-    if kind != Kind::Discover {
+    let existing_entities = ["deck", "oppDeck", "hand", "died"]
+        .iter()
+        .any(|source| is_str(filter.get("source"), source));
+    if kind == Kind::RandomCast || (kind != Kind::Discover && existing_entities) {
         filter.set("excludeSelf", JsValue::Bool(false));
+    }
+    if kind == Kind::Class
+        || (kind == Kind::RandomSummon && truthy(filter.get("classOnly")) && !existing_entities)
+    {
+        filter.set("noClassFallback", JsValue::Bool(true));
     }
     filter
 }
@@ -781,8 +795,13 @@ fn extract_clauses(cx: &Cx, text: &str) -> crate::Result<Vec<Clause>> {
     let mut clauses = Vec::with_capacity(found.len());
     for groups in &found {
         let full = group(groups, 0);
+        let summons = re.test("^Summon", "i", full)?;
         let kind = if re.test("^Discover", "i", full)? {
             Kind::Discover
+        } else if summons {
+            Kind::RandomSummon
+        } else if re.test("^Cast", "i", full)? {
+            Kind::RandomCast
         } else if re.test("from your class", "i", full)? {
             Kind::Class
         } else {
@@ -791,17 +810,13 @@ fn extract_clauses(cx: &Cx, text: &str) -> crate::Result<Vec<Clause>> {
         clauses.push(Clause {
             kind,
             body: js_trim(group(groups, 1)).to_string(),
-            summons: re.test("^Summon", "i", full)?,
         });
     }
     Ok(clauses)
 }
 
-/// 这张卡的随机 / 发现结果是否直接上场：所有子句都是 `Summon …` 子句，或「发现后召唤」。
-fn summons_into_play(cx: &Cx, text: &str, clauses: &[Clause]) -> crate::Result<bool> {
-    if !clauses.is_empty() && clauses.iter().all(|c| c.summons) {
-        return Ok(true);
-    }
+/// 发现结果是否直接召唤上场。
+fn discovers_to_summon(cx: &Cx, text: &str) -> crate::Result<bool> {
     for src in DISCOVER_THEN_SUMMON {
         if cx.re.test(src, "i", text)? {
             return Ok(true);
@@ -810,9 +825,8 @@ fn summons_into_play(cx: &Cx, text: &str, clauses: &[Clause]) -> crate::Result<b
     Ok(false)
 }
 
-/// 直接上场的随机 / 发现随从池不取巨型（官方 28.0.2：Wishing Well 进手可以出巨型，Glaciate /
-/// Azerite Ox 直接召唤上场不行；`card-support-questions.md` Q8）。只对收藏源（没有 `source`）的随从池
-/// 生效：牌库 / 手牌 / 墓地等对局内集合是什么就召唤什么。
+/// 标记直接上场的随机 / 发现随从池，由运行时应用巨型和休眠禁配（`card-support-questions.md` Q8、Q24）。
+/// 只标记收藏源（没有 `source`）；牌库 / 手牌 / 墓地等对局内集合按已有实体召唤。
 fn apply_summon_policy(filter: &mut JsValue) {
     let JsValue::Object(o) = filter else {
         return;
@@ -824,7 +838,7 @@ fn apply_summon_policy(filter: &mut JsValue) {
         || matches!(o.get("any"), Some(JsValue::Array(subs))
             if !subs.is_empty() && subs.iter().all(|s| is_str(s.get("type"), "MINION")));
     if minion {
-        o.set("excludeMechanic", js_str("COLOSSAL"));
+        o.set("randomToBoard", JsValue::Bool(true));
     }
 }
 
@@ -863,7 +877,7 @@ fn parse_body(cx: &Cx, body: &str, kind: Kind) -> crate::Result<Parsed> {
     if s.contains(", ") && !re.test(TRIO_LIST, "i", &s)? {
         return or_list(cx, &s, kind, filter);
     }
-    if kind == Kind::Random {
+    if kind.is_any_class_random() {
         filter.set("anyClass", JsValue::Bool(true));
     }
     if kind == Kind::Class || re.test(r"\bfrom your class\b", "i", &s)? {
@@ -959,7 +973,7 @@ fn or_list(cx: &Cx, s: &str, kind: Kind, mut filter: JsObject) -> crate::Result<
         }
     }
     filter.set("any", JsValue::Array(subs));
-    if kind == Kind::Random {
+    if kind.is_any_class_random() {
         filter.set("anyClass", JsValue::Bool(true));
     }
     Ok(Parsed::Filter(with_self_policy(filter, kind)))
@@ -1176,6 +1190,7 @@ fn scan_card(cx: &Cx, card: &JsValue, scan: &mut Scan) -> crate::Result<()> {
         }
         return Ok(());
     }
+    let discover_summon = discovers_to_summon(cx, &text)?;
     let mut filters = Vec::with_capacity(clauses.len());
     for clause in &clauses {
         match parse_body(cx, &clause.body, clause.kind)? {
@@ -1183,7 +1198,15 @@ fn scan_card(cx: &Cx, card: &JsValue, scan: &mut Scan) -> crate::Result<()> {
                 scan.skip(card, &reason, &text);
                 return Ok(());
             }
-            Parsed::Filter(filter) => filters.push(JsValue::Object(filter)),
+            Parsed::Filter(filter) => {
+                let mut filter = JsValue::Object(filter);
+                if clause.kind == Kind::RandomSummon
+                    || (clause.kind == Kind::Discover && discover_summon)
+                {
+                    apply_summon_policy(&mut filter);
+                }
+                filters.push(filter);
+            }
         }
     }
     let Some(first) = filters.first() else {
@@ -1193,10 +1216,7 @@ fn scan_card(cx: &Cx, card: &JsValue, scan: &mut Scan) -> crate::Result<()> {
         scan.skip(card, "multi-pool", &text);
         return Ok(());
     }
-    let mut chosen = first.clone();
-    if summons_into_play(cx, &text, &clauses)? {
-        apply_summon_policy(&mut chosen);
-    }
+    let chosen = first.clone();
     if is_contradictory(&chosen) {
         scan.skip(card, "contradictory", &text);
         return Ok(());
@@ -1393,7 +1413,7 @@ mod tests {
         };
         assert_eq!(
             stringify(&JsValue::Object(f), ""),
-            r#"{"anyClass":true,"race":"BEAST","type":"MINION","excludeSelf":false}"#
+            r#"{"anyClass":true,"race":"BEAST","type":"MINION"}"#
         );
         let Parsed::Skip(reason) =
             super::parse_body(&cx, "copy of a minion", Kind::Discover).unwrap()
@@ -1417,7 +1437,7 @@ mod tests {
         // 只写「牌」：职业牌 / 三职业牌 / 费用 / 机制 / 对手职业 / 其他职业 / 「发现一张牌」
         assert_eq!(
             parsed("Paladin card", Kind::Random),
-            r#"{"poolClasses":["PALADIN"],"excludeSelf":false}"#
+            r#"{"poolClasses":["PALADIN"]}"#
         );
         assert_eq!(
             parsed("Hunter, Paladin, or Warrior card", Kind::Discover),
@@ -1430,21 +1450,18 @@ mod tests {
         );
         assert_eq!(
             parsed("card (from your opponent's class)", Kind::Random),
-            r#"{"source":"oppClass","classOnly":true,"excludeSelf":false}"#
+            r#"{"source":"oppClass","classOnly":true}"#
         );
         assert_eq!(
             parsed("card from another class", Kind::Random),
-            r#"{"excludePlayerClass":true,"excludeSelf":false}"#
+            r#"{"excludePlayerClass":true}"#
         );
         assert_eq!(parsed("card", Kind::Discover), "{}");
-        assert_eq!(
-            parsed("card", Kind::Random),
-            r#"{"anyClass":true,"excludeSelf":false}"#
-        );
+        assert_eq!(parsed("card", Kind::Random), r#"{"anyClass":true}"#);
         // 写明类型的照旧限类型
         assert_eq!(
             parsed("Paladin minion", Kind::Random),
-            r#"{"poolClasses":["PALADIN"],"type":"MINION","excludeSelf":false}"#
+            r#"{"poolClasses":["PALADIN"],"type":"MINION"}"#
         );
         assert_eq!(
             parsed("Hunter spell", Kind::Discover),
@@ -1473,8 +1490,54 @@ mod tests {
         assert_eq!(scan.skipped.len(), 0, "不该再记 empty-filter");
     }
 
+    #[test]
+    fn generated_self_policy_follows_the_effect_and_collection_source() {
+        let (cx, _) = Cx::new(&[]).unwrap();
+        for (text, allows_self, blocks_class_fallback) in [
+            (
+                "Battlecry: Add a random Mage spell to your hand.",
+                false,
+                false,
+            ),
+            (
+                "Deathrattle: Get a random card (from your opponent's class).",
+                false,
+                false,
+            ),
+            ("Get a random spell from your class.", false, true),
+            ("Discover a Beast. Summon it.", false, false),
+            ("Deathrattle: Summon a random Taunt minion.", false, false),
+            ("Summon a random minion from your class.", false, true),
+            ("Summon a random minion from your deck.", true, false),
+            ("Cast a random spell from your class.", true, false),
+            (
+                "Add a random minion from your deck to your hand.",
+                true,
+                false,
+            ),
+        ] {
+            let clauses = super::extract_clauses(&cx, text).unwrap();
+            assert_eq!(clauses.len(), 1, "{text}");
+            let clause = &clauses[0];
+            let Parsed::Filter(filter) = super::parse_body(&cx, &clause.body, clause.kind).unwrap()
+            else {
+                panic!("expected a filter for {text}");
+            };
+            assert_eq!(
+                filter.get("excludeSelf") == Some(&JsValue::Bool(false)),
+                allows_self,
+                "{text}"
+            );
+            assert_eq!(
+                filter.get("noClassFallback") == Some(&JsValue::Bool(true)),
+                blocks_class_fallback,
+                "{text}"
+            );
+        }
+    }
+
     /// 生成段的巨型禁配口径：`Summon … random` 与「发现后召唤」的收藏源随从池带
-    /// `excludeMechanic: COLOSSAL`；进手 / 进牌库的随机生成、牌库来源的召唤不带。
+    /// `randomToBoard`；进手 / 进牌库的随机生成、牌库来源的召唤不带。
     #[test]
     fn summon_into_play_rules_exclude_colossal() {
         let (cx, _) = Cx::new(&[]).unwrap();
@@ -1492,32 +1555,32 @@ mod tests {
         };
         assert_eq!(
             scanned("SCH_711", "Deathrattle: Summon a random 7-Cost minion."),
-            r#"{"anyClass":true,"cost":7,"type":"MINION","excludeSelf":false,"excludeMechanic":"COLOSSAL"}"#
+            r#"{"anyClass":true,"cost":7,"type":"MINION","randomToBoard":true}"#
         );
         assert_eq!(
             scanned(
                 "UNG_854",
                 "Discover a minion that costs (8) or more. Summon it."
             ),
-            r#"{"minCost":8,"type":"MINION","excludeMechanic":"COLOSSAL"}"#
+            r#"{"minCost":8,"type":"MINION","randomToBoard":true}"#
         );
         // 进手的随机生成可以出巨型（官方 28.0.2 许愿井）
         assert_eq!(
             scanned("WW_415", "Add a random 8-Cost minion to your hand."),
-            r#"{"anyClass":true,"cost":8,"type":"MINION","excludeSelf":false}"#
+            r#"{"anyClass":true,"cost":8,"type":"MINION"}"#
         );
         // 牌库来源：召唤的就是牌库里的那张，不裁巨型
         assert_eq!(
             scanned("DECK", "Summon a random minion from your deck."),
             r#"{"source":"deck","anyClass":true,"type":"MINION","excludeSelf":false}"#
         );
-        // 既进手又召唤的卡不按召唤口径一刀切
+        // 进手和上场的巨型限制不同，需要各自的分支。
         assert_eq!(
             scanned(
                 "MIXED",
                 "Add a random Beast to your hand. Summon a random Beast."
             ),
-            r#"{"anyClass":true,"race":"BEAST","type":"MINION","excludeSelf":false}"#
+            ""
         );
     }
 
@@ -1568,8 +1631,8 @@ mod tests {
                 "BBB_002":{"race":"DRAGON","type":"MINION","excludeSelf":false},
                 "CCC_003":{"race":"MURLOC","type":"MINION"}}},
             "manual":{"rules":{
-                "AAA_001":{"race":"BEAST","type":"MINION","excludeMechanic":"COLOSSAL"},
-                "BBB_002":{"race":"DRAGON","type":"MINION","excludeMechanic":"COLOSSAL"}}}}"#,
+                "AAA_001":{"race":"BEAST","type":"MINION","randomToBoard":true},
+                "BBB_002":{"race":"DRAGON","type":"MINION","randomToBoard":true}}}}"#,
         )
         .unwrap();
         let manual_ids = super::manual_rule_ids(&existing);

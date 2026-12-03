@@ -88,7 +88,6 @@ fn overlay_show_facts<R: tauri::Runtime>(app: &AppHandle<R>) -> OverlayShowFacts
             hm_contract::game_type::is_battlegrounds_type(facts.game_type.as_deref());
         let show = policy::overlay_should_show(&policy::OverlayShowInput {
             overlay_enabled: settings.overlay_enabled,
-            overlay_preview: settings.overlay_preview,
             hide_when_hs_exited: policy::hide_overlay_when_hs_exited(
                 policy::Platform::current(),
                 c.hs_process_running,
@@ -423,7 +422,7 @@ const CLICK_THROUGH_IDLE_POLL_MS: u64 = 250;
 ///
 /// 只要**炉石在跑或悬浮层可见**就保持 60 fps：
 /// - 炉石在跑：悬浮层随时会（重新）显示，显示后不能留一段慢拍吃鼠标的空窗；
-/// - 悬浮层可见（如 `overlayPreview` 下炉石没开）：用户正在点悬浮层，命中测试照旧。
+/// - 悬浮层可见：用户正在点悬浮层，命中测试照旧。
 ///
 /// 非 Windows 平台进程探测恒判「在跑」（[`crate::hs_path::hs_process_running_from_probe`]），
 /// 节拍与改动前一致。悬浮层显隐逻辑不读这里，只读不改。
@@ -788,14 +787,13 @@ mod tests {
         });
     }
 
-    /// 写锁定态（只改内存）；同时标记引导已完成，免得首启预览的临时解锁盖过它。
+    /// 写入内存中的锁定状态。
     fn set_locked(ctx: &AppContext, locked: bool) {
         let mut patch = serde_json::Map::new();
         patch.insert(
             "clickThroughLocked".to_string(),
             serde_json::Value::Bool(locked),
         );
-        patch.insert("onboardingDone".to_string(), serde_json::Value::Bool(true));
         ctx.with_settings_mut(|c| c.settings.set_deferred(&patch));
         assert_eq!(
             ctx.read_settings(|c| c.settings.click_through_locked()),
@@ -900,7 +898,7 @@ mod tests {
         assert_eq!(
             click_through_poll_ms(false, true),
             CLICK_THROUGH_POLL_MS,
-            "悬浮层可见（预览）照旧 60 fps"
+            "悬浮层可见照旧 60 fps"
         );
         let idle = click_through_poll_ms(false, false);
         assert!(idle > CLICK_THROUGH_POLL_MS, "空闲要降频");

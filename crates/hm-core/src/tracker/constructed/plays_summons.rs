@@ -23,6 +23,9 @@ impl Tracker {
         if ev.from != "HAND" || ev.to == "HAND" {
             return;
         }
+        if !from_mine && !ev.identity_changed && !ev.synthesized_snapshot {
+            self.reveal_ordered_draw(ev.entity_id, ev.card_id);
+        }
         // 非起始卡组牌打出计数：登记删除前采样
         // 被效果从手牌拉上场（无 PLAY 块）不是「打出」：HAND→PLAY 只认 being_played
         let played_now = is_play_move(ev);
@@ -62,17 +65,10 @@ impl Tracker {
     pub(super) fn apply_my_dest_zone(&mut self, ev: &ZoneEv<'_>, from_mine: bool, az_copy: bool) {
         let pending_exit = self.cs.pending_deck_exit.get(&ev.entity_id).copied();
         if pending_exit.is_some_and(|p| p.mine) && !ev.card_id.is_empty() {
-            self.cs.pending_deck_exit.shift_remove(&ev.entity_id);
-            self.cs
-                .my_deck_origin
-                .insert(ev.entity_id, ev.card_id.to_owned());
-            if !self.cs.my_deck_debited.contains(&ev.entity_id) {
-                if az_copy {
-                    self.cs.my_deck_generated.insert(ev.entity_id);
-                }
-                self.debit_my_deck_card(ev.entity_id, ev.card_id);
-                self.cs.my_deck_debited.insert(ev.entity_id);
+            if az_copy && !self.cs.my_deck_debited.contains(&ev.entity_id) {
+                self.cs.my_deck_generated.insert(ev.entity_id);
             }
+            self.settle_deck_exit(ev.entity_id, true, ev.card_id);
         }
         // 调度阶段抽牌不计；从对手牌库拉来的不算「抽牌」
         if ev.from == "DECK"
@@ -213,7 +209,7 @@ impl Tracker {
             let observation = self.spell_observation(ev);
             let countered = !spell && self.note_countered_play(ev.entity_id, ev.card_id, true);
             if !spell && !countered && self.rules.deck_taint_on_play(ev.card_id) {
-                self.cs.deck_model_tainted.mine = true;
+                self.note_deck_replacement(MatchSide::Me, ev.card_id);
             }
             self.note_match_play(MatchSide::Me, ev, spell, observation.clone());
             if spell {
@@ -425,10 +421,34 @@ impl Tracker {
                 seq: play_seq,
                 choose_one_index: ev.block_ctx.play_choose_one_index,
                 choose_one_face: ev.block_ctx.play_choose_one_face.clone(),
+                cthun_abilities: Vec::new(),
                 excavation_legendaries: play_seq.and_then(|_| {
                     self.excavator_legendaries(ev.card_id, self.related_player_id(MatchSide::Opp))
                         .map(Vec::into_boxed_slice)
                 }),
+                discovery_hero_at_play: play_seq
+                    .filter(|_| {
+                        self.rules
+                            .card_families()
+                            .is_some_and(|f| f.uses_discovery_hero_at_play(ev.card_id))
+                    })
+                    .map(|_| Box::new(self.generation_hero(ev.controller))),
+                secret_slots_at_play: play_seq
+                    .filter(|_| matches!(strip_set_prefix(ev.card_id), "WW_432" | "GIL_116"))
+                    .and_then(|seq| self.opp_secret_cast_slots_before_play(seq, ev.controller)),
+                archimonde_prior_demons: play_seq
+                    .filter(|_| strip_set_prefix(ev.card_id) == crate::card_id::ARCHIMONDE)
+                    .and_then(|_| self.archimonde_demons_before_play(ev)),
+                lynessa_casts: play_seq
+                    .filter(|_| strip_set_prefix(ev.card_id) == crate::card_id::LYNESSA_SUNSORROW)
+                    .and_then(|_| self.dynamic_related_for(ev.card_id, MatchSide::Opp, None))
+                    .map(|pool| pool.cards.into_iter().map(|card| card.card_id).collect()),
+                deck_had_minion: play_seq
+                    .filter(|_| crate::card_id::uses_deck_minion_status(ev.card_id))
+                    .and_then(|_| self.current_deck_has_minion(MatchSide::Opp)),
+                deck_had_duplicates: play_seq.is_some()
+                    && strip_set_prefix(ev.card_id) == crate::card_id::DRAGONQUEEN_ALEXSTRASZA
+                    && self.known_current_deck_duplicates(ev.card_id, MatchSide::Opp),
                 excavated_twice: self
                     .rules
                     .hand_condition_of(ev.card_id)
@@ -440,11 +460,17 @@ impl Tracker {
             if let Some(prior) = history.opp_last_play.insert(ev.card_id.to_owned(), play) {
                 if let Some(seq) = prior.seq.filter(|seq| Some(*seq) != play_seq) {
                     let key = (prior.entity_id, seq);
+                    if let Some(list) = history.opp_footsteps_choices.get_mut(&key) {
+                        for choice in list {
+                            choice.earlier_source = Some(ev.card_id.into());
+                        }
+                    }
                     // An earlier play can still have generated cards in hand.
                     if !matches!(
                         history.opp_play_pools.get(&key),
                         Some(
-                            PlayedPoolEvidence::Creator { .. }
+                            PlayedPoolEvidence::OrderedDraws { .. }
+                                | PlayedPoolEvidence::Creator { .. }
                                 | PlayedPoolEvidence::Breakout { .. }
                                 | PlayedPoolEvidence::DeckCast { .. }
                                 | PlayedPoolEvidence::BoardCopies(_)
@@ -490,27 +516,8 @@ impl Tracker {
             }
             // 对手牌库扣减「二选一」。挂账按离库时的牌库归边（p.mine）：我方牌库隐藏离开、
             // 进了对手手牌再被打出的，销的是我方那本账
-            match self.cs.pending_deck_exit.shift_remove(&ev.entity_id) {
-                Some(p) if !p.mine => {
-                    self.cs
-                        .history
-                        .opp_deck_origin
-                        .insert(ev.entity_id, ev.card_id.to_owned());
-                    if !self.cs.history.opp_deck_generated.contains(&ev.entity_id) {
-                        self.opp_dec_remaining(ev.card_id);
-                    }
-                    self.cs.history.opp_deck_debited.insert(ev.entity_id);
-                }
-                Some(_) => {
-                    self.cs
-                        .my_deck_origin
-                        .insert(ev.entity_id, ev.card_id.to_owned());
-                    if !self.cs.my_deck_debited.contains(&ev.entity_id) {
-                        self.debit_my_deck_card(ev.entity_id, ev.card_id);
-                        self.cs.my_deck_debited.insert(ev.entity_id);
-                    }
-                }
-                None => {}
+            if let Some(pending) = self.cs.pending_deck_exit.get(&ev.entity_id).copied() {
+                self.settle_deck_exit(ev.entity_id, pending.mine, ev.card_id);
             }
             let card = self.cards.get_by_alias(ev.card_id).cloned();
             let card_type = self.zone_card_type(ev);
@@ -523,7 +530,7 @@ impl Tracker {
             let observation = self.spell_observation(ev);
             let countered = !spell && self.note_countered_play(ev.entity_id, ev.card_id, false);
             if !spell && !countered && self.rules.deck_taint_on_play(ev.card_id) {
-                self.cs.deck_model_tainted.opp = true;
+                self.note_deck_replacement(MatchSide::Opp, ev.card_id);
             }
             if !countered
                 && ev.being_played
@@ -631,7 +638,7 @@ impl Tracker {
                                 .entry(ev.entity_id)
                                 .or_insert_with(|| ev.card_id.to_owned());
                         } else {
-                            let (attack, health) = ev.block_ctx.direct_summon_stats;
+                            let (attack, health) = ev.block_ctx.summon_stats;
                             record.minions.entry(ev.entity_id).or_insert_with(|| {
                                 crate::tracker::session::SummonedMinion {
                                     card_id: ev.card_id.to_owned(),
@@ -653,6 +660,7 @@ impl Tracker {
                                 source,
                                 "JAIL_327",
                                 crate::events::SummonEffect {
+                                    saddle_up_spell: None,
                                     seq,
                                     location: None,
                                 },
@@ -664,7 +672,13 @@ impl Tracker {
                         .creator_entity_id
                         .zip(ev.creator_card_id)
                         .zip(ev.block_ctx.later_summon.as_ref())
-                        .map(|((entity, source), effect)| (entity.get(), source, effect.clone())),
+                        .map(|((entity, source), effect)| {
+                            let (entity, source) =
+                                effect.saddle_up_spell.map_or((entity, source), |spell| {
+                                    (spell, crate::card_id::SADDLE_UP)
+                                });
+                            (entity.get(), source, effect.clone())
+                        }),
                     _ => None,
                 };
                 if let (Some("MINION"), Some((source, source_card, effect))) = (t.as_deref(), later)
@@ -680,10 +694,14 @@ impl Tracker {
                             cards: IndexMap::new(),
                         });
                     if record.source == source_card {
-                        record
-                            .cards
-                            .entry(ev.entity_id)
-                            .or_insert_with(|| ev.card_id.to_owned());
+                        let (attack, health) = ev.block_ctx.summon_stats;
+                        record.cards.entry(ev.entity_id).or_insert_with(|| {
+                            crate::tracker::session::SummonedMinion {
+                                card_id: ev.card_id.to_owned(),
+                                attack,
+                                health,
+                            }
+                        });
                     }
                 }
             }

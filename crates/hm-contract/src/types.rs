@@ -142,10 +142,10 @@ pub use matches::{
 
 mod arena;
 pub use arena::{
-    ArenaDeckEntry, ArenaMode, ArenaOfferCard, ArenaOfferSource, ArenaOfferVM, ArenaPackageHintVM,
-    ArenaPick, ArenaPowerSample, ArenaRedraftCardVM, ArenaRedraftVM, ArenaRun, ArenaRunTally,
-    ArenaSideboardEntry, ArenaStatContext, ArenaStatsMode, ArenaWrKind, ARENA_RUN_MAX_DECK_CODES,
-    MAX_ARENA_RUNS,
+    is_arena_hero_power_id, ArenaChoiceKind, ArenaDeckEntry, ArenaMode, ArenaOfferCard,
+    ArenaOfferSource, ArenaOfferVM, ArenaPackageHintVM, ArenaPick, ArenaPowerSample,
+    ArenaRedraftCardVM, ArenaRedraftVM, ArenaRun, ArenaRunTally, ArenaSideboardEntry,
+    ArenaStatContext, ArenaStatsMode, ArenaWrKind, ARENA_RUN_MAX_DECK_CODES, MAX_ARENA_RUNS,
 };
 
 mod mechanics;
@@ -161,7 +161,7 @@ mod status;
 pub use status::{
     OnboardStepVM, OnboardToggleVM, OnboardingVM, StatusActionKind, StatusActionVM, StatusGroup,
     StatusGroupHealthVM, StatusHealthKind, StatusHealthRowVM, StatusHealthVM, StatusHeroVM,
-    StatusPageGroupVM, StatusPageRowVM, StatusPageVM, StatusPillVM, StatusPreviewVM, StatusRowKind,
+    StatusPageGroupVM, StatusPageRowVM, StatusPageVM, StatusPillVM, StatusRowKind,
     StatusSessionMetricVM, StatusSessionVM, StatusToastVM, StatusVM,
 };
 

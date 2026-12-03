@@ -30,6 +30,76 @@ use super::{
 use super::{GenPoolContext, HandMechanics, UNCAST_SPELL_SCHOOLS};
 
 impl Tracker {
+    /// Use the same play's deck snapshot for a confirmed physical copy in hand.
+    pub(in crate::tracker) fn deck_discover_hand_evidence(
+        &self,
+        entity: i64,
+        source_card: &str,
+    ) -> Option<(Option<&DynamicRelatedVM>, Option<PoolSource>)> {
+        use crate::card_id::{INTERTWINED_FATE, MOONLIT_GUIDANCE};
+        use crate::events::HandDiscoveryKind;
+        use crate::tracker::session::PlayedPoolEvidence;
+
+        if !matches!(source_card, INTERTWINED_FATE | MOONLIT_GUIDANCE) {
+            return None;
+        }
+        let hand = self.cs.opp_hand.get(&entity)?;
+        if self.projected_opp_hand_card_id(hand).is_some()
+            || hand
+                .creator_card_id
+                .as_deref()
+                .or_else(|| self.public_hand_creator(entity))
+                != Some(source_card)
+            || !self.supports_opponent_creator_pool()
+        {
+            return None;
+        }
+        let (action, record) =
+            self.cs
+                .history
+                .hand_discoveries
+                .iter()
+                .rev()
+                .find(|((source, _), record)| {
+                    record.source == source_card
+                        && self.is_opponent_controller(record.controller)
+                        && record
+                            .cards
+                            .get(&entity)
+                            .is_some_and(|card| card.kind == HandDiscoveryKind::Selected)
+                        && self
+                            .cs
+                            .displayed_hand_creators
+                            .get(&entity)
+                            .is_none_or(|shown| shown == source)
+                })?;
+        let deck_source = if source_card == MOONLIT_GUIDANCE {
+            Some(PoolSource::Deck)
+        } else {
+            record
+                .cards
+                .get(&entity)?
+                .deck_controller
+                .and_then(|owner| {
+                    if owner == record.controller {
+                        Some(PoolSource::Deck)
+                    } else {
+                        (owner == self.cs.my_player_id).then_some(PoolSource::OppDeck)
+                    }
+                })
+        };
+        let snapshot =
+            self.cs
+                .history
+                .opp_play_pools
+                .get(action)
+                .and_then(|evidence| match evidence {
+                    PlayedPoolEvidence::DeckDiscover(pool) => Some(pool.as_ref()),
+                    _ => None,
+                });
+        Some((snapshot, deck_source))
+    }
+
     /// 将过滤器展开成卡表与费用分桶；存在分支时逐支生成。
     pub(super) fn gen_pool_related(
         &self,
@@ -37,6 +107,17 @@ impl Tracker {
         side: MatchSide,
         entity_id: Option<i64>,
     ) -> Option<DynamicRelatedVM> {
+        if card_id == crate::card_id::NAIELLE_TRACKING_POWER {
+            if entity_id
+                .is_some_and(|entity| !self.active_hero_power_matches(entity, card_id, side))
+            {
+                return None;
+            }
+            let filter = self.rules.gen_pool_of(card_id)?;
+            return self
+                .related_filter(card_id, filter, side, entity_id)
+                .or_else(|| entity_id.and_then(|_| self.known_deck_gen_pool(card_id, side)));
+        }
         if card_id == crate::card_id::SCION_OF_INSIGHT {
             let hero = self.generation_hero(self.related_player_id(side));
             return self.scion_rune_pool(side, &hero, 0);
@@ -72,6 +153,23 @@ impl Tracker {
             let hero = self.generation_hero(self.related_player_id(side));
             return self.attack_generated_pool(card_id, attack, side, &hero);
         }
+        if crate::card_id::uses_deck_minion_status(card_id) {
+            return self.deck_minion_pool(card_id, side, self.current_deck_has_minion(side));
+        }
+        if strip_set_prefix(card_id) == "DEEP_037"
+            && self
+                .rules
+                .deck_condition_of(card_id)
+                .and_then(|rule| self.deck_condition_blockers(card_id, side, rule))
+                .is_some_and(|blockers| !blockers.is_empty())
+        {
+            return None;
+        }
+        if strip_set_prefix(card_id) == crate::card_id::DRAGONQUEEN_ALEXSTRASZA
+            && self.known_current_deck_duplicates(card_id, side)
+        {
+            return None;
+        }
         let filter = self.rules.gen_pool_of(card_id)?.clone();
         if card_id == "CATA_614" {
             let entity = entity_id?;
@@ -86,10 +184,27 @@ impl Tracker {
             return self.informant_pool(&filter, klass, side);
         }
         let mut pool = self.related_filter(card_id, &filter, side, entity_id)?;
-        if card_id == crate::card_id::BWONSAMDI {
+        if card_id == "BE_013" {
+            pool.title_key = Some("counter.cthunAbilities".into());
+        } else if card_id == crate::card_id::BWONSAMDI {
             pool.title_key = Some("pop.bwonsamdiCurrentPool".into());
         }
         Some(pool)
+    }
+
+    pub(in crate::tracker) fn deck_minion_pool(
+        &self,
+        card_id: &str,
+        side: MatchSide,
+        has_minion: Option<bool>,
+    ) -> Option<DynamicRelatedVM> {
+        let mut filter = self.rules.gen_pool_of(card_id)?.clone();
+        match (strip_set_prefix(card_id), has_minion) {
+            (crate::card_id::APEXIS_BLAST, Some(true)) => return None,
+            (crate::card_id::YOGG_IN_THE_BOX, Some(false)) => filter.min_cost = Some(5),
+            _ => (),
+        }
+        self.related_filter(card_id, &filter, side, None)
     }
 
     /// If the class tag was absent, two or more publicly identified offers can identify the class.
@@ -273,7 +388,10 @@ impl Tracker {
         hero: &GenerationHero,
         entity_id: Option<i64>,
     ) -> Option<DynamicRelatedVM> {
-        let hero_class = hero.class.as_deref();
+        let starting_class = (card_id == crate::card_id::PRINCE_MALCHEZAAR)
+            .then(|| self.class_of_player(self.related_player_id(side)))
+            .flatten();
+        let hero_class = starting_class.as_deref().or(hero.class.as_deref());
         self.related_filter_with_context(
             card_id,
             filter,
@@ -286,6 +404,62 @@ impl Tracker {
                 entity_id,
             },
         )
+    }
+
+    /// Every copy comes from one of the three public summons of this particular ritual.
+    pub(in crate::tracker) fn ritual_copy_pool(
+        &self,
+        actor: &CreatorPoolActor,
+        hidden_hand: Option<i64>,
+    ) -> Option<DynamicRelatedVM> {
+        use crate::tracker::session::{CreatorPoolAction, PlayedPoolEvidence};
+        let Some(CreatorPoolAction::Trigger(seq)) = actor.action.as_ref() else {
+            return None;
+        };
+        let key = (actor.displayed_source?, *seq);
+        let record = self.cs.history.opp_later_summons.get(&key)?;
+        if actor.side != MatchSide::Opp
+            || actor.displayed_source_card_id.as_deref()
+                != Some(crate::card_id::RITUAL_OF_SUBJUGATION)
+            || record.source != crate::card_id::RITUAL_OF_SUBJUGATION
+            || record.cards.is_empty()
+            || record.cards.len() > 3
+        {
+            return None;
+        }
+        let mut copies = record
+            .cards
+            .values()
+            .map(|minion| self.cards.get_by_alias(&minion.card_id))
+            .collect::<Option<Vec<_>>>()?;
+        if let (Some(hand), Some(PlayedPoolEvidence::Creator { revealed, .. })) =
+            (hidden_hand, self.cs.history.opp_play_pools.get(&key))
+        {
+            for (child, id) in revealed {
+                if *child != hand {
+                    let used = copies
+                        .iter()
+                        .position(|card| strip_set_prefix(&card.id) == strip_set_prefix(id))?;
+                    copies.remove(used);
+                }
+            }
+        }
+        let mut cards = Vec::new();
+        for copy in copies {
+            if !cards.iter().any(|c: &hm_contract::types::CardLiteVM| {
+                strip_set_prefix(&c.card_id) == strip_set_prefix(&copy.id)
+            }) {
+                let mut card = copy.to_lite();
+                card.generation_cost = Some(1);
+                cards.push(card);
+            }
+        }
+        (!cards.is_empty()).then(|| DynamicRelatedVM {
+            kind: DynamicRelatedKind::Genpool,
+            title_key: Some("pop.ritualSummonedCopies".into()),
+            cards,
+            ..Default::default()
+        })
     }
 
     pub(in crate::tracker) fn related_filter_for_birth(
@@ -324,19 +498,64 @@ impl Tracker {
         } else {
             filter
         };
-        let mana_filter;
-        let filter = if filter.cost_state == Some(GenPoolCostState::RemainingMana)
-            && crate::card_id::discovers_at_remaining_mana(card_id)
-        {
-            mana_filter = GenPoolFilter {
-                cost: Some(actor?.discover_mana?),
-                cost_state: None,
-                ..filter.clone()
-            };
-            &mana_filter
+        let cost_filter;
+        let filter = if crate::card_id::discovers_at_resolved_cost(card_id)
+            && matches!(
+                filter.cost_state,
+                Some(
+                    GenPoolCostState::RemainingMana
+                        | GenPoolCostState::ObservedOverheal
+                        | GenPoolCostState::AffordableAfterSpell
+                )
+            ) {
+            let mut bound = filter.clone();
+            let value = actor?.discover_cost?;
+            if bound.cost_state.take()?.is_upper_bound() {
+                bound.max_cost = Some(value);
+            } else {
+                bound.cost = Some(value);
+            }
+            cost_filter = bound;
+            &cost_filter
         } else {
             filter
         };
+        let known_prince_cards = if card_id == crate::card_id::PRINCE_MALCHEZAAR {
+            actor
+                .and_then(|actor| Some((actor.displayed_source?, actor.action.as_ref()?.seq())))
+                .and_then(|key| self.cs.history.opp_play_pools.get(&key))
+                .and_then(|evidence| match evidence {
+                    crate::tracker::session::PlayedPoolEvidence::Creator { revealed, .. } => {
+                        Some(revealed)
+                    }
+                    _ => None,
+                })
+        } else {
+            None
+        };
+        let distinct_filter = known_prince_cards.map(|revealed| {
+            let mut distinct = filter.clone();
+            distinct
+                .exclude_ids
+                .get_or_insert_with(Vec::new)
+                .extend(revealed.values().cloned());
+            distinct
+        });
+        let filter = distinct_filter.as_ref().unwrap_or(filter);
+        let frozen_deck_filter = (filter.exclude_opponent_deck == Some(true)).then(|| {
+            let mut frozen = filter.clone();
+            frozen.exclude_opponent_deck = None;
+            if let Some(spells) =
+                actor.and_then(|actor| actor.opponent_deck_spells_at_birth.as_deref())
+            {
+                frozen
+                    .exclude_ids
+                    .get_or_insert_with(Vec::new)
+                    .extend(spells.iter().cloned());
+            }
+            frozen
+        });
+        let filter = frozen_deck_filter.as_ref().unwrap_or(filter);
         let hero_class = actor.and_then(|actor| actor.hero.class.as_deref());
         let opponent_class_at_birth = if filter.source == Some(GenPoolSource::OppClass) {
             let actor = actor?;
@@ -481,7 +700,8 @@ impl Tracker {
         &self,
         source: i64,
         power: std::num::NonZeroI64,
-    ) -> Option<Vec<&'static str>> {
+    ) -> Option<Vec<&str>> {
+        let families = self.rules.card_families()?;
         let mut seen = indexmap::IndexSet::new();
         let mut members = 0;
         for member in self
@@ -499,15 +719,21 @@ impl Tracker {
                 return None;
             }
         }
-        let first = seen.first()?;
-        let group = crate::rules::fabled::murozond_bundles().find(|group| group.contains(first))?;
-        if !seen.iter().all(|id| group.contains(id)) || seen.len() == group.len() {
+        let first = *seen.first()?;
+        let group = families
+            .murozond_bundles()
+            .find(|group| group.iter().any(|id| id == first))?;
+        if !seen
+            .iter()
+            .all(|&id| group.iter().any(|member| member == id))
+            || seen.len() == group.len()
+        {
             return None;
         }
         (members <= group.len()).then(|| {
             group
                 .iter()
-                .copied()
+                .map(String::as_str)
                 .filter(|id| !seen.contains(id))
                 .collect()
         })
@@ -515,14 +741,18 @@ impl Tracker {
 
     pub(in crate::tracker) fn murozond_related(
         &self,
-        remaining: Option<Vec<&'static str>>,
+        remaining: Option<Vec<&str>>,
     ) -> Option<DynamicRelatedVM> {
-        let ids = remaining.unwrap_or_else(|| {
-            crate::rules::fabled::murozond_bundles()
+        let ids: Vec<&str> = match remaining {
+            Some(ids) => ids,
+            None => self
+                .rules
+                .card_families()?
+                .murozond_bundles()
                 .flatten()
-                .copied()
-                .collect()
-        });
+                .map(String::as_str)
+                .collect(),
+        };
         let cards: Vec<_> = ids
             .into_iter()
             .filter_map(|id| self.cards.get_by_alias(id))
@@ -600,12 +830,19 @@ impl Tracker {
             return None;
         }
         let mut filter = self.rules.gen_pool_of(source)?.clone();
-        if birth.effect == PublicHandEffect::OnyxiaMinion {
-            filter.cost_state = None;
-            filter.cost = birth
-                .script_value
-                .filter(|value| matches!(value, 2 | 4 | 8));
-            filter.cost?;
+        match birth.effect {
+            PublicHandEffect::OnyxiaMinion => {
+                filter.cost_state = None;
+                filter.cost = birth
+                    .script_value
+                    .filter(|value| matches!(value, 2 | 4 | 8));
+                filter.cost?;
+            }
+            PublicHandEffect::FranticForgerSpell { remaining_mana } => {
+                filter.cost_state = None;
+                filter.max_cost = Some(remaining_mana);
+            }
+            _ => {}
         }
         self.related_filter_for_birth(source, &filter, Some(actor))
     }
@@ -635,7 +872,13 @@ impl Tracker {
         filter: &GenPoolFilter,
         context: GenPoolContext<'_>,
     ) -> Option<DynamicRelatedVM> {
-        if strip_set_prefix(card_id) == "OG_311" && self.original_darkness_buff() != Some(2) {
+        if crate::card_id::soot_spewer_had_no_battlecry(card_id, self.cs.meta.build_number) {
+            return None;
+        }
+        if strip_set_prefix(card_id) == "OG_311"
+            && crate::card_id::discover_stat_bonus(card_id, self.cs.meta.build_number)
+                != Some([2, 2])
+        {
             // The bundled Paladin-only pool cannot reconstruct the old Discover pool.
             // Public choices and subsequently revealed cards are tracked separately.
             return None;
@@ -677,13 +920,28 @@ impl Tracker {
                 ..DynamicRelatedVM::default()
             });
         }
-        let raw = self.resolve_gen_pool_at(card_id, filter, context, true)?;
+        let mut raw = self.resolve_gen_pool_at(card_id, filter, context, true)?;
         let unknown = self.gen_pool_unknowns(filter, context);
         if !unknown.certainly_in(filter) {
             return None;
         }
+        let source = strip_set_prefix(card_id);
+        let [clocksworth, rewind_forms @ ..] = crate::card_id::CLOCKSWORTH_FORMS;
+        if filter.exclude_self != Some(false)
+            && crate::card_id::CLOCKSWORTH_FORMS.contains(&source)
+            && raw.iter().any(|card| card.id == clocksworth)
+        {
+            // Blizzard confirmed the different remaining Rewind forms may summon each other.
+            // The base card's normal pool membership also gates the forms by format.
+            raw.extend(
+                rewind_forms
+                    .iter()
+                    .filter_map(|id| self.cards.get(id).cloned()),
+            );
+            raw = sort_gen_pool(raw);
+        }
         let cards = exclude_gen_pool_self(card_id, filter, raw);
-        let cards = if filter.source == Some(GenPoolSource::Died)
+        let mut cards = if filter.source == Some(GenPoolSource::Died)
             && matches!(
                 strip_set_prefix(card_id),
                 "BE_017t5"
@@ -695,11 +953,22 @@ impl Tracker {
                     | "TLC_106"
                     | "TLC_818"
                     | "TOY_607"
+                    | crate::card_id::AZURE_OATHSTONE
             ) {
             self.death_entity_cards(context.side, &cards)
         } else {
             cards.iter().map(CardData::to_lite).collect()
         };
+        // Firestone excludes the source for these transformations. Same-card outcomes remain unconfirmed.
+        if filter.source.is_none()
+            && matches!(source, "EDR_493" | "WON_026" | "WON_039" | "WON_077")
+        {
+            for card in &mut cards {
+                if strip_set_prefix(&card.card_id) == source {
+                    card.unconfirmed_self_candidate = Some(true);
+                }
+            }
+        }
         Some(DynamicRelatedVM {
             kind: DynamicRelatedKind::Genpool,
             cards,
@@ -709,8 +978,7 @@ impl Tracker {
         })
     }
 
-    /// `root`：不在 `any` 子池里。Discover 的来源职业回退只在根上判空
-    /// （HDT DiscoverPoolCard：整个基础池为空才回退），子池各自为空不回退。
+    /// `root` 表示可以判空并回退到来源职业。常规 `any` 按并集判空，烟雾弹的连击选项单独判空。
     pub(super) fn resolve_gen_pool_at(
         &self,
         card_id: &str,
@@ -806,7 +1074,7 @@ impl Tracker {
             return Some(cards);
         }
         if filter.any.as_deref().is_some_and(|a| !a.is_empty()) {
-            let cards = self.any_gen_pool(card_id, filter, context)?;
+            let cards = self.any_gen_pool(card_id, filter, context, root)?;
             if root {
                 if let Some(klass) = discover_source_class_on_empty_pool(
                     &*self.cards,
@@ -822,6 +1090,7 @@ impl Tracker {
                             pool_class: Some(klass),
                             ..context
                         },
+                        false,
                     );
                 }
             }
@@ -979,14 +1248,20 @@ impl Tracker {
         card_id: &str,
         filter: &GenPoolFilter,
         context: GenPoolContext<'_>,
+        root: bool,
     ) -> Option<Vec<CardData>> {
         let mut seen: IndexMap<String, CardData> = IndexMap::new();
         let mut resolved = false;
         for sub in filter.any.iter().flatten() {
             let merged = filter.merged_for_any_branch(sub);
-            let Some(part) = self.resolve_gen_pool_at(card_id, &merged, context, false) else {
+            // Smoke Bomb offered a Rogue/Shaman Combo minion to a Druid alongside native options.
+            let retry_combo = root
+                && strip_set_prefix(card_id) == "FIR_920"
+                && merged.mechanic.as_deref() == Some("COMBO");
+            let Some(part) = self.resolve_gen_pool_at(card_id, &merged, context, retry_combo)
+            else {
                 // 展不开的子池照常跳过；在补充事实上拿不准的子池让整个并集拿不准
-                if self.gen_pool_uncertain(card_id, &merged, context) {
+                if retry_combo || self.gen_pool_uncertain(card_id, &merged, context) {
                     return None;
                 }
                 continue;
@@ -1031,6 +1306,30 @@ impl Tracker {
         context: GenPoolContext<'_>,
         root: bool,
     ) -> Option<Vec<CardData>> {
+        let bound_filter = (filter.exclude_starting_deck == Some(true)).then(|| {
+            let mut bound = filter.clone();
+            bound.exclude_starting_deck = None;
+            let excluded = bound.exclude_ids.get_or_insert_with(Vec::new);
+            if let Some(deck) = self.start_deck(context.side) {
+                excluded.extend(deck.ids);
+            }
+            excluded.extend(
+                self.observed_start_deck_cards(context.side)
+                    .map(str::to_owned),
+            );
+            bound
+        });
+        let filter = bound_filter.as_ref().unwrap_or(filter);
+        let deck_filter = (filter.exclude_opponent_deck == Some(true)).then(|| {
+            let mut bound = filter.clone();
+            bound.exclude_opponent_deck = None;
+            bound
+                .exclude_ids
+                .get_or_insert_with(Vec::new)
+                .extend(self.confirmed_opponent_deck_spells(context.side));
+            bound
+        });
+        let filter = deck_filter.as_ref().unwrap_or(filter);
         let source = filter.source.unwrap_or(GenPoolSource::Collectible);
         let opp_klass;
         let pool_klass = if source == GenPoolSource::OppClass {
@@ -1045,7 +1344,7 @@ impl Tracker {
             let cards = if source == GenPoolSource::Past {
                 self.cards.past_pool(&filter.without_source(), klass)
             } else {
-                let filter = filter.without_source();
+                let filter = filter.collectible_filter_at_build(self.cs.meta.build_number)?;
                 let format = self.collectible_gen_format(&filter)?;
                 // 成员在补充事实上拿不准：整块不出，也不当空池去回退
                 (self.cards.collectible_pool_unknown(&filter, format, klass) == 0)
@@ -1101,7 +1400,7 @@ impl Tracker {
     }
 
     /// 生成方的起始牌库：我方取绑定卡组码的初始牌表（含并进主牌的备牌区）；对手只在用户导入了卡组码时知道。
-    pub(super) fn start_deck(&self, side: MatchSide) -> Option<StartDeck> {
+    pub(in crate::tracker) fn start_deck(&self, side: MatchSide) -> Option<StartDeck> {
         let entries: Vec<&crate::tracker::model::DeckEntry> = match side {
             MatchSide::Me => self.deck.values().collect(),
             MatchSide::Opp if self.cs.history.opp_deck_imported => {
@@ -1175,6 +1474,8 @@ impl Tracker {
             cost_state: None,
             uncast_spell_school: None,
             unplayed_minion_type: None,
+            exclude_starting_deck: None,
+            exclude_opponent_deck: None,
             ..filter.clone()
         };
         if is_observed_leaf(&leaf) {
@@ -1209,11 +1510,12 @@ impl Tracker {
         let Some(format) = self.collectible_gen_format(&leaf) else {
             return true;
         };
-        self.cards.collectible_pool_unknown(
-            &leaf.without_source(),
-            format,
-            pool_klass.filter(|k| !k.is_empty()),
-        ) > 0
+        let Some(filter) = leaf.collectible_filter_at_build(self.cs.meta.build_number) else {
+            return true;
+        };
+        self.cards
+            .collectible_pool_unknown(&filter, format, pool_klass.filter(|k| !k.is_empty()))
+            > 0
     }
 
     /// 本局成功施放的法术集合（不含被反制的打出）。
@@ -1364,6 +1666,39 @@ impl Tracker {
             return None;
         }
         match state {
+            GenPoolCostState::ObservedOverheal => None,
+            GenPoolCostState::UnexpectedResultsCost => {
+                if let Some(entity) = entity_id {
+                    let in_hand = match side {
+                        MatchSide::Me => self.cs.my_hand.contains_key(&entity),
+                        MatchSide::Opp => self.cs.opp_hand.contains_key(&entity),
+                    };
+                    if !in_hand {
+                        return None;
+                    }
+                }
+                let base = *self.cs.spell_power.get(&player)?;
+                let temporary = self
+                    .cs
+                    .temporary_spell_power
+                    .get(&player)
+                    .copied()
+                    .or_else(|| (!self.cs.play_timeline.has_gap()).then_some(0))?;
+                // 22.6 起明确计入临时法伤。更早或构建未知时保留实际召唤。
+                if temporary != 0
+                    && self
+                        .cs
+                        .meta
+                        .build_number
+                        .is_none_or(|build| build < 133_923)
+                {
+                    return None;
+                }
+                2_i64
+                    .checked_add(base)?
+                    .checked_add(temporary)
+                    .filter(|cost| *cost >= 0)
+            }
             GenPoolCostState::BwonsamdiBoons => {
                 if self.cs.play_timeline.has_gap() {
                     return None;
@@ -1443,12 +1778,20 @@ impl Tracker {
                     .copied()
                     .or(weapon.atk)
             }
-            GenPoolCostState::RemainingMana => {
+            GenPoolCostState::RemainingMana | GenPoolCostState::AffordableAfterSpell => {
                 let entity = entity_id?;
                 let remaining = self.remaining_mana_of(player)?;
-                if side == MatchSide::Me
-                    && self.cs.my_hand.contains_key(&entity)
-                    && crate::card_id::discovers_at_remaining_mana(card_id)
+                let affordable = state == GenPoolCostState::AffordableAfterSpell;
+                let discovers = affordable || crate::card_id::discovers_at_remaining_mana(card_id);
+                let spends_to_summon =
+                    matches!(strip_set_prefix(card_id), "CATA_EVENT_400" | "OG_101");
+                let in_hand = match side {
+                    MatchSide::Me => self.cs.my_hand.contains_key(&entity),
+                    MatchSide::Opp => self.cs.opp_hand.contains_key(&entity),
+                };
+                if (side == MatchSide::Me || affordable)
+                    && in_hand
+                    && (discovers || spends_to_summon)
                 {
                     use crate::tracker::session::HandPayment;
                     let cost = *self.cs.entity_cost.get(&entity)?;
@@ -1466,15 +1809,16 @@ impl Tracker {
                         }
                         Some(HandPayment::Unknown) => return None,
                     };
-                    return (after >= 0).then_some(after);
+                    // An exact-cost Discover can show a zero-cost choice. The
+                    // spend-to-summon cards still need evidence at zero mana.
+                    return (after >= 0 && (discovers || after > 0)).then_some(after);
+                }
+                if affordable {
+                    return None;
                 }
                 let in_play = self.cs.effects.get(&entity).is_some_and(|e| {
                     e.controller == player && e.kind == hm_contract::types::EffectKind::Location
                 });
-                let in_hand = match side {
-                    MatchSide::Me => self.cs.my_hand.contains_key(&entity),
-                    MatchSide::Opp => self.cs.opp_hand.contains_key(&entity),
-                };
                 // An in-play location does not pay its placement cost again. An old
                 // Battlecry's remaining-mana snapshot cannot be replaced by today's mana.
                 // For a held source, explicit zero avoids guessing alternate payment.
@@ -1483,6 +1827,52 @@ impl Tracker {
                 }
                 // Zero-mana cast/activation requirements need separate source evidence.
                 (remaining > 0).then_some(remaining)
+            }
+            GenPoolCostState::SourceScript1 if card_id == crate::card_id::AMIRDRASSIL => {
+                let Some(entity) = entity_id else {
+                    return Some(1);
+                };
+                if self.cs.script_data_invalid.contains(&(entity, 1)) {
+                    return None;
+                }
+                if self.cs.effects.get(&entity).is_some_and(|effect| {
+                    effect.card_id == card_id
+                        && effect.controller == player
+                        && effect.kind == hm_contract::types::EffectKind::Location
+                }) {
+                    return self.cs.script_data_num1.get(&entity).copied();
+                }
+                self.identified_hand_cards(side)
+                    .into_iter()
+                    .any(|(held, face)| held == entity && face == card_id)
+                    .then_some(1)
+            }
+            GenPoolCostState::SourceScript1 if card_id == crate::card_id::INFEST_THE_SCULLERY => {
+                let reported = if let Some(entity) = entity_id {
+                    let held = match side {
+                        MatchSide::Me => self.cs.my_hand.get(&entity).map(String::as_str),
+                        MatchSide::Opp => self.cs.opp_hand.get(&entity)?.visible_card_id(),
+                    };
+                    if held != Some(card_id) || self.cs.script_data_invalid.contains(&(entity, 1)) {
+                        return None;
+                    }
+                    self.cs.script_data_num1.get(&entity).copied()
+                } else {
+                    None
+                };
+                // 36.6.3 made the base cost 2. Only a complete attack history can fill
+                // in for a missing or lagging script value on this player's copy.
+                let counted = (self.cs.meta.build_number.is_some_and(|n| n >= 253_932)
+                    && !self.cs.play_timeline.has_gap()
+                    && !self.cs.pending_overflowed)
+                    .then(|| {
+                        let attacks = match side {
+                            MatchSide::Me => self.cs.history.hero_attacks.mine,
+                            MatchSide::Opp => self.cs.history.hero_attacks.opp,
+                        };
+                        2 + attacks.min(8)
+                    });
+                reported.max(counted)
             }
             GenPoolCostState::SourceAttack
             | GenPoolCostState::HandSizeAfterPlaying
@@ -1499,7 +1889,19 @@ impl Tracker {
                     .get(&entity)
                     .is_some_and(|m| m.controller == player);
                 if !in_hand && !in_play {
-                    return None;
+                    // Portal previews follow the public deck entity before its on-draw trigger.
+                    let deck = match side {
+                        MatchSide::Me => &self.cs.history.deck_known.mine,
+                        MatchSide::Opp => &self.cs.history.deck_known.opp,
+                    };
+                    if state != GenPoolCostState::SourceScript1
+                        || card_id != crate::card_id::EMERALD_PORTAL
+                        || !deck
+                            .get(&entity)
+                            .is_some_and(|card| card.card_id == card_id)
+                    {
+                        return None;
+                    }
                 }
                 if state == GenPoolCostState::SourceScript1 {
                     if strip_set_prefix(card_id) == crate::card_id::DELICIOUS_CHEESE {

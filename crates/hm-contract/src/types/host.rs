@@ -282,6 +282,9 @@ contract! {
         pub arena_packages: Option<Vec<Vec<String>>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub arena_package_popup: Option<Vec<String>>,
+        /// 与本帧竞技场候选同时读到的赛制，仅供宿主选择统计表。
+        #[serde(skip)]
+        pub arena_selection_mode: Option<ArenaMode>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub offsets_suspect: Option<bool>,
         /// 炉石窗口当前悬停卡；侧车读不到时缺省

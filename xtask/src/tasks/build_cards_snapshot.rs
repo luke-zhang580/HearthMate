@@ -231,7 +231,14 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("hm-xtask-snapshot-facts-{}", std::process::id()));
         let out = dir.join("cards-snapshot-enUS.json.gz");
-        build_snapshot(sample, "enUS", 256_589, "2026-11-06", &out).expect("生成");
+        build_snapshot(
+            sample,
+            "enUS",
+            hm_data::cards::db::PAST_SETS_BUILD,
+            "2026-11-06",
+            &out,
+        )
+        .expect("生成");
         let mut text = String::new();
         flate2::read::GzDecoder::new(&fs::read(&out).expect("读回")[..])
             .read_to_string(&mut text)

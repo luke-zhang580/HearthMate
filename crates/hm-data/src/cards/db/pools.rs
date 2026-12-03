@@ -27,39 +27,26 @@ pub fn generation_restriction_waived(tag: &str, named_mechanic: Option<&str>) ->
 }
 
 /// 有一手说明不能被随机生成、又没有对应机制的单卡（`card-support-questions.md` Q25）：星空投影球、舞动全场
-/// （暴雪社区经理 2024-03-22 在 X 上确认），克苏恩，破碎之劫与快刀乱斩（开发者说明，经 wiki 转引）；玛瑟里顿与
-/// 黑暗之物照 Firestone 19.3.2 的 `BAN_LIST`（`card-support-questions.md` Q24 的全局排除）。
-/// 奇利亚斯豪华版3000型、破碎的巨龙之魂和下水道之王也在该名单里，不能由具名机制池绕过其禁配。
+/// （暴雪社区经理 2024-03-22 在 X 上确认），克苏恩，破碎之劫与快刀乱斩（开发者说明，经 wiki 转引）。
+/// 奇利亚斯豪华版3000型、破碎的巨龙之魂和下水道之王也在名单里，不能由具名机制池绕过其禁配。
+/// 玛瑟里顿与黑暗之主的规则由直接上场的候选池应用，依据见 Q24。
 /// 按剥前缀后的 id 比较。点名卡号的池保留自己的规则，夹具库（hm-golden `cards_fixture`）引用同一份。
-pub const GENERATION_RESTRICTED_IDS: [&str; 9] = [
+pub const GENERATION_RESTRICTED_IDS: [&str; 7] = [
     "TOY_378",
     "ETC_079",
     "DMF_254",
     "JAIL_500",
-    "BT_850",
-    "LOOT_526",
     "TOY_330",
     "CATA_EVENT_110",
     "JAIL_831",
 ];
 
-/// 竞技场（含地下竞技场）普通随机生成另外不出的牌，照 Firestone 19.3.2 的 `BAN_LIST_ARENA`
-/// （`card-support-questions.md` Q24 的全局排除）。按剥前缀后的 id 比较；夹具库引用同一份。
-pub const ARENA_GENERATION_RESTRICTED_IDS: [&str; 14] = [
-    "FIR_907",
-    "FIR_959",
-    "GDB_145",
-    "TLC_463",
-    "EDR_846",
-    "TLC_EVENT_400",
-    "DINO_415",
-    "DINO_401",
-    "EDR_471",
-    "CATA_465",
-    "CAP_106",
-    "END_001",
-    "END_003",
-    "END_000",
+/// 竞技场与地下竞技场普通生成的额外禁配，基于 Firestone 19.3.2 的 `BAN_LIST_ARENA`。
+/// 围攻城门经死亡脚步和虚空经文的地下竞技场实录核实，按普通法术候选处理。
+/// 按剥前缀后的卡号比较，夹具库引用同一份名单。
+pub const ARENA_GENERATION_RESTRICTED_IDS: [&str; 13] = [
+    "FIR_907", "FIR_959", "GDB_145", "TLC_463", "EDR_846", "DINO_415", "DINO_401", "EDR_471",
+    "CATA_465", "CAP_106", "END_001", "END_003", "END_000",
 ];
 
 /// 不进生成 / 发现池与奥秘池的系列：英雄皮肤，以及旧核心影子版本——卡面停在旧数值（如灵魂掠夺者 6 费、
@@ -78,10 +65,26 @@ pub(super) fn pool_format_key(format: CardPoolFormat) -> &'static str {
     }
 }
 
-/// 该系列的牌能不能进生成 / 发现池与奥秘池：[`UNGENERATABLE_SETS`] 一律不进；按格式的准入（含 `VANILLA`
-/// 规则）另由 `format_allows` 判。
-pub(super) fn generatable_set(set: Option<&str>) -> bool {
-    !set.is_some_and(|s| UNGENERATABLE_SETS.contains(&s))
+/// 生成池与奥秘池使用的版本资格。冰封王座临时核心版在部分旧卡库中已撤下系列，
+/// 但仍与可收藏原版一起出现，个别费用也没有同步。按卡号查询历史出牌仍使用该版本。
+#[must_use]
+pub fn generatable_printing<'a>(
+    card: &CardData,
+    lookup: impl FnOnce(&str) -> Option<&'a CardData>,
+) -> bool {
+    if let Some(set) = card.set.as_deref().filter(|s| !s.is_empty()) {
+        return !UNGENERATABLE_SETS.contains(&set);
+    }
+    if let Some(original) = card
+        .id
+        .strip_prefix("CORE_")
+        .filter(|id| id.starts_with("ICC_"))
+    {
+        return !lookup(original).is_some_and(|c| {
+            c.collectible && c.set.as_deref() == Some("ICECROWN") && c.name == card.name
+        });
+    }
+    true
 }
 
 /// 一张卡在某个生成池里的成员资格。
@@ -126,7 +129,7 @@ impl CardsDb {
             {
                 continue;
             }
-            if !generatable_set(c.set.as_deref()) {
+            if !generatable_printing(c, |id| self.get(id)) {
                 continue; // 英雄皮肤与旧核心影子版本不进池
             }
             if !self.format_allows(format, c.set.as_deref()) {
@@ -234,7 +237,7 @@ impl CardsDb {
         let mut unsure: IndexSet<String> = IndexSet::new();
         for (idx, c) in self.index.cards.iter().enumerate() {
             if !c.collectible
-                || !generatable_set(c.set.as_deref())
+                || !generatable_printing(c, |id| self.get(id))
                 || !self.format_allows(format, c.set.as_deref())
             {
                 continue;
@@ -243,7 +246,7 @@ impl CardsDb {
                 && (!c
                     .set
                     .as_deref()
-                    .is_some_and(|s| PAST_SETS_256589.contains(&s))
+                    .is_some_and(|s| PAST_SETS_258741.contains(&s))
                     || standard_names.contains(c.name.as_str()))
             {
                 continue;

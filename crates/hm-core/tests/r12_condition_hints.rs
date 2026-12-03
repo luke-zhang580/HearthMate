@@ -88,6 +88,16 @@ fn cards() -> Vec<CardData> {
         card("CORE_LOE_039", 86548, 4, "MINION"),
         card("GVG_123", 2249, 3, "MINION"),
         card("WON_033", 102558, 3, "MINION"),
+        card("BT_115", 56472, 3, "MINION"),
+        card("CORE_BT_115", 120464, 3, "MINION"),
+        card("TSC_643", 72924, 2, "MINION"),
+        card("BE_EVENT_104", 132666, 3, "MINION"),
+        card("CATA_483", 123351, 4, "MINION"),
+        card("CORE_RLK_116", 111328, 2, "MINION"),
+        CardData {
+            races: Some(vec!["UNDEAD".into()]),
+            ..card("UNDEAD_TEST", 98006, 1, "MINION")
+        },
         CardData {
             races: Some(vec!["TOTEM".into()]),
             ..card("SCH_612t", 59552, 1, "MINION")
@@ -99,6 +109,7 @@ fn cards() -> Vec<CardData> {
         spell("FIRE_1", 301, 2, Some("FIRE")),
         spell("FROST_1", 302, 2, Some("FROST")),
         spell("S_1", 201, 2, None),
+        spell("GDB_227", 110899, 2, None),
         card("M_1", 101, 1, "MINION"),
         card("M_2", 102, 4, "MINION"),
         card("M_25", 925, 25, "MINION"),
@@ -387,6 +398,24 @@ fn last_researcher_play_keeps_its_own_excavation_threshold() {
         played(&t).condition_note,
         Some(UiText::key("pop.excavatedTwiceAtPlay"))
     );
+}
+
+#[test]
+fn jettison_checks_the_holders_armor_only_while_awaiting_play() {
+    let mut t = tracker();
+    let mut p = begun(&mut t, "10:GDB_227:1:HAND 11:GDB_227:2:HAND");
+    log(&mut t, &mut p, "+12 HERO_08\n:t=H\n:p=1\n:z=PLAY\n@2 HERO_ENTITY=12\n+13 HERO_08\n:t=H\n:p=2\n:z=PLAY\n@3 HERO_ENTITY=13");
+    let mine = |t: &Tracker| resource_note(t, "GDB_227", 10, MatchSide::Me);
+    let theirs = |t: &Tracker| resource_note(t, "GDB_227", 11, MatchSide::Opp);
+    assert_eq!(mine(&t), None);
+    log(&mut t, &mut p, "@12 ARMOR=1\n@13 ARMOR=2");
+    assert_eq!(mine(&t), Some(UiText::key("pop.jettisonOneDiscover")));
+    assert_eq!(theirs(&t), Some(UiText::key("pop.jettisonSecondDiscover")));
+    log(&mut t, &mut p, "@12 ARMOR=2\n@13 ARMOR=0");
+    assert_eq!(mine(&t), Some(UiText::key("pop.jettisonSecondDiscover")));
+    assert_eq!(theirs(&t), Some(UiText::key("pop.jettisonOneDiscover")));
+    log(&mut t, &mut p, &cast(10));
+    assert_eq!(mine(&t), None);
 }
 
 #[test]
@@ -1042,26 +1071,44 @@ fn hand_conditions_stay_silent_outside_a_game() {
 }
 
 #[test]
-fn marshspawn_uses_our_previous_turn_and_cast_resolution() {
+fn previous_turn_spell_conditions_use_our_cast_resolution() {
+    let sources = [
+        "BT_110",
+        "BT_114",
+        "BT_115",
+        "CORE_BT_115",
+        "DEEP_010",
+        "NX2_003",
+    ];
     let mut t = tracker();
-    let mut p = begun(&mut t, "10:S_1:1:HAND 20:S_1:2:HAND 21:S_1:1:HAND");
+    for id in sources {
+        assert_eq!(hint(&t, id), None, "{id} before game start");
+    }
+    let mut p = begun(&mut t, "10:S_1:1:HAND 20:FIRE_1:2:HAND 21:S_1:1:HAND");
     log(&mut t, &mut p, &cast(10));
-    for id in ["BT_115", "CORE_BT_115"] {
+    for id in sources {
         assert_eq!(hint(&t, id), unmet("pop.conditionLastTurnSpell", &[]));
     }
     log(&mut t, &mut p, &format!("{TO_OPP}\n{}\n{TO_ME}", cast(20)));
-    for id in ["BT_115", "CORE_BT_115"] {
+    for id in sources {
         assert_eq!(reason(&t, id), plain("cond.lastTurnSpell"));
-        assert_eq!(hint(&t, id), met());
+        assert_eq!(
+            hint(&t, id),
+            Some(("pop.spellsCastLastTurn".into(), vec!["S_1".into()]))
+        );
     }
     log(
         &mut t,
         &mut p,
         ">PLAY 21 0\n@21 z=PLAY\n@21 COUNTER=1\n@21 z=GRAVEYARD\n.\n@1 TURN=6\n@3 CURRENT_PLAYER=1",
     );
-    assert_eq!(hint(&t, "BT_115"), unmet("pop.conditionLastTurnSpell", &[]));
+    for id in sources {
+        assert_eq!(hint(&t, id), unmet("pop.conditionLastTurnSpell", &[]));
+    }
     reconnect_gap(&mut t, 6, 2, "10:S_1:1:GRAVEYARD");
-    assert_eq!(hint(&t, "BT_115"), None);
+    for id in sources {
+        assert_eq!(hint(&t, id), None);
+    }
 }
 
 #[test]
@@ -1085,6 +1132,282 @@ fn marshspawn_uses_the_client_hand_tag_until_that_entity_leaves() {
     assert_eq!(hand_reason(&t), None);
     log(&mut t, &mut p, "@12 POWERED_UP=1\n@12 z=DECK\n@12 z=HAND");
     assert_eq!(hand_reason(&t), None);
+}
+
+#[test]
+fn marshspawn_hand_rows_and_details_use_their_own_power_flag() {
+    let mut t = tracker();
+    let mut p = begun(&mut t, "12:CORE_BT_115:1:HAND 13:BT_115:1:HAND");
+    log(&mut t, &mut p, "@12 386=1");
+    assert_eq!(reason(&t, "BT_114"), None);
+    log(&mut t, &mut p, "@13 POWERED_UP=0");
+    let hand = t.deck_vm().and_then(|deck| deck.hand).unwrap();
+    let flag = |entity| {
+        hand.iter()
+            .find(|row| row.entity_id == entity)
+            .unwrap()
+            .condition_met
+            .clone()
+    };
+    assert_eq!(flag(12), Some(UiText::key("cond.lastTurnSpell")));
+    assert_eq!(flag(13), None);
+
+    let title = |card, entity| {
+        let query = CardQueryContext {
+            side: MatchSide::Me,
+            entity_id: Some(entity),
+            match_started_at: t.match_started_at().unwrap(),
+        };
+        t.card_related_context(card, Some(&query))
+            .condition
+            .and_then(|condition| condition.title_key)
+    };
+    assert_eq!(
+        title("CORE_BT_115", 12).as_deref(),
+        Some("pop.conditionMet")
+    );
+    assert_eq!(
+        title("BT_115", 13).as_deref(),
+        Some("pop.conditionLastTurnSpell"),
+    );
+}
+
+#[test]
+fn spellcoiler_uses_the_power_flag_for_each_current_hand_entity() {
+    let id = "TSC_643";
+    let mut t = tracker();
+    let mut p = begun(
+        &mut t,
+        "12:TSC_643:1:HAND 13:TSC_643:1:HAND 14:TSC_643:2:HAND",
+    );
+    let check = |tracker: &Tracker, active: bool| {
+        let key = active.then(|| UiText::key("pop.conditionMet"));
+        let hand = tracker.deck_vm().and_then(|deck| deck.hand).unwrap();
+        let match_started_at = tracker.match_started_at().unwrap();
+        assert_eq!(tracker.condition_met_reason(id), None);
+
+        for (entity_id, expected) in [(12, key), (13, None)] {
+            let row = hand.iter().find(|row| row.entity_id == entity_id).unwrap();
+            assert_eq!(row.condition_met, expected);
+            let query = CardQueryContext {
+                side: MatchSide::Me,
+                entity_id: Some(entity_id),
+                match_started_at,
+            };
+            assert_eq!(
+                tracker
+                    .card_related_context(id, Some(&query))
+                    .condition_note,
+                expected
+            );
+        }
+        let query = CardQueryContext {
+            side: MatchSide::Opp,
+            entity_id: Some(14),
+            match_started_at,
+        };
+        assert_eq!(
+            tracker
+                .card_related_context(id, Some(&query))
+                .condition_note,
+            None
+        );
+    };
+    log(&mut t, &mut p, "@14 POWERED_UP=1\n@13 POWERED_UP=0");
+    check(&t, false);
+    log(&mut t, &mut p, "@12 386=1");
+    check(&t, true);
+    log(&mut t, &mut p, "@12 POWERED_UP=0");
+    check(&t, false);
+    log(&mut t, &mut p, "@12 POWERED_UP=1\n@12 z=DECK\n@12 z=HAND");
+    check(&t, false);
+
+    log(
+        &mut t,
+        &mut p,
+        "+15 TSC_643\n:p=1\n:t=M\n:z=HAND\n:POWERED_UP=1",
+    );
+    let row = t
+        .deck_vm()
+        .and_then(|deck| deck.hand)
+        .and_then(|hand| hand.into_iter().find(|row| row.entity_id == 15))
+        .unwrap();
+    assert_eq!(row.condition_met, Some(UiText::key("pop.conditionMet")));
+}
+
+#[test]
+fn unstable_spellcaster_requires_public_spell_damage_in_the_current_turn() {
+    const SOURCE: &str = "CATA_483";
+    let mut t = tracker();
+    let mut p = begun(&mut t, "12:CATA_483:1:HAND 13:CATA_483:1:DECK");
+    log(
+        &mut t,
+        &mut p,
+        "+30 M_1\n:p=2\n:t=M\n:z=PLAY\n\
+         +20 S_1\n:p=1\n:t=S\n:z=HAND\n\
+         +21 S_1\n:p=2\n:t=S\n:z=HAND\n\
+         +22 M_2\n:p=1\n:t=M\n:z=PLAY\n\
+         +23 S_1\n:p=1\n:t=S\n:z=HAND\n\
+         +31 HERO_08\n:p=1\n:t=H\n:z=PLAY\n@2 HERO_ENTITY=31\n@1 STEP=MAIN_ACTION",
+    );
+    let check = |tracker: &Tracker, entity_id: i64, active: bool| {
+        let expected = active.then(|| UiText::key("pop.conditionMet"));
+        let hand = tracker.deck_vm().and_then(|deck| deck.hand).unwrap();
+        assert_eq!(
+            hand.iter()
+                .find(|row| row.entity_id == entity_id)
+                .unwrap()
+                .condition_met,
+            expected
+        );
+        let query = CardQueryContext {
+            side: MatchSide::Me,
+            entity_id: Some(entity_id),
+            match_started_at: tracker.match_started_at().unwrap(),
+        };
+        assert_eq!(
+            tracker
+                .card_related_context(SOURCE, Some(&query))
+                .condition_note,
+            expected
+        );
+    };
+    log(
+        &mut t,
+        &mut p,
+        ">POWER 20 30\nMETA_DATA - Meta=DAMAGE Data=0 InfoCount=1\nInfo[0] = 30\n.",
+    );
+    log(
+        &mut t,
+        &mut p,
+        ">POWER 22 30\nMETA_DATA - Meta=DAMAGE Data=1 InfoCount=1\nInfo[0] = 30\n.",
+    );
+    log(
+        &mut t,
+        &mut p,
+        ">POWER 21 30\nMETA_DATA - Meta=DAMAGE Data=1 InfoCount=1\nInfo[0] = 30\n.",
+    );
+    log(
+        &mut t,
+        &mut p,
+        ">PLAY 23 0\nMETA_DATA - Meta=DAMAGE Data=2 InfoCount=1\nInfo[0] = 31\n.\n\
+         @23 COUNTERED=1\n>POWER 23 30\nMETA_DATA - Meta=DAMAGE Data=2 InfoCount=1\nInfo[0] = 30\n.",
+    );
+    check(&t, 12, false);
+    log(
+        &mut t,
+        &mut p,
+        ">PLAY 20 30\n@20 z=PLAY\n>POWER 20 30\n\
+         META_DATA - Meta=DAMAGE Data=2 InfoCount=1\nInfo[0] = 30\n@30 DAMAGE=2\n.\n.\n\
+         @13 z=HAND",
+    );
+    check(&t, 12, true);
+    check(&t, 13, true);
+    let reset = lines(&mut p, ">GAME_RESET 20 0\n.\n@1 STEP=MAIN_ACTION");
+    assert!(reset
+        .iter()
+        .any(|event| matches!(event, PowerEvent::ActionRollback { .. })));
+    feed(&mut t, &reset);
+    check(&t, 12, false);
+
+    log(
+        &mut t,
+        &mut p,
+        "@12 z=DECK\n@13 z=DECK\n\
+         +24 S_1\n:p=1\n:t=S\n:z=DECK\n>POWER 24 30\n\
+         META_DATA - Meta=DAMAGE Data=2 InfoCount=1\nInfo[0] = 30\n.\n@13 z=HAND",
+    );
+    check(&t, 13, true);
+    log(&mut t, &mut p, "@1 TURN=4\n@3 CURRENT_PLAYER=1");
+    check(&t, 13, false);
+    log(&mut t, &mut p, "@13 386=1");
+    check(&t, 13, true);
+}
+
+#[test]
+fn first_corrupted_uses_an_explicit_flag_for_its_current_local_hand_stay() {
+    const SOURCE: &str = "BE_EVENT_104";
+    let mut t = tracker();
+    let mut p = begun(&mut t, "12:BE_EVENT_104:1:HAND");
+    let hint = |t: &Tracker, entity| {
+        t.deck_vm()
+            .and_then(|deck| deck.hand)
+            .and_then(|hand| hand.into_iter().find(|row| row.entity_id == entity))
+            .map(|row| row.condition_met)
+    };
+    log(
+        &mut t,
+        &mut p,
+        "+13\n:p=1\n:z=HAND\n+14\n:p=2\n:z=HAND\n@13 386=1\n@14 386=1",
+    );
+    assert_eq!(hint(&t, 13), None);
+    log(&mut t, &mut p, "~13 BE_EVENT_104\n:t=M\n:COST=2");
+    assert_eq!(hint(&t, 13), Some(Some(UiText::key("pop.conditionMet"))));
+    assert_eq!(hint(&t, 12), Some(None));
+    assert_eq!(t.condition_met_reason(SOURCE), None);
+    assert_eq!(
+        resource_note(&t, SOURCE, 13, MatchSide::Me),
+        Some(UiText::key("pop.conditionMet"))
+    );
+
+    log(&mut t, &mut p, "~14 BE_EVENT_104\n:t=M\n:POWERED_UP=1");
+    assert_eq!(resource_note(&t, SOURCE, 14, MatchSide::Opp), None);
+    log(&mut t, &mut p, "@13 POWERED_UP=0");
+    assert_eq!(hint(&t, 13), Some(None));
+    log(&mut t, &mut p, "@13 POWERED_UP=1\n@13 z=DECK\n@13 z=HAND");
+    assert_eq!(hint(&t, 13), Some(None));
+}
+
+#[test]
+fn undead_death_conditions_use_only_friendly_deaths_after_the_last_turn() {
+    let cards = [
+        "RLK_116",
+        "CORE_RLK_116",
+        "RLK_123",
+        "RLK_529",
+        "RLK_552",
+        "RLK_815",
+        "RLK_829",
+        "RLK_834",
+        "RLK_956",
+    ];
+    let mut t = tracker();
+    let mut p = begun(
+        &mut t,
+        "12:CORE_RLK_116:1:HAND 20:UNDEAD_TEST:1:PLAY 21:UNDEAD_TEST:2:PLAY 23:M_1:1:PLAY",
+    );
+    let expected = |tracker: &Tracker, active: bool| {
+        for card in cards {
+            assert_eq!(
+                tracker.condition_met_reason(card),
+                active.then(|| UiText::key("pop.conditionMet")),
+                "{card}"
+            );
+        }
+        let query = CardQueryContext {
+            side: MatchSide::Me,
+            entity_id: Some(12),
+            match_started_at: tracker.match_started_at().unwrap(),
+        };
+        assert_eq!(
+            tracker
+                .card_related_context("CORE_RLK_116", Some(&query))
+                .condition_note,
+            active.then(|| UiText::key("pop.conditionMet")),
+        );
+    };
+    log(
+        &mut t,
+        &mut p,
+        &format!("{TO_OPP}\n@21 z=GRAVEYARD\n@23 z=GRAVEYARD"),
+    );
+    expected(&t, false);
+    log(&mut t, &mut p, "@20 z=GRAVEYARD");
+    expected(&t, true);
+    log(&mut t, &mut p, TO_ME);
+    expected(&t, true);
+    log(&mut t, &mut p, "@1 TURN=6\n@3 CURRENT_PLAYER=1");
+    expected(&t, false);
 }
 
 #[test]
@@ -1190,5 +1513,59 @@ fn mech_battlecries_highlight_the_same_public_enabler_for_all_four_printings() {
                 assert_eq!(title.as_deref(), Some("pop.conditionNeedsMech"));
             }
         }
+    }
+}
+
+#[test]
+fn original_soot_spewer_only_has_fire_generation_from_27_2() {
+    for (build, has_battlecry) in [
+        (Some(183_433), false),
+        (Some(183_876), true),
+        (Some(258_741), true),
+        (None, true),
+    ] {
+        let db = MapCardsDb {
+            alias_lookup: true,
+            class_lookup: true,
+            gen_pool: true,
+            ..MapCardsDb::from_cards(cards())
+        };
+        let mut t = Tracker::new(Box::new(db))
+            .with_rules(Box::new(repo_rules()))
+            .with_now(Box::new(|| 1_789_819_200_000));
+        begun(
+            &mut t,
+            "12:GVG_123:1:HAND 21:GVG_082:1:PLAY 22:GVG_082:1:HAND",
+        );
+        t.on_power(&PowerEvent::GameMeta {
+            build_number: build,
+            game_type: Some("GT_RANKED".into()),
+            format_type: Some("FT_WILD".into()),
+            scenario_id: None,
+        });
+        let context = |entity_id| CardQueryContext {
+            side: MatchSide::Me,
+            entity_id: Some(entity_id),
+            match_started_at: t.match_started_at().unwrap(),
+        };
+        let detail = t.card_related_context("GVG_123", Some(&context(12)));
+        assert_eq!(detail.dynamic.is_some(), has_battlecry, "pool at {build:?}");
+        assert_eq!(
+            detail.condition.is_some(),
+            has_battlecry,
+            "condition at {build:?}"
+        );
+        assert_eq!(t.condition_met_reason("GVG_123").is_some(), has_battlecry);
+        let target_is_highlighted = |highlight: Option<hm_contract::types::HighlightVM>, entity| {
+            highlight.is_some_and(|highlight| {
+                highlight
+                    .targets
+                    .iter()
+                    .any(|target| target.entity_id == Some(entity))
+            })
+        };
+        assert_eq!(target_is_highlighted(detail.highlight, 21), has_battlecry);
+        let reverse = t.card_related_context("GVG_082", Some(&context(22)));
+        assert_eq!(target_is_highlighted(reverse.highlight, 12), has_battlecry);
     }
 }

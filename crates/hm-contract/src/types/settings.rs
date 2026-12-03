@@ -235,7 +235,6 @@ contract_custom_default! {
     pub struct AppSettings {
         pub lang: Lang,
         pub overlay_enabled: bool,
-        pub overlay_preview: bool,
         pub overlay_scale: f64,
         pub overlay_opacity: f64,
         /// 悬浮层根字号缩放（相对 13px，范围约 0.85–1.3）
@@ -290,7 +289,7 @@ contract_custom_default! {
         pub overlay_size_deck: OverlaySize,
         pub overlay_size_opp: OverlaySize,
         /// 炉石不在前台时隐藏悬浮层。默认 true：Alt+Tab 出去后面板不该继续盖在别的窗口上。
-        /// 主播模式（遮罩必须常驻）与悬浮层预览为例外；侧车读不到前台状态时不隐藏（fail-open）。
+        /// 主播模式（遮罩必须常驻）为例外；侧车读不到前台状态时不隐藏（fail-open）。
         /// /
         pub overlay_hide_when_unfocused: bool,
         /// 我方回合开始时任务栏闪烁提醒
@@ -435,10 +434,11 @@ contract_custom_default! {
         pub skin_advanced_json: String,
 
         // ───── 引导与提示 ─────
-        /// 五步就绪旅程是否走完
+        /// 四步就绪旅程是否走完
         pub onboarding_done: bool,
-        /// 就绪旅程当前步 0–5
-        pub onboarding_step: i64,
+        /// 首启引导已选择界面模式。
+        #[serde(default)]
+        pub onboarding_mode_selected: bool,
         /// 信息量档位
         pub ui_mode: UiMode,
         /// 首启信息量改写前的设置快照（≤16 KB，按 UTF-8 字节计），供「恢复上次设置」回滚
@@ -492,7 +492,6 @@ impl Default for AppSettings {
         AppSettings {
             lang: Lang::ZhCn,
             overlay_enabled: true,
-            overlay_preview: false,
             overlay_scale: 1.0,
             overlay_opacity: 0.94,
             overlay_font_scale: 1.0,
@@ -640,7 +639,7 @@ impl Default for AppSettings {
             skin_semantic_scheme: SkinSemanticScheme::Default,
             skin_advanced_json: "{}".to_string(),
             onboarding_done: false,
-            onboarding_step: 0,
+            onboarding_mode_selected: false,
             ui_mode: UiMode::Normal,
             prev_settings_snapshot: "{}".to_string(),
             overlay_hints_seen: 0,
@@ -713,6 +712,7 @@ mod tests {
             .expect("AppSettings serializes as JSON object");
         // 删除全部带 #[serde(default)] 的键，确认缺键反序列化结果与 AppSettings::default() 逐字段一致。
         for key in [
+            "onboardingModeSelected",
             "poolScrollBinding",
             "overlayPosArenaDeck",
             "bgPinnedTiers",

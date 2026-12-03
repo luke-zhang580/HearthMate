@@ -304,7 +304,12 @@ fn render_tip(el: &web_sys::HtmlElement, target: &web_sys::Element) -> bool {
         if let Some(tbl) = new_el(&doc, "div", "kv-tbl") {
             for (k, v) in &kv {
                 append_text(&doc, &tbl, "span", "key", k);
-                append_text(&doc, &tbl, "span", "val", v);
+                let class = if v.contains('\n') || v.chars().count() > 48 {
+                    "val tip-multiline"
+                } else {
+                    "val"
+                };
+                append_text(&doc, &tbl, "span", class, v);
             }
             let _appended = el.append_child(&tbl);
         }
@@ -324,7 +329,12 @@ fn render_tip(el: &web_sys::HtmlElement, target: &web_sys::Element) -> bool {
         return true;
     }
     if let Some(text) = target.get_attribute("data-tip").filter(|t| !t.is_empty()) {
-        append_text(&doc, el, "div", "", &text);
+        let class = if text.contains('\n') || text.chars().count() > 48 {
+            "tip-multiline"
+        } else {
+            ""
+        };
+        append_text(&doc, el, "div", class, &text);
         return true;
     }
     title.is_some()
@@ -429,9 +439,21 @@ fn show_for(target: &web_sys::Element) {
 }
 
 /// 事件目标 → tip 锚点（是 `Element` 才找，`closest` 含自身）。
+/// 若命中的是未截断的溢出提示 / 标签已显示的提示，且祖先另有 `[data-tip]`，则让位于祖先（如竞技场行提示）。
 pub(crate) fn tip_target(node: Option<web_sys::EventTarget>) -> Option<web_sys::Element> {
     let el = node?.dyn_into::<web_sys::Element>().ok()?;
-    el.closest(TIP_SELECTOR).ok().flatten()
+    let first = el.closest(TIP_SELECTOR).ok().flatten()?;
+    let mut cur = first.clone();
+    while hidden_unless_truncated(&cur) || hidden_while_label_shown(&cur) {
+        let Some(next) = cur
+            .parent_element()
+            .and_then(|p| p.closest(TIP_SELECTOR).ok().flatten())
+        else {
+            return Some(first);
+        };
+        cur = next;
+    }
+    Some(cur)
 }
 
 fn watch_anchor(target: &web_sys::Element) {

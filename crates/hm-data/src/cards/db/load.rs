@@ -111,6 +111,39 @@ impl CardsDb {
         self.mark_changed();
     }
 
+    fn has_loaded_cards(&self, locale: &str) -> bool {
+        self.loaded_locale.as_deref() == Some(locale) && !self.index.cards.is_empty()
+    }
+
+    fn keep_newer_cards(
+        &mut self,
+        locale: &str,
+        candidate: Option<i64>,
+        latest: Option<i64>,
+        reject_unverified: bool,
+    ) -> bool {
+        if !self.has_loaded_cards(locale) {
+            return false;
+        }
+        let Some(loaded) = self.build else {
+            return false;
+        };
+        let keep = match candidate {
+            None => reject_unverified,
+            Some(candidate) => loaded > candidate,
+        };
+        if keep {
+            if latest.is_some() {
+                self.latest_build = latest;
+            }
+            self.status = CardsDbStatus::Ready;
+            self.error = None;
+            self.mark_changed();
+            return true;
+        }
+        false
+    }
+
     /// 加载中途 panic：停在「下载中」的状态改成错误。上一次失败的原因不属于这一次，一并清掉。
     pub(in crate::cards) fn abort_download(&mut self) {
         if self.status == CardsDbStatus::Downloading {
@@ -806,7 +839,7 @@ pub(super) fn load_bundled_snapshot_at(
 /// | 建索引 | 否 | [`CardIndex::build`] |
 /// | commit 本地 | 是 | 换索引 + `mark_loaded` |
 /// | 探 build | 否 | 8 KB 目录索引（有本地数据时：决定要不要下载） |
-/// | 标 `Downloading` | 是 | 读者此刻能看到「下载中」（此后一定出网下载） |
+/// | 标 `Downloading` | 是 | 读者此刻能看到正在检查或下载卡库 |
 /// | 补探 build | 否 | 强制刷新 / 无本地数据：选取哪个 build 目录 |
 /// | 下载 + 重探 build + 建索引 | 否 | 最长 3×15 s |
 /// | commit 下载 | 是 | 换索引 + `mark_loaded(Network)` |
@@ -824,23 +857,22 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
     force_download: bool,
     mut progress: impl FnMut(u64, Option<u64>),
 ) -> bool {
-    let mut plan = db.with_db(|d| d.begin_load(locale));
+    let (mut plan, has_cards) = db.with_db(|d| (d.begin_load(locale), d.has_loaded_cards(locale)));
 
     // 已按这个语言装好时先探 build，不重读缓存。线上更旧或离线保留内存；相同 build
     // 也条件复核（同号可能重传），304 保留索引，200 仍过完整校验。
     // 追版本刷新期间，上游可能没有为客户端热修 build 单独发布数据，或暂时连不上；
     // 此时保留已有索引与池缓存，避免重复读盘和推送未变的卡表。
-    let mut skip_local = force_download;
+    // 冷启动强制刷新也先读同语言的离线卡库，供版本比较和失败时使用。
+    let mut skip_local = force_download && has_cards;
     // 本轮探到的线上 build（外层 `Some` = 这一轮探过；内层 `None` = 探测失败）。下载按它的 build 目录取，
     // 不拿上一轮留下的 `latest_build`（会话中途可能已换了补丁）。
     let mut probed: Option<Option<i64>> = None;
     if !force_download {
         let loaded_build = db.with_db(|d| {
-            (d.status == CardsDbStatus::Ready
-                && d.loaded_locale.as_deref() == Some(locale)
-                && !d.index.cards.is_empty())
-            .then_some(d.build)
-            .flatten()
+            (d.status == CardsDbStatus::Ready && d.has_loaded_cards(locale))
+                .then_some(d.build)
+                .flatten()
         });
         if let Some(build) = loaded_build {
             let latest = plan.fetch_latest_build(http);
@@ -868,7 +900,9 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
     let local = if skip_local { None } else { plan.read_local() };
     if let Some(local) = local {
         plan.validator = local.validator.clone();
-        let bundled_cards = (local.source == CardsDbSource::Bundled).then(|| local.cards.clone());
+        let bundled_cards = (local.source == CardsDbSource::Bundled
+            && (!force_download || local.supersedes_cache))
+            .then(|| local.cards.clone());
         let index = CardIndex::build(local.cards, &local.facts);
         db.with_db(|d| {
             d.install_index(index, locale);
@@ -883,33 +917,29 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
                 db.with_db(|d| d.note_persist(result));
             }
         }
-        // 过期判定：以 HearthstoneJSON 的 build 号为准；探测不到才回落 mtime TTL。
-        // 本地 build 高于线上时保留缓存；相同 build 继续条件复核。build 号就是客户端 build、
-        // 随发布单调增长（2026-09-24 核对：近 45 个 build 的发布时刻与号码同序）；线上比本地旧只会是
-        // CDN 拿旧索引应答（`stale-while-revalidate=1800`）或镜像落后，这时去下载只会换回更旧的卡表
-        // （与上面「已装好先探 build」同口径）。
-        let latest = plan.fetch_latest_build(http);
-        probed = Some(latest);
-        // 随包快照没有可信 mtime，探测失败时一律当过期继续尝试下载。
-        let fresh_by_mtime =
-            latest.is_none() && local.source != CardsDbSource::Bundled && plan.cache_is_fresh();
-        db.with_db(|d| d.latest_build = latest);
-        let current = match latest {
-            None => fresh_by_mtime,
-            Some(latest) => local.build.is_some_and(|b| b > latest),
-        };
-        if current {
-            // 随包快照不低于线上 build：落成用户缓存，之后启动不必再解压一遍。
-            if let Some(cards) = bundled_cards {
-                let result =
-                    plan.persist(&cards, local.build, true, Comparison::NotNeeded, &mut None);
-                db.with_db(|d| d.note_persist(result));
+        if !force_download {
+            // 用单调递增的 HearthstoneJSON build 判断是否过期，探测不到才查缓存的 mtime。
+            // 相同 build 继续条件复核。随包快照没有可信 mtime，探测失败时仍尝试下载。
+            let latest = plan.fetch_latest_build(http);
+            probed = Some(latest);
+            db.with_db(|d| d.latest_build = latest);
+            let current = match latest {
+                None => local.source != CardsDbSource::Bundled && plan.cache_is_fresh(),
+                Some(latest) => local.build.is_some_and(|b| b > latest),
+            };
+            if current {
+                // 随包快照新于线上时落成用户缓存，之后启动不必再解压一遍。
+                if let Some(cards) = bundled_cards {
+                    let result =
+                        plan.persist(&cards, local.build, true, Comparison::NotNeeded, &mut None);
+                    db.with_db(|d| d.note_persist(result));
+                }
+                return true;
             }
-            return true;
         }
     }
 
-    // 走到这里就一定下载：**先**标 `Downloading`、报 0 字节，再补探 build。
+    // 先标 `Downloading`、报 0 字节，再补探 build。
     // 补探只是在选取哪个 build 目录，属于下载这一段。先探再标的话，强制刷新 / 无本地数据时，
     // 界面在这次出网（最长 8 s 超时）期间停在旧状态：点「重试」后「卡牌数据错误」原样挂着，
     // 无本地数据时停在 idle；帧也要等补探结束才广播。这与「一开始下载就看得到」不一致。
@@ -924,9 +954,7 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
         Some(latest) => latest,
         None => {
             let (latest, unreachable) = plan.probe_latest_build(http);
-            if latest.is_some() {
-                db.with_db(|d| d.latest_build = latest);
-            }
+            db.with_db(|d| d.latest_build = latest);
             // 同一数据源的目录索引都没连上（断网 / 代理指向死端口 / 被阻断）时，卡表正文
             // 大概率同样连不上——只试一次，不再按 3 次 + 退避等满；「刷新卡牌数据」尽快落到失败与短因上
             // 探测有应答（含 4xx / 5xx）时照旧重试。
@@ -936,6 +964,10 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
             latest
         }
     };
+
+    if db.with_db(|d| d.keep_newer_cards(locale, target, target, false)) {
+        return !skip_local;
+    }
 
     let downloaded = plan
         .download(http, target, &mut progress)
@@ -991,7 +1023,8 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
             // 回落到 `latest/` 别名的（build 未知 / 镜像没有逐 build 目录）：下载后**重探**，
             // 避免会话中途上游更新时沿用旧探测值；与下载前探到的
             // 不一致时取**较小**的——下载期间上游换了 build 时别名给的可能仍是旧卡表，盖大号会把它标成新
-            // build、直到下一个 build 都不再更新；盖小号最多让下一轮多下一次。都探不到才回落已知值。
+            // build、直到下一个 build 都不再更新；盖小号最多让下一轮多下一次。
+            // 前后两次探测都失败时不再继承上一轮遗留的 `d.latest_build`，避免把无版本别名错盖旧章或覆盖已带版本号的卡库。
             let after = if stamp.is_none() {
                 plan.fetch_latest_build(http)
             } else {
@@ -1000,10 +1033,12 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
             let build = match (stamp, target, after) {
                 (Some(build), _, _) => Some(build),
                 (None, Some(before), Some(after)) => Some(before.min(after)),
-                (None, before, after) => {
-                    after.or(before).or_else(|| db.with_db(|d| d.latest_build))
-                }
+                (None, before, after) => after.or(before),
             };
+            let latest = after.or(target).or(build);
+            if db.with_db(|d| d.keep_newer_cards(locale, build, latest, true)) {
+                return !skip_local;
+            }
             // 审阅过的 build 只认按 build 目录取到的卡表：别名卡表盖的 build 只是保守估计，与其它卡表
             // 一样逐卡比对上一份审阅过的 build
             let (facts, comparison) = plan.download_facts(http, stamp, records);
@@ -1014,7 +1049,7 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
             // 先入内存再 best-effort 落盘。
             db.with_db(|d| {
                 d.install_index(index, locale);
-                d.latest_build = after.or(target).or(build);
+                d.latest_build = latest;
                 d.mark_loaded(CardsDbSource::Network, build);
             });
             if let Some(v) = &mut validator {
@@ -1034,7 +1069,7 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
             let kept = db.with_db(|d| {
                 d.error = Some(e.host_error());
                 // 同语言旧数据仍在内存（含内置快照）：刷新失败不降级
-                let kept = d.loaded_locale.as_deref() == Some(locale) && !d.index.cards.is_empty();
+                let kept = d.has_loaded_cards(locale);
                 if kept {
                     d.status = CardsDbStatus::Ready;
                     d.mark_changed();

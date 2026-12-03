@@ -162,6 +162,10 @@ pub fn restore_reconnect_history(cs: &mut ConstructedSession, h: &ReconnectHisto
     for batch in cs.history.beatrix_batches.values_mut() {
         batch.lose_live_positions();
     }
+    cs.history.clear_repackaged_live_facts();
+    for record in cs.history.hand_discoveries.values_mut() {
+        record.cards.retain(|_, card| card.card_id.is_some());
+    }
     cs.reconnect_board_replay.void_cards = std::mem::take(&mut cs.history.void_cards);
     // 恢复的牌库来自断线前卡库，重新查询时不能沿用旧的卡号缓存。
     cs.history.opp_deck.invalidate_lookup();
@@ -395,6 +399,8 @@ mod tests {
             // A fresh options packet is required after reconnect.
             spell_target_options: _,
             spell_target_branches: _,
+            // The previous hand's options require fresh observations after reconnect.
+            uluu_choices: _,
             entity_keywords: _,
             partial_keywords: _,
             heroes: _,
@@ -419,6 +425,11 @@ mod tests {
             ench_cards: _,
             opp_hand_cost_delta: _,
             opp_dark_gifts: _,
+            stitched_spells: _,
+            saddle_up_hosts: _,
+            secret_zone_owners: _,
+            hidden_secret_plays: _,
+            pending_uldir_plays: _,
             generated_hand_cost_enchants: _,
             opp_hand_cost_unknown: _,
             player_names: _,
@@ -438,6 +449,7 @@ mod tests {
             cthun_maw: _,
             cthun_heart: _,
             script_data_num1: _,
+            lightbug_bottles: _,
             yshaarj_remaining: _,
             script_data_num2: _,
             script_data_invalid: _,
@@ -479,6 +491,7 @@ mod tests {
             temp_mana: _,
             hero_atk: _,
             spell_power: _,
+            temporary_spell_power: _,
             spell_power_double: _,
             leyline_effect_increase: _,
             weapon_atk: _,
@@ -487,8 +500,8 @@ mod tests {
             my_hand_payment: _,
             nagaling_spells: _,
             hand_temporary: _,
-            marshspawn_powered: _,
-            astrobiologist_effects: _,
+            hand_powered_up: _,
+            player_generation_effects: _,
             hand_attack: _,
             held_school_spells: _,
             school_holders_at_play: _,
@@ -503,6 +516,7 @@ mod tests {
             herald: _,
             amount_healed: _,
             last_healing_turn: _,
+            last_spell_damage_turn: _,
             healing_deals_damage: _,
             leyline_trigger: _,
             asteroid_damage: _,
@@ -515,6 +529,8 @@ mod tests {
             local_heuristic: _,
             local_heuristic_conflict: _,
             recent_discovers: _,
+            first_corrupted_offers: _,
+            map_offers: _,
             match_source_key: _,
             pending_secret_elims: _,
             last_opp_secret_response: _,
@@ -590,9 +606,13 @@ mod tests {
             unobserved_turn: _,
         } = &cs;
         let SessionHistory {
+            kazakus_trials: _,
+            archaedas_hammer_spells: _,
             origin_history: _,
             hogger_copies: _,
             beatrix_batches: _,
+            repackaged_boxes: _,
+            released_repackaged_minions: _,
             mugzee_opening_powers: _,
             opp_beatrix_selection: _,
             play_timeline_truncated: _,
@@ -604,10 +624,20 @@ mod tests {
             opp_deck_generation_births: _,
             opp_drawn_spell_copies: _,
             opp_shuffled_spell_casts: _,
+            imp_formants: _,
+            received_trigger_gifts: _,
             opp_play_products: _,
+            hand_discoveries: _,
             pillar_hands: _,
+            shaladrassil_dreams: _,
             opp_shuffle_choices: _,
+            relic_casts: _,
+            relic_improvements: _,
+            demonic_finale_targets: _,
+            opp_footsteps_choices: _,
             opp_later_summons: _,
+            replicating_spore_summons: _,
+            cthun_triggers: _,
             ectoplasm_births: _,
             informant_outcomes: _,
             observed_assemble_donors: _,
@@ -627,6 +657,8 @@ mod tests {
             my_unresolved_draws: _,
             opp_deck_generated: _,
             deck_known: _,
+            old_god_cost_reduction: _,
+            old_god_cost_reads: _,
             secret_manual_excluded: _,
             stolen_hand: _,
             opp_hand_buffs: _,

@@ -87,7 +87,9 @@ unit_enums! {
         "discoverThenCast" => DiscoverThenCast, "randomPirate" => RandomPirate,
         "obtainCoin" => ObtainCoin, "holdCoin" => HoldCoin, "upgradeCoin" => UpgradeCoin,
         "generateOutcast" => GenerateOutcast, "drawOutcast" => DrawOutcast,
-        "provideTreant" => ProvideTreant, "obtainEnemyTargetSpell" => ObtainEnemyTargetSpell,
+        "provideTreant" => ProvideTreant,
+        "controlMech" => ControlMech, "controlMurloc" => ControlMurloc,
+        "obtainEnemyTargetSpell" => ObtainEnemyTargetSpell,
         "targetEnemyWithQuickdraw" => TargetEnemyWithQuickdraw,
         "targetEnemyWithoutQuickdraw" => TargetEnemyWithoutQuickdraw,
     }
@@ -144,7 +146,7 @@ unit_enums! {
     }
     highlight_target_zone: HighlightTargetZone {
         "hand" => Hand, "deck" => Deck, "startingDeck" => StartingDeck,
-        "board" => Board, "graveyard" => Graveyard,
+        "addedDeck" => AddedDeck, "board" => Board, "graveyard" => Graveyard,
     }
     hotkey_failure_reason: HotkeyFailureReason { "duplicate" => Duplicate }
     match_side: MatchSide { "me" => Me, "opp" => Opp }
@@ -213,7 +215,6 @@ unit_enums! {
         "exportDiagnostics" => ExportDiagnostics, "openBackups" => OpenBackups,
         "openDataDir" => OpenDataDir, "openAbout" => OpenAbout,
         "openArchetypes" => OpenArchetypes, "retryMemoryReader" => RetryMemoryReader,
-        "togglePreview" => TogglePreview,
     }
     status_group: StatusGroup {
         "game" => Game, "data" => Data, "integrations" => Integrations, "system" => System,

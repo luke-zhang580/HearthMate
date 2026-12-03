@@ -2259,7 +2259,7 @@ fn frame_main_projection_view_keeps_only_main_projection_keys() {
 }
 
 /// `overlay` 由帧装配叠上、进热帧——场景 / 本局标识读本帧对局态，阶段标记读设置里的
-/// 预览开关与本帧卡组，自动展开读普通模式的开关，`extraWindows` 开着时全屏层收起列表面板。
+/// 本帧卡组，自动展开读普通模式的开关，`extraWindows` 开着时全屏层收起列表面板。
 #[test]
 fn frame_carries_overlay_vm() {
     use serde_json::json;
@@ -2267,7 +2267,6 @@ fn frame_carries_overlay_vm() {
     let mut c = ctx(dir.path());
     let mut patch = serde_json::Map::new();
     for (key, value) in [
-        ("overlayPreview", json!(true)),
         ("clickThroughLocked", json!(false)),
         ("uiMode", json!("normal")),
         ("showEffects", json!(true)),
@@ -2301,12 +2300,12 @@ fn frame_carries_overlay_vm() {
         ..super::EngineFrameInput::default()
     };
 
-    // 局外、预览开着：全屏层与独立卡组窗都进等待态，普通模式等待场景不自动展开
+    // 局外仅独立卡组窗显示等待态，普通模式等待场景不自动展开
     let hot = build_frame_with(&mut c, engine(false, 0, true), 1, &data).hot_map();
     let ov = &hot["overlay"];
     assert_eq!(ov["scene"], json!("wait"), "{ov}");
     assert_eq!(ov["matchKey"], json!("1700000000000|0"), "{ov}");
-    assert_eq!(ov["phase"], json!("waiting"), "{ov}");
+    assert!(ov.get("phase").is_none(), "{ov}");
     assert_eq!(ov["solo"]["deckPhase"], json!("waiting"), "{ov}");
     assert_eq!(ov["panels"]["deck"], json!(true), "{ov}");
     assert_eq!(ov["autoExpand"], json!([]), "{ov}");
@@ -2734,7 +2733,6 @@ fn overlay_flags_follow_factory_settings() {
         super::overlay_flags_of(&c.settings),
         hm_core::overlay_vm::OverlayFlags {
             overlay_enabled: d.overlay_enabled,
-            overlay_preview: d.overlay_preview,
             extra_windows: d.extra_windows,
             expert: d.ui_mode == hm_contract::types::UiMode::Expert,
             click_through_locked: d.click_through_locked,

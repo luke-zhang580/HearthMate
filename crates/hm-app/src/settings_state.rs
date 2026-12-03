@@ -280,9 +280,6 @@ impl SettingsState {
     pub fn replace_i18n(&self, i18n: I18n) {
         self.mutate(|c| c.i18n = Arc::new(i18n));
     }
-    pub fn note_real_game(&self, in_game: bool) -> bool {
-        self.mutate(|c| c.settings.note_real_game(in_game))
-    }
     pub fn frame(&self, want_dict: bool) -> FrameSettings {
         self.mutate(|c| FrameSettings::of(&mut c.settings, &c.i18n, want_dict))
     }
@@ -445,13 +442,7 @@ impl SettingsState {
         let order = &self.order;
         let _io = self.io.lock();
         let staged = self.mutate(|c| {
-            // 锁定键按生效值翻转（与托盘勾选、悬浮层看到的同一个值），写入后临时解锁让位于落盘值
-            let current = if key == "clickThroughLocked" {
-                c.settings.click_through_locked()
-            } else {
-                c.settings.flag(key)
-            };
-            let next = !current;
+            let next = !c.settings.flag(key);
             let mut patch = Map::new();
             patch.insert(key.to_string(), Value::from(next));
             order.drop_stale(&mut patch, seq);
@@ -551,7 +542,6 @@ pub(crate) fn overlay_flags_of(
 ) -> hm_core::overlay_vm::OverlayFlags {
     hm_core::overlay_vm::OverlayFlags {
         overlay_enabled: settings.flag("overlayEnabled"),
-        overlay_preview: settings.flag("overlayPreview"),
         extra_windows: settings.flag("extraWindows"),
         expert: settings.text("uiMode") == "expert",
         click_through_locked: settings.click_through_locked(),

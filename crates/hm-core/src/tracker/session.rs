@@ -93,9 +93,17 @@ pub struct OppHandRec {
     /// Hero at the observed hand transformation, which may occur long after creation.
     pub(super) transform_hero: Option<Box<GenerationHero>>,
     pub(super) mirror_form: Option<Box<MirrorForm>>,
+    /// Source identified by the trigger that rolled this hidden hand slot.
+    pub(super) imposter_form: Option<crate::events::HandImposter>,
     /// Printed candidates fixed at the birth of this particular hidden treasure.
     pub(super) excavated_treasure: Option<(i64, Vec<String>)>,
+    /// Source and twin entity from a single completed Thistle Tea Set POWER.
+    pub(super) tea_set_twin: Option<(i64, i64)>,
     pub(super) icebelt_draw: Option<IcebeltDraw>,
+    pub(super) ordered_draw: Option<Box<OrderedDrawSource>>,
+    pub(super) played_draw_candidates: Option<Box<[String]>>,
+    pub(super) tutor_draw_cost: Option<i64>,
+    pub(super) tutor_draw_cost_delta: Option<i64>,
     pub entity_id: i64,
     pub turn: i64,
     pub origin: OppHandOrigin,
@@ -109,6 +117,7 @@ pub struct OppHandRec {
     /// Public generator and its observed attack when the generated card entered hand.
     pub attack_pool_pick: Option<AttackPoolPick>,
     pub(super) unchosen_options: Option<Box<PublicHandChoice>>,
+    pub(super) footsteps_carrier: Option<(NonZeroI64, Option<NonZeroI64>)>,
     pub(super) ivory_discovery: Option<Box<IvoryDiscoveryPick>>,
     pub(super) trust_fall: Option<Box<TrustFallStats>>,
     pub(super) generation_hero: GenerationHero,
@@ -136,6 +145,77 @@ pub struct OppHandRec {
     pub(super) hand_copy_pool: Option<HandCopyPool>,
     pub(super) runic_discovery: Option<super::elise::RunicDiscovery>,
     pub(super) shatter: Option<crate::events::ShatterMove>,
+}
+
+impl OppHandRec {
+    /// Reset all derived identity/origin facts on an in-place identity change.
+    /// Exhaustive destructuring ensures any new field on `OppHandRec` must be classified.
+    pub(super) fn reset_for_identity_change(&mut self) {
+        let Self {
+            entity_id,
+            turn,
+            origin,
+            card_id,
+            creator_card_id,
+            generation_hero,
+            alarashi_transform: _,
+            cost_transform: _,
+            transform_hero: _,
+            mirror_form: _,
+            imposter_form: _,
+            excavated_treasure: _,
+            tea_set_twin: _,
+            icebelt_draw: _,
+            ordered_draw: _,
+            played_draw_candidates: _,
+            tutor_draw_cost: _,
+            tutor_draw_cost_delta: _,
+            opening_coin: _,
+            aya_coin: _,
+            coin_birth: _,
+            ascent: _,
+            attack_pool_pick: _,
+            unchosen_options: _,
+            footsteps_carrier: _,
+            ivory_discovery: _,
+            trust_fall: _,
+            attack_pool_play_seq: _,
+            scion_runes: _,
+            creation_cost_delta: _,
+            pending_discount_source: _,
+            forged_in_hand: _,
+            health_payment_override: _,
+            recovered_card_id: _,
+            confirmed_choice: _,
+            identified_by_bwonsamdi_boon: _,
+            arcanomicon_leyline: _,
+            informant_class: _,
+            creator_pool_actor: _,
+            generation_action: _,
+            hand_copy_pool: _,
+            runic_discovery: _,
+            shatter: _,
+        } = std::mem::take(self);
+        *self = Self {
+            entity_id,
+            turn,
+            origin,
+            card_id,
+            creator_card_id,
+            generation_hero,
+            ..Self::default()
+        };
+    }
+
+    pub(super) fn stolen(entity_id: i64, turn: i64, card_id: &str) -> Self {
+        Self {
+            entity_id,
+            turn,
+            origin: OppHandOrigin::Created,
+            card_id: (!card_id.is_empty()).then(|| card_id.to_owned()),
+            ..Self::default()
+        }
+    }
 }
 
 /// The effect that created a Coin or changed an existing hand slot into one.
@@ -179,11 +259,32 @@ pub(super) struct MirrorCandidates {
 #[derive(Debug, Clone)]
 pub(super) struct AlarashiForm {
     pub cost: Option<i64>,
+    pub attack: Option<i64>,
+    pub health: Option<i64>,
     pub revealed: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct OrderedDrawSource {
+    pub entity: i64,
+    pub play: NonZeroI64,
+    pub power: NonZeroI64,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct OrderedDrawSlot {
+    pub entity: i64,
+    pub face: Option<String>,
+    pub kind: Option<String>,
 }
 
 #[derive(Debug, Clone)]
 pub(super) enum PlayedPoolEvidence {
+    DeckDiscover(Box<hm_contract::types::DynamicRelatedVM>),
+    OrderedDraws {
+        effect: crate::events::OrderedDraw,
+        batches: IndexMap<NonZeroI64, Vec<OrderedDrawSlot>>,
+    },
     Alarashi {
         actor: Box<CreatorPoolActor>,
         forms: IndexMap<i64, AlarashiForm>,
@@ -195,6 +296,8 @@ pub(super) enum PlayedPoolEvidence {
         revealed: IndexMap<i64, String>,
     },
     RebornAtBattlecry(Vec<String>),
+    OathstoneAtCast(Vec<String>),
+    TomeDecoded(String),
     EnemyDeckEffect {
         source: String,
         prior_minions: Vec<String>,
@@ -276,13 +379,28 @@ pub(super) struct AmalgamPlay {
 }
 
 #[derive(Debug, Clone)]
+pub(super) enum SecretCastSlots {
+    Full,
+    Open(Box<[String]>),
+}
+
+#[derive(Debug, Clone, Default)]
 pub(super) struct OppPlay {
     pub entity_id: i64,
     pub seq: Option<NonZeroI64>,
     pub choose_one_index: Option<u8>,
     pub choose_one_face: Option<Box<str>>,
+    pub cthun_abilities: Vec<String>,
     pub excavated_twice: Option<bool>,
+    /// Occupied Secret slots on the acting side just before this Battlecry.
+    pub secret_slots_at_play: Option<SecretCastSlots>,
+    /// Acting hero for class-dependent Discover effects resolved by this play.
+    pub discovery_hero_at_play: Option<Box<GenerationHero>>,
     pub excavation_legendaries: Option<Box<[String]>>,
+    pub archimonde_prior_demons: Option<Box<[String]>>,
+    pub lynessa_casts: Option<Box<[String]>>,
+    pub deck_had_minion: Option<bool>,
+    pub deck_had_duplicates: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -314,7 +432,22 @@ pub(super) struct SecretHandOrigin {
 pub(super) struct LaterSummons {
     pub source: String,
     pub effect: crate::events::SummonEffect,
-    pub cards: IndexMap<i64, String>,
+    pub cards: IndexMap<i64, SummonedMinion>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct CthunTriggerReceipt {
+    pub source: String,
+    pub controller: i64,
+    pub abilities: Vec<String>,
+}
+
+/// A card visibly created in our hand by an opposing trigger.
+#[derive(Debug, Clone)]
+pub(super) struct TriggerGift {
+    pub source_entity: i64,
+    pub source_card: String,
+    pub card_id: String,
 }
 
 /// Public outcomes of one opposing PLAY, keyed by the resulting entity.
@@ -322,9 +455,32 @@ pub(super) struct LaterSummons {
 pub(super) struct PlayProducts {
     pub source: String,
     pub minions: IndexMap<i64, SummonedMinion>,
+    pub summoned_for_us: IndexMap<i64, SummonedMinion>,
     pub weapons: IndexMap<i64, String>,
     pub equipped_for_us: IndexMap<i64, String>,
     pub given_to_us: IndexMap<i64, String>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct HandDiscoveryHistory {
+    pub source: String,
+    pub controller: i64,
+    pub cards: IndexMap<i64, crate::events::HandDiscoveryCard>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct ResolvedRelic {
+    pub card_id: String,
+    pub xymox: Option<crate::events::XymoxRelicSource>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct ImpFormantHistory {
+    pub source: i64,
+    pub source_card_id: String,
+    pub source_controller: i64,
+    pub play_seq: Option<NonZeroI64>,
+    pub summoned: IndexMap<i64, SummonedMinion>,
 }
 
 #[derive(Debug, Clone)]
@@ -472,6 +628,16 @@ impl OppHandRec {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub(super) struct FootstepsChoice {
+    /// The observed played face when a newer play replaces this row's last play.
+    pub earlier_source: Option<Box<str>>,
+    pub hand: i64,
+    pub hero: GenerationHero,
+    pub unchosen: Vec<String>,
+    pub selected: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub(super) struct FabledHandMember {
     pub source: i64,
     pub power: NonZeroI64,
@@ -485,6 +651,13 @@ pub(super) struct GenerationHero {
     pub faction_hero: Option<&'static str>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct PlayerEffectPlay {
+    pub card_id: &'static str,
+    pub entity: i64,
+    pub seq: NonZeroI64,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct CreatorPoolActor {
     pub side: MatchSide,
@@ -495,27 +668,50 @@ pub(super) struct CreatorPoolActor {
     /// If present, DISPLAYED_CREATOR must match this exact entity.
     pub displayed_source: Option<i64>,
     pub displayed_source_card_id: Option<String>,
-    pub astrobiologist_play: Option<(i64, NonZeroI64)>,
+    pub player_effect_play: Option<PlayerEffectPlay>,
     /// The exact intermediate entity observed inside the source's PLAY.
     pub dark_gift_proxy: Option<i64>,
+    /// Intermediate proxy entity recorded on deck-generation births (e.g. Prince Malchezaar).
+    pub creator_proxy: Option<NonZeroI64>,
     /// Known eligible deck identities when Nightmare Fuel created this hand card.
     pub deck_candidates: Option<NightmareFuelPool>,
+    pub opponent_deck_spells_at_birth: Option<Box<[String]>>,
     pub confirmed_by_creator: bool,
     pub action: Option<CreatorPoolAction>,
-    pub discover_mana: Option<i64>,
+    pub discover_cost: Option<i64>,
     pub sands_of_time_rewound: Option<bool>,
+    pub primus_ability: Option<&'static str>,
     pub moon_blessing: Option<MoonBlessingBirth>,
     pub public_hand_birth: Option<PublicHandBirth>,
+    /// Race confirmed for this entity by an ordered pair from Fool's Gold.
+    pub fools_gold_race: Option<&'static str>,
+    /// Product category confirmed by three adjacent entries from Emergency Meeting.
+    pub emergency_meeting_product: Option<EmergencyMeetingProduct>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum EmergencyMeetingProduct {
+    Crewmate,
+    Demon,
 }
 
 #[derive(Debug, Clone)]
 pub(super) struct DeckGenerationBirth {
     pub controller: i64,
     pub actor: CreatorPoolActor,
+    pub creator_proxy: Option<NonZeroI64>,
+}
+
+impl DeckGenerationBirth {
+    pub(super) fn matches_creator(&self, entity: i64) -> bool {
+        self.actor.displayed_source == Some(entity)
+            || self.creator_proxy.map(NonZeroI64::get) == Some(entity)
+    }
 }
 
 #[derive(Debug, Clone)]
 pub(super) struct DrawnSpellCopy {
+    pub cast_seq: Option<NonZeroI64>,
     pub controller: i64,
     pub source: i64,
     pub seq: NonZeroI64,
@@ -534,6 +730,11 @@ impl CreatorPoolActor {
         self.dark_gift_proxy == Some(entity)
             && matches!(card_id, "" | crate::card_id::DARK_GIFT_PROXY)
     }
+
+    pub(super) fn matches_creator_proxy(&self, entity: i64, card_id: &str) -> bool {
+        self.creator_proxy == NonZeroI64::new(entity)
+            && (card_id.is_empty() || self.displayed_source_card_id.as_deref() == Some(card_id))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -544,7 +745,43 @@ pub(super) enum CreatorPoolAction {
     Location(crate::events::LocationActivation),
 }
 
+#[derive(Debug, Clone)]
+pub(super) enum HandTemporary {
+    Tag(bool),
+    FromDeckDiscover,
+    Generated {
+        source: i64,
+        action: CreatorPoolAction,
+    },
+}
+
+impl HandTemporary {
+    pub(super) fn active(&self) -> bool {
+        match self {
+            Self::Tag(value) => *value,
+            Self::FromDeckDiscover => true,
+            Self::Generated { action, .. } => action.confirmed(),
+        }
+    }
+}
+
 impl CreatorPoolAction {
+    /// The deathrattle and location have different resolution windows from a played generator.
+    pub(super) fn matches_temporary_source(&self, id: &str) -> bool {
+        match crate::card_id::strip_set_prefix(id) {
+            "TID_707" => matches!(self, Self::Trigger(_)),
+            "TLC_449" => matches!(self, Self::Location(_)),
+            _ => matches!(self, Self::Play(_)),
+        }
+    }
+
+    pub(super) fn confirmed(&self) -> bool {
+        match self {
+            Self::Location(activation) => activation.is_confirmed(),
+            _ => true,
+        }
+    }
+
     pub(super) fn seq(&self) -> NonZeroI64 {
         match self {
             Self::Play(seq) | Self::Trigger(seq) => *seq,
@@ -571,6 +808,13 @@ pub(super) struct MoonBlessingBirth {
     pub imbue: Option<i64>,
 }
 
+#[derive(Debug, Clone)]
+pub(super) struct ShaladrassilDream {
+    pub cast: crate::events::ShaladrassilCast,
+    pub creator_observed: bool,
+    pub played_face: Option<String>,
+}
+
 /// 一次发现会话。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct DiscoverSession {
@@ -593,6 +837,50 @@ pub struct DeckKnownEntry {
     pub source: DeckKnownSource,
 }
 
+/// A public effect that puts a specific copy on top of a deck.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DeckTopEffect {
+    MerchSeller,
+    DemonicDeal,
+    Coilbearer,
+    TimewayWanderer,
+    SweetDreams,
+}
+
+impl DeckTopEffect {
+    pub fn from_card(id: &str) -> Option<Self> {
+        Some(match crate::card_id::strip_set_prefix(id) {
+            crate::card_id::MERCH_SELLER => Self::MerchSeller,
+            "WORK_014" => Self::DemonicDeal,
+            "BE_150" => Self::Coilbearer,
+            "TOT_116" => Self::TimewayWanderer,
+            "EDR_100t8" => Self::SweetDreams,
+            _ => return None,
+        })
+    }
+
+    pub fn description(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::MerchSeller => (
+                crate::card_id::MERCH_SELLER,
+                "SPELL",
+                "overlay.oppHandUnknownSpell",
+            ),
+            Self::DemonicDeal => ("WORK_014", "MINION", "overlay.deckUnknownExpensiveDemon"),
+            Self::Coilbearer => ("BE_150", "SPELL", "overlay.oppHandUnknownSpell"),
+            Self::TimewayWanderer => ("TOT_116", "SPELL", "overlay.oppHandUnknownSpell"),
+            Self::SweetDreams => ("EDR_100t8", "MINION", "overlay.oppHandUnknownMinion"),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct DeckTopOrigin {
+    pub effect: DeckTopEffect,
+    creator: Option<i64>,
+    pub confirmed: bool,
+}
+
 /// For each copy, the greatest distance from either deck edge still supported
 /// by observations (one means the edge card). Keep deeper bounds too: a
 /// confirmed bottom draw can bring the fourth card into the bottom three.
@@ -601,6 +889,7 @@ pub(super) struct DeckEnds {
     top: IndexMap<i64, i64>,
     bottom: IndexMap<i64, i64>,
     last_insert: Option<i64>,
+    pub origins: IndexMap<i64, DeckTopOrigin>,
     pub awaiting_count: bool,
 }
 
@@ -620,6 +909,7 @@ impl DeckEnds {
     }
 
     pub fn enter(&mut self, entity: i64) {
+        self.origins.swap_remove(&entity);
         self.forget(entity);
         Self::insert_at(&mut self.top, 1);
         Self::insert_at(&mut self.bottom, 1);
@@ -628,6 +918,7 @@ impl DeckEnds {
     }
 
     pub fn leave(&mut self, entity: i64) {
+        self.origins.swap_remove(&entity);
         Self::remove(&mut self.top, entity);
         Self::remove(&mut self.bottom, entity);
         self.last_insert = None;
@@ -651,6 +942,25 @@ impl DeckEnds {
         }
         near.insert(entity, 1);
         far.shift_remove(&entity);
+        self.last_insert = None;
+    }
+
+    pub fn move_top_to_bottom(&mut self, entity: Option<i64>) {
+        if let Some(entity) = entity {
+            // The linked copy was at the top just before it moved. A different
+            // claimed top is stale. The remaining bounds move one slot closer.
+            self.top
+                .retain(|id, distance| *id != entity && *distance > 1);
+            for distance in self.top.values_mut() {
+                *distance -= 1;
+            }
+            self.bottom.shift_remove(&entity);
+            Self::insert_at(&mut self.bottom, 1);
+            self.bottom.insert(entity, 1);
+        } else {
+            self.top.clear();
+            self.bottom.clear();
+        }
         self.last_insert = None;
     }
 
@@ -689,6 +999,69 @@ impl DeckEnds {
     pub fn reverse(&mut self) {
         std::mem::swap(&mut self.top, &mut self.bottom);
         self.last_insert = None;
+    }
+
+    pub fn begin_top_creation(&mut self, entity: i64, creator: i64, effect: DeckTopEffect) {
+        self.origins.insert(
+            entity,
+            DeckTopOrigin {
+                effect,
+                creator: Some(creator),
+                confirmed: false,
+            },
+        );
+    }
+
+    pub fn check_top_creator(&mut self, entity: i64, creator: i64) {
+        let Some(origin) = self.origins.get_mut(&entity) else {
+            return;
+        };
+        let Some(expected) = origin.creator else {
+            return;
+        };
+        if expected != creator {
+            self.origins.swap_remove(&entity);
+            self.forget(entity);
+            return;
+        }
+        if !origin.confirmed {
+            origin.confirmed = true;
+            // Confirmation can arrive after shuffling, drawing or another insertion.
+            if self.last_insert == Some(entity) {
+                self.placed(entity, hm_contract::types::DeckPositionNamed::Top);
+            }
+        }
+    }
+
+    pub fn confirm_dream_target(&mut self, entity: i64) {
+        if self.last_insert == Some(entity) {
+            self.placed(entity, hm_contract::types::DeckPositionNamed::Top);
+            self.origins.insert(
+                entity,
+                DeckTopOrigin {
+                    effect: DeckTopEffect::SweetDreams,
+                    creator: None,
+                    confirmed: true,
+                },
+            );
+        }
+    }
+
+    pub fn exact_edge(&self, entity: i64) -> Option<hm_contract::types::DeckPositionNamed> {
+        use hm_contract::types::DeckPositionNamed;
+        if self.top.get(&entity) == Some(&1) {
+            Some(DeckPositionNamed::Top)
+        } else if self.bottom.get(&entity) == Some(&1) {
+            Some(DeckPositionNamed::Bottom)
+        } else {
+            None
+        }
+    }
+
+    pub fn top_card(&self) -> Option<i64> {
+        self.top
+            .iter()
+            .find_map(|(&entity, &distance)| (distance == 1).then_some(entity))
     }
 
     pub fn within_bottom_three(&self, entity: i64) -> bool {
@@ -797,6 +1170,28 @@ impl Clone for PendingSpellCast {
     }
 }
 
+/// A rune-bearing play can still be countered after its hand exit is logged.
+#[derive(Debug)]
+pub(super) struct PendingUldirPlay {
+    pub actor: i64,
+    pub targets: Vec<i64>,
+    pub runes: Option<crate::cards_db::RuneCost>,
+    pub turn: i64,
+    pub observation: PlayTargetObservation,
+}
+
+impl Clone for PendingUldirPlay {
+    fn clone(&self) -> Self {
+        Self {
+            actor: self.actor,
+            targets: self.targets.clone(),
+            runes: self.runes,
+            turn: self.turn,
+            observation: self.observation.detached(),
+        }
+    }
+}
+
 /// 入手回合。
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct HandEnterTurn {
@@ -847,6 +1242,8 @@ pub struct ReconnectBoardReplay {
     pub minions: IndexMap<i64, MinionInPlay>,
     /// 断线前在场的对手奥秘 → 已累积的自动排除集（`active_secrets` 的值）。
     pub secrets: IndexMap<i64, IndexSet<String>>,
+    /// 断线前对手从手牌打出的暗置奥秘（`hidden_secret_plays`）。
+    pub(super) hidden_secret_plays: IndexMap<i64, NonZeroI64>,
     /// 对手奥秘的来源（`secret_creators`）。
     pub secret_creators: IndexMap<i64, String>,
     pub(super) secret_hand_origins: IndexMap<i64, SecretHandOrigin>,
@@ -873,6 +1270,7 @@ impl ReconnectBoardReplay {
         self.hand_baseline.is_none()
             && self.minions.is_empty()
             && self.secrets.is_empty()
+            && self.hidden_secret_plays.is_empty()
             && self.secret_creators.is_empty()
             && self.secret_hand_origins.is_empty()
             && self.opp_known_secrets.is_empty()
@@ -1131,6 +1529,8 @@ pub struct BoardEntityState {
     pub atk: Option<i64>,
     pub health: Option<i64>,
     pub damage: Option<i64>,
+    /// Colossus of the Cold's spell mana still required, read from this face in play.
+    pub colossus_thaw_mana: Option<i64>,
     pub flags: BoardFlags,
 }
 
@@ -1198,13 +1598,25 @@ impl OpeningCopyFace {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(super) struct OldGodCostRead {
+    pub controller: i64,
+    pub cost: i64,
+    pub reduction: i64,
+}
+
 /// 同一局重连时直接恢复的状态；活动实体集合和按牌组匹配的账另行保存。
 #[derive(Debug, Clone, Default)]
 pub struct SessionHistory {
+    pub(super) kazakus_trials: IndexMap<i64, super::kazakus_trials::TrialObservation>,
+    /// Weapon entity → controller and spell publicly resolved by that specific hammer.
+    pub(super) archaedas_hammer_spells: IndexMap<i64, (i64, String)>,
     /// A later treasure cycle may start again at tier zero. The battlecry threshold stays met.
     pub(super) excavated_twice: IndexSet<i64>,
     pub(crate) origin_history: super::origin::OriginHistory,
     pub(super) beatrix_batches: IndexMap<i64, super::beatrix::BeatrixBatch>,
+    pub(super) repackaged_boxes: IndexMap<i64, super::repackage::PackedBox>,
+    pub(super) released_repackaged_minions: IndexMap<i64, String>,
     pub(super) mugzee_opening_powers: IndexMap<(i64, i64), IndexMap<i64, String>>,
     pub(super) opp_beatrix_selection: Option<i64>,
     /// (Controller, source entity) → deck entries and their confirmed public faces.
@@ -1215,17 +1627,29 @@ pub struct SessionHistory {
     pub(super) opp_last_play: IndexMap<String, OppPlay>,
     /// Generation facts can arrive before the source's delayed PLAY event.
     pub(super) opp_play_pools: IndexMap<(i64, NonZeroI64), PlayedPoolEvidence>,
+    pub(super) demonic_finale_targets: IndexSet<(i64, i64)>,
+    pub(super) opp_footsteps_choices: IndexMap<(i64, NonZeroI64), Vec<FootstepsChoice>>,
     pub(super) my_amalgam_plays: IndexMap<i64, AmalgamPlay>,
     /// Only used after the product becomes public; a hidden draw can stay an ordinary draw.
     pub(super) opp_dark_gift_births: IndexMap<i64, DarkGiftHandBirth>,
     pub(super) opp_deck_generation_births: IndexMap<i64, DeckGenerationBirth>,
     pub(super) opp_drawn_spell_copies: IndexMap<i64, DrawnSpellCopy>,
     pub(super) opp_shuffled_spell_casts: IndexMap<(i64, NonZeroI64), IndexMap<i64, DrawnSpellCopy>>,
+    pub(super) received_trigger_gifts: IndexMap<i64, TriggerGift>,
     pub(super) opp_play_products: IndexMap<(i64, NonZeroI64), PlayProducts>,
+    pub(super) hand_discoveries: IndexMap<(i64, NonZeroI64), HandDiscoveryHistory>,
     /// Discovery resolutions per physical play and resulting hand entity.
     pub(super) pillar_hands: IndexMap<(i64, NonZeroI64), IndexMap<[i64; 2], [String; 2]>>,
+    pub(super) shaladrassil_dreams: IndexMap<i64, ShaladrassilDream>,
     pub(super) opp_shuffle_choices: IndexMap<(i64, NonZeroI64), IndexMap<i64, ShuffleOutcome>>,
+    pub(super) relic_casts: IndexMap<(i64, NonZeroI64), ResolvedRelic>,
+    pub(super) relic_improvements: IndexMap<i64, i64>,
     pub(super) opp_later_summons: IndexMap<(i64, NonZeroI64), LaterSummons>,
+    /// Controller and exact face → greatest count observed in any one Spore resolution.
+    pub(super) replicating_spore_summons: IndexMap<i64, IndexMap<String, usize>>,
+    /// Completed C'Thun effects keyed by their exact source entity and trigger.
+    pub(super) cthun_triggers: IndexMap<(i64, NonZeroI64), CthunTriggerReceipt>,
+    pub(super) imp_formants: IndexMap<i64, ImpFormantHistory>,
     pub(super) ectoplasm_births: IndexMap<i64, crate::events::EctoplasmBirth>,
     pub(super) informant_outcomes: IndexMap<i64, (i64, String)>,
     /// Public assembly components offered to each player, by source card.
@@ -1255,6 +1679,10 @@ pub struct SessionHistory {
     pub opp_deck_generated: IndexSet<i64>,
     /// 牌库中身份已知的牌，按实体 id 索引。
     pub deck_known: PerSide<IndexMap<i64, DeckKnownEntry>>,
+    /// 已结算的上古之神的低语累计减费，断线前的结算仍有效。
+    pub(super) old_god_cost_reduction: PerSide<i64>,
+    /// 每次合法费用观测已折入的低语减费，按实体和控制方核对。
+    pub(super) old_god_cost_reads: IndexMap<i64, OldGodCostRead>,
     pub secret_manual_excluded: IndexSet<String>,
     /// 我方手牌被对手偷走 —— 标的是**对手手里**那张（`OppHandCardVM.stolen`）。
     pub stolen_hand: IndexSet<i64>,
@@ -1388,6 +1816,8 @@ pub struct ConstructedSession {
     pub(super) spell_target_options: IndexMap<(i64, i64), bool>,
     /// Branch entity to its held parent and public face, scoped to the same packet.
     pub(super) spell_target_branches: IndexMap<i64, (i64, String)>,
+    /// The local Uluu's last complete hand refresh, keyed by entity and full turn.
+    pub(super) uluu_choices: IndexMap<i64, (i64, [String; 2])>,
     /// Cards already out of the visible hand whose PLAY zone is still resolving.
     pub(super) pending_hand_exits: IndexSet<i64>,
     /// Explicit HAND/PLAY keyword values, including removals; cleared when the entity leaves
@@ -1413,6 +1843,11 @@ pub struct ConstructedSession {
     pub local_heuristic_conflict: bool,
     /// 最近几次发现会话（choiceId → 会话），供迟到的 EntitiesChosen 归因。
     pub recent_discovers: IndexMap<i64, DiscoverSession>,
+    /// The local First Corrupted's closed offer, scoped to the source's current stay in play.
+    pub(super) first_corrupted_offers: IndexMap<i64, DiscoverSession>,
+    /// Local map offers from this turn, keyed by choice ID. The active player enchant
+    /// identifies the selected hand entity after the original prompt has closed.
+    pub(super) map_offers: IndexMap<i64, DiscoverSession>,
     pub fizzle_snapshot: Option<Vec<String>>,
     pub last_battlecry_card_id: Option<String>,
     pub pending_deck_exit: IndexMap<i64, PendingDeckExit>,
@@ -1435,6 +1870,11 @@ pub struct ConstructedSession {
     pub name: PerSide<Option<String>>,
     pub match_source_key: Option<String>,
     pub active_secrets: IndexMap<i64, IndexSet<String>>,
+    /// Entity to controller for all cards occupying the shared SECRET zone, including hidden cards and objectives.
+    pub(super) secret_zone_owners: IndexMap<i64, i64>,
+    /// Opponent Secrets actually played from hand, awaiting a public identity.
+    pub(super) hidden_secret_plays: IndexMap<i64, NonZeroI64>,
+    pub(super) pending_uldir_plays: Vec<PendingUldirPlay>,
     pub secret_creators: IndexMap<i64, String>,
     pub(super) secret_hand_origins: IndexMap<i64, SecretHandOrigin>,
     /// 我方奥秘被偷后身份仍已知：entityId → cardId。
@@ -1466,10 +1906,14 @@ pub struct ConstructedSession {
     /// Latest displayed creator of a hand entity, separate from CREATOR.
     pub displayed_hand_creators: IndexMap<i64, i64>,
     pub turns_in_hand: IndexMap<i64, i64>,
-    /// Controllers of active repeat-Discover enchantment entities in PLAY.
-    pub followup_discover_enchants: IndexMap<i64, i64>,
+    /// Active follow-up enchantments in PLAY, with controller and confirmed target for shared player enchants.
+    pub followup_discover_enchants: IndexMap<i64, (i64, Option<i64>)>,
     pub ench_parent: IndexMap<i64, i64>,
     pub ench_cards: IndexMap<i64, String>,
+    /// Active Silk Stitching enchantment to (host minion, observed spell).
+    pub stitched_spells: IndexMap<i64, (i64, String)>,
+    /// Active Saddle Up! grants keyed by enchantment, including separate grants on the same minion.
+    pub(super) saddle_up_hosts: IndexMap<i64, i64>,
     pub generated_hand_cost_enchants: IndexMap<i64, (i64, i64)>,
     /// 纯净圣母（`BE_036`）给**对手**手牌的费用修正：对手手牌实体 → 累计修正
     /// （负数减费）。对手手牌收不到 `COST` 标签、附魔 `BE_036e2` 对手侧没有卡号，只能按 POWER 块结束时的
@@ -1519,6 +1963,8 @@ pub struct ConstructedSession {
     pub cthun_maw: IndexMap<i64, i64>,
     pub cthun_heart: IndexMap<i64, i64>,
     pub script_data_num1: IndexMap<i64, i64>,
+    /// Live bottle identity and contents. An identified bottle can have an unknown count.
+    pub(super) lightbug_bottles: IndexMap<i64, Option<i64>>,
     /// Explicit remaining requirement of a public Y'Shaarj in hand or deck, including zero.
     pub yshaarj_remaining: IndexMap<i64, (i64, i64)>,
     pub script_data_num2: IndexMap<i64, i64>,
@@ -1549,7 +1995,7 @@ pub struct ConstructedSession {
     pub has_been_reborn: IndexMap<i64, (i64, String)>,
     /// 带 `IS_NIGHTMARE_BONUS` 的实体（瓦洛）：法术走我方清单，附魔走对手侧 `TAG_SCRIPT_DATA_NUM_6` 还原。
     pub nightmare_bonus: IndexMap<i64, NightmareBonus>,
-    /// 实体上的 `TAG_SCRIPT_DATA_NUM_6`（对手黑暗之赐的原卡 dbfId）。
+    /// 实体上的 `TAG_SCRIPT_DATA_NUM_6`，如对手黑暗之赐的原卡与标本罐的内容 dbfId。
     pub script_data_num6: IndexMap<i64, i64>,
     /// 星舰部件 `PARENT_CARD`：子实体 → （父星舰实体，部件卡号）。0 表示脱离。
     pub parent_card: IndexMap<i64, (i64, String)>,
@@ -1633,6 +2079,7 @@ pub struct ConstructedSession {
     pub temp_mana: IndexMap<i64, i64>,
     pub hero_atk: IndexMap<i64, i64>,
     pub spell_power: IndexMap<i64, i64>,
+    pub temporary_spell_power: IndexMap<i64, i64>,
     /// 玩家标签 `SPELLPOWER_DOUBLE`：法术伤害翻倍的层数。没收到过就是不知道（重连、回溯之后不补 0）。
     pub spell_power_double: IndexMap<i64, i64>,
     /// Positive values actually observed from tag 4288, keyed by CONTROLLER.
@@ -1646,12 +2093,12 @@ pub struct ConstructedSession {
     pub(super) my_hand_payment: IndexMap<i64, HandPayment>,
     /// Spell DBF explicitly exposed by a Nagaling entity.
     pub(super) nagaling_spells: IndexMap<i64, i64>,
-    /// Explicit hand flags from the client can arrive before TURN changes.
-    pub(super) marshspawn_powered: IndexMap<i64, bool>,
-    /// Player enchantment → exact minion play that created it.
-    pub(super) astrobiologist_effects: IndexMap<i64, (i64, NonZeroI64)>,
-    /// An explicit temporary tag, including cleared tags that override the birth effect.
-    pub(super) hand_temporary: IndexMap<i64, bool>,
+    /// Client POWERED_UP flags scoped to the entity's current stay in hand.
+    pub(super) hand_powered_up: IndexMap<i64, bool>,
+    /// Player enchantment → exact card play that created it.
+    pub(super) player_generation_effects: IndexMap<i64, PlayerEffectPlay>,
+    /// A game tag overrides the generating action for this stay in hand.
+    pub(super) hand_temporary: IndexMap<i64, HandTemporary>,
     /// 手牌当前攻击，仅由实体 ATK 标签提供，离手或变形后清除。
     pub hand_attack: IndexMap<i64, i64>,
     /// First observed spell of each school during this entity's current stay in hand.
@@ -1692,6 +2139,8 @@ pub struct ConstructedSession {
     pub amount_healed: IndexMap<i64, i64>,
     /// Last turn with a live healing counter increase or an explicitly active held Cleric.
     pub(super) last_healing_turn: IndexMap<i64, i64>,
+    /// Last turn with observed spell damage, by caster.
+    pub(super) last_spell_damage_turn: IndexMap<i64, i64>,
     pub(super) healing_deals_damage: IndexSet<i64>,
     /// 魔网额外触发次数（`LEYLINE_EXTRA_TRIGGER`，按玩家，`card-support-questions.md` Q17）。
     pub leyline_trigger: IndexMap<i64, i64>,
@@ -1771,6 +2220,26 @@ impl KindredLog {
 pub use crate::bg::session::{BgHeroPower, BgPlayMinion, BgPoolHold, BgQuestReward, BgSession};
 
 impl ConstructedSession {
+    pub(super) fn forget_following_ghosts(&mut self, host: Option<i64>) {
+        let cards = &self.ench_cards;
+        let parents = &self.ench_parent;
+        self.followup_discover_enchants.retain(|id, _| {
+            cards.get(id).map(String::as_str) != Some(crate::card_id::FOLLOWING_THE_GHOSTS)
+                || host.is_some_and(|host| parents.get(id) != Some(&host))
+        });
+    }
+
+    pub(super) fn forget_board_grants(&mut self, entity: i64) {
+        if !self.saddle_up_hosts.is_empty() {
+            self.saddle_up_hosts
+                .retain(|enchant, host| *enchant != entity && *host != entity);
+        }
+        if !self.stitched_spells.is_empty() {
+            self.stitched_spells
+                .retain(|enchantment, (host, _)| *enchantment != entity && *host != entity);
+        }
+    }
+
     /// 实体的关键词是否只有一部分已知（见 [`Self::partial_keywords`]）。
     #[must_use]
     pub fn keywords_unlisted(&self, entity: i64) -> bool {

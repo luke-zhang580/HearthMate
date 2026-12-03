@@ -44,6 +44,12 @@ pub enum GenPoolCostState {
     HandSizeAfterPlaying,
     SourceScript1,
     RemainingMana,
+    /// The maximum affordable cost after paying for the Discover spell.
+    AffordableAfterSpell,
+    /// The successful Discover uses the observed excess of this specific heal.
+    ObservedOverheal,
+    /// 鲁莽试验按当时的通用法术伤害加成提高召唤费用。
+    UnexpectedResultsCost,
     Leyline,
     /// 上限：剩余法力 − 查询卡自身当前费用（慌乱的造假者 `JAIL_986`「随机可用的法术」，
     /// Firestone 19.3.2 `frantic-forger.ts`：`manaLeft − forgerCost`，最低 0）。
@@ -60,7 +66,9 @@ impl GenPoolCostState {
     pub fn is_upper_bound(self) -> bool {
         matches!(
             self,
-            Self::RemainingManaAfterSource | Self::HeroPowerManaWithImbue
+            Self::RemainingManaAfterSource
+                | Self::HeroPowerManaWithImbue
+                | Self::AffordableAfterSpell
         )
     }
 }
@@ -98,6 +106,7 @@ pub enum GenPoolTargeting {
 #[serde(rename_all = "camelCase")]
 pub enum CastTarget {
     Friendly,
+    FriendlyMinion,
     Enemy,
 }
 
@@ -147,6 +156,8 @@ pub struct GenPoolFilter {
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub card_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub card_set: Option<GenPoolSet>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub exclude_type: Option<String>,
     /// 多类型（如三职业 Discover 的随从 / 法术 / 武器，排除英雄）。
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -159,9 +170,18 @@ pub struct GenPoolFilter {
     pub mechanics: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exclude_mechanic: Option<String>,
+    /// 随机召唤、场上随机变形和受同样限制的发现后直接召唤。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub random_to_board: Option<bool>,
     /// 指定生成器的独立禁配（例如净化的龙巢不能发现瑞亚丝塔萨）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exclude_ids: Option<Vec<String>>,
+    /// Exclude cards proven to have started in the generating player's deck.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exclude_starting_deck: Option<bool>,
+    /// Exclude cards proven to be in the other player's deck at resolution.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exclude_opponent_deck: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub race: Option<String>,
     /// 种族任一命中即可（Firestone `or(beast, undead)`，协同高亮 `TLC_EVENT_400` / `TTN_087`）；`ALL` 同样命中。
@@ -221,12 +241,12 @@ pub struct GenPoolFilter {
     /// 生命值上限（Firestone `healthLessThan(n)` 写成 `n - 1`，协同高亮 `OG_310`）；没有生命值的牌不命中。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_health: Option<i64>,
-    /// 缺省 true：Discover 不会发现来源卡自身（游戏规则）。
-    ///
-    /// 随机生成 / 召唤 / 施放（Add a random …）可以产生自身（`BOT_533` 自己就是元素），
-    /// `cargo xtask build-genpool` 对非 Discover 子句一律写 `excludeSelf: false`。
+    /// 缺省排除发现或随机生成的来源。实际选到的实体由日志单独保存。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exclude_self: Option<bool>,
+    /// 牌面明确只取当前职业时，空池也不改用来源卡的职业。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_class_fallback: Option<bool>,
     /// true：不限职业；缺省为玩家职业 + 中立。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub any_class: Option<bool>,
@@ -326,7 +346,55 @@ pub enum GenPoolFormat {
     Wild,
 }
 
+/// Printed sets for a Discover effect. The latest expansion needs the match build.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GenPoolSet {
+    LatestExpansion,
+    Ids(Vec<String>),
+}
+
 impl GenPoolFilter {
+    /// Resolve the latest released set before a stateless collectible query.
+    /// An unverified match build leaves the expansion pool unknown.
+    #[must_use]
+    pub fn collectible_filter_at_build(&self, game_build: Option<i64>) -> Option<Self> {
+        let mut filter = self.without_source();
+        if filter.card_set == Some(GenPoolSet::LatestExpansion) {
+            // The 255790 game-log build is verified after Black Empire's release.
+            // The earlier Arena rotation already contained BE in its card data.
+            let set = match game_build? {
+                255_790..=258_741 => "BE",
+                _ => return None,
+            };
+            filter.card_set = Some(GenPoolSet::Ids(vec![set.into()]));
+        }
+        if let Some(any) = &filter.any {
+            let mut resolved = Vec::with_capacity(any.len());
+            for child in any {
+                resolved.push(child.collectible_filter_at_build(game_build)?);
+            }
+            filter.any = Some(resolved);
+        }
+        if let Some(all) = &filter.all {
+            let mut resolved = Vec::with_capacity(all.len());
+            for child in all {
+                resolved.push(child.collectible_filter_at_build(game_build)?);
+            }
+            filter.all = Some(resolved);
+        }
+        if let Some(branches) = &filter.branches {
+            let mut resolved = Vec::with_capacity(branches.len());
+            for branch in branches {
+                let mut next = branch.clone();
+                next.filter = branch.filter.collectible_filter_at_build(game_build)?;
+                resolved.push(next);
+            }
+            filter.branches = Some(resolved);
+        }
+        Some(filter)
+    }
+
     /// 合并父过滤器与子过滤器；`any` 只取子项，`all` 在双方都有时串联。
     ///
     /// 「JSON 里不存在的键不会覆盖父值」——所以是 `sub.x.or(self.x)` 而不是直接取 `sub.x`。
@@ -334,6 +402,7 @@ impl GenPoolFilter {
     pub fn merged_with(&self, sub: &Self) -> Self {
         Self {
             card_type: sub.card_type.clone().or_else(|| self.card_type.clone()),
+            card_set: sub.card_set.clone().or_else(|| self.card_set.clone()),
             exclude_type: sub
                 .exclude_type
                 .clone()
@@ -345,7 +414,10 @@ impl GenPoolFilter {
                 .exclude_mechanic
                 .clone()
                 .or_else(|| self.exclude_mechanic.clone()),
+            random_to_board: sub.random_to_board.or(self.random_to_board),
             exclude_ids: sub.exclude_ids.clone().or_else(|| self.exclude_ids.clone()),
+            exclude_starting_deck: sub.exclude_starting_deck.or(self.exclude_starting_deck),
+            exclude_opponent_deck: sub.exclude_opponent_deck.or(self.exclude_opponent_deck),
             race: sub.race.clone().or_else(|| self.race.clone()),
             races: sub.races.clone().or_else(|| self.races.clone()),
             multiple_races: sub.multiple_races.or(self.multiple_races),
@@ -377,6 +449,7 @@ impl GenPoolFilter {
             health: sub.health.or(self.health),
             max_health: sub.max_health.or(self.max_health),
             exclude_self: sub.exclude_self.or(self.exclude_self),
+            no_class_fallback: sub.no_class_fallback.or(self.no_class_fallback),
             any_class: sub.any_class.or(self.any_class),
             class_only: sub.class_only.or(self.class_only),
             class_count: sub.class_count.or(self.class_count),

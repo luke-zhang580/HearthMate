@@ -44,6 +44,14 @@ pub use hm_core::collate::{compare_card_name, compare_key};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 
+/// Catalog spellings of a reprinted Core card, preserving its suffix.
+pub(crate) fn core_printing_spellings(card_id: &str) -> Option<[String; 2]> {
+    let prefix = card_id.get(.."CORE_".len())?;
+    let base = strip_set_prefix(card_id);
+    (prefix.eq_ignore_ascii_case("CORE_") && base != card_id)
+        .then(|| [format!("CORE_{base}"), format!("Core_{base}")])
+}
+
 /// 卡牌库条目的**磁盘 / 网络形态**。
 ///
 /// **磁盘格式**：`cards-<locale>-v7.json` 就是这个结构的数组；字段名 camelCase，可选字段缺省即不写。
@@ -138,7 +146,11 @@ impl From<CardDataWire> for CardData {
             elite: wire.elite.unwrap_or(false),
             card_class: wire.card_class,
             classes: wire.classes,
-            set: wire.set,
+            // HearthstoneJSON used this older name for the same CardSet (1810).
+            set: match wire.set.as_deref() {
+                Some("PLACEHOLDER_202204") => Some("CORE_HIDDEN".into()),
+                _ => wire.set,
+            },
             collectible: wire.collectible.unwrap_or(false),
             mechanics: wire.mechanics,
             bg_referenced_tags: wire.bg_referenced_tags,

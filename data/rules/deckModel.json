@@ -1,9 +1,9 @@
 {
   "schema": "hearthmate.rules.deckModel/1",
-  "gameBuild": "256589",
+  "gameBuild": "258741",
   "generatedAt": "2026-09-23",
   "src": "HSJSON enUS cards.json (2026-09-16) + hearthstone.wiki.gg; delta reviewed against HSJSON 256589 and https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml; TD-E-109 (2026-11-07): setupDeckCopyCreators JAIL_430 (HSJSON 256589 card text) and unreliableCreators CS2_053 / BOT_914 / BOT_914h / TOY_700 / VAC_444 / VAC_958 (HDT@2698623dc0e91491671a614ae176f9db68831aa7 CreatorChanged handling and Firestone 19.3.2 original-card reinsertion exceptions; rationale in card-support-questions.md Q13), both formerly hardcoded in hm-core tracker; Firestone 19.3.2 reviewed creator lists, standard 16 and wild 37 rows; one-hop display parents and independent hover exclusions",
-  "verified": "2026-11-07",
+  "verified": "2026-12-02",
   "sideboards": {
     "JAIL_397": {
       "kind": "merge",
@@ -24,10 +24,13 @@
     "JAIL_831": {
       "kind": "separate",
       "dbfId": 125998,
-      "note": "King of the Underbelly：三张违禁野兽不进牌库，由战吼发现其一"
+      "arenaCards": ["DINO_401", "EDR_259", "EDR_471"],
+      "note": "King of the Underbelly：三张私藏野兽由战吼发现其一。竞技场固定名单见 36.0 暴雪备牌演示和 Firestone 19.5.8"
     }
   },
   "taintOnPlay": {
+    "DAL_422": "至尊盗王拉法姆：战吼将同侧手牌和牌库替换为传说随从",
+    "TSC_944": "辛艾萨莉之火成功施放后，整个牌库被替换为原价至少五费的随机随从，替换牌费用改为五费",
     "VAC_941": "弃明投暗：法术结算后，牌库中原有的非术士牌被替换",
     "EDR_873": "Envoy of the Glade：把牌库里的中立牌全部变成随机德鲁伊牌",
     "JAIL_719": "Irida Sinseeker：把牌库送进虚空，只留 1 张",
@@ -54,7 +57,8 @@
     "CATA_591e": "Firestone 19.3.2 effective tutor entry: drawn card creator is not evidence of generation",
     "MEND_504": "Firestone 19.3.2 effective tutor entry: drawn card creator is not evidence of generation",
     "EDR_234": "Firestone 19.3.2 effective tutor entry: drawn card creator is not evidence of generation",
-    "TLC_515e": "Firestone 19.3.2 effective tutor entry: drawn card creator is not evidence of generation",
+    "TLC_515": "异教地图：首次从牌库中选择并抽取原牌",
+    "TLC_515e": "异教地图：当回合打出首选牌后，从牌库抽取另一张原选项",
     "TLC_603": "Firestone 19.3.2 effective tutor entry: drawn card creator is not evidence of generation",
     "TIME_023": "Firestone 19.3.2 effective tutor entry: drawn card creator is not evidence of generation",
     "TIME_031": "Firestone 19.3.2 effective tutor entry: drawn card creator is not evidence of generation",
@@ -95,6 +99,7 @@
     "WW_399": "Firestone 19.3.2 effective creator/tutor entry: drawn card is not a live creation"
   },
   "creatorDisplayParents": {
+    "AT_061e": "AT_061",
     "UNG_916e": "UNG_916",
     "CATA_570e": "CATA_570",
     "CATA_591e": "CATA_591",

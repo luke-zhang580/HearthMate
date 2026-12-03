@@ -1,9 +1,9 @@
 {
   "schema": "hearthmate.rules.assemble/1",
-  "gameBuild": "256589",
-  "verified": "2026-11-04",
-  "src": "https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml",
-  "sourceSha256": "420224a8c02eeea4ce7d3f1b39f50d5754b2b869118d4d215ef7c5ca1526594c",
+  "gameBuild": "258741",
+  "verified": "2026-12-02",
+  "src": "https://github.com/HearthSim/hsdata/blob/79371753e30aaeddf9d8bc33303813144bfc49ef/CardDefs.xml",
+  "sourceSha256": "7e56a85af8e80036c445f37aa01733a64b71c5665c7cd0430e344e1d1c2efd04",
   "rulesSource": "https://www.reddit.com/r/hearthstone/comments/1whw4cv/reign_of_the_black_empire_how_does_this_work/",
   "components": {
     "AV_337": {
@@ -58,7 +58,7 @@
     },
     "BE_008": {
       "en": [
-        "After you play a neutral card,",
+        "After you play a Neutral card,",
         "your next spell costs (1) less this turn."
       ],
       "zh": [
@@ -3238,8 +3238,8 @@
       "secondary": {}
     }
   },
-  "relationsGameBuild": "256589",
-  "relationsSourceSha256": "420224a8c02eeea4ce7d3f1b39f50d5754b2b869118d4d215ef7c5ca1526594c",
+  "relationsGameBuild": "258741",
+  "relationsSourceSha256": "7e56a85af8e80036c445f37aa01733a64b71c5665c7cd0430e344e1d1c2efd04",
   "relationOverrides": {
     "FIR_927": {
       "halves": [

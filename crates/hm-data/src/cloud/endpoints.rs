@@ -27,6 +27,13 @@ pub struct CloudEndpointsConfig {
     pub arena_discover_path: String,
     /// 战棋饰品统计。覆盖文件里没有这个键（老用户）→ 用内置。
     pub bg_trinket_stats_path: String,
+    /// 竞技场职业选英雄攻略绝对 URL；覆盖文件里缺省 → 用内置。
+    #[serde(default = "default_arena_hero_guides_url")]
+    pub arena_hero_guides_url: String,
+}
+
+fn default_arena_hero_guides_url() -> String {
+    super::arena_guides::URL.into()
 }
 
 /// 用户覆盖文件名（`userData` 下）。
@@ -55,6 +62,7 @@ pub fn default_cloud_endpoints() -> CloudEndpointsConfig {
         arena_discover_path: "arena/stats/discover/latest.gz.json".into(),
         // Firestone 客户端 `BGS_TRINKETS_URL` 同一路径（mmr 分层在载荷里，URL 只带时间窗）
         bg_trinket_stats_path: "bgs/trinket-stats/{time}/overview-from-hourly.gz.json".into(),
+        arena_hero_guides_url: default_arena_hero_guides_url(),
     }
 }
 
@@ -181,6 +189,21 @@ pub fn is_valid_endpoint_path(v: &str, placeholders: &[&str]) -> bool {
     placeholders.iter().all(|p| v.contains(p))
 }
 
+/// `arenaHeroGuidesUrl` 必须 https、无空白 / 控制符且不超长（允许 `?v=2` 之类的查询串）。
+#[must_use]
+pub fn is_valid_endpoint_url(v: &str) -> bool {
+    if v.is_empty() || v.len() > 2048 {
+        return false;
+    }
+    if v.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+    let Some(rest) = v.strip_prefix("https://") else {
+        return false;
+    };
+    !rest.is_empty() && !rest.starts_with('/') && !rest.starts_with('?') && !rest.starts_with('#')
+}
+
 /// [`load_cloud_endpoints_config`] 的结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CloudEndpointsLoadResult {
@@ -228,6 +251,15 @@ pub fn load_cloud_endpoints_config(
                 overridden.push(field.key());
             }
             _ => rejected.push(field.key()),
+        }
+    }
+    if let Some(guides_url) = o.get("arenaHeroGuidesUrl") {
+        match guides_url.as_str() {
+            Some(s) if is_valid_endpoint_url(s) => {
+                config.arena_hero_guides_url = s.to_string();
+                overridden.push("arenaHeroGuidesUrl");
+            }
+            _ => rejected.push("arenaHeroGuidesUrl"),
         }
     }
     CloudEndpointsLoadResult {

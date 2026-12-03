@@ -1,22 +1,36 @@
 {
   "schema": "hearthmate.rules.highlights/1",
-  "gameBuild": "256589",
+  "gameBuild": "258741",
   "generatedAt": "2026-11-08",
-  "src": "Firestone 19.3.2 libs/game-state/src/lib/card-highlight/card-id-selectors.ts and selector hooks in libs/game-state/src/lib/services/cards/*.ts; static card predicates with the independently versioned firestone-card-tags.json reference facts; conjunctions use all; tracker resolves reviewed match context; D63 2026-11-10 adds HearthMate card-text rules for self-damage, SI:7 and explicit Corpse gain.",
-  "verified": "2026-11-10",
+  "src": "Firestone 19.3.2 libs/game-state/src/lib/card-highlight/card-id-selectors.ts and selector hooks in libs/game-state/src/lib/services/cards/*.ts; static card predicates with the independently versioned firestone-card-tags.json reference facts; conjunctions use all; tracker resolves reviewed match context; D63 2026-11-10 adds HearthMate card-text rules for self-damage, SI:7 and explicit Corpse gain. The 2026-12-01 activity card selectors use Firestone 19.5.6 arcane-seal.ts, fallen-horusath.ts and whispers-of-the-old-gods.ts.",
+  "verified": "2026-12-02",
   "sharedWith": {
     "BOT_419": ["DRG_314", "DRG_319", "MIS_301", "TRL_341", "TTN_926", "TTN_926b", "TTN_927"],
     "BOT_523": ["END_009", "TTN_954"],
     "RLK_210": ["DMF_217", "DMF_222"],
     "WW_432": ["WW_349", "WW_356", "WW_413", "WW_437", "DEEP_007"],
     "ETC_540": ["DAL_774"],
-    "DAL_355": ["CATA_300", "GIL_817", "WC_803"]
+    "DAL_355": ["CATA_300", "GIL_817", "WC_803"],
+    "BE_009": ["BE_009t4"],
+    "BE_EVENT_108": ["BE_EVENT_105"],
+    "VAC_942": ["WORK_032"]
   },
   "mechanicSets": {
     "GIVES_FRIENDLY_COIN": ["AT_031", "CATA_200", "CATA_EVENT_402", "CFM_669", "DAL_366t3", "DRG_027", "GIL_687", "JAIL_504", "JAIL_720", "JAIL_851", "JAM_000t3", "LOE_012", "LOOT_534", "MIS_706", "SW_070", "SW_434", "TIME_054", "TIME_713", "TOY_510", "TTN_002t20", "TTN_921", "VAC_330", "VAC_460", "WON_340", "WORK_019", "WW_001t18", "WW_006", "WW_363", "WW_901", "YOD_030"],
     "SUPPLIES_FRIENDLY_TREANT": ["BOT_420", "BOT_422", "BOT_422b", "CATA_134", "CATA_134t", "CATA_134t2", "DAL_256", "DAL_256ts", "DMF_061", "DMF_061b", "DMF_061t", "DRG_311", "DRG_311a", "DRG_312", "EDR_271", "END_009", "ETC_373", "ETC_373a", "EX1_158", "EX1_571", "EX1_573", "EX1_573b", "FP1_019", "GIL_663", "MEND_046", "MIS_301", "REV_307", "REV_336", "SCH_612", "SCH_612a", "SCH_612b", "SW_422", "SW_422a", "TLC_230", "TTN_926", "TTN_926a", "TTN_950", "TTN_950t3", "ULD_137", "UNG_111", "YOG_403", "YOP_026"],
     "GENERATES_OUTCAST_CARD": ["BE_264", "NX2_025", "RLK_215", "YOP_001"],
-    "DRAWS_OUTCAST_CARD": ["SCH_422", "WW_408"]
+    "DRAWS_OUTCAST_CARD": ["SCH_422", "WW_408"],
+    "DAMAGES_YOUR_HERO": [
+      "AT_026", "BAR_027", "BAR_745", "BE_227", "BE_720t7", "BOT_107", "BOT_222", "BOT_447", "BOT_511t",
+      "BT_727", "CFM_094", "CFM_667", "CFM_751", "CFM_900", "CS2_062", "CS2_064", "DED_505", "DED_521",
+      "DEEP_030", "DEEP_032", "DREAM_02", "DRG_201", "DRG_206", "EDR_482", "EX1_082", "EX1_097", "EX1_249",
+      "EX1_313", "EX1_319", "FIX_SW_084", "FP1_006", "GIL_543", "GIL_693", "GVG_007", "GVG_056t", "GVG_090",
+      "JAIL_319", "JAIL_319t", "JAIL_398", "JAIL_443t", "LEG_RLK_079", "LEG_RLK_125", "LOE_007t", "LOE_110t", "LOOT_013",
+      "LOOT_014", "MIS_707", "NX2_021", "NX2_024", "OG_116", "RLK_079", "RLK_125", "RLK_921", "RLK_922",
+      "RLK_926", "SCH_514", "SW_084", "TIME_025", "TIME_025t", "TRL_541t", "TRL_543", "TRL_546", "TTN_832",
+      "ULD_161", "ULD_165", "UNG_087", "UNG_835", "VAC_404", "VAC_404t1", "VAC_404t2", "VAC_419", "VAC_512",
+      "VAC_940", "VAC_944", "WON_038", "WON_097", "WORK_016", "YOP_033"
+    ]
   },
   "enemyTargetSpells": ["AT_004", "AT_005", "AT_037", "AT_064", "BAR_541", "BAR_801", "BE_201", "BE_284", "BE_302", "BE_325", "BE_559", "BE_842", "BE_854", "BE_877", "BE_EVENT_102", "BOT_222", "BOT_453", "BRM_013", "BT_072", "BT_801", "CATA_009", "CATA_203", "CATA_215", "CATA_303", "CATA_485", "CATA_557", "CATA_EVENT_402", "CS1_130", "CS2_008", "CS2_022", "CS2_024", "CS2_029", "CS2_072", "CS2_076", "CS2_094", "CS2_108", "DAL_010", "DEEP_003", "DEEP_009", "DEEP_011", "DEEP_021", "DEEP_025", "DEEP_031", "DEEP_032", "DINO_406", "DINO_429", "DRG_219", "DS1_185", "EDR_252", "EDR_463", "EDR_814", "END_007", "END_014", "END_020", "END_023", "END_025", "EX1_154", "EX1_173", "EX1_238", "EX1_246", "EX1_278", "EX1_302", "EX1_309", "EX1_391", "FIR_910", "FIR_939", "ICC_055", "JAIL_225", "JAIL_433", "JAIL_515", "JAIL_801", "JAIL_803", "JAIL_891", "JAM_022", "REV_939", "RLK_024", "RLK_025", "RLK_063", "SCH_512", "SW_088", "SW_108", "SW_442", "TIME_216", "TIME_218", "TIME_600", "TIME_611", "TIME_702", "TIME_712", "TIME_750", "TIME_855", "TLC_221", "TLC_230", "TLC_447", "TOY_508", "TTN_454", "TTN_477", "TTN_726", "TTN_753", "TTN_853", "VAC_324", "VAC_404", "VAC_410", "VAC_416", "VAC_417", "VAC_427", "VAC_428", "VAC_460", "VAC_513", "VAC_526", "VAC_915", "VAC_931", "VAC_951", "VAC_952", "WORK_007", "WORK_014", "WORK_030", "WW_009", "WW_080", "WW_325", "WW_352", "WW_354", "WW_365", "WW_378", "WW_380", "WW_393", "WW_403", "WW_409", "WW_410", "YOG_082", "YOG_508", "YOG_526"],
   "rules": {
@@ -148,6 +162,48 @@
       "reverseActiveMinion": true,
       "filter": {"race": "MURLOC"}
     },
+    "TIME_037": {
+      "context": "beforePlay",
+      "zones": ["hand", "deck"],
+      "filter": {"type": "MINION"}
+    },
+    "TIME_852": {
+      "context": "arcaneDragons",
+      "zones": ["hand", "deck", "play"],
+      "reverseHand": true,
+      "reverseActiveMinion": true,
+      "branches": [
+        {"label": "场上的另一条友方龙", "zones": ["play"], "filter": {"race": "DRAGON", "type": "MINION"}},
+        {"label": "手牌或牌库里的龙", "zones": ["hand", "deck"], "secondary": true, "filter": {"race": "DRAGON"}},
+        {"label": "可减费的奥术法术", "zones": ["hand", "deck"], "filter": {"type": "SPELL", "spellSchool": "ARCANE", "excludeMechanic": "DUNGEON_PASSIVE_BUFF"}},
+        {"label": "可能提供奥术法术的牌", "zones": ["hand", "deck"], "secondary": true, "filter": {"excludeMechanic": "DUNGEON_PASSIVE_BUFF", "all": [
+          {"any": [{"type": "SPELL"}, {"mechanic": "GENERATES_SPELL"}]},
+          {"any": [{"spellSchool": "ARCANE"}, {"mechanic": "GENERATES_ARCANE_SPELL"}]}
+        ]}}
+      ]
+    },
+    "TIME_852t1": {
+      "context": "arcaneDragons",
+      "zones": ["hand", "deck", "play"],
+      "reverseHand": true,
+      "reverseActiveMinion": true,
+      "branches": [
+        {"label": "场上的另一条友方龙", "zones": ["play"], "filter": {"race": "DRAGON", "type": "MINION"}},
+        {"label": "可施放两次的奥术法术", "zones": ["hand", "deck"], "filter": {"type": "SPELL", "spellSchool": "ARCANE", "excludeMechanic": "DUNGEON_PASSIVE_BUFF"}},
+        {"label": "可能提供奥术法术的牌", "zones": ["hand", "deck"], "secondary": true, "filter": {"excludeMechanic": "DUNGEON_PASSIVE_BUFF", "all": [
+          {"any": [{"type": "SPELL"}, {"mechanic": "GENERATES_SPELL"}]},
+          {"any": [{"spellSchool": "ARCANE"}, {"mechanic": "GENERATES_ARCANE_SPELL"}]}
+        ]}}
+      ]
+    },
+    "TIME_890": {
+      "context": "beforePlay",
+      "zones": ["hand", "deck", "play"],
+      "branches": [
+        {"label": "场上的圣地卡拉赞", "zones": ["play"], "filter": {"ids": ["TIME_890t2"]}},
+        {"label": "手牌或牌库中的圣地卡拉赞", "zones": ["hand", "deck"], "secondary": true, "filter": {"ids": ["TIME_890t2"]}}
+      ]
+    },
     "TIME_890t": {
       "context": "atiesh",
       "zones": ["hand", "deck", "play"],
@@ -162,6 +218,14 @@
           "mechanic": "GENERATES_SPELL", "excludeType": "SPELL", "excludeMechanic": "DUNGEON_PASSIVE_BUFF",
           "any": [{"mechanic": "RESTORE_HEALTH"}, {"mechanic": "DEAL_DAMAGE"}, {"mechanic": "LIFESTEAL"}]
         }}
+      ]
+    },
+    "TIME_890t2": {
+      "context": "beforePlay",
+      "zones": ["hand", "deck", "play"],
+      "branches": [
+        {"label": "已装备的圣杖埃提耶什", "zones": ["play"], "filter": {"ids": ["TIME_890t"]}},
+        {"label": "手牌或牌库中的圣杖埃提耶什", "zones": ["hand", "deck"], "secondary": true, "filter": {"ids": ["TIME_890t"]}}
       ]
     },
     "DAL_355": {
@@ -607,6 +671,24 @@
     "JAIL_516": {
       "zones": ["deck"], "context": "currentDeckCost",
       "filter": {"type": "MINION", "maxCost": 2}
+    },
+    "TLC_438": {
+      "zones": ["deck"], "context": "currentDeckCost",
+      "filter": {"type": "SPELL", "maxCost": 2, "excludeMechanic": "DUNGEON_PASSIVE_BUFF"}
+    },
+    "CATA_584": {
+      "zones": ["hand", "deck"], "context": "friendlyZones", "reverseHand": true,
+      "filter": {
+        "type": "SPELL", "excludeMechanic": "DUNGEON_PASSIVE_BUFF",
+        "any": [{"spellSchool": "FIRE"}, {"mechanic": "GENERATES_FIRE_SPELL"}]
+      }
+    },
+    "SW_113": {
+      "zones": ["hand", "deck"], "context": "friendlyZones",
+      "filter": {"excludeMechanic": "DUNGEON_PASSIVE_BUFF", "all": [
+        {"any": [{"type": "SPELL"}, {"mechanic": "GENERATES_SPELL"}]},
+        {"any": [{"spellSchool": "FIRE"}, {"mechanic": "GENERATES_FIRE_SPELL"}]}
+      ]}
     },
     "MEND_505": {
       "zones": ["hand", "deck"],
@@ -4150,72 +4232,10 @@
       }
     },
     "FIR_955": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "ids": [
-          "AT_026",
-          "BAR_027",
-          "BAR_745",
-          "BE_227",
-          "BOT_447",
-          "BT_727",
-          "CFM_094",
-          "CFM_667",
-          "CFM_900",
-          "CORE_CS2_062",
-          "CORE_EX1_319",
-          "CORE_FIX_SW_084",
-          "CORE_LOOT_013",
-          "CORE_ULD_165",
-          "CS2_062",
-          "DED_505",
-          "DEEP_030",
-          "DEEP_032",
-          "EDR_482",
-          "EX1_313",
-          "EX1_319",
-          "GIL_543",
-          "GIL_693",
-          "GVG_007",
-          "LEG_RLK_125",
-          "LOOT_013",
-          "LOOT_014",
-          "MIS_707",
-          "NX2_021",
-          "NX2_024",
-          "RLK_125",
-          "RLK_921",
-          "RLK_922",
-          "RLK_926",
-          "SCH_514",
-          "SW_084",
-          "TIME_025",
-          "TIME_025t",
-          "TRL_543",
-          "TRL_546",
-          "TTN_832",
-          "ULD_161",
-          "ULD_165",
-          "UNG_087",
-          "UNG_835",
-          "VAC_404",
-          "VAC_404t1",
-          "VAC_404t2",
-          "VAC_419",
-          "VAC_512",
-          "VAC_940",
-          "VAC_944",
-          "VAN_CS2_062",
-          "VAN_EX1_313",
-          "VAN_EX1_319",
-          "WON_038",
-          "WORK_016",
-          "YOP_033"
-        ]
-      }
+      "context": "friendlyZones",
+      "reverseHand": true,
+      "zones": ["hand", "deck"],
+      "filter": {"mechanic": "DAMAGES_YOUR_HERO"}
     },
     "FIR_956": {
       "zones": [
@@ -7006,6 +7026,10 @@
         "type": "MINION"
       }
     },
+    "TIME_103": {
+      "zones": ["deck"],
+      "context": "playedCopiesInDeck"
+    },
     "TIME_213": {
       "zones": [
         "hand",
@@ -9620,73 +9644,11 @@
         ]
       }
     },
-    "WORK_032": {
-      "zones": [
-        "hand",
-        "deck"
-      ],
-      "filter": {
-        "ids": [
-          "AT_026",
-          "BAR_027",
-          "BAR_745",
-          "BE_227",
-          "BOT_447",
-          "BT_727",
-          "CFM_094",
-          "CFM_667",
-          "CFM_900",
-          "CORE_CS2_062",
-          "CORE_EX1_319",
-          "CORE_FIX_SW_084",
-          "CORE_LOOT_013",
-          "CORE_ULD_165",
-          "CS2_062",
-          "DED_505",
-          "DEEP_030",
-          "DEEP_032",
-          "EDR_482",
-          "EX1_313",
-          "EX1_319",
-          "GIL_543",
-          "GIL_693",
-          "GVG_007",
-          "LEG_RLK_125",
-          "LOOT_013",
-          "LOOT_014",
-          "MIS_707",
-          "NX2_021",
-          "NX2_024",
-          "RLK_125",
-          "RLK_921",
-          "RLK_922",
-          "RLK_926",
-          "SCH_514",
-          "SW_084",
-          "TIME_025",
-          "TIME_025t",
-          "TRL_543",
-          "TRL_546",
-          "TTN_832",
-          "ULD_161",
-          "ULD_165",
-          "UNG_087",
-          "UNG_835",
-          "VAC_404",
-          "VAC_404t1",
-          "VAC_404t2",
-          "VAC_419",
-          "VAC_512",
-          "VAC_940",
-          "VAC_944",
-          "VAN_CS2_062",
-          "VAN_EX1_313",
-          "VAN_EX1_319",
-          "WON_038",
-          "WORK_016",
-          "YOP_033"
-        ]
-      }
+    "VAC_942": {
+      "context": "beforePlay",
+      "reverseHand": true,
+      "zones": ["hand", "deck"],
+      "filter": {"mechanic": "DAMAGES_YOUR_HERO"}
     },
     "WORK_041": {
       "zones": [
@@ -10369,6 +10331,10 @@
         "mechanic": "DEATHRATTLE"
       }
     },
+    "AT_061e": {
+      "zones": ["hand", "deck"], "context": "friendlyZones",
+      "filter": {"type": "SPELL", "excludeMechanic": "DUNGEON_PASSIVE_BUFF"}
+    },
     "UNG_916e": {
       "zones": ["hand", "deck"], "context": "friendlyZones",
       "filter": {"type": "MINION", "race": "BEAST"}
@@ -10470,6 +10436,20 @@
           }
         ]
       }
+    },
+    "BE_009": {
+      "zones": ["deck"],
+      "filter": { "type": "SPELL" }
+    },
+    "BE_EVENT_106": {
+      "context": "friendlyZones",
+      "zones": ["deck"],
+      "filter": { "ids": ["BE_013"] }
+    },
+    "BE_EVENT_108": {
+      "context": "friendlyZones",
+      "zones": ["hand", "deck"],
+      "filter": { "ids": ["BE_009", "BE_013", "BE_017", "BE_784"] }
     },
     "BE_703": {
       "zones": [

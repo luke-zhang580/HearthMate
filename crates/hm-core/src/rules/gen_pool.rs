@@ -28,8 +28,25 @@ use super::meta::{rule_table, RuleMetaError, RuleTable};
 // 查询条件由卡库接口定义；保留规则模块的既有公开路径。
 pub use crate::cards_db::pool_filter::{
     GenPoolBranch, GenPoolCostSource, GenPoolCostState, GenPoolFilter, GenPoolFormat,
-    GenPoolRelativeCost, GenPoolSource, GenPoolTargeting,
+    GenPoolRelativeCost, GenPoolSet, GenPoolSource, GenPoolTargeting,
 };
+
+/// 除非 `excludeSelf: false`，否则剔掉查询卡自身。
+#[must_use]
+pub fn exclude_gen_pool_self(
+    card_id: &str,
+    filter: &GenPoolFilter,
+    cards: Vec<CardData>,
+) -> Vec<CardData> {
+    if filter.exclude_self == Some(false) {
+        return cards;
+    }
+    let source = strip_set_prefix(card_id);
+    cards
+        .into_iter()
+        .filter(|c| strip_set_prefix(&c.id) != source)
+        .collect()
+}
 
 /// An empty class Discover pool can retry using the source card's single class.
 /// Check emptiness after self-exclusion and preserve the other pool criteria.
@@ -40,10 +57,11 @@ pub(crate) fn discover_source_class_on_empty_pool<'a>(
     klass: Option<&str>,
     cards: &[CardData],
 ) -> Option<&'a str> {
+    let source_id = strip_set_prefix(source);
     if !discover_class_fallback_applies(filter)
         || cards
             .iter()
-            .any(|card| strip_set_prefix(&card.id) != strip_set_prefix(source))
+            .any(|card| strip_set_prefix(&card.id) != source_id)
     {
         return None;
     }
@@ -65,6 +83,7 @@ fn discover_class_fallback_applies(filter: &GenPoolFilter) -> bool {
         filter.source.unwrap_or(GenPoolSource::Collectible),
         GenPoolSource::Collectible | GenPoolSource::Past
     ) && filter.exclude_self != Some(false)
+        && filter.no_class_fallback != Some(true)
         && filter.any_class != Some(true)
         && filter.exclude_player_class != Some(true)
         && filter
@@ -84,6 +103,7 @@ pub fn gen_pool_card_of(c: &crate::cards_db::CardData) -> GenPoolCard {
     GenPoolCard {
         id: Some(c.id.clone()),
         card_type: c.card_type.clone(),
+        set: c.set.clone(),
         mechanics: c.mechanics.clone(),
         races: c.races.clone(),
         spell_school: c.spell_school.clone(),
@@ -105,6 +125,8 @@ pub struct GenPoolCard {
     pub id: Option<String>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub card_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub set: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mechanics: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -177,7 +199,10 @@ fn shape_needs_game_state(filter: &GenPoolFilter) -> bool {
         || filter.relative_cost.is_some()
         || filter.cast_target.is_some()
         || filter.not_in_initial_deck.is_some()
+        || filter.exclude_starting_deck == Some(true)
+        || filter.exclude_opponent_deck == Some(true)
         || filter.source == Some(GenPoolSource::Past)
+        || filter.card_set == Some(GenPoolSet::LatestExpansion)
 }
 
 /// 形态匹配：类型 / 机制 / 种族 / 学派 / 稀有度 / 费用 / 攻血 / 精确 id，**不看职业**。
@@ -258,6 +283,11 @@ fn card_matches_gen_pool_fields(card: &GenPoolCard, filter: &GenPoolFilter) -> b
     if filter.card_type.is_some() && card.card_type != filter.card_type {
         return false;
     }
+    if let Some(GenPoolSet::Ids(sets)) = &filter.card_set {
+        if card.set.as_ref().is_none_or(|set| !sets.contains(set)) {
+            return false;
+        }
+    }
     if let Some(excluded) = &filter.exclude_type {
         if card
             .card_type
@@ -267,12 +297,22 @@ fn card_matches_gen_pool_fields(card: &GenPoolCard, filter: &GenPoolFilter) -> b
             return false;
         }
     }
-    if filter.exclude_mechanic.as_ref().is_some_and(|excluded| {
-        card.mechanics
-            .as_deref()
-            .unwrap_or_default()
-            .contains(excluded)
-    }) {
+    let mechanics = card.mechanics.as_deref().unwrap_or_default();
+    if filter.random_to_board == Some(true)
+        && (mechanics.iter().any(|tag| tag == "COLOSSAL")
+            || matches!(
+                card.id.as_deref().map(strip_set_prefix),
+                Some("BT_850" | "LOOT_526")
+            ))
+    {
+        // 两张休眠牌都依靠自身战吼建立唤醒条件。普通发现及入手、入库不受这个限制。
+        return false;
+    }
+    if filter
+        .exclude_mechanic
+        .as_ref()
+        .is_some_and(|excluded| mechanics.contains(excluded))
+    {
         return false;
     }
     if let Some(types) = filter.types.as_deref().filter(|t| !t.is_empty()) {

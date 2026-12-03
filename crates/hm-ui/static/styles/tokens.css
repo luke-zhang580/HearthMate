@@ -189,9 +189,9 @@
   --z-arena-stage: 40;
   --z-streamer-mask: 30;
   --z-legend-pop: 50;
-  --z-tip: 60;
   --z-pool-tooltip: 90;
   --z-played-pool: 91;
+  --z-tip: 100;
   --z-fatal: 1100;
   /* 这里提供几何变量默认值；hm-ui 的皮肤、悬浮层布局与舞台组件按设置和视口更新变量。--overlay-scale 是面板实际缩放，--overlay-user-scale 为用户倍率。 */
 
@@ -1218,6 +1218,28 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
 .tip .kv-tbl .val {
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+#hm-tip:has(.tip-multiline) {
+  max-width: min(420px, calc(100vw - 36px));
+  max-height: calc(100vh - 24px);
+  overflow: hidden;
+}
+.tip .kv-tbl .key:has(+ .val.tip-multiline) {
+  grid-column: 1 / -1;
+}
+.tip .kv-tbl .key:not(:first-child):has(+ .val.tip-multiline) {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--hm-line);
+}
+.tip .kv-tbl .val.tip-multiline {
+  grid-column: 1 / -1;
+  text-align: start;
+}
+.tip .tip-multiline {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  text-align: start;
 }
 .tip .legend-row {
   display: flex;

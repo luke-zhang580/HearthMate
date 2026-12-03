@@ -75,6 +75,17 @@ pub(super) fn hand_drawer_tip(tr: Tr, card: &OppHandCardVM) -> Option<(String, S
 }
 
 pub(super) fn unknown_hand_card_name(tr: Tr, card: &OppHandCardVM) -> Option<String> {
+    if card.transformed_printed_cost.is_some() {
+        let key = match card.shifting_source_card_id.as_deref() {
+            Some("WON_026") => Some("overlay.poisonousHandMinion"),
+            Some("WON_039") => Some("overlay.spellDamageHandMinion"),
+            Some("WON_077") => Some("overlay.stealthHandMinion"),
+            _ => None,
+        };
+        if let Some(key) = key {
+            return Some(tr.get(key));
+        }
+    }
     if let Some(rarity) = hand_rarity_label(tr, card) {
         let key = match card.known_card_type.as_deref() {
             Some("MINION") => "overlay.rarityMinion",

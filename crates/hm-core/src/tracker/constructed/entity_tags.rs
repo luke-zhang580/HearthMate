@@ -1,6 +1,7 @@
 //! 实体与玩家标签：TAG_CHANGE 的构筑侧处理（费用 / 关键字 / 计数器 / 星舰 / Q8 历史 / 星灵折扣 / 英雄与场面标签）。
 
 use super::*;
+use crate::tracker::{rules_api::CounterTable, session::ResolvedRelic};
 
 impl Tracker {
     /// 更新实体创建者记录。
@@ -32,6 +33,9 @@ impl Tracker {
             );
         }
         let Some(cc) = cc else { return };
+        if cc != crate::card_id::THISTLE_TEA_SET {
+            self.invalidate_tea_set_pair(entity_id);
+        }
         if self
             .cs
             .history
@@ -50,14 +54,15 @@ impl Tracker {
         }
         if let Some(rec) = self.cs.opp_hand.get_mut(&entity_id) {
             let proxy_parent = rec.creator_pool_actor.as_ref().and_then(|actor| {
-                actor
-                    .matches_dark_gift_proxy(creator_entity_id?, &cc)
-                    .then(|| {
-                        (
-                            actor.displayed_source,
-                            actor.displayed_source_card_id.clone(),
-                        )
-                    })
+                let creator = creator_entity_id?;
+                (actor.matches_dark_gift_proxy(creator, &cc)
+                    || actor.matches_creator_proxy(creator, &cc))
+                .then(|| {
+                    (
+                        actor.displayed_source,
+                        actor.displayed_source_card_id.clone(),
+                    )
+                })
             });
             let (creator_entity_id, normalized) = proxy_parent.unwrap_or((creator_entity_id, None));
             let cc = normalized.as_deref().unwrap_or(&cc);
@@ -107,6 +112,8 @@ impl Tracker {
                             birth.effect,
                             crate::card_id::PublicHandEffect::FixedDiscount(_)
                                 | crate::card_id::PublicHandEffect::RepeatableSpell
+                                | crate::card_id::PublicHandEffect::SizedCopy { .. }
+                                | crate::card_id::PublicHandEffect::DefeatedMinionCopy
                         )
                     })
             }) {
@@ -180,10 +187,16 @@ impl Tracker {
             && matches!(ev.zone, Some("HAND" | "PLAY"))
             && crate::markers::is_entity_keyword(ev.tag)
         {
-            let keywords = self.cs.entity_keywords.entry(ev.entity_id).or_default();
             if ev.tag == "SILENCED" && ev.value > 0 {
-                keywords.retain(|tag, _| tag == "FROZEN");
+                self.cs.forget_board_grants(ev.entity_id);
+                if ev.card_id == crate::card_id::SPECIMEN_JAR {
+                    self.cs.script_data_num6.shift_remove(&ev.entity_id);
+                }
+                if let Some(keywords) = self.cs.entity_keywords.get_mut(&ev.entity_id) {
+                    keywords.retain(|tag, _| tag == "FROZEN");
+                }
             }
+            let keywords = self.cs.entity_keywords.entry(ev.entity_id).or_default();
             let tag = if ev.tag == "VENOMOUS" {
                 "POISONOUS"
             } else {
@@ -198,7 +211,18 @@ impl Tracker {
         false
     }
 
-    pub(super) fn note_entity_cost(&mut self, ev: &TagEv<'_>) {
+    pub(super) fn note_entity_cost(&mut self, ev: &TagEv<'_>, cached: bool) {
+        if cached
+            && ev.zone == Some("HAND")
+            && self
+                .cs
+                .opp_hand
+                .get(&ev.entity_id)
+                .is_some_and(|hand| hand.tutor_draw_cost_delta.is_some())
+        {
+            // Hand entry can re-emit a cached price from before the draw discount.
+            return;
+        }
         if !self.bg.bg_mode && ev.zone == Some("DECK") && ev.controller > 0 {
             // FULL_ENTITY may supply identity and COST without a separate Reveal.
             self.note_deck_known(
@@ -221,6 +245,32 @@ impl Tracker {
             self.cs.entity_cost.insert(ev.entity_id, ev.value);
         } else {
             self.cs.entity_cost.shift_remove(&ev.entity_id);
+        }
+        let history = &mut self.cs.history;
+        if cached
+            && history
+                .old_god_cost_reads
+                .get(&ev.entity_id)
+                .is_some_and(|read| read.controller == ev.controller && read.cost == ev.value)
+        {
+            return;
+        }
+        if ev.value >= 0 && ev.controller > 0 && !self.bg.bg_mode {
+            let reduction = if ev.controller == self.cs.my_player_id {
+                history.old_god_cost_reduction.mine
+            } else {
+                history.old_god_cost_reduction.opp
+            };
+            history.old_god_cost_reads.insert(
+                ev.entity_id,
+                crate::tracker::session::OldGodCostRead {
+                    controller: ev.controller,
+                    cost: ev.value,
+                    reduction,
+                },
+            );
+        } else {
+            history.old_god_cost_reads.shift_remove(&ev.entity_id);
         }
     }
 
@@ -259,7 +309,7 @@ impl Tracker {
         if self.on_identity_or_position_tag(&ev) {
             return;
         }
-        self.on_combat_and_script_entity_tag(&ev);
+        self.on_combat_and_script_entity_tag(raw, &ev);
         self.note_q8_history_tag(&ev);
         self.note_entity_link_tags(&ev);
         self.note_alt_card_text(&ev);
@@ -268,23 +318,47 @@ impl Tracker {
 
     fn on_early_entity_tag(&mut self, ev: &TagEv<'_>) -> bool {
         match ev.tag {
+            crate::card_id::LIGHTBUG_BOTTLE_TAG => {
+                self.note_lightbug_bottle(ev);
+            }
             "POWERED_UP" => {
                 if !self.bg.bg_mode
                     && ev.zone == Some("HAND")
                     && ev.controller > 0
-                    && crate::card_id::has_hand_power_flag(ev.card_id)
+                    && (crate::card_id::has_hand_power_flag(ev.card_id)
+                        || (ev.card_id.is_empty() && ev.controller == self.cs.my_player_id))
                     && matches!(ev.value, 0 | 1)
                 {
-                    if crate::card_id::strip_set_prefix(ev.card_id) == "WC_803" {
-                        if ev.value == 1 && self.cs.game.turn > 0 {
-                            self.cs
-                                .last_healing_turn
-                                .insert(ev.controller, self.cs.game.turn);
+                    match crate::card_id::strip_set_prefix(ev.card_id) {
+                        face @ ("WC_803" | crate::card_id::UNSTABLE_SPELLCASTER)
+                            if ev.value == 1 && self.cs.game.turn > 0 =>
+                        {
+                            let turns = if face == crate::card_id::UNSTABLE_SPELLCASTER {
+                                &mut self.cs.last_spell_damage_turn
+                            } else {
+                                &mut self.cs.last_healing_turn
+                            };
+                            turns.insert(ev.controller, self.cs.game.turn);
                         }
-                    } else {
-                        self.cs
-                            .marshspawn_powered
-                            .insert(ev.entity_id, ev.value == 1);
+                        "WC_803" | crate::card_id::UNSTABLE_SPELLCASTER => {}
+                        _ => {
+                            self.cs.hand_powered_up.insert(ev.entity_id, ev.value == 1);
+                        }
+                    }
+                } else if !self.bg.bg_mode
+                    && ev.zone == Some("PLAY")
+                    && ev.controller > 0
+                    && ev.card_id == crate::card_id::ERUPTING_VOLCANO
+                    && matches!(ev.value, 0 | 1)
+                {
+                    if let Some(location) =
+                        self.cs.effects.get_mut(&ev.entity_id).filter(|effect| {
+                            effect.card_id == ev.card_id && effect.controller == ev.controller
+                        })
+                    {
+                        let turn = self.cs.game.turn;
+                        location.fire_bonus_turn =
+                            (ev.value == 1 && turn > 0).then_some((ev.controller, turn));
                     }
                 }
             }
@@ -294,7 +368,10 @@ impl Tracker {
                     && ev.controller > 0
                     && matches!(ev.value, 0 | 1)
                 {
-                    self.cs.hand_temporary.insert(ev.entity_id, ev.value == 1);
+                    self.cs.hand_temporary.insert(
+                        ev.entity_id,
+                        crate::tracker::session::HandTemporary::Tag(ev.value == 1),
+                    );
                 }
             }
             "ADDITIONAL_PLAY_REQS_1" => {
@@ -320,6 +397,11 @@ impl Tracker {
     }
 
     fn on_displayed_creator_tag(&mut self, ev: &TagEv<'_>) {
+        if matches!(self.cs.hand_temporary.get(&ev.entity_id),
+            Some(crate::tracker::session::HandTemporary::Generated { source, .. }) if *source != ev.value)
+        {
+            self.cs.hand_temporary.swap_remove(&ev.entity_id);
+        }
         self.reject_public_hand_result_creator(ev.entity_id, ev.value);
         self.note_board_copy_creator(ev.entity_id, ev.controller, ev.value);
         self.note_deck_generation_creator(ev.entity_id, ev.controller, ev.value);
@@ -438,13 +520,14 @@ impl Tracker {
                 }
             }
             "MODULAR_ENTITY_PART_1" | "MODULAR_ENTITY_PART_2" => {
+                let index = usize::from(ev.tag == "MODULAR_ENTITY_PART_2");
                 if super::super::elise::is_elise_location(ev.card_id) {
-                    let index = usize::from(ev.tag == "MODULAR_ENTITY_PART_2");
                     self.cs
                         .elise_location_parts
                         .entry(ev.entity_id)
                         .or_default()[index] = ev.value;
                 }
+                self.note_kazakus_trial_part(ev, index);
             }
             "ZONE_POSITION" => self.note_zone_position_tag(ev),
             "COPIED_FROM_ENTITY_ID" | "LINKED_ENTITY" => {
@@ -510,7 +593,7 @@ impl Tracker {
         true
     }
 
-    fn on_combat_and_script_entity_tag(&mut self, ev: &TagEv<'_>) {
+    fn on_combat_and_script_entity_tag(&mut self, raw: &PowerEvent, ev: &TagEv<'_>) {
         if ev.tag == "ATK" {
             if ev.card_type == Some("HERO") {
                 if ev.controller != 0 {
@@ -529,7 +612,16 @@ impl Tracker {
             }
         }
         if ev.tag == "COST" {
-            self.note_entity_cost(ev);
+            self.note_entity_cost(
+                ev,
+                matches!(
+                    raw,
+                    PowerEvent::EntityTag {
+                        cached_cost: true,
+                        ..
+                    }
+                ),
+            );
         }
         if !self.bg.bg_mode {
             self.apply_constructed_board_tag(ev);
@@ -561,6 +653,7 @@ impl Tracker {
         // 两张表只记正值；0 与作废观测 -1 均清除记录，作废另记入 script_data_invalid。
         // （效果进度据此回「不知道」而不是 0），下一次正常观测即移除
         if ev.tag == "TAG_SCRIPT_DATA_NUM_1" {
+            self.note_lightbug_bottle(ev);
             match script_num(ev).filter(|n| *n > 0) {
                 Some(n) => {
                     self.cs.script_data_num1.insert(ev.entity_id, n);
@@ -597,6 +690,19 @@ impl Tracker {
             }
             self.note_script_data_validity(ev);
             self.note_script_data_counters(ev);
+        }
+    }
+
+    fn note_lightbug_bottle(&mut self, ev: &TagEv<'_>) {
+        let known_bottle = ev.card_id == crate::card_id::BOTTLED_LIGHTBUGS
+            || (ev.card_id.is_empty() && self.cs.lightbug_bottles.contains_key(&ev.entity_id));
+        if !self.bg.bg_mode
+            && known_bottle
+            && ev.controller > 0
+            && matches!(ev.zone, Some("SETASIDE" | "HAND" | "DECK" | "PLAY"))
+        {
+            let count = script_num(ev).filter(|n| *n <= 10);
+            self.cs.lightbug_bottles.insert(ev.entity_id, count);
         }
     }
 
@@ -686,8 +792,45 @@ impl Tracker {
         self.apply_effect_tag(ev);
     }
 
+    pub(super) fn record_relic_cast(
+        &mut self,
+        controller: i64,
+        entity_id: i64,
+        card_id: &str,
+        cast_seq: NonZeroI64,
+        total_observed: bool,
+        xymox: Option<&crate::events::XymoxRelicSource>,
+    ) {
+        if controller <= 0 || entity_id <= 0 || !crate::card_id::is_relic(card_id) {
+            return;
+        }
+        let history = &mut self.cs.history;
+        let indexmap::map::Entry::Vacant(entry) = history.relic_casts.entry((entity_id, cast_seq))
+        else {
+            return;
+        };
+        entry.insert(ResolvedRelic {
+            card_id: card_id.to_owned(),
+            xymox: xymox.cloned(),
+        });
+        if !total_observed
+            && self
+                .rules
+                .counter_table_contains(CounterTable::RelicCards, card_id)
+        {
+            let count = history.relic_improvements.entry(controller).or_default();
+            *count = count.saturating_add(1);
+        }
+    }
+
     /// 处理玩家标签。
     pub(super) fn on_player_tag(&mut self, player_id: i64, tag: &str, value: i64) {
+        if tag == crate::events::SPELL_DAMAGE_TURN_TAG {
+            if value > 0 && player_id > 0 && !self.bg.bg_mode {
+                self.cs.last_spell_damage_turn.insert(player_id, value);
+            }
+            return;
+        }
         if tag == crate::events::HEALING_INCREASE_TAG {
             if value > 0 && player_id > 0 && self.cs.game.turn > 0 && !self.bg.bg_mode {
                 self.cs
@@ -715,6 +858,12 @@ impl Tracker {
         if tag == "NUM_FRIENDLY_MINIONS_THAT_DIED_THIS_TURN" {
             if player_id > 0 && value >= 0 && !self.bg.bg_mode {
                 self.cs.reported_turn_deaths.insert(player_id, value);
+            }
+            return;
+        }
+        if tag == crate::events::RELIC_IMPROVEMENTS_TAG {
+            if player_id > 0 && value >= 0 && !self.bg.bg_mode {
+                self.cs.history.relic_improvements.insert(player_id, value);
             }
             return;
         }
@@ -821,6 +970,9 @@ impl Tracker {
         }
         if tag == "CURRENT_SPELLPOWER" && !self.bg.bg_mode {
             self.cs.spell_power.insert(player_id, value);
+        }
+        if tag == "CURRENT_TEMP_SPELLPOWER" && !self.bg.bg_mode {
+            self.cs.temporary_spell_power.insert(player_id, value);
         }
         if tag == "SPELLPOWER_DOUBLE" && !self.bg.bg_mode && value >= 0 {
             self.cs.spell_power_double.insert(player_id, value);
@@ -1073,6 +1225,19 @@ impl Tracker {
         }
     }
 
+    pub(super) fn note_specimen_jar_contents(&mut self, entity_id: i64, contents_card_id: &str) {
+        if let Some(card) = self.cards.get(contents_card_id).filter(|card| {
+            card.id != crate::card_id::SPECIMEN_JAR
+                && card.card_type.as_deref() == Some("MINION")
+                && card.dbf_id > 0
+        }) {
+            self.cs
+                .script_data_num6
+                .entry(entity_id)
+                .or_insert(card.dbf_id);
+        }
+    }
+
     pub(super) fn note_q8_history_zone(&mut self, ev: &ZoneEv<'_>) {
         if self.bg.bg_mode {
             return;
@@ -1083,6 +1248,9 @@ impl Tracker {
         match ev.to {
             "SETASIDE" => self.forget_q8_entity(ev.entity_id, true),
             "REMOVEDFROMGAME" => self.forget_q8_entity(ev.entity_id, false),
+            "GRAVEYARD" if ev.card_id == crate::card_id::SPECIMEN_JAR => {
+                self.cs.script_data_num6.shift_remove(&ev.entity_id);
+            }
             _ => {}
         }
     }
@@ -1261,6 +1429,14 @@ impl Tracker {
         if !is_minion {
             return;
         }
+        if ev.tag == "TAG_SCRIPT_DATA_NUM_1"
+            && ev.card_id == crate::card_id::COLOSSUS_OF_THE_COLD
+            && ev.zone == Some("PLAY")
+        {
+            let state = board_entity_state(&mut self.cs.board, ev.entity_id);
+            state.colossus_thaw_mana = script_num(ev).filter(|n| (1..=99).contains(n));
+            return;
+        }
         if ev.tag == "HEALTH" || ev.tag == "DAMAGE" {
             let state = board_entity_state(&mut self.cs.board, ev.entity_id);
             if ev.tag == "HEALTH" {
@@ -1274,11 +1450,16 @@ impl Tracker {
             return;
         }
         if ev.value > 0 {
-            board_entity_state(&mut self.cs.board, ev.entity_id)
-                .flags
-                .set_tag(ev.tag, true);
+            let state = board_entity_state(&mut self.cs.board, ev.entity_id);
+            state.flags.set_tag(ev.tag, true);
+            if ev.tag == "SILENCED" {
+                state.colossus_thaw_mana = None;
+            }
         } else if let Some(state) = self.cs.board.get_mut(&ev.entity_id) {
             state.flags.set_tag(ev.tag, false);
+            if ev.tag == "FROZEN" {
+                state.colossus_thaw_mana = None;
+            }
         }
     }
 }

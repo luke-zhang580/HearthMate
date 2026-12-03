@@ -5,15 +5,12 @@
 //! 1. **对局态 VM 上的语义字段**：宿主 tracker 组装时就填、进 `tracker_vm` 金标。本模块只定义它们引用的枚举 / 小结构——
 //!    [`OppHandSource`](crate::opp_panel::OppHandSource) / [`OppHandTurnLabelVM`](crate::opp_panel::OppHandTurnLabelVM)（`OppHandCardVM.sourceKind` / `.turnLabel`）、[`GravePoolKey`](crate::opp_panel::GravePoolKey)
 //!    （`GravePoolsVM.badges` / `GraveCardVM.poolMarks`）；字段本身追加在 `types.rs` 各结构体末尾。
-//! 2. **对手面板 VM**（[`OppPanelVM`](crate::opp_panel::OppPanelVM)，`AppState.oppPanel`，只发悬浮层类窗口）：要读设置、云统计、预览开关或主播脱敏
+//! 2. **对手面板 VM**（[`OppPanelVM`](crate::opp_panel::OppPanelVM)，`AppState.oppPanel`，只发悬浮层类窗口）：要读设置、云统计或主播脱敏
 //!    之后的名字才定得下来的那部分——头部副标题 chip 与完整提示（含云端环境胜率）、对手手牌分区的计数与调度标签、
-//!    面板里各区块显隐、奥秘助手的标题 / 「可能 x/y」/ 演示数据 / 贴屏浮窗门。
+//!    面板里各区块显隐、奥秘助手的标题 / 「可能 x/y」/ 贴屏浮窗门。
 //!
 //! 窗口与整块面板的显隐仍归 `AppState.overlay`（`hm_contract::overlay`）；本模块只管对手面板**里面**。
 //!
-//! 只放形状，外加一张演示奥秘常量表（[`DEMO_SECRETS`](crate::opp_panel::DEMO_SECRETS)）：`hm-ui` 画演示行、宿主算演示标题计数共用这一份，而
-//! `hm-ui` 只依赖本 crate。
-
 use serde::{Deserialize, Serialize};
 
 use crate::deck_panel::PanelAlertVM;
@@ -29,7 +26,7 @@ macro_rules! opp_contract {
     };
 }
 
-/// 对手手牌的来源四分类：「从我方偷走的」比 `origin` 更有用，
+/// 对手手牌的来源五分类：「从我方偷走的」比 `origin` 更有用，
 /// 优先于它。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum OppHandSource {
@@ -136,14 +133,12 @@ opp_contract! {
 opp_contract! {
     /// 奥秘助手区块：专家模式对手面板、退到卡组面板时（`OverlayPanelsVM.secretsInDeck`）与普通模式贴屏浮窗共用这一份。
     pub struct OppSecretsVM {
-        /// 标题「奥秘 ×N」：演示数据加「(预览示例)」，竞技场局加「(竞技场池)」
+        /// 标题「奥秘 ×N」。竞技场局加「(竞技场池)」。
         pub title: UiText,
         /// 「可能 x/y」胶囊（候选为空时缺省）；贴屏浮窗的标题行是同一个数
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub possible: Option<UiText>,
-        /// 用演示数据：局外、开了预览、又没有真实奥秘——行取 `DEMO_SECRETS`，不读 `AppState.secrets`
-        pub demo: bool,
-        /// 贴屏浮窗有内容：对手场上仍有未破的奥秘，且有已确认或候选的牌（演示数据不进浮窗）
+        /// 贴屏浮窗有内容：对手场上仍有未破的奥秘，且有已确认或候选的牌
         pub float_ready: bool,
     }
 }
@@ -169,7 +164,7 @@ opp_contract! {
         pub sections: OppPanelSectionsVM,
         /// 牌库推测段是「推测」：未导入对手卡组且宿主给了逐张概率——标题挂「推测」标签、行右端让给概率列
         pub guess_inferred: bool,
-        /// 奥秘助手区块：本帧有真实奥秘、或用演示数据时才有
+        /// 奥秘助手区块：本帧有奥秘时才有
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub secrets: Option<OppSecretsVM>,
         /// 对手面板自己的告警：只有「推算不可靠」一条（色档 warn，
@@ -197,43 +192,6 @@ opp_contract! {
     }
 }
 
-/// 预览模式的一张演示奥秘。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DemoSecret {
-    /// 卡牌 id（已有 CORE 复刻，不新造 id）
-    pub card_id: &'static str,
-    /// 名字的文案键
-    pub name_key: &'static str,
-    pub cost: i64,
-    /// 仍可能（第三张演示「已排除」的压暗样式）
-    pub possible: bool,
-}
-
-/// 演示奥秘：候选三张、第三张已排除（镜像实体 / 寒冰屏障 / 爆炸符文），用于局外确认奥秘助手的样式与位置。
-pub const DEMO_SECRETS: [DemoSecret; 3] = [
-    DemoSecret {
-        card_id: "CORE_EX1_294",
-        name_key: "overlay.secretsDemoMirror",
-        cost: 3,
-        possible: true,
-    },
-    DemoSecret {
-        card_id: "CORE_EX1_289",
-        name_key: "overlay.secretsDemoBarrier",
-        cost: 3,
-        possible: true,
-    },
-    DemoSecret {
-        card_id: "CORE_LOOT_101",
-        name_key: "overlay.secretsDemoRunes",
-        cost: 3,
-        possible: false,
-    },
-];
-
-/// 演示数据中的对手在场奥秘数。
-pub const DEMO_SECRET_COUNT: i64 = 1;
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -254,6 +212,7 @@ mod tests {
             (OppHandSource::Drawn, "drawn"),
             (OppHandSource::Created, "created"),
             (OppHandSource::Stolen, "stolen"),
+            (OppHandSource::Recovered, "recovered"),
         ] {
             assert_eq!(lit(serde_json::to_value(source).expect("序列化")), want);
         }
@@ -313,16 +272,5 @@ mod tests {
         assert_eq!(v["guessTip"][0]["value"]["raw"], "82");
         let back: OppPanelVM = serde_json::from_value(v).expect("反序列化");
         assert_eq!(back, vm);
-    }
-
-    /// 演示表：三张同费 3，前两张仍可能、第三张已排除；id 是 `DEMO_SECRET_IDS` 的顺序。
-    #[test]
-    fn demo_secrets_match_ts_demo() {
-        let ids: Vec<&str> = DEMO_SECRETS.iter().map(|d| d.card_id).collect();
-        assert_eq!(ids, ["CORE_EX1_294", "CORE_EX1_289", "CORE_LOOT_101"]);
-        let possible: Vec<bool> = DEMO_SECRETS.iter().map(|d| d.possible).collect();
-        assert_eq!(possible, [true, true, false]);
-        assert!(DEMO_SECRETS.iter().all(|d| d.cost == 3));
-        assert_eq!(DEMO_SECRET_COUNT, 1);
     }
 }

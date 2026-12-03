@@ -20,12 +20,28 @@ impl PowerLogParser {
         if !self.entities.contains_key(&id) {
             return;
         }
+        self.conceal_kiljaeden_deck_birth(&mut def);
+        self.emit_pending_alarashi_transform(&def);
         self.record_pending_births(&def);
+        if !def.synthesized_snapshot && !def.identity_changed {
+            self.observe_demonic_finale(id);
+        }
         for (tag, value) in std::mem::take(&mut def.controller_counters) {
             self.forward_controller_counter(id, &tag, value);
         }
+        let mut new_jar_contents = None;
+        let mut new_lightbug_count = None;
         for (tag, value) in std::mem::take(&mut def.entity_tags) {
-            self.forward_constructed_entity_tag(id, &tag, value);
+            if tag == "TAG_SCRIPT_DATA_NUM_6"
+                && def.identity_changed
+                && self.card_id_str(id) == crate::card_id::SPECIMEN_JAR
+            {
+                new_jar_contents = Some(value);
+            } else if tag == crate::card_id::LIGHTBUG_BOTTLE_TAG {
+                new_lightbug_count = Some(value);
+            } else {
+                self.forward_constructed_entity_tag(id, &tag, value);
+            }
         }
         self.emit_pending_opening_and_secrets(&def);
         let combat_tags: Vec<String> = std::mem::take(&mut def.combat_tags).into_iter().collect();
@@ -38,6 +54,13 @@ impl PowerLogParser {
         self.emit_pending_combat_and_attach(&def, deferred_play, &combat_tags);
         let (entered_play, counts_published, burned) =
             self.emit_pending_zone_and_reveal(&mut def, deferred_play);
+        // The reveal clears script data from the old face before this new tag can take effect.
+        if let Some(value) = new_jar_contents {
+            self.forward_constructed_entity_tag(id, "TAG_SCRIPT_DATA_NUM_6", value);
+        }
+        if let Some(value) = new_lightbug_count {
+            self.emit_lightbug_count(id, self.controller_of(id), Some(value));
+        }
         self.finalize_pending_entity(
             &def,
             deferred_play,
@@ -46,6 +69,39 @@ impl PowerLogParser {
             counts_published,
             burned,
         );
+    }
+
+    fn emit_pending_alarashi_transform(&mut self, def: &PendingEntityDefinition) {
+        let Some(PendingAlarashiTransform {
+            controller,
+            source,
+            play_seq,
+        }) = def.alarashi_transform
+        else {
+            return;
+        };
+        let id = def.id;
+        let same_hand =
+            self.controller_of(id) == controller && self.tag_of(id, "ZONE") == Some("HAND");
+        // Other definitions or prior faces can leave cached combat tags on the entity.
+        let observed = |tag: &str| {
+            def.combat_tags
+                .get(tag)
+                .filter(|_| same_hand)
+                .and_then(|tag| self.tag_of(id, tag))
+                .and_then(strict_int)
+                .filter(|&value| value >= 0)
+        };
+        self.emit(PowerEvent::HiddenHandTransform {
+            entity_id: id,
+            controller,
+            cause: Some(crate::events::HandTransformCause::Alarashi {
+                source,
+                play_seq,
+                attack: observed("ATK"),
+                health: observed("HEALTH"),
+            }),
+        });
     }
 
     fn record_pending_births(&mut self, def: &PendingEntityDefinition) {
@@ -61,6 +117,10 @@ impl PowerLogParser {
         {
             self.note_trust_fall_hand(id);
         }
+        let hand_stats = def.combat_tags.contains("ATK") && def.combat_tags.contains("HEALTH");
+        if hand_stats && !def.identity_changed && !def.synthesized_snapshot {
+            self.note_trust_fall_resolution_stats(id);
+        }
         if self
             .entities
             .get(&id)
@@ -69,8 +129,7 @@ impl PowerLogParser {
             if def.identity_changed || def.synthesized_snapshot {
                 self.detach_trust_fall(id);
             } else if def.revealed {
-                let stats = def.combat_tags.contains("ATK") && def.combat_tags.contains("HEALTH");
-                self.observe_trust_fall_face(id, stats);
+                self.observe_trust_fall_face(id, hand_stats);
             }
         }
         if def.is_create
@@ -131,6 +190,12 @@ impl PowerLogParser {
             OriginDefinition::Unknown
         };
         let controller = self.controller_of(id);
+        if is_create && definition == OriginDefinition::LiveCreationObserved {
+            self.note_repackage_entity(id);
+            self.note_specimen_jar_creation(id);
+            self.note_lightbug_creation(id);
+            self.note_spore_creation(id);
+        }
         if is_create
             && definition == OriginDefinition::LiveCreationObserved
             && !self.is_bg()
@@ -147,6 +212,29 @@ impl PowerLogParser {
                     && effect.actor_controller != controller
                 {
                     effect.card_mut().received_entities.push(id);
+                }
+            }
+        }
+        if is_create
+            && definition == OriginDefinition::LiveCreationObserved
+            && !self.is_bg()
+            && !self.spectating
+            && self.local_player_id > 0
+            && controller > 0
+            && controller != self.local_player_id
+        {
+            let suspicious = self.play_stack.last().is_some_and(|effect| {
+                crate::card_id::suspicious_discoverer(self.card_id_str(effect.entity_id)).is_some()
+            });
+            if let [.., play, effect] = self.play_stack.as_mut_slice() {
+                if suspicious
+                    && play.block_type == BlockType::Play
+                    && effect.block_type == BlockType::Power
+                    && effect.entity_id == play.entity_id
+                    && effect.actor_controller == controller
+                    && play.actor_controller == controller
+                {
+                    effect.card_mut().suspicious_births.push(id);
                 }
             }
         }
@@ -254,6 +342,7 @@ impl PowerLogParser {
             if self.tag_of(id, "CARDTYPE") == Some("ENCHANTMENT") {
                 let ev = PowerEvent::EntityTag {
                     pending_two_mana_cancelled: false,
+                    cached_cost: false,
                     entity_id: id,
                     controller: self.tag_int(id, "CONTROLLER"),
                     card_id: self.card_id_of(id),
@@ -351,6 +440,18 @@ impl PowerLogParser {
                     (false, _) => crate::events::LiveDeckReveal::None,
                 };
                 self.emit_reveal(id, &zone, def.identity_changed, observation);
+                if let Some(source) = self.direct_effect_frames().last().and_then(|power| {
+                    (def.revealed
+                        && zone == "DECK"
+                        && power
+                            .card()
+                            .rafaam_replacements
+                            .as_ref()
+                            .is_some_and(|slots| slots.contains(&(id, false))))
+                    .then_some(power.entity_id)
+                }) {
+                    self.note_deck_transform_target(id, source);
+                }
                 if def.revealed {
                     self.emit_deck_effect_edge(id);
                 }
@@ -369,6 +470,9 @@ impl PowerLogParser {
         burned: bool,
     ) {
         let id = def.id;
+        if !def.synthesized_snapshot {
+            self.resolve_sphere_choice(id, false);
+        }
         // 英雄实体揭示
         let hero_pid = self.hero_wanted.get(&id).copied().unwrap_or(0);
         let card_id = self.card_id_of(id);
@@ -382,14 +486,32 @@ impl PowerLogParser {
         }
         if self.tag_of(id, "ZONE") == Some("HAND") {
             self.emit_cached_hand_state(id);
-            if !self.is_bg() && crate::card_id::has_hand_power_flag(&card_id) {
-                if let Some(active) = def.powered_up {
-                    self.emit_named_entity_tag(id, "POWERED_UP", if active { "1" } else { "0" });
-                }
-            }
+        }
+        if let Some(active) = def.powered_up.filter(|_| self.tracks_powered_up(id)) {
+            self.emit_named_entity_tag(id, "POWERED_UP", if active { "1" } else { "0" });
         }
         if self.tag_of(id, "ZONE") == Some("DECK") && !self.is_bg() {
             self.emit_cached_cost(id);
+        }
+        // Any cost read on a non-published zone (SETASIDE / GRAVEYARD / SECRET / etc.) must not
+        // linger in pending_cost_reads and masquerade as a fresh read on a later zone move.
+        self.pending_cost_reads.shift_remove(&id);
+        if card_id == "GBL_003e" && self.tag_of(id, "ZONE") == Some("PLAY") {
+            if let Some(frame) = self
+                .play_stack
+                .last_mut()
+                .filter(|frame| frame.block_type == BlockType::Power)
+            {
+                let cands = &mut frame.card_mut().gbl_discount_candidates;
+                if !cands.contains(&id) {
+                    cands.push(id);
+                }
+            }
+        }
+        if card_id == crate::card_id::FOLLOW_PLAYER_ENCHANT
+            || !self.pending_follow_markers.is_empty()
+        {
+            self.resolve_follow_markers(id);
         }
         // Publish after the Zone/Reveal that may invalidate a former identity.
         if !self.is_bg() && card_id == crate::card_id::NAGALING {
@@ -586,11 +708,13 @@ impl PowerLogParser {
     pub(super) fn reset_game(&mut self) {
         self.option_spell = None;
         self.published_spell_targets = false;
+        self.pending_follow_markers.clear();
         self.hand_options.clear();
         self.option_parent = None;
         self.assembly_refs_to_publish.clear();
         self.action_checkpoint = None;
         self.entities.clear();
+        self.pending_cost_reads.clear();
         self.origin_entity_high_water = 0;
         self.be_named_seen.clear();
         self.be_numeric_noted.clear();
@@ -613,9 +737,11 @@ impl PowerLogParser {
         self.local_player_id = 0;
         self.mulligan_phase = false;
         self.mulligan_choice_by_player.clear();
+        self.unnamed_mulligan_owners.clear();
         self.setup_phase = true;
         self.last_turn = 0;
         self.current_player_id = 0;
+        self.completed_attack_copy = None;
         // 没等到 BLOCK_END 的 PLAY 再也封不了口：结果按未知封口，tracker 不再等它
         self.drain_play_stack();
         self.sub_spells.clear();
@@ -639,6 +765,7 @@ impl PowerLogParser {
         self.pending_discover = None;
         self.bg_next_opp_by_pid.clear();
         self.chosen_deck_effect = None;
+        self.sphere_choice = None;
         self.chosen_aya = None;
         self.bg_seat_alias_owner.clear();
         self.bg_seat_named_turn = 0;

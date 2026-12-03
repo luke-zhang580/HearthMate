@@ -551,7 +551,6 @@ roundtrip_default!(
     StatusPageRowVM,
     StatusPageGroupVM,
     StatusHeroVM,
-    StatusPreviewVM,
     StatusSessionMetricVM,
     StatusSessionVM,
     StatusToastVM,
@@ -633,8 +632,16 @@ fn literal_enums_roundtrip_every_value() {
             DeckKnownSource::Copied,
             DeckKnownSource::ShuffledByMe,
             DeckKnownSource::Dredge,
+            DeckKnownSource::PlacedByEffect,
         ],
-        &["reveal", "joust", "copied", "shuffledByMe", "dredge"],
+        &[
+            "reveal",
+            "joust",
+            "copied",
+            "shuffledByMe",
+            "dredge",
+            "placedByEffect",
+        ],
     );
     check(
         &[GraveKind::Died, GraveKind::Discarded, GraveKind::Milled],
@@ -917,7 +924,6 @@ fn literal_enums_roundtrip_every_value() {
             StatusActionKind::OpenAbout,
             StatusActionKind::OpenArchetypes,
             StatusActionKind::RetryMemoryReader,
-            StatusActionKind::TogglePreview,
         ],
         &[
             "deepLink",
@@ -934,7 +940,6 @@ fn literal_enums_roundtrip_every_value() {
             "openAbout",
             "openArchetypes",
             "retryMemoryReader",
-            "togglePreview",
         ],
     );
     check(

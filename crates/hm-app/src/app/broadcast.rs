@@ -19,16 +19,19 @@ pub fn install_bus_hooks(app: &AppHandle) {
 
 /// [`crate::bus::flush_now`] 投完一帧之后的上层副作用（总线的 `after_flush` 钩子）。
 pub(super) fn after_flush_now(app: &AppHandle, ctx: &AppContext) {
-    // 真局开局收回首启预览的临时解锁；托盘属于壳层编排，避免悬浮层反向依赖托盘。
-    let in_game = ctx.engine().facts().in_game;
-    if ctx.note_real_game(in_game) {
-        crate::tray::sync_tray_menu(app);
-        broadcast(app);
-    }
     // 主窗原生标题栏跟皮肤的有效基底；明暗没变是空操作。
     crate::windows::sync_main_title_theme(app, ctx);
     // 网络任务仍在投递后启动；构筑上下文已在组帧前同步，首帧不会借用上一局的留牌率。
-    crate::store_tasks::ensure_arena_class_stats(app);
+    let facts = ctx.engine().facts();
+    crate::store_tasks::ensure_arena_class_stats(app, &facts);
+    if !facts.in_game
+        && facts
+            .arena_choices
+            .as_deref()
+            .is_some_and(hm_data::arena_pick_score::is_arena_hero_choice)
+    {
+        crate::store_tasks::ensure_arena_hero_guides(app, ctx);
+    }
     crate::store_tasks::ensure_cards_current(app);
     maybe_flash_turn(app);
 }
@@ -135,6 +138,7 @@ pub fn arena_offer_input(engine: &EngineHsInput) -> crate::stores::ArenaOfferInp
         choices: mem.and_then(|m| m.arena_choices.clone()),
         packages: mem.and_then(|m| m.arena_packages.clone()),
         package_popup: mem.and_then(|m| m.arena_package_popup.clone()),
+        selected_mode: mem.and_then(|m| m.arena_selection_mode),
         scene: engine.scene.clone(),
     }
 }

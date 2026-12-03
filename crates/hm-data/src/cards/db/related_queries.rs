@@ -38,9 +38,32 @@ impl CardsDb {
         self.mark_content_changed();
     }
 
-    /// 只有官网本次全分页覆盖的 dbfId 才有确定的构筑事实。
+    /// 官网全量表优先。特定构建经卡文核对的活动牌可补齐官网尚未覆盖的构筑事实。
     pub fn construction_of(&self, dbf: i64) -> Option<hm_contract::ipc::DeckConstructionCard> {
-        self.related.construction.as_ref()?.card(dbf)
+        let official = self
+            .related
+            .construction
+            .as_ref()
+            .and_then(|data| data.card(dbf));
+        official.or_else(|| {
+            // 37.2 首批可收藏活动牌 BE_EVENT_103..108 均为常规可收藏随从/法术，按官方 E.T.C. 规则可入备牌。
+            // 官网全量表补齐后由上方的 `official` 优先接管；未确认卡库版本或该卡不在库中时不兜底。
+            const EVENT_37_2_COLLECTIBLE_DBFS: [i64; 6] = [
+                129_818, // BE_EVENT_103
+                132_666, // BE_EVENT_104
+                132_665, // BE_EVENT_105
+                132_663, // BE_EVENT_106
+                132_533, // BE_EVENT_107
+                132_536, // BE_EVENT_108
+            ];
+            (self
+                .index
+                .exact_build
+                .is_some_and(|build| build >= super::PAST_SETS_BUILD)
+                && EVENT_37_2_COLLECTIBLE_DBFS.contains(&dbf)
+                && self.get_by_dbf(dbf).is_some())
+            .then(Default::default)
+        })
     }
 
     /// 这张卡在 Firestone 解包里的 related 列表。

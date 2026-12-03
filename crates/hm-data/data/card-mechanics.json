@@ -1640,6 +1640,126 @@
             "COMBO"
           ]
         },
+        "SC_000": {
+          "dbfId": 112799,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_001": {
+          "dbfId": 112812,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_002": {
+          "dbfId": 112830,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_003": {
+          "dbfId": 112834,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_003t": {
+          "dbfId": 113569,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_004": {
+          "dbfId": 112846,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_006": {
+          "dbfId": 112854,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_008": {
+          "dbfId": 112859,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_009": {
+          "dbfId": 112862,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_010": {
+          "dbfId": 112867,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_011": {
+          "dbfId": 112869,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_012": {
+          "dbfId": 112872,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_015": {
+          "dbfId": 113576,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_018": {
+          "dbfId": 113663,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_019": {
+          "dbfId": 113664,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_019t": {
+          "dbfId": 113666,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_020": {
+          "dbfId": 113667,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_021": {
+          "dbfId": 113671,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_022": {
+          "dbfId": 113672,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_023": {
+          "dbfId": 113673,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
         "Story_02_Baine": {
           "dbfId": 64624,
           "mechanics": [
@@ -3733,30 +3853,131 @@
         }
       }
     },
-    "256589": {
-      "source": "https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml",
-      "cardDefsSha256": "420224a8c02eeea4ce7d3f1b39f50d5754b2b869118d4d215ef7c5ca1526594c",
+    "258741": {
+      "source": "https://github.com/HearthSim/hsdata/blob/79371753e30aaeddf9d8bc33303813144bfc49ef/CardDefs.xml",
+      "cardDefsSha256": "7e56a85af8e80036c445f37aa01733a64b71c5665c7cd0430e344e1d1c2efd04",
       "reviewedPrintedKeywords": {
-        "AT_006": { "dbfId": 2549, "mechanics": ["SPELLPOWER"] },
-        "BE_171": { "dbfId": 131056, "mechanics": ["TAUNT"] },
-        "BE_302": { "dbfId": 130974, "mechanics": ["OVERLOAD"] },
-        "CATA_EVENT_400": { "dbfId": 130005, "mechanics": ["PREPARE"] },
-        "CATA_EVENT_401": { "dbfId": 124074, "mechanics": ["PREPARE"] },
-        "CORE_REV_319": { "dbfId": 118083, "mechanics": ["DEATHRATTLE"] },
-        "JAIL_395": { "dbfId": 125934, "mechanics": ["PREPARE"] },
-        "JAIL_435": { "dbfId": 126136, "mechanics": ["PREPARE"] },
-        "JAIL_457": { "dbfId": 127688, "mechanics": ["PREPARE"] },
-        "JAIL_718": { "dbfId": 126210, "mechanics": ["PREPARE"] },
-        "JAIL_890": { "dbfId": 127155, "mechanics": ["PREPARE", "TAUNT"] },
-        "JAIL_912": { "dbfId": 124079, "mechanics": ["PREPARE"] },
-        "JAIL_913": { "dbfId": 124080, "mechanics": ["PREPARE"] },
-        "JAIL_998": { "dbfId": 125914, "mechanics": ["PREPARE"] },
-        "MEND_303": { "dbfId": 123491, "mechanics": ["TAUNT"] },
-        "REV_319": { "dbfId": 78383, "mechanics": ["DEATHRATTLE"] },
-        "SCH_615": { "dbfId": 59558, "mechanics": ["OVERLOAD"] },
-        "SW_033": { "dbfId": 64321, "mechanics": ["OVERLOAD"] },
-        "TOY_807": { "dbfId": 104619, "mechanics": ["SPELLPOWER"] },
-        "WON_029": { "dbfId": 102554, "mechanics": ["SPELLPOWER"] }
+        "AT_006": {
+          "dbfId": 2549,
+          "mechanics": [
+            "SPELLPOWER"
+          ]
+        },
+        "BE_171": {
+          "dbfId": 131056,
+          "mechanics": [
+            "TAUNT"
+          ]
+        },
+        "BE_302": {
+          "dbfId": 130974,
+          "mechanics": [
+            "OVERLOAD"
+          ]
+        },
+        "CATA_EVENT_400": {
+          "dbfId": 130005,
+          "mechanics": [
+            "PREPARE"
+          ]
+        },
+        "CATA_EVENT_401": {
+          "dbfId": 124074,
+          "mechanics": [
+            "PREPARE"
+          ]
+        },
+        "CORE_REV_319": {
+          "dbfId": 118083,
+          "mechanics": [
+            "DEATHRATTLE"
+          ]
+        },
+        "JAIL_395": {
+          "dbfId": 125934,
+          "mechanics": [
+            "PREPARE"
+          ]
+        },
+        "JAIL_435": {
+          "dbfId": 126136,
+          "mechanics": [
+            "PREPARE"
+          ]
+        },
+        "JAIL_457": {
+          "dbfId": 127688,
+          "mechanics": [
+            "PREPARE"
+          ]
+        },
+        "JAIL_718": {
+          "dbfId": 126210,
+          "mechanics": [
+            "PREPARE"
+          ]
+        },
+        "JAIL_890": {
+          "dbfId": 127155,
+          "mechanics": [
+            "PREPARE",
+            "TAUNT"
+          ]
+        },
+        "JAIL_912": {
+          "dbfId": 124079,
+          "mechanics": [
+            "PREPARE"
+          ]
+        },
+        "JAIL_913": {
+          "dbfId": 124080,
+          "mechanics": [
+            "PREPARE"
+          ]
+        },
+        "JAIL_998": {
+          "dbfId": 125914,
+          "mechanics": [
+            "PREPARE"
+          ]
+        },
+        "MEND_303": {
+          "dbfId": 123491,
+          "mechanics": [
+            "TAUNT"
+          ]
+        },
+        "REV_319": {
+          "dbfId": 78383,
+          "mechanics": [
+            "DEATHRATTLE"
+          ]
+        },
+        "SCH_615": {
+          "dbfId": 59558,
+          "mechanics": [
+            "OVERLOAD"
+          ]
+        },
+        "SW_033": {
+          "dbfId": 64321,
+          "mechanics": [
+            "OVERLOAD"
+          ]
+        },
+        "TOY_807": {
+          "dbfId": 104619,
+          "mechanics": [
+            "SPELLPOWER"
+          ]
+        },
+        "WON_029": {
+          "dbfId": 102554,
+          "mechanics": [
+            "SPELLPOWER"
+          ]
+        }
       },
       "tags": [
         "ADAPT",
@@ -3786,7 +4007,8 @@
         "REWIND",
         "SHATTER",
         "SIGIL",
-        "TOURIST"
+        "TOURIST",
+        "ZERG"
       ],
       "cards": {
         "AT_028": {
@@ -3823,6 +4045,12 @@
           "dbfId": 66874,
           "mechanics": [
             "COMBO"
+          ]
+        },
+        "AV_264": {
+          "dbfId": 67892,
+          "mechanics": [
+            "SIGIL"
           ]
         },
         "AV_268": {
@@ -3885,6 +4113,12 @@
             "OBJECTIVE"
           ]
         },
+        "BAR_306": {
+          "dbfId": 62845,
+          "mechanics": [
+            "SIGIL"
+          ]
+        },
         "BAR_552": {
           "dbfId": 63517,
           "mechanics": [
@@ -3895,6 +4129,12 @@
           "dbfId": 126706,
           "mechanics": [
             "COMBO"
+          ]
+        },
+        "BAR_705": {
+          "dbfId": 63467,
+          "mechanics": [
+            "SIGIL"
           ]
         },
         "BAR_721t": {
@@ -4191,6 +4431,18 @@
             "ASSEMBLE"
           ]
         },
+        "BE_873": {
+          "dbfId": 130680,
+          "mechanics": [
+            "SIGIL"
+          ]
+        },
+        "BE_EVENT_106": {
+          "dbfId": 132663,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
         "BG_BT_258e": {
           "dbfId": 129697,
           "mechanics": [
@@ -4456,6 +4708,12 @@
             "HERALD"
           ]
         },
+        "CATA_528": {
+          "dbfId": 122773,
+          "mechanics": [
+            "SIGIL"
+          ]
+        },
         "CATA_530": {
           "dbfId": 122848,
           "mechanics": [
@@ -4678,6 +4936,12 @@
           "dbfId": 53307,
           "mechanics": [
             "CASTS_WHEN_DRAWN"
+          ]
+        },
+        "DEEP_013t": {
+          "dbfId": 105103,
+          "mechanics": [
+            "SIGIL"
           ]
         },
         "DEEP_019e": {
@@ -5602,6 +5866,12 @@
             "DONT_PICK_FROM_SUBSETS"
           ]
         },
+        "FIR_902": {
+          "dbfId": 115626,
+          "mechanics": [
+            "SIGIL"
+          ]
+        },
         "GDB_124t": {
           "dbfId": 111927,
           "mechanics": [
@@ -6073,10 +6343,71 @@
             "IMMUNE"
           ]
         },
+        "SC_000": {
+          "dbfId": 112799,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_001": {
+          "dbfId": 112812,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_002": {
+          "dbfId": 112830,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_003": {
+          "dbfId": 112834,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_003t": {
+          "dbfId": 113569,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_004": {
+          "dbfId": 112846,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_006": {
+          "dbfId": 112854,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_008": {
+          "dbfId": 112859,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_009": {
+          "dbfId": 112862,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_010": {
+          "dbfId": 112867,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
         "SC_011": {
           "dbfId": 112869,
           "mechanics": [
-            "OBJECTIVE"
+            "OBJECTIVE",
+            "ZERG"
           ]
         },
         "SCH_199t13": {
@@ -6119,6 +6450,60 @@
           "dbfId": 59556,
           "mechanics": [
             "COMBO"
+          ]
+        },
+        "SC_012": {
+          "dbfId": 112872,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_015": {
+          "dbfId": 113576,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_018": {
+          "dbfId": 113663,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_019": {
+          "dbfId": 113664,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_019t": {
+          "dbfId": 113666,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_020": {
+          "dbfId": 113667,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_021": {
+          "dbfId": 113671,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_022": {
+          "dbfId": 113672,
+          "mechanics": [
+            "ZERG"
+          ]
+        },
+        "SC_023": {
+          "dbfId": 113673,
+          "mechanics": [
+            "ZERG"
           ]
         },
         "Story_02_Baine": {
@@ -6596,6 +6981,12 @@
           "dbfId": 65243,
           "mechanics": [
             "QUESTLINE"
+          ]
+        },
+        "SW_041": {
+          "dbfId": 64394,
+          "mechanics": [
+            "SIGIL"
           ]
         },
         "SW_052": {
@@ -8270,6 +8661,12 @@
             "PALADIN_AURA"
           ]
         },
+        "VAC_925": {
+          "dbfId": 106582,
+          "mechanics": [
+            "SIGIL"
+          ]
+        },
         "VAC_933t": {
           "dbfId": 106621,
           "mechanics": [
@@ -8304,6 +8701,12 @@
           "dbfId": 70075,
           "mechanics": [
             "COMBO"
+          ]
+        },
+        "WC_003": {
+          "dbfId": 63264,
+          "mechanics": [
+            "SIGIL"
           ]
         },
         "WC_035": {
@@ -8439,6 +8842,12 @@
             "COMBO"
           ]
         },
+        "YOG_401": {
+          "dbfId": 101660,
+          "mechanics": [
+            "SIGIL"
+          ]
+        },
         "YOG_516": {
           "dbfId": 101033,
           "mechanics": [
@@ -8503,72 +8912,6 @@
           "dbfId": 63080,
           "mechanics": [
             "CORRUPTED_CARD"
-          ]
-        },
-        "AV_264": {
-          "dbfId": 67892,
-          "mechanics": [
-            "SIGIL"
-          ]
-        },
-        "BAR_306": {
-          "dbfId": 62845,
-          "mechanics": [
-            "SIGIL"
-          ]
-        },
-        "BAR_705": {
-          "dbfId": 63467,
-          "mechanics": [
-            "SIGIL"
-          ]
-        },
-        "BE_873": {
-          "dbfId": 130680,
-          "mechanics": [
-            "SIGIL"
-          ]
-        },
-        "CATA_528": {
-          "dbfId": 122773,
-          "mechanics": [
-            "SIGIL"
-          ]
-        },
-        "DEEP_013t": {
-          "dbfId": 105103,
-          "mechanics": [
-            "SIGIL"
-          ]
-        },
-        "FIR_902": {
-          "dbfId": 115626,
-          "mechanics": [
-            "SIGIL"
-          ]
-        },
-        "SW_041": {
-          "dbfId": 64394,
-          "mechanics": [
-            "SIGIL"
-          ]
-        },
-        "VAC_925": {
-          "dbfId": 106582,
-          "mechanics": [
-            "SIGIL"
-          ]
-        },
-        "WC_003": {
-          "dbfId": 63264,
-          "mechanics": [
-            "SIGIL"
-          ]
-        },
-        "YOG_401": {
-          "dbfId": 101660,
-          "mechanics": [
-            "SIGIL"
           ]
         }
       }

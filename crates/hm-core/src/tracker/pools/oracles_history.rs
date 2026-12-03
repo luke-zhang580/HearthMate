@@ -3,9 +3,13 @@
 use crate::card_id::strip_set_prefix;
 use indexmap::IndexMap;
 
+use crate::cards_db::pool_filter::CastTarget;
 use crate::cards_db::CardData;
+use crate::events::PlayTarget;
 use crate::rules::gen_pool::{GenPoolCostSource, GenPoolFilter, GenPoolSource};
-use hm_contract::types::{CardLiteVM, DynamicRelatedKind, DynamicRelatedVM, MatchSide, OracleKind};
+use hm_contract::types::{
+    CardLiteVM, DynamicRelatedKind, DynamicRelatedVM, EffectKind, MatchSide, OracleKind,
+};
 
 use crate::tracker::assemble::Half;
 use crate::tracker::related::{
@@ -14,7 +18,69 @@ use crate::tracker::related::{
 };
 use crate::tracker::Tracker;
 
+fn cast_target_matches(wanted: CastTarget, owner: i64, target: PlayTarget) -> Option<bool> {
+    match (wanted, target) {
+        (_, PlayTarget::NoTarget)
+        | (CastTarget::Friendly | CastTarget::FriendlyMinion, PlayTarget::NonCharacter { .. })
+        | (CastTarget::FriendlyMinion, PlayTarget::Character { minion: false, .. }) => Some(false),
+        (_, PlayTarget::Character { controller, .. }) if owner > 0 && controller > 0 => {
+            Some(controller == owner)
+        }
+        (CastTarget::Enemy, PlayTarget::NonCharacter { controller })
+            if controller > 0 && owner > 0 && controller != owner =>
+        {
+            Some(false)
+        }
+        _ => None,
+    }
+}
+
 impl Tracker {
+    pub(super) fn specimen_jar_details(
+        &self,
+        side: MatchSide,
+        entity: i64,
+    ) -> Option<DynamicRelatedVM> {
+        use crate::card_id::SPECIMEN_JAR;
+
+        let contents = self
+            .cards
+            .get_by_dbf(*self.cs.script_data_num6.get(&entity)?)?;
+        if contents.id == SPECIMEN_JAR || contents.card_type.as_deref() != Some("MINION") {
+            return None;
+        }
+        let owner = self.related_player_id(side);
+        let on_board = self
+            .cs
+            .minions_in_play
+            .get(&entity)
+            .is_some_and(|minion| minion.card_id == SPECIMEN_JAR && minion.controller == owner);
+        if on_board
+            && self
+                .cs
+                .board
+                .get(&entity)
+                .is_some_and(|state| state.flags.silenced)
+        {
+            return None;
+        }
+        if owner <= 0
+            || (!on_board
+                && !self
+                    .identified_hand_cards(side)
+                    .into_iter()
+                    .any(|(id, card)| id == entity && card == SPECIMEN_JAR))
+        {
+            return None;
+        }
+        Some(DynamicRelatedVM {
+            kind: DynamicRelatedKind::Genpool,
+            title_key: Some("pop.linkedCard".to_owned()),
+            cards: vec![contents.to_lite()],
+            ..DynamicRelatedVM::default()
+        })
+    }
+
     /// 按打出时间线取最后、第一、本回合或上一回合的匹配牌。
     pub(super) fn timeline_cards(
         &self,
@@ -23,8 +89,6 @@ impl Tracker {
         filter: &GenPoolFilter,
         klass: Option<&str>,
     ) -> Option<Vec<CardData>> {
-        use crate::cards_db::pool_filter::CastTarget;
-        use crate::events::PlayTarget;
         let rest = GenPoolFilter {
             last_played: None,
             first_played: None,
@@ -55,6 +119,14 @@ impl Tracker {
         let mut ordered = Vec::new();
         let mut seen = IndexMap::new();
         let mut unresolved = Vec::new();
+        let cast_target = filter.cast_target.map(|target| {
+            let target_side = if target == CastTarget::Enemy {
+                other_side(side)
+            } else {
+                side
+            };
+            (target, self.related_player_id(target_side))
+        });
         for (index, (play, target)) in self.cs.play_timeline.records(casts).enumerate() {
             if play.side != side
                 || (filter.played_this_turn == Some(true) && play.turn != turn)
@@ -75,25 +147,11 @@ impl Tracker {
                 unresolved.push((index, card.id.clone()));
                 continue;
             };
-            if let Some(wanted) = filter.cast_target {
-                let owner = match wanted {
-                    CastTarget::Friendly => self.related_player_id(side),
-                    CastTarget::Enemy => self.related_player_id(other_side(side)),
-                };
-                match target {
-                    PlayTarget::NoTarget => continue,
-                    PlayTarget::NonCharacter { controller }
-                        if wanted == CastTarget::Friendly
-                            || (controller > 0 && owner > 0 && controller != owner) =>
-                    {
-                        continue
-                    }
-                    PlayTarget::Character { controller, .. } if owner > 0 => {
-                        if controller != owner {
-                            continue;
-                        }
-                    }
-                    _ => {
+            if let Some((wanted, owner)) = cast_target {
+                match cast_target_matches(wanted, owner, target) {
+                    Some(true) => {}
+                    Some(false) => continue,
+                    None => {
                         unresolved.push((index, card.id.clone()));
                         continue;
                     }
@@ -122,8 +180,11 @@ impl Tracker {
                 _ => None,
             };
         }
-        if strip_set_prefix(card_id) == crate::card_id::CHRONO_LORD_EPOCH {
-            // The history lists each play. Two same-name minions are two possible board targets.
+        if matches!(
+            strip_set_prefix(card_id),
+            crate::card_id::CHRONO_LORD_EPOCH | crate::card_id::LYNESSA_SUNSORROW
+        ) {
+            // Each play or cast is a separate occurrence, even for the same card id.
             return (complete && unresolved.is_empty())
                 .then(|| ordered.into_iter().map(|(_, card)| card).collect());
         }
@@ -392,7 +453,7 @@ impl Tracker {
     ) -> Option<Option<DynamicRelatedVM>> {
         // 霜之哀伤的附魔沿用旧版 `ICC_314t1e`（Trapped Soul），不是 `RLK_086e`
         let enchant = match strip_set_prefix(card_id) {
-            "EDR_494" => "EDR_494e",
+            crate::card_id::HUNGERING_ANCIENT => crate::card_id::HUNGERING_ANCIENT_FEED,
             "RLK_086" => "ICC_314t1e",
             _ => return None,
         };
@@ -420,12 +481,10 @@ impl Tracker {
 
     /// 按宿主收集附魔并经 `TAG_SCRIPT_DATA_NUM_1` 反查实体卡号：`ench_parent == host` 且
     /// `ench_cards == enchant_card_id` 的附魔，各取 `script_data_num1` 指向的实体，再从 `grave_entity_cards`
-    /// 取卡号。按附魔首次挂上的顺序、不去重。两张表只在附魔进墓地（`ENCHANTMENT → GRAVEYARD`）或 `ATTACHED`
-    /// 清零时删（`detach_enchant`），附魔去 `SETASIDE` / `REMOVEDFROMGAME` 不删——所以「留下的就是仍挂在
-    /// 宿主上的」只是近似，对 Firestone `ZONE == PLAY` 的判定是近似而非等价；霜之哀伤
-    /// 「附魔离场即不算」覆盖的是进墓地这条常见路径。
+    /// 取卡号。按附魔首次挂上的顺序、不去重。附魔进墓地、移出游戏或 `ATTACHED` 清零后从当前列表移除。
+    /// `SETASIDE` 的附魔可继续保留链接，所以相关集合和 Firestone `ZONE == PLAY` 的判断仍有区别。
     /// 任一附魔缺 NUM_1 或无法反查卡号时整块返回 None，不把残缺清单当成完整清单。
-    pub(super) fn enchant_linked_cards(
+    pub(in crate::tracker) fn enchant_linked_cards(
         &self,
         host_entity: i64,
         enchant_card_id: &str,
@@ -457,20 +516,56 @@ impl Tracker {
             .collect()
     }
 
-    /// 实体关联标签指向的那一张牌。
-    /// `None` = 不是这几张；`Some(None)` = 是，但没有实体 / 实体没带标签 / 卡库解析不到，整块不出
-    /// （Firestone 对缺标签的锤子退回「任意法术」池，这里不按卡文猜）。
-    /// 关联随实体走、不看控制方：实体与查询方的归属由详情入口校验（`detail_entity_matches`），这里不按同名卡猜实体。
+    /// 公开绑定优先显示标签指向的牌。锤子缺标签时可使用其同次公开施放的法术。
+    /// 外层 `Option` 表示此卡由实体关联逻辑处理。
     pub(super) fn entity_link_related(
         &self,
         card_id: &str,
+        side: MatchSide,
         entity_id: Option<i64>,
     ) -> Option<Option<DynamicRelatedVM>> {
-        let card = match strip_set_prefix(card_id) {
+        let source = strip_set_prefix(card_id);
+        let card = match source {
             // 1078：锤子要施放的法术 / 蛋要孵化的随从 / 学徒要施放的法术（值 = 关联牌 dbfId）
-            crate::card_id::ARCHAEDAS_HAMMER | "EDR_454t" | "TIME_704t" => entity_id
-                .and_then(|entity| self.cs.linked_dbf.get(&entity))
-                .and_then(|dbf| self.cards.get_by_dbf(*dbf)),
+            crate::card_id::ARCHAEDAS_HAMMER | "EDR_454t" | "TIME_704t" => {
+                let hammer = source == crate::card_id::ARCHAEDAS_HAMMER;
+                let dbf = entity_id
+                    .filter(|&entity| {
+                        !hammer
+                            || side == MatchSide::Me
+                            || self.opponent_hammer_was_equipped(entity, card_id)
+                    })
+                    .and_then(|entity| self.cs.linked_dbf.get(&entity));
+                let public_spell = entity_id
+                    .filter(|_| hammer && dbf.is_none() && self.cs.my_player_id > 0)
+                    .and_then(|entity| self.cs.history.archaedas_hammer_spells.get(&entity))
+                    .filter(|(controller, _)| {
+                        (*controller == self.cs.my_player_id) == (side == MatchSide::Me)
+                    })
+                    .and_then(|(_, id)| self.cards.get_by_alias(id))
+                    .filter(|card| card.card_type.as_deref() == Some("SPELL"));
+                if hammer
+                    && dbf.is_none()
+                    && public_spell.is_none()
+                    && entity_id.is_some_and(|entity| {
+                        self.detail_zone_entity_matches(entity, card_id, side)
+                    })
+                    && self.supports_opponent_creator_pool()
+                {
+                    let filter = GenPoolFilter {
+                        card_type: Some("SPELL".into()),
+                        any_class: Some(true),
+                        ..GenPoolFilter::default()
+                    };
+                    return Some(
+                        self.related_filter(card_id, &filter, side, entity_id)
+                            .filter(|pool| !pool.cards.is_empty()),
+                    );
+                }
+                dbf.and_then(|dbf| self.cards.get_by_dbf(*dbf))
+                    .or(public_spell)
+                    .filter(|card| !hammer || card.card_type.as_deref() == Some("SPELL"))
+            }
             // 4：光环要重放的那张牌的实体 → 卡号（查不到不猜）
             "EDR_259e1" => entity_id
                 .and_then(|entity| self.cs.linked_entity.get(&entity))
@@ -484,6 +579,21 @@ impl Tracker {
             cards: vec![card.to_lite()],
             ..DynamicRelatedVM::default()
         }))
+    }
+
+    fn opponent_hammer_was_equipped(&self, entity: i64, card_id: &str) -> bool {
+        self.cs.my_player_id > 0
+            && (self.cs.effects.get(&entity).is_some_and(|effect| {
+                effect.kind == EffectKind::Weapon
+                    && effect.card_id == card_id
+                    && effect.controller > 0
+                    && effect.controller != self.cs.my_player_id
+            }) || self
+                .cs
+                .history
+                .opp_last_play
+                .get(card_id)
+                .is_some_and(|play| play.entity_id == entity))
     }
 
     /// `TAG_SCRIPT_DATA_ENT_1` 指向的实体 → 卡号：先查牌库 / 手牌的已知身份（`known_card_id_of_entity`），再查

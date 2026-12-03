@@ -73,6 +73,9 @@ impl CardsDb for LinkDb {
     fn is_standard_set(&self, set: &str) -> bool {
         self.0.is_standard_set(set)
     }
+    fn arena_set_legality_at_build(&self, set: &str, game_build: Option<i64>) -> Option<bool> {
+        matches!(game_build, Some(256_589 | 258_741)).then_some(set == "CORE")
+    }
     fn bg_minions_by_tier(&self) -> hm_core::cards_db::BgMinionPool {
         self.0.bg_minions_by_tier()
     }
@@ -89,16 +92,22 @@ fn tracker() -> Tracker {
             .join("rules"),
     );
     assert!(rules.rule_data_issues().is_empty());
-    let db = MapCardsDb::from_cards([
+    let mut db = MapCardsDb::from_cards([
         named_card(3, "BE_055t", 132_338, "WEAPON"),
         named_card(3, "EDR_454t", 114_609, "MINION"),
         named_card(3, "TIME_704t", 122_590, "MINION"),
         named_card(3, "EDR_259e1", 116_020, "SPELL"),
         named_card(3, "TIME_EVENT_999t", 122_549, "SPELL"),
         named_card(3, "OTHER_GEN", 700, "SPELL"),
-        named_card(3, "SPELL_A", 564, "SPELL"),
+        CardData {
+            card_class: Some("MAGE".into()),
+            ..named_card(3, "SPELL_A", 564, "SPELL")
+        },
         named_card(3, "DRAGON_A", 122_500, "MINION"),
-        named_card(3, "SPELL_B", 777, "SPELL"),
+        CardData {
+            card_class: Some("DRUID".into()),
+            ..named_card(3, "SPELL_B", 777, "SPELL")
+        },
         named_card(3, "SPELL_C", 888, "SPELL"),
         named_card(4, "CATA_479t", 123141, "SPELL"),
         named_card(4, "CATA_479t2", 123142, "SPELL"),
@@ -107,6 +116,7 @@ fn tracker() -> Tracker {
         named_card(3, "TOK_C", 903, "SPELL"),
         named_card(3, "TOK_D", 904, "SPELL"),
     ]);
+    db.gen_pool = true;
     Tracker::new(Box::new(LinkDb(db)))
         .with_now(Box::new(|| 1_789_819_200_000))
         .with_rules(Box::new(rules))
@@ -156,15 +166,11 @@ fn want(list: &[&str]) -> Option<Vec<String>> {
 }
 
 /// 第 11 族：锤实体的 `DISPLAY_CARD_ON_MOUSEOVER` = 法术 dbfId → 悬停锤列那一张法术；独立 `TAG_CHANGE` 与定义块
-/// 里的数值写法（收尾补发）都认；随实体、不看查询方。
+/// 里的数值写法（收尾补发）都认；对手的公开装备也能查到。
 #[test]
 fn hammer_lists_the_spell_named_by_display_card_on_mouseover() {
     let mut t = tracker();
     let mut p = begun(&mut t, "+100 BE_055t\n:t=W\n:p=1\n:z=PLAY");
-    assert!(
-        ids(&t, "BE_055t", MatchSide::Me, Some(100)).is_none(),
-        "标签到达前不出"
-    );
     log(&mut t, &mut p, "@100 DISPLAY_CARD_ON_MOUSEOVER=564");
     assert_eq!(
         ids(&t, "BE_055t", MatchSide::Me, Some(100)),
@@ -182,12 +188,204 @@ fn hammer_lists_the_spell_named_by_display_card_on_mouseover() {
     );
 }
 
-/// 第 11 族反例：没有标签、没有实体、或 dbfId 在卡库里解析不到 → 整块不出，不退回「任意法术」池。
 #[test]
-fn hammer_without_a_resolvable_tag_shows_nothing() {
+fn opponent_hammer_keeps_the_chosen_spell_private_until_equip() {
+    for (game_type, format_type) in [
+        ("GT_RANKED", Some("FT_STANDARD")),
+        ("GT_RANKED", Some("FT_WILD")),
+        ("GT_ARENA", None),
+        ("GT_UNDERGROUND_ARENA", None),
+    ] {
+        let mut t = tracker();
+        let mut p = begun(&mut t, "+101 BE_055t\n:t=W\n:p=2\n:z=HAND");
+        feed(
+            &mut t,
+            vec![PowerEvent::GameMeta {
+                build_number: Some(258_741),
+                game_type: Some(game_type.into()),
+                format_type: format_type.map(str::to_owned),
+                scenario_id: None,
+            }],
+        );
+        log(&mut t, &mut p, "@101 DISPLAY_CARD_ON_MOUSEOVER=564");
+        let query = hm_contract::types::CardQueryContext {
+            side: MatchSide::Opp,
+            entity_id: Some(101),
+            match_started_at: t.match_started_at().unwrap(),
+        };
+
+        let pool = t
+            .card_related_context("BE_055t", Some(&query))
+            .dynamic
+            .expect("known hammer with an undisclosed spell");
+        assert_ne!(
+            pool.title_key.as_deref(),
+            Some("pop.linkedCard"),
+            "{game_type} {format_type:?}"
+        );
+        assert!(pool.cards.iter().any(|card| card.card_id == "SPELL_B"));
+
+        log(&mut t, &mut p, ">PLAY 101 0\n@101 z=PLAY\n.");
+        let equipped = t
+            .card_related_context("BE_055t", Some(&query))
+            .dynamic
+            .expect("publicly equipped hammer");
+        assert_eq!(equipped.title_key.as_deref(), Some("pop.linkedCard"));
+        assert_eq!(equipped.cards.len(), 1);
+        assert_eq!(equipped.cards[0].card_id, "SPELL_A");
+
+        log(&mut t, &mut p, "@101 z=GRAVEYARD");
+        assert_eq!(
+            ids(&t, "BE_055t", MatchSide::Opp, Some(101)),
+            want(&["SPELL_A"])
+        );
+    }
+}
+
+#[test]
+fn hammer_links_only_the_public_spell_resolved_by_its_own_trigger() {
+    let mut t = tracker();
+    let mut p = begun(
+        &mut t,
+        "+101 BE_055t\n:t=W\n:p=2\n:z=HAND\n+102 BE_055t\n:t=W\n:p=2\n:z=HAND",
+    );
+    feed(
+        &mut t,
+        vec![PowerEvent::GameMeta {
+            build_number: Some(258_741),
+            game_type: Some("GT_RANKED".into()),
+            format_type: Some("FT_STANDARD".into()),
+            scenario_id: None,
+        }],
+    );
+    let unresolved = |t: &Tracker, entity| {
+        let pool = related(t, "BE_055t", MatchSide::Opp, Some(entity)).unwrap();
+        assert_ne!(pool.title_key.as_deref(), Some("pop.linkedCard"));
+        assert!(pool.cards.iter().any(|c| c.card_id == "SPELL_B"));
+    };
+    unresolved(&t, 101);
+    log(&mut t, &mut p, ">PLAY 101 0\n@101 z=PLAY\n.");
+
+    // A wrong creator, an opposing spell, or a deeper unrelated trigger cannot establish the link.
+    for (spell, owner, creator, nested) in [
+        (201, 2, 102, false),
+        (202, 1, 101, false),
+        (203, 2, 101, true),
+    ] {
+        let inner = if nested { ">TRIGGER 102 0\n" } else { "" };
+        let close_inner = if nested { ".\n" } else { "" };
+        log(&mut t, &mut p, &format!(
+            ">TRIGGER 101 0\n{inner}+{spell} SPELL_B\n:t=S\n:p={owner}\n:CREATOR={creator}\n:z=SETASIDE\n\
+             @{spell} z=PLAY\n@{spell} REVEALED=1\n>POWER {spell} 0\n.\n{close_inner}."
+        ));
+        unresolved(&t, 101);
+    }
+
+    log(
+        &mut t,
+        &mut p,
+        ">TRIGGER 101 0\n>DEATHS 1 0\n@101 z=GRAVEYARD\n.\n\
+         +204 SPELL_A\n:t=S\n:p=2\n:CREATOR=101\n:CREATOR_DBID=132338\n:z=SETASIDE\n\
+         @204 z=PLAY\n@204 REVEALED=1\n>POWER 204 0",
+    );
+    unresolved(&t, 102);
+    log(&mut t, &mut p, ".\n.");
+    assert_eq!(
+        ids(&t, "BE_055t", MatchSide::Opp, Some(101)),
+        want(&["SPELL_A"])
+    );
+    let played = hm_contract::types::CardQueryContext {
+        side: MatchSide::Opp,
+        entity_id: None,
+        match_started_at: t.match_started_at().unwrap(),
+    };
+    let result = t
+        .opponent_row_details("BE_055t", Some(&played))
+        .dynamic
+        .unwrap();
+    assert_eq!(result.title_key.as_deref(), Some("pop.linkedCard"));
+    assert_eq!(
+        result
+            .cards
+            .iter()
+            .map(|card| card.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["SPELL_A"]
+    );
+    assert!(related(&t, "BE_055t", MatchSide::Me, Some(101)).is_none());
+    unresolved(&t, 102);
+
+    log(&mut t, &mut p, "@101 DISPLAY_CARD_ON_MOUSEOVER=777");
+    assert_eq!(
+        ids(&t, "BE_055t", MatchSide::Opp, Some(101)),
+        want(&["SPELL_B"])
+    );
+}
+
+#[test]
+fn hammer_candidates_require_a_known_entity_and_supported_format() {
+    let cases = [
+        ("GT_RANKED", Some("FT_STANDARD"), true, true),
+        ("GT_RANKED", Some("FT_WILD"), true, true),
+        ("GT_ARENA", None, true, true),
+        ("GT_UNDERGROUND_ARENA", None, true, true),
+        ("GT_ARENA", None, false, false),
+        ("GT_UNDERGROUND_ARENA", None, false, false),
+        ("GT_TAVERNBRAWL", Some("FT_WILD"), true, false),
+    ];
+    for (game_type, format_type, known_build, expected) in cases {
+        let mut t = tracker();
+        let mut p = begun(
+            &mut t,
+            "+100 BE_055t\n:t=W\n:p=1\n:z=PLAY\n+101 BE_055t\n:t=W\n:p=2\n:z=HAND",
+        );
+        feed(
+            &mut t,
+            vec![PowerEvent::GameMeta {
+                build_number: known_build.then_some(256_589),
+                game_type: Some(game_type.into()),
+                format_type: format_type.map(str::to_owned),
+                scenario_id: None,
+            }],
+        );
+        for (side, entity) in [(MatchSide::Me, 100), (MatchSide::Opp, 101)] {
+            let pool = related(&t, "BE_055t", side, Some(entity));
+            assert_eq!(pool.is_some(), expected, "{game_type} {side:?}");
+            let query = hm_contract::types::CardQueryContext {
+                side,
+                entity_id: Some(entity),
+                match_started_at: t.match_started_at().unwrap(),
+            };
+            assert_eq!(
+                t.card_related_context("BE_055t", Some(&query)).dynamic,
+                pool
+            );
+            if let Some(pool) = pool {
+                assert_eq!(pool.kind, DynamicRelatedKind::Genpool);
+                assert_ne!(pool.title_key.as_deref(), Some("pop.linkedCard"));
+                assert!(pool
+                    .cards
+                    .iter()
+                    .all(|c| c.card_type.as_deref() == Some("SPELL")));
+                for id in ["SPELL_A", "SPELL_B"] {
+                    assert!(pool.cards.iter().any(|c| c.card_id == id));
+                }
+            }
+        }
+        assert!(related(&t, "BE_055t", MatchSide::Opp, Some(100)).is_none());
+        assert!(related(&t, "BE_055t", MatchSide::Me, None).is_none());
+        log(&mut t, &mut p, "@100 DISPLAY_CARD_ON_MOUSEOVER=777");
+        assert_eq!(
+            ids(&t, "BE_055t", MatchSide::Me, Some(100)),
+            want(&["SPELL_B"])
+        );
+    }
+}
+
+#[test]
+fn hammer_without_a_resolvable_spell_link_does_not_infer_the_binding() {
     let mut t = tracker();
     let mut p = begun(&mut t, "+100 BE_055t\n:t=W\n:p=1\n:z=PLAY");
-    assert!(related(&t, "BE_055t", MatchSide::Me, Some(100)).is_none());
     assert!(
         related(&t, "BE_055t", MatchSide::Me, None).is_none(),
         "没有实体就不能按同名卡猜"
@@ -197,6 +395,8 @@ fn hammer_without_a_resolvable_tag_shows_nothing() {
         related(&t, "BE_055t", MatchSide::Me, Some(100)).is_none(),
         "卡库解析不到的 dbfId 不出"
     );
+    log(&mut t, &mut p, "@100 DISPLAY_CARD_ON_MOUSEOVER=122500");
+    assert!(related(&t, "BE_055t", MatchSide::Me, Some(100)).is_none());
     assert!(
         related(&t, "BE_055t", MatchSide::Me, Some(555)).is_none(),
         "别的实体没有标签"

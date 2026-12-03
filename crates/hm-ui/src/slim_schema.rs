@@ -261,7 +261,6 @@ macro_rules! slim_schema {
             [pub struct MainSettings]
             {
             pub overlay_enabled: bool => [req];
-            pub overlay_preview: bool => [req];
             pub overlay_opacity: f64 => [req];
             pub counter_modes: CounterModes => [req: counter_modes];
             pub show_session: bool => [req];
@@ -451,8 +450,6 @@ macro_rules! slim_schema {
             pub overlay_pos_streamer_mask: OverlayRatioPos => [req: overlay_ratio_pos];
             /// 主播遮罩（战棋）位置：`streamer`
             pub overlay_pos_streamer_mask_bg: OverlayRatioPos => [req: overlay_ratio_pos];
-            /// 预览模式：`layout`、`phase`、`streamer`
-            pub overlay_preview: bool => [req];
             /// 缩放：`layout`、`phase`、`arena/stage`、`stage/{mulligan, hand_markers}`
             pub overlay_scale: f64 => [req];
             /// 卡组面板尺寸：`layout`、`tools_pop`、`deck/header`
@@ -506,7 +503,7 @@ macro_rules! slim_schema {
     (OvlMemReader, $mode:ident [$($args:tt)*]) => {
         $crate::slim_schema::slim_fields!(@$mode [$($args)*]
             [
-                /// `hs.memReader` 的悬浮层精简结构（契约 `MemReaderVM` 只取悬停卡）。
+                /// `hs.memReader` 的悬浮层精简结构（悬停卡与竞技场当前可见候选）。
                 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
                 #[cfg_attr(test, derive(serde::Serialize))]
                 #[serde(rename_all = "camelCase")]
@@ -515,6 +512,8 @@ macro_rules! slim_schema {
             {
             /// 炉石窗口当前悬停卡：`zoom`（内存读卡悬停协同高亮）
             pub hover_card_id: Option<String> => [opt];
+            pub arena_choices: Option<Vec<String>> => [opt];
+            pub arena_package_popup: Option<Vec<String>> => [opt];
             pub hover_context: Option<hm_contract::types::CardQueryContext> => [opt: card_query_context];
             pub hover_anchor: Option<[f64; 2]> => [opt];
             }

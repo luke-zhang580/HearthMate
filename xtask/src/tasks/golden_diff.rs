@@ -1843,16 +1843,19 @@ mod tests {
         git(&origin, &["add", "--", MARKER_SCRIPT, ALLOW, VM])?;
         git(&origin, &["commit", "-m", "Follow-up after marker removal"])?;
 
-        let origin_url = format!("file://{}", origin.display());
+        // Windows 上 canonicalize() 返回 `\\?\C:\...` 逐字前缀，Git for Windows 在 file:// URL
+        // 和目标工作树路径参数里均拒绝该前缀：转成标准 file:///C:/... 并在 `&base` 下用相对名克隆。
+        let origin_raw = origin.to_str().expect("UTF-8 路径");
+        let origin_url = if let Some(stripped) = origin_raw.strip_prefix(r"\\?\") {
+            format!("file:///{}", stripped.replace('\\', "/"))
+        } else if cfg!(windows) {
+            format!("file:///{}", origin_raw.replace('\\', "/"))
+        } else {
+            format!("file://{origin_raw}")
+        };
         git(
             &base,
-            &[
-                "clone",
-                "--depth",
-                "1",
-                origin_url.as_str(),
-                shallow.to_str().expect("UTF-8 路径"),
-            ],
+            &["clone", "--depth", "1", origin_url.as_str(), "shallow"],
         )?;
         assert!(is_shallow_repository(&shallow));
 

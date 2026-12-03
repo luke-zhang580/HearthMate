@@ -86,6 +86,7 @@ fn tag(
 ) -> PowerEvent {
     PowerEvent::EntityTag {
         pending_two_mana_cancelled: false,
+        cached_cost: false,
         entity_id,
         controller,
         card_id: card_id.into(),

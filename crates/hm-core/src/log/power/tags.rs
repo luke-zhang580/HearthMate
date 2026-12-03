@@ -8,6 +8,7 @@ use super::*;
 /// `tag_by_alias` 两种写法都认：日志对同一标签混用名字与数值时两种写法各存一份，并进入口会改变读到的值。
 pub(super) fn stored_tag_name(tag: &str, bg: bool) -> &str {
     match tag {
+        "202" => "CARDTYPE",
         "CANT_PLAY" | "231" if !bg => "COUNTER",
         "340" => "COUNTER",
         "398" if !bg => "NUM_FRIENDLY_MINIONS_THAT_DIED_THIS_TURN",
@@ -18,13 +19,19 @@ pub(super) fn stored_tag_name(tag: &str, bg: bool) -> &str {
         "379" if !bg => "CANT_BE_TARGETED_BY_BATTLECRIES",
         "28" => "MAXHANDSIZE",
         "326" if !bg => "HEALING_DOES_DAMAGE",
+        "291" | "CURRENT_SPELLPOWER" if !bg => "CURRENT_SPELLPOWER_BASE",
+        "2258" | "CURRENT_TEMP_SPELLPOWER_BASE" if !bg => "CURRENT_TEMP_SPELLPOWER",
         "958" if !bg => "AMOUNT_HEALED_THIS_GAME",
         "267" => "CARD_TARGET",
         "386" if !bg => "POWERED_UP",
+        "40" if !bg => "ATTACHED",
         "313" => "CREATOR",
         "385" => "DISPLAYED_CREATOR",
+        "3433" => "CREATED_BY_MINIATURIZE",
+        "3434" => "CREATED_BY_GIGANTIFY",
         "515" => "ADDITIONAL_PLAY_REQS_1",
         "3630" if !bg => crate::card_id::TEMPORARY_TAG,
+        "262" => "LINKED_ENTITY",
         "1565" => "COPIED_FROM_ENTITY_ID",
         "2088" => "COIN_CARD",
         "2353" => "LOCATION_ACTION_COOLDOWN",
@@ -40,8 +47,29 @@ pub(super) fn stored_tag_name(tag: &str, bg: bool) -> &str {
         "269" => "NUM_CARDS_PLAYED_THIS_TURN",
         "399" => "NUM_CARDS_DRAWN_THIS_TURN",
         "394" => "NUM_TIMES_HERO_POWER_USED_THIS_GAME",
+        "2363" if !bg => crate::events::RELIC_IMPROVEMENTS_TAG,
         "245" => "CANT_BE_ATTACKED",
         "448" => "UNTOUCHABLE",
+        // 构筑与竞技场的同一战斗状态可由数字或文本标签更新。
+        "188" if !bg => "SILENCED",
+        "189" if !bg => "WINDFURY",
+        "190" if !bg => "TAUNT",
+        "191" if !bg => "STEALTH",
+        "194" if !bg => "DIVINE_SHIELD",
+        "197" if !bg => "CHARGE",
+        "217" if !bg => "DEATHRATTLE",
+        "227" if !bg => "CANT_ATTACK",
+        "240" if !bg => "IMMUNE",
+        "260" if !bg => "FROZEN",
+        "363" if !bg => "POISONOUS",
+        "373" if !bg => "IMMUNE_WHILE_ATTACKING",
+        "685" if !bg => "LIFESTEAL",
+        "791" if !bg => "RUSH",
+        "1085" if !bg => "REBORN",
+        "1207" if !bg => "MEGA_WINDFURY",
+        "1211" if !bg => "ELUSIVE",
+        "1518" if !bg => "DORMANT",
+        "2853" if !bg => "VENOMOUS",
         "37" => "PROPOSED_DEFENDER",
         "36" => "DEFENDING",
         "271" => "NUM_TURNS_IN_PLAY",
@@ -66,6 +94,10 @@ pub(super) fn stored_tag_name(tag: &str, bg: bool) -> &str {
         "4240" => "SHATTERED",
         "3070" => "FORGE_REVEALED",
         "534" => "QUEST_PROGRESS",
+        "4527" => "CTHUN_ABILITY1_USED",
+        "4760" => "CTHUN_ABILITY2_USED",
+        "4769" => "CTHUN_ABILITY3_USED",
+        "4770" => "CTHUN_ABILITY4_USED",
         "535" => "QUEST_PROGRESS_TOTAL",
         "4914" => "BACON_OLD_GOD_ATTACK",
         "4915" => "BACON_OLD_GOD_HEALTH",
@@ -286,6 +318,11 @@ struct TagCtx<'a> {
     log_time: Option<&'a str>,
 }
 
+pub(super) enum TagSource<'a> {
+    Log(Option<&'a str>),
+    OmittedZero,
+}
+
 impl PowerLogParser {
     pub(super) fn apply_tag(
         &mut self,
@@ -293,13 +330,59 @@ impl PowerLogParser {
         tag: &str,
         value: &str,
         silent_zone: bool,
-        log_time: Option<&str>,
+        source: TagSource<'_>,
     ) {
+        let log_time = match source {
+            TagSource::Log(time) => time,
+            TagSource::OmittedZero => None,
+        };
         let raw_tag = tag;
-        let tag = if tag == "3" && self.card_id_str(id) == crate::card_id::GODFREY_ATLAS {
-            "TAG_SCRIPT_DATA_NUM_2"
+        let tag = match tag {
+            "2" if matches!(
+                self.card_id_str(id),
+                crate::card_id::ULUU
+                    | crate::card_id::INFEST_THE_SCULLERY
+                    | crate::card_id::EMERALD_PORTAL
+                    | crate::card_id::FOLLOW_PLAYER_ENCHANT
+                    | crate::card_id::COLOSSUS_OF_THE_COLD
+                    | crate::card_id::BOTTLED_LIGHTBUGS
+                    | "JAIL_732"
+                    | "MEND_100t"
+                    | "YOG_514"
+                    | "SW_035"
+            ) =>
+            {
+                "TAG_SCRIPT_DATA_NUM_1"
+            }
+            "3" if matches!(
+                self.card_id_str(id),
+                crate::card_id::GODFREY_ATLAS
+                    | crate::card_id::METROGNOME
+                    | crate::card_id::ULUU
+                    | crate::card_id::FOLLOW_PLAYER_ENCHANT
+                    | crate::card_id::KILJAEDEN_PORTAL
+            ) =>
+            {
+                "TAG_SCRIPT_DATA_NUM_2"
+            }
+            _ => stored_tag_name(tag, self.is_bg()),
+        };
+        let value = if tag == "CARDTYPE" {
+            match value {
+                "0" => "INVALID",
+                "1" => "GAME",
+                "2" => "PLAYER",
+                "3" => "HERO",
+                "4" => "MINION",
+                "5" => "SPELL",
+                "6" => "ENCHANTMENT",
+                "7" => "WEAPON",
+                "10" => "HERO_POWER",
+                "39" => "LOCATION",
+                _ => value,
+            }
         } else {
-            stored_tag_name(tag, self.is_bg())
+            value
         };
         if let Some(definition) = self
             .pending_entity
@@ -309,7 +392,29 @@ impl PowerLogParser {
             definition.zero_fill_seen |= zero_fill_bit(tag);
         }
         let (old, count_changed) = self.set_tag_tracked(id, tag, value);
+        if matches!(tag, "TAG_SCRIPT_DATA_NUM_1" | "TAG_SCRIPT_DATA_NUM_2") {
+            self.note_uluu_choice_tag(id, tag);
+        }
+        if tag == "COST" && !self.is_bg() {
+            self.mark_omitted_cost(id, matches!(source, TagSource::OmittedZero));
+            self.pending_cost_reads.insert(id);
+            if strict_int(value).is_some_and(|value| value >= 0) {
+                self.note_whispers_cost_read(id);
+            }
+        }
+        if matches!(tag, "DAMAGE" | "LAST_AFFECTED_BY")
+            && !silent_zone
+            && !self.is_entity_definition(id)
+        {
+            self.note_sabretooth_damage_tag(id, tag, value, old.as_deref());
+        }
         self.apply_tag_pre_hooks(id, raw_tag, tag, value, old.as_deref(), silent_zone);
+        if matches!(tag, "ZONE" | "ATTACHED" | "CREATOR" | "CONTROLLER")
+            && old.as_deref() != Some(value)
+            && !self.is_entity_definition(id)
+        {
+            self.observe_demonic_finale(id);
+        }
         let targeting = crate::markers::TARGETING_RESTRICTIONS.contains(&tag);
         if self.is_bg() && (targeting || CONSTRUCTED_KEYWORD_TAGS.contains(&tag)) {
             return;
@@ -333,6 +438,18 @@ impl PowerLogParser {
         if let Some((name, forward)) = be_tag_name(tag) {
             self.note_be_tag_form(id, raw_tag, name);
             if forward {
+                if value == "1" && old.as_deref() != Some("1") && !self.is_entity_definition(id) {
+                    if let Some(ability) = crate::card_id::cthun_ability_index(name) {
+                        let pid = self.player_id_of_entity(id);
+                        let pid = if pid > 0 {
+                            pid
+                        } else {
+                            self.tag_int(id, "CONTROLLER")
+                        };
+                        self.note_cthun_ability_tag(pid, ability);
+                    }
+                    self.note_primus_rune(id, name);
+                }
                 self.forward_be_tag(id, name, value);
                 return;
             }
@@ -353,6 +470,45 @@ impl PowerLogParser {
         );
     }
 
+    fn mark_omitted_cost(&mut self, id: i64, omitted: bool) {
+        if self
+            .entities
+            .get(&id)
+            .is_some_and(|entity| entity.omitted_cost != omitted)
+        {
+            if let Some(entity) = self.entity_mut(id) {
+                entity.omitted_cost = omitted;
+            }
+        }
+    }
+
+    fn note_primus_rune(&mut self, id: i64, tag: &str) {
+        let rune = match tag {
+            "TITAN_ABILITY_USED_1" => 1,
+            "TITAN_ABILITY_USED_2" => 2,
+            "TITAN_ABILITY_USED_3" => 4,
+            _ => return,
+        };
+        if self.is_bg()
+            || self.in_game_reset()
+            || self.synthesized_snapshot_active
+            || self.card_id_str(id) != crate::card_id::THE_PRIMUS
+            || self.tag_of(id, "ZONE") != Some("PLAY")
+        {
+            return;
+        }
+        let controller = self.controller_of(id);
+        if let Some(play) = self.play_stack.last_mut().filter(|play| {
+            play.block_type == BlockType::Play
+                && play.entity_id == id
+                && !play.root_hand_play
+                && controller > 0
+                && play.actor_controller == controller
+        }) {
+            play.card_mut().primus_runes_used |= rune;
+        }
+    }
+
     fn apply_tag_pre_hooks(
         &mut self,
         id: i64,
@@ -362,6 +518,15 @@ impl PowerLogParser {
         old: Option<&str>,
         silent_zone: bool,
     ) {
+        // A later ordinary Freeze or a return to play cannot reuse the old spell requirement.
+        if self.card_id_str(id) == crate::card_id::COLOSSUS_OF_THE_COLD
+            && ((tag == "ZONE" && old == Some("PLAY") && value != "PLAY")
+                || matches!((tag, value), ("FROZEN", "0") | ("SILENCED", "1")))
+        {
+            if let Some(entity) = self.entity_mut(id) {
+                entity.tags.shift_remove("TAG_SCRIPT_DATA_NUM_1");
+            }
+        }
         if matches!(raw_tag, "POWERED_UP" | "386")
             && !self.synthesized_snapshot_active
             && self.pending_entity.as_ref().is_some_and(|def| {
@@ -371,14 +536,14 @@ impl PowerLogParser {
                     && !def.synthesized_snapshot
                     && !def.identity_changed
             })
-            && crate::card_id::strip_set_prefix(self.card_id_str(id)) == "RLK_834"
+            && crate::card_id::powered_discover_cost_delta(self.card_id_str(id)).is_some()
         {
             if let Some(play) = self
                 .play_stack
                 .last_mut()
                 .filter(|f| f.block_type == BlockType::Play && f.entity_id == id)
             {
-                play.card_mut().vizier_discount_active = value == "1";
+                play.card_mut().discover_discount_active = value == "1";
             }
         }
         // Some public logs show only the new shifting enchantment inside the hand
@@ -406,14 +571,15 @@ impl PowerLogParser {
                 }
             }
         }
-        if tag == "ARMOR"
-            && !silent_zone
-            && self
+        if tag == "ARMOR" && !silent_zone {
+            self.note_lavagorger_armor(id, old, value);
+            if self
                 .play_stack
                 .last()
                 .is_some_and(|f| f.card().ivory_discovery.is_some())
-        {
-            self.note_ivory_rook_armor(id, old, value);
+            {
+                self.note_ivory_rook_armor(id, old, value);
+            }
         }
         if matches!(tag, "ZONE" | "CONTROLLER")
             && old.is_some_and(|prior| prior != value)
@@ -460,6 +626,32 @@ impl PowerLogParser {
         }
     }
 
+    pub(super) fn observe_demonic_finale(&mut self, enchant: i64) {
+        if self.card_id_str(enchant) != "ETC_083e"
+            || self.is_bg()
+            || self.synthesized_snapshot_active
+            || self.in_game_reset()
+            || self.tag_of(enchant, "ZONE") != Some("PLAY")
+        {
+            return;
+        }
+        let source = self.tag_int(enchant, "CREATOR");
+        let target = self.tag_int(enchant, "ATTACHED");
+        let controller = self.controller_of(enchant);
+        if self.card_id_str(source) == "ETC_083"
+            && target > 0
+            && controller > 0
+            && self.controller_of(target) == controller
+            && self.controller_of(source) == controller
+        {
+            self.emit(PowerEvent::DemonicDynamicsFinale {
+                source,
+                target,
+                controller,
+            });
+        }
+    }
+
     fn dispatch_tag(&mut self, id: i64, tag: &str, value: &str, ctx: TagCtx<'_>) {
         let TagCtx {
             old,
@@ -496,11 +688,13 @@ impl PowerLogParser {
             | "NUM_CARDS_DRAWN_THIS_TURN"
             | "NUM_FRIENDLY_MINIONS_THAT_DIED_THIS_TURN"
             | "NUM_TIMES_HERO_POWER_USED_THIS_GAME"
+            | crate::events::RELIC_IMPROVEMENTS_TAG
             | "HEALING_DOES_DAMAGE"
             | "MULLIGAN_STATE"
             | "TEAM_ID"
             | "FATIGUE"
             | "CURRENT_SPELLPOWER_BASE"
+            | "CURRENT_TEMP_SPELLPOWER"
             | "SPELLPOWER_DOUBLE"
             | "INVOKE_COUNTER"
             | "CTHUN_ATTACK_BUFF"
@@ -588,6 +782,23 @@ impl PowerLogParser {
             | "COIN_CARD" => self.note_constructed_entity_tag(id, tag, value),
             _ => self.apply_entity_state_tag(id, tag, value, old),
         }
+        if !self.is_entity_definition(id)
+            && matches!(
+                tag,
+                "TAG_SCRIPT_DATA_NUM_1"
+                    | "TAG_SCRIPT_DATA_NUM_2"
+                    | "ZONE"
+                    | "CREATOR"
+                    | "CREATOR_DBID"
+                    | "DISPLAYED_CREATOR"
+                    | "ATTACHED"
+                    | "CONTROLLER"
+            )
+            && (self.card_id_str(id) == crate::card_id::FOLLOW_PLAYER_ENCHANT
+                || !self.pending_follow_markers.is_empty())
+        {
+            self.resolve_follow_markers(id);
+        }
     }
 
     fn apply_player_misc_tag(
@@ -599,6 +810,23 @@ impl PowerLogParser {
         silent_zone: bool,
     ) {
         match tag {
+            crate::events::RELIC_IMPROVEMENTS_TAG if !self.is_bg() => {
+                let player_id = self.player_id_of_entity(id);
+                if let Some(count) = strict_int(value).filter(|count| player_id > 0 && *count >= 0)
+                {
+                    if !silent_zone
+                        && !self.is_entity_definition(id)
+                        && count > old.and_then(strict_int).unwrap_or(0)
+                    {
+                        self.mark_relic_progress(player_id, RelicProgress::ReportedTotal);
+                    }
+                    self.emit(PowerEvent::PlayerTag {
+                        player_id,
+                        tag: tag.to_owned(),
+                        value: count,
+                    });
+                }
+            }
             "NUM_RESOURCES_SPENT_THIS_GAME" => {
                 if !silent_zone && !self.is_entity_definition(id) {
                     if let Some(amount) = strict_int(value).filter(|amount| *amount >= 0) {
@@ -708,11 +936,21 @@ impl PowerLogParser {
             // SPELLPOWER_DOUBLE 生效时这里仍是未翻倍的合计。
             "CURRENT_SPELLPOWER_BASE" => {
                 let pid = self.player_id_of_entity(id);
-                if pid != 0 {
+                if let Some(base) = strict_int(value).filter(|_| pid != 0) {
                     self.emit(PowerEvent::PlayerTag {
                         player_id: pid,
                         tag: "CURRENT_SPELLPOWER".to_owned(),
-                        value: int_or_zero(value),
+                        value: base,
+                    });
+                }
+            }
+            "CURRENT_TEMP_SPELLPOWER" => {
+                let pid = self.player_id_of_entity(id);
+                if let Some(temporary) = strict_int(value).filter(|_| pid != 0 && !self.is_bg()) {
+                    self.emit(PowerEvent::PlayerTag {
+                        player_id: pid,
+                        tag: tag.to_owned(),
+                        value: temporary,
                     });
                 }
             }
@@ -741,11 +979,12 @@ impl PowerLogParser {
         silent_zone: bool,
     ) {
         if tag == "DISPLAYED_CREATOR" {
-            if !silent_zone
-                && !self.is_entity_definition(id)
-                && self.tag_of(id, "ZONE") == Some("DECK")
-            {
-                self.note_deck_transform_target(id, value);
+            if let Some(source) = strict_int(value).filter(|_| {
+                !silent_zone
+                    && !self.is_entity_definition(id)
+                    && self.tag_of(id, "ZONE") == Some("DECK")
+            }) {
+                self.note_deck_transform_target(id, source);
             }
             if let Some(frame) = self.play_stack.last_mut() {
                 let frame_entity = frame.entity_id;
@@ -762,6 +1001,18 @@ impl PowerLogParser {
                 return;
             }
             if !silent_zone && !self.is_entity_definition(id) {
+                if self.tag_of(id, "ZONE") == Some("DECK")
+                    && old.and_then(strict_int).is_some_and(|entity| {
+                        let source = self.card_id_str(entity);
+                        crate::card_id::creates_on_own_deck_top(source)
+                            || crate::card_id::strip_set_prefix(source)
+                                == crate::card_id::MERCH_SELLER
+                    })
+                {
+                    // Even an unrelated replacement creator invalidates the old placement.
+                    self.emit_entity_tag(id, tag, value);
+                    return;
+                }
                 self.note_scion_pick(id, value);
                 self.note_hand_spell_replacement(id, value);
             }
@@ -802,6 +1053,7 @@ impl PowerLogParser {
                         .unwrap_or(self.last_turn);
                     if self.last_turn != previous_turn {
                         self.pending_bribe_copies.clear();
+                        self.completed_attack_copy = None;
                     }
                     self.emit_turn();
                 }
@@ -809,6 +1061,9 @@ impl PowerLogParser {
             "CURRENT_PLAYER" => {
                 let pid = self.player_id_of_entity(id);
                 if pid != 0 && value == "1" {
+                    if self.current_player_id != pid {
+                        self.completed_attack_copy = None;
+                    }
                     self.current_player_id = pid;
                     self.emit_turn();
                 }
@@ -832,6 +1087,9 @@ impl PowerLogParser {
                 }
             }
             "STEP" => {
+                if id == self.game_entity_id && old != Some(value) && !silent_zone {
+                    self.completed_attack_copy = None;
+                }
                 if id == self.game_entity_id
                     && value == "MAIN_END"
                     && old != Some(value)
@@ -852,6 +1110,7 @@ impl PowerLogParser {
                 self.apply_step_tag(id, value);
             }
             "STATE" if value == "COMPLETE" && id == self.game_entity_id => {
+                self.completed_attack_copy = None;
                 self.emit_game_over(log_time);
             }
             _ => {}
@@ -940,6 +1199,7 @@ impl PowerLogParser {
                     {
                         proxy.linked_target = strict_int(value).filter(|entity| *entity > 0);
                     }
+                    self.resolve_sphere_choice(id, false);
                 }
                 self.emit_entity_tag(id, tag, value);
             }
@@ -953,9 +1213,7 @@ impl PowerLogParser {
             "POWERED_UP" if !self.is_bg() && matches!(value, "0" | "1") => {
                 if let Some(def) = self.pending_entity.as_mut().filter(|def| def.id == id) {
                     def.powered_up = Some(value == "1");
-                } else if self.tag_of(id, "ZONE") == Some("HAND")
-                    && crate::card_id::has_hand_power_flag(self.card_id_str(id))
-                {
+                } else if self.tracks_powered_up(id) {
                     self.emit_named_entity_tag(id, tag, value);
                 }
             }
@@ -968,6 +1226,7 @@ impl PowerLogParser {
                 self.emit_named_entity_tag(id, tag, value);
             }
             "TAG_SCRIPT_DATA_NUM_1" => {
+                self.capture_defined_lightbug_count(id, value);
                 if self.card_id_str(id) == crate::card_id::DELICIOUS_CHEESE {
                     if let Some(play) = self
                         .play_stack
@@ -1014,6 +1273,8 @@ impl PowerLogParser {
                     || (!self.is_bg() && matches!(self.tag_of(id, "ZONE"), Some("PLAY" | "DECK")))
                 {
                     self.emit_entity_tag(id, tag, value);
+                } else {
+                    self.pending_cost_reads.shift_remove(&id);
                 }
             }
             "PREMIUM" => {
@@ -1021,6 +1282,7 @@ impl PowerLogParser {
                 // 注意：这一支**不带** cardType / zone（金标口径的事件形状）。
                 let ev = PowerEvent::EntityTag {
                     pending_two_mana_cancelled: false,
+                    cached_cost: false,
                     entity_id: id,
                     controller: self.tag_int(id, "CONTROLLER"),
                     card_id: self.card_id_of(id),
@@ -1072,7 +1334,17 @@ impl PowerLogParser {
             }
             // 生命 DAMAGE 的增量不是「受到伤害」：护甲换血、设定生命值（阿莱克丝塔萨）也会推高它。
             // 受到伤害只认 `Meta=DAMAGE`（handle_meta_line）。
-            "DAMAGE" => self.emit_combat_tag(id, tag, value),
+            "DAMAGE" => {
+                if self.sphere_choice.is_some_and(|choice| choice.weapon == id)
+                    && !self.is_entity_definition(id)
+                    && strict_int(value).is_some_and(|damage| {
+                        damage == old.and_then(strict_int).unwrap_or(0).saturating_add(1)
+                    })
+                {
+                    self.resolve_sphere_choice(id, true);
+                }
+                self.emit_combat_tag(id, tag, value);
+            }
             "HEALTH" | "ARMOR" | "ATK" | "TAUNT" | "DIVINE_SHIELD" | "POISONOUS" | "VENOMOUS"
             | "WINDFURY" | "MEGA_WINDFURY" | "CLEAVE" | "REBORN" | "DEATHRATTLE" | "STEALTH"
             | "FROZEN" | "DORMANT" | "LIFESTEAL" | "SILENCED" | "IMMUNE" | "CANT_ATTACK"
@@ -1171,6 +1443,7 @@ impl PowerLogParser {
             } else if self.mulligan_phase && value != "BEGIN_MULLIGAN" {
                 self.mulligan_phase = false;
                 self.mulligan_choice_by_player.clear();
+                self.unnamed_mulligan_owners.clear();
                 self.emit(PowerEvent::Mulligan { active: false });
             }
         }
@@ -1196,6 +1469,37 @@ impl PowerLogParser {
     ) {
         if silent_zone || old == Some(value) {
             return;
+        }
+        if !self.is_bg()
+            && value == "DECK"
+            && old == Some("HAND")
+            && !self.pending_cost_reads.contains(&id)
+        {
+            // Returning to deck clears the old hand enchantments. A cost reported
+            // in the new definition is still pending and must survive this move.
+            if let Some(entity) = self.entity_mut(id) {
+                entity.tags.shift_remove("COST");
+            }
+        }
+        if value == "PLAY" && self.card_id_str(id) == "GBL_003e" {
+            let target = self.tag_int(id, "ATTACHED");
+            if let Some(frame) = self
+                .play_stack
+                .last_mut()
+                .filter(|frame| frame.block_type == BlockType::Power)
+            {
+                let card = frame.card_mut();
+                if !card.gbl_discount_candidates.contains(&id) {
+                    card.gbl_discount_candidates.push(id);
+                }
+                if let Some(choice) = card.hand_choices.iter_mut().find(|c| {
+                    crate::card_id::strip_set_prefix(&c.source_card) == "WW_404"
+                        && c.entered_hand
+                        && c.selected == Some(target)
+                }) {
+                    choice.discount_enchantment = Some(id);
+                }
+            }
         }
         if value == "HAND" && matches!(old, None | Some("SETASIDE" | "CREATED")) {
             self.note_trust_fall_hand(id);
@@ -1353,7 +1657,7 @@ impl PowerLogParser {
             return;
         }
         for tag in zero_fill_tags(omitted) {
-            self.apply_tag(id, tag, "0", is_create, None);
+            self.apply_tag(id, tag, "0", is_create, TagSource::OmittedZero);
         }
     }
 
@@ -1367,7 +1671,7 @@ impl PowerLogParser {
         for (id, omitted) in queued {
             for tag in zero_fill_tags(omitted) {
                 if self.tag_of(id, tag).is_none() {
-                    self.apply_tag(id, tag, "0", false, None);
+                    self.apply_tag(id, tag, "0", false, TagSource::OmittedZero);
                 }
             }
         }
@@ -1479,6 +1783,9 @@ impl PowerLogParser {
         }
         if !is_hero && !(card_type.as_deref() == Some("MINION") && attacker.is_some()) {
             return;
+        }
+        if let Some(attacker) = attacker.filter(|_| card_type.as_deref() == Some("MINION")) {
+            self.note_sabretooth_combat_damage(attacker, id, amount);
         }
         let (attacker_entity_id, attacker_controller, attacker_is_minion) = match attacker {
             Some(a) => (
@@ -1648,10 +1955,29 @@ impl PowerLogParser {
         }
     }
 
+    pub(super) fn tracks_powered_up(&self, id: i64) -> bool {
+        if self.is_bg() {
+            return false;
+        }
+        let face = self.card_id_str(id);
+        match self.tag_of(id, "ZONE") {
+            Some("HAND") => {
+                // A local SHOW_ENTITY can arrive after the hand's flag update.
+                crate::card_id::has_hand_power_flag(face)
+                    || (face.is_empty()
+                        && self.local_player_id > 0
+                        && self.controller_of(id) == self.local_player_id)
+            }
+            Some("PLAY") => face == crate::card_id::ERUPTING_VOLCANO,
+            _ => false,
+        }
+    }
+
     pub(super) fn emit_named_entity_tag(&mut self, id: i64, name: &str, value: &str) {
         let pending_two_mana_cancelled = self.note_pending_two_mana_cancel(id, name, value);
         let ev = PowerEvent::EntityTag {
             pending_two_mana_cancelled,
+            cached_cost: false,
             entity_id: id,
             controller: self.tag_int(id, "CONTROLLER"),
             card_id: self.card_id_of(id),
@@ -1923,7 +2249,8 @@ impl PowerLogParser {
             let zone = self.tag_of(id, "ZONE");
             // Keep the public link up to date while a generated secret is in play.
             let generated_deck = zone == Some("DECK")
-                && ((crate::card_id::is_deck_generation_source(self.card_id_str(value))
+                && (((crate::card_id::is_deck_generation_source(self.card_id_str(value))
+                    || crate::card_id::creates_on_own_deck_top(self.card_id_str(value)))
                     && self.controller_of(id) > 0
                     && self.controller_of(id) == self.controller_of(value))
                     || crate::card_id::strip_set_prefix(self.card_id_str(value))
@@ -1941,9 +2268,11 @@ impl PowerLogParser {
                         })
                         .is_some_and(|block| {
                             block.block_type == BlockType::Power
-                                && crate::card_id::strip_set_prefix(
+                                && (crate::card_id::creates_on_own_deck_top(
                                     self.card_id_str(block.entity_id),
-                                ) == crate::card_id::SHATTERED_REFLECTIONS
+                                ) || crate::card_id::strip_set_prefix(
+                                    self.card_id_str(block.entity_id),
+                                ) == crate::card_id::SHATTERED_REFLECTIONS)
                         }));
             if !matches!(zone, Some("HAND" | "SETASIDE" | "SECRET")) && !generated_deck {
                 return;
@@ -1955,23 +2284,32 @@ impl PowerLogParser {
         self.emit_entity_tag(id, tag, &value.to_string());
     }
 
-    fn note_deck_transform_target(&mut self, id: i64, value: &str) {
-        let Some(source) = strict_int(value).filter(|&source| source > 0 && source != id) else {
+    pub(super) fn note_deck_transform_target(&mut self, id: i64, source: i64) {
+        if source <= 0 || source == id {
+            return;
+        }
+        let controller = self.controller_of(id);
+        let Some(power) = self.direct_effect_frames().last().filter(|power| {
+            controller > 0 && power.entity_id == source && power.actor_controller == controller
+        }) else {
             return;
         };
-        let controller = self.controller_of(id);
-        let Some(reveals) = self
-            .play_stack
-            .last()
-            .filter(|power| {
-                controller > 0 && power.entity_id == source && power.actor_controller == controller
-            })
-            .and_then(|power| power.card().deck_transform_reveals.as_ref())
-        else {
+        let Some(reveals) = power.card().deck_transform_reveals.as_ref() else {
             return;
         };
         let face_revealed = reveals.contains(&id);
         let source_card_id = self.card_id_str(source);
+        let rafaam =
+            crate::card_id::strip_set_prefix(source_card_id) == crate::card_id::ARCH_VILLAIN_RAFAAM;
+        if rafaam
+            && power
+                .card()
+                .rafaam_replacements
+                .as_ref()
+                .is_none_or(|slots| !slots.contains(&(id, false)))
+        {
+            return;
+        }
         let Some(play_seq) = self.direct_deck_effect_play(source, source_card_id) else {
             return;
         };
@@ -1982,6 +2320,30 @@ impl PowerLogParser {
                 entity.concealed_face = true;
                 for tag in ["CARDTYPE", "RARITY", "COST", "ATK", "HEALTH", "COIN_CARD"] {
                     entity.tags.shift_remove(tag);
+                }
+                if rafaam {
+                    if entity
+                        .origin
+                        .creator
+                        .as_ref()
+                        .map(|creator| creator.entity_id)
+                        != Some(source)
+                    {
+                        entity.origin.creator = None;
+                        for tag in ["CREATOR", "CREATOR_DBID", CREATOR_CARDID_TAG] {
+                            entity.tags.shift_remove(tag);
+                        }
+                    }
+                    if entity
+                        .origin
+                        .displayed_creator
+                        .as_ref()
+                        .map(|creator| creator.entity_id)
+                        != Some(source)
+                    {
+                        entity.origin.displayed_creator = None;
+                        entity.tags.shift_remove("DISPLAYED_CREATOR");
+                    }
                 }
             }
         }

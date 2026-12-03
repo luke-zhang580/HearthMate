@@ -25,6 +25,57 @@ fn tracker(mut texts: IndexMap<String, String>) -> Tracker {
     t
 }
 
+#[test]
+fn king_sideboard_candidates_follow_the_current_mode() {
+    let rules_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/rules");
+    let mut t = ready(
+        empty(vec![
+            card("JAIL_831", 125_998, "MINION"),
+            card("DINO_401", 118_404, "MINION"),
+            card("EDR_259", 114_868, "MINION"),
+            card("EDR_471", 114_353, "MINION"),
+            card("CORE_EX1_531", 69_599, "MINION"),
+        ])
+        .with_rules(Box::new(RuleSet::load(&rules_dir))),
+    );
+    t.sideboards
+        .insert(125_998, [(69_599, 1)].into_iter().collect());
+
+    for format in ["FT_STANDARD", "FT_WILD"] {
+        t.cs.meta.game_type = Some("GT_RANKED".into());
+        t.cs.meta.format_type = Some(format.into());
+        let pool = t
+            .dynamic_related_for("JAIL_831", Me, None)
+            .expect("bound deck's sideboard");
+        assert_eq!(pool.kind, DynamicRelatedKind::Sideboard);
+        assert_eq!(pool.cards[0].card_id, "CORE_EX1_531");
+        assert_eq!(pool.cards[0].generation_discount, Some(3));
+        assert!(t.dynamic_related_for("JAIL_831", Opp, None).is_none());
+    }
+
+    for game_type in ["GT_ARENA", "GT_UNDERGROUND_ARENA"] {
+        t.cs.meta.game_type = Some(game_type.into());
+        t.cs.meta.format_type = None;
+        for side in [Me, Opp] {
+            let pool = t
+                .dynamic_related_for("JAIL_831", side, None)
+                .expect("official Arena sideboard");
+            assert_eq!(pool.kind, DynamicRelatedKind::Sideboard);
+            let mut ids = pool
+                .cards
+                .iter()
+                .map(|c| c.card_id.as_str())
+                .collect::<Vec<_>>();
+            ids.sort_unstable();
+            assert_eq!(ids, ["DINO_401", "EDR_259", "EDR_471"]);
+            assert!(pool
+                .cards
+                .iter()
+                .all(|card| card.generation_discount == Some(3)));
+        }
+    }
+}
+
 /// Reviewed against the component source unless `relations_build` differs.
 fn assemble_rules(relations_build: &str) -> IndexMap<String, String> {
     let text = serde_json::json!({
@@ -79,6 +130,39 @@ fn reverse_hand_highlight_tracks_distinct_partners_still_in_hand() {
     assert!(targets(&t, ctx(Me, None)).is_empty());
     t.cs.pending_hand_exits.insert(10);
     assert!(targets(&t, ctx(Me, Some(10))).is_empty());
+}
+
+#[test]
+fn cthun_details_separate_abilities_from_the_summoned_minion() {
+    let abilities = ["BE_013t1", "BE_013t2", "BE_013t3", "BE_013t4"];
+    let mut cards = vec![
+        card("BE_013", 132_339, "MINION"),
+        card("BE_013t5", 132_349, "MINION"),
+        card("BE_EVENT_106", 132_663, "SPELL"),
+        card("BE_EVENT_107", 132_533, "MINION"),
+    ];
+    for (id, dbf) in abilities.iter().zip([132_345, 132_344, 132_343, 132_342]) {
+        let mut ability = card(id, dbf, "SPELL");
+        ability.collectible = false;
+        cards.push(ability);
+    }
+    let rules_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/rules");
+    let rules = RuleSet::load(&rules_dir);
+    let mut t = ready(empty(cards).with_rules(Box::new(rules)));
+    for (entity, source) in [(10, "BE_013"), (11, "BE_EVENT_106"), (12, "BE_EVENT_107")] {
+        t.cs.my_hand.insert(entity, source.into());
+        for query in [ctx(Me, Some(entity)), ctx(Opp, None)] {
+            let detail = t.card_related_context(source, Some(&query));
+            let pool = detail
+                .dynamic
+                .unwrap_or_else(|| panic!("C'Thun abilities for {source}"));
+            assert_eq!(pool.title_key.as_deref(), Some("counter.cthunAbilities"));
+            let mut ids: Vec<_> = pool.cards.iter().map(|c| c.card_id.as_str()).collect();
+            ids.sort_unstable();
+            assert_eq!(ids, abilities);
+            assert!(!detail.suppress_static_tokens);
+        }
+    }
 }
 
 /// every rejected context still names the printed card, so the host

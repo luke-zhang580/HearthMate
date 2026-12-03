@@ -92,6 +92,17 @@ fn battlecry_hand_size_pool_hides_once_the_source_left_the_hand() {
         Some(vec![2]),
         "手里三张，打出后剩两张"
     );
+    for (mode, query) in [("H1", "BOT_256#100"), ("H2", "^BOT_256#100")] {
+        prepare_pool(&mut t, mode, "BOT_256 CS2_029 CS2_029 CS2_029", None);
+        let pool = pool_cards(&t, query).expect("打出后剩三张时的召唤候选");
+        assert_eq!(
+            pool.iter()
+                .map(|card| card.card_id.as_str())
+                .collect::<Vec<_>>(),
+            ["M3"],
+            "保留同费用候选并排除随机召唤的来源牌"
+        );
+    }
     prepare_pool(&mut t, "H1", "BOT_256 CS2_029 CS2_029", Some("@100 z=PLAY"));
     assert_eq!(costs(&t, "BOT_256#100"), None, "进场后不按当前手牌数重算");
     prepare_pool(&mut t, "B1", "BOT_256 CS2_029", None);

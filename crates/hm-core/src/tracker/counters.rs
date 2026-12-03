@@ -123,13 +123,7 @@ pub fn cthun_abilities_count(mask: i64) -> i64 {
 /// `CTHUN_ABILITYn_USED` → 该种在位图里的位（解析器已把数值写法 4527 / 4760 / 4769 / 4770 统一成名字）。
 #[must_use]
 pub fn cthun_ability_bit(tag: &str) -> Option<i64> {
-    Some(match tag {
-        "CTHUN_ABILITY1_USED" => 1,
-        "CTHUN_ABILITY2_USED" => 2,
-        "CTHUN_ABILITY3_USED" => 4,
-        "CTHUN_ABILITY4_USED" => 8,
-        _ => return None,
-    })
+    crate::card_id::cthun_ability_index(tag).map(|index| 1_i64 << index)
 }
 
 /// 元素连续回合显示值：已完成的非负回合数，加上本回合是否出过元素。
@@ -715,6 +709,12 @@ impl Tracker {
         }
         let cards = &*self.cards;
         let r = &*self.rules;
+        let opp_relic = cs
+            .history
+            .relic_improvements
+            .iter()
+            .find_map(|(&player, &count)| self.is_opp_controller(player, opp_pid).then_some(count))
+            .unwrap_or(0);
         CountersVM {
             my_fatigue: my_of(&cs.fatigue),
             opp_fatigue: opp_of(&cs.fatigue),
@@ -804,8 +804,8 @@ impl Tracker {
             opp_watch_post: cs.history.watch_posts_summoned.opp,
             my_libram: r.count_played_against(&cs.played.mine, T::LibramCards),
             opp_libram: r.count_played_against(&cs.played.opp, T::LibramCards),
-            my_relic: r.count_played_against(&cs.played.mine, T::RelicCards),
-            opp_relic: r.count_played_against(&cs.played.opp, T::RelicCards),
+            my_relic: my_of(&cs.history.relic_improvements),
+            opp_relic,
             my_abyssal_curse: self.abyssal_curse_given(true),
             opp_abyssal_curse: self.abyssal_curse_given(false),
             my_imbue: my_of(&cs.imbue),

@@ -723,8 +723,7 @@ fn fold_view(env: SettingsCtx, schema: &Arc<SettingsUiSchema>, g: &SettingGroupS
 
 /// 各组的内容：通用行宿主 `[data-setting-rows]` 在前，手写行（模式开关 / 数据与备份）与手写块在后。
 ///
-/// 外观组：预览 / 预设画廊 / 通用行 / 高级 JSON / 「恢复全部」的顺序由皮肤包的 `SkinEditor` 排——通用行宿主作为它的
-/// children（`<aside#skin-preview>` `<div#skin-presets>` {children} `<details#skin-advanced-fold>` `.btn-row`）。
+/// 外观组把通用设置行交给 `SkinEditor`，由它在预设画廊和高级编辑器之间渲染这些设置行。
 fn fold_body(
     env: SettingsCtx,
     schema: &Arc<SettingsUiSchema>,

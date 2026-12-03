@@ -1,12 +1,74 @@
-//! Candidate costs from observed entities. Never fill a missing COST with printed stats.
+//! Candidates from observed entities. Missing live costs remain unknown.
 
 use crate::cards_db::{CardData, MechanicFacts};
 use crate::rules::gen_pool::{GenPoolCostSource, GenPoolRelativeCost, GenPoolTargeting};
-use hm_contract::types::{EffectKind, MatchSide};
+use hm_contract::types::{DynamicRelatedKind, DynamicRelatedVM, EffectKind, MatchSide};
 
+use super::related::other_side;
 use super::Tracker;
 
 impl Tracker {
+    pub(super) fn befuddled_summoner_targets(
+        &self,
+        side: MatchSide,
+        source_entity: Option<i64>,
+    ) -> Option<DynamicRelatedVM> {
+        let player = self.related_player_id(side);
+        let enemy = self.related_player_id(other_side(side));
+        if self.bg.bg_mode
+            || !self.cs.game.in_game
+            || !self.supports_opponent_creator_pool()
+            || player <= 0
+            || enemy <= 0
+            || player == enemy
+            || self.relative_board_occupancy(player) >= 7
+            || self
+                .cs
+                .unknown_type_in_play
+                .values()
+                .any(|&owner| owner <= 0 || owner == player || owner == enemy)
+        {
+            return None;
+        }
+
+        let source_card = crate::card_id::BEFUDDLED_SUMMONER;
+        if let Some(entity) = source_entity {
+            if let Some(source) = self.cs.minions_in_play.get(&entity) {
+                if source.controller != player
+                    || source.card_id != source_card
+                    || !self.board_minion_targetable(entity, source, player, None)?
+                    || self
+                        .cs
+                        .board
+                        .get(&entity)
+                        .is_some_and(|state| state.flags.silenced)
+                {
+                    return None;
+                }
+            } else if !self
+                .identified_hand_cards(side)
+                .iter()
+                .any(|&(id, face)| id == entity && face == source_card)
+            {
+                return None;
+            }
+        }
+
+        let mut cards = Vec::new();
+        for (&entity, minion) in &self.cs.minions_in_play {
+            if minion.controller == enemy
+                && self.board_minion_targetable(entity, minion, player, None)?
+            {
+                cards.push(self.cards.get_by_alias(&minion.card_id)?.to_lite());
+            }
+        }
+        (!cards.is_empty()).then_some(DynamicRelatedVM {
+            kind: DynamicRelatedKind::Affected,
+            cards,
+            ..Default::default()
+        })
+    }
+
     pub(super) fn played_hand_transforms(
         &self,
         effect: crate::events::HandCostEffect,

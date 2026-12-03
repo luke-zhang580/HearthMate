@@ -314,7 +314,12 @@ fn clamp_adj(n: f64, lo: f64, hi: f64) -> f64 {
     if n < lo {
         return lo;
     }
-    (n * 10.0).round() / 10.0
+    let rounded = (n * 10.0).round() / 10.0;
+    if rounded == 0.0 {
+        0.0
+    } else {
+        rounded
+    }
 }
 
 /// 一张候选牌的卡面信息。
@@ -441,7 +446,12 @@ pub(crate) fn arena_offer_recommendable(card: &ArenaOfferCard) -> bool {
 }
 
 fn round1(v: f64) -> f64 {
-    (v * 10.0).round() / 10.0
+    let rounded = (v * 10.0).round() / 10.0;
+    if rounded == 0.0 {
+        0.0
+    } else {
+        rounded
+    }
 }
 
 /// [`score_arena_offer`] 的输入。
@@ -563,12 +573,12 @@ pub fn score_arena_offer(input: &ScoreArenaOfferInput<'_>) -> Vec<ArenaOfferCard
                 // Firestone 卡下同时展示「抽到影响 / 对套牌影响」
                 let deck_wr = included_deck_wr(st);
                 if let Some(deck_wr) = deck_wr {
-                    row.deck_impact = Some(round1(deck_wr - class_wr));
+                    row.deck_impact = Some(deck_wr - class_wr);
                 } else if wr_kind == ArenaWrKind::Deck {
-                    row.deck_impact = Some(round1(wr - class_wr));
+                    row.deck_impact = Some(wr - class_wr);
                 }
                 if let Some(drawn_wr) = st.and_then(|s| s.drawn_wr).filter(|w| w.is_finite()) {
-                    row.drawn_impact = Some(round1(drawn_wr - class_wr));
+                    row.drawn_impact = Some(drawn_wr - class_wr);
                 }
                 let self_impact = deck_wr.unwrap_or(wr) - class_wr;
                 let mut impacts = existing_impacts.clone();
@@ -595,6 +605,7 @@ pub fn score_arena_offer(input: &ScoreArenaOfferInput<'_>) -> Vec<ArenaOfferCard
         if let Some(draft) = draft {
             row.pick_rate = draft.pick_rate.filter(|p| p.is_finite());
             row.pick_rate_high_wins = draft.pick_rate_high_wins.filter(|p| p.is_finite());
+            row.high_win_threshold = row.pick_rate_high_wins.and(draft.high_win_threshold);
             if let (Some(base), Some(high)) = (row.pick_rate, row.pick_rate_high_wins) {
                 row.pick_rate_impact = Some(round1(high - base));
             }
@@ -932,12 +943,15 @@ fn arena_id_shape(id: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-pub(crate) fn is_arena_hero_power_id(id: &str) -> bool {
-    let upper = id.to_ascii_uppercase();
-    upper.starts_with("HERO_")
-        && upper
-            .rsplit_once("BP")
-            .is_some_and(|(_, suffix)| suffix.bytes().all(|b| b.is_ascii_digit()))
+pub(crate) use hm_contract::types::is_arena_hero_power_id;
+
+/// Three arena hero portraits, including alternate skins. Basic hero powers share the HERO_ prefix.
+#[must_use]
+pub fn is_arena_hero_choice(ids: &[String]) -> bool {
+    ids.len() == 3
+        && ids
+            .iter()
+            .all(|id| id.starts_with("HERO_") && !is_arena_hero_power_id(id))
 }
 
 /// 全有或全无：任一项不是合法竞技场卡 id 就整表否决。
@@ -1176,6 +1190,11 @@ mod tests {
             keys.contains(&"Core_CS2_029".to_string()),
             "竞技场上游混写变体"
         );
+        assert_eq!(
+            &arena_stat_id_keys("CORE_LOE_115")[..3],
+            ["CORE_LOE_115", "Core_LOE_115", "LOE_115"]
+        );
+        assert_eq!(arena_stat_id_keys("Core_EDR_001"), ["Core_EDR_001"]);
         assert!(arena_stat_id_keys("  ").is_empty());
     }
 
@@ -1335,8 +1354,8 @@ mod tests {
 
     #[test]
     fn score_offer_computes_impacts_with_class_winrate() {
-        let mut st = stat(60.0, 5000.0);
-        st.drawn_wr = Some(58.0);
+        let mut st = stat(50.03125, 5000.0);
+        st.drawn_wr = Some(49.96875);
         st.drawn_n = Some(5000.0);
         st.pick_rate = Some(40.0);
         st.pick_rate_high_wins = Some(55.0);
@@ -1352,10 +1371,10 @@ mod tests {
             related_ids_of: None,
         });
         let card = &cards[0];
-        assert_eq!(card.deck_impact, Some(10.0));
-        assert_eq!(card.drawn_impact, Some(8.0));
-        assert_eq!(card.projected_deck_score, Some(60.0));
-        assert_eq!(card.rank_score, Some(60.0));
+        assert_eq!(card.deck_impact, Some(0.03125));
+        assert_eq!(card.drawn_impact, Some(-0.03125));
+        assert_eq!(card.projected_deck_score, Some(50.0));
+        assert_eq!(card.rank_score, Some(50.0));
         assert_eq!(card.pick_rate_impact, Some(15.0));
         assert_eq!(card.offered_n, Some(1000));
     }

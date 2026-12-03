@@ -1,18 +1,27 @@
 //! Real host captures for side, zone and exact-id highlight regressions.
 //! Input, export provenance and bounded presentation models live next to the fixture.
 use super::{checks::Outcome, scenarios, wovl, Smoke, MOCK_JS, OVERLAY_PAGE};
-use crate::browser::{PageOpts, Tab, R};
+use crate::browser::{Ctx, PageOpts, Tab, R};
 use serde_json::{json, Value};
 use std::path::Path;
 
 const CAPTURE: &str = "crates/hm-browser/fixtures/d63-host-projection.json";
 const INPUT: &str = "crates/hm-browser/fixtures/d63-host-input.json";
+const PROVENANCE: &str = "crates/hm-browser/fixtures/d63-host-provenance.json";
 const PROBE: &str = include_str!("../../assets/highlights-probe.js");
 
 fn capture(repo: &Path) -> R<Value> {
-    let value = scenarios::load_json(repo, CAPTURE)?;
-    let source = scenarios::load_json(repo, INPUT)?;
-    if value["input"] != source || value["cardsBuild"].as_f64() != Some(256589.0) {
+    let read = |rel: &str| -> R<Value> {
+        let bytes = std::fs::read(repo.join(rel)).ctx(&format!("read {rel}"))?;
+        serde_json::from_slice(&bytes).ctx(&format!("parse {rel}"))
+    };
+    let mut value = read(CAPTURE)?;
+    let source = read(INPUT)?;
+    let provenance = read(PROVENANCE)?;
+    let build = provenance["cards"]["build"]
+        .as_i64()
+        .ok_or("highlight capture provenance lacks a card build")?;
+    if value["input"] != source || value["cardsBuild"].as_i64() != Some(build) {
         return Err("highlight capture input/build differs from its real host source".to_owned());
     }
     let phases = value["phases"]
@@ -28,6 +37,8 @@ fn capture(repo: &Path) -> R<Value> {
     if phases.len() != names.len() || phases.iter().zip(names).any(|(p, n)| p["phase"] != n) {
         return Err("highlight capture phases differ from the reviewed source".to_owned());
     }
+    // The checked export is now ready for comparisons with numbers returned by Chromium.
+    crate::json::numbers_to_f64(&mut value);
     Ok(value)
 }
 
@@ -522,12 +533,11 @@ mod tests {
             .expect("parts case");
         let (_, q) = select(&capture, assembled).expect("assembled capture");
         assert_eq!(q["request"]["context"]["entityId"].as_f64(), Some(100.0));
-        assert_eq!(
-            q["reply"]["dynamicParts"][0]["dynamic"]["cards"]
-                .as_array()
-                .map(Vec::len),
-            Some(322)
-        );
+        let part = &q["reply"]["dynamicParts"][0];
+        assert_eq!(part["source"]["cardId"], "DINO_434");
+        let candidates = part["dynamic"]["cards"].as_array().expect("minion pool");
+        assert_eq!(candidates.len(), 321);
+        assert!(candidates.iter().all(|card| card["cardId"] != "DINO_434"));
         assert_eq!(
             q["reply"]["highlight"]["targets"].as_array().map(Vec::len),
             Some(3)

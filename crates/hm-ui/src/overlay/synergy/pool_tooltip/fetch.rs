@@ -2,16 +2,17 @@
 
 use std::time::Duration;
 
+use hm_contract::card_id::strip_set_prefix;
 use hm_contract::types::{CardLiteVM, CardQueryContext, MatchSide};
 use leptos::prelude::*;
 use web_sys::Element;
 
 use super::anchor::played_anchor_style;
 use super::dom::{render_hover_dom, render_played_dom, render_played_results};
-use super::groups::{current, groups, match_started};
+use super::groups::{current, groups, match_started, push_related};
 use super::{
     close_hover, close_played, current_ctx, with_state, Group, PlayedContent, PlayedPanel, Query,
-    EXCAVATE, QUERY, STATE,
+    StatsDisplay, EXCAVATE, QUERY, STATE,
 };
 use crate::components::card_details::fetch_details;
 use crate::overlay::synergy::{attrs, OverlayCtx};
@@ -128,6 +129,14 @@ pub(super) fn refresh_played() {
         return;
     };
     leptos::task::spawn_local(async move {
+        let symphony = card_id == "ETC_085";
+        let alarashi = strip_set_prefix(&card_id) == "EDR_493";
+        let (deck_result, earlier_deck_result) =
+            if matches!(card_id.as_str(), "CAP_402" | "CAP_404") {
+                ("pop.putIntoDeckThisTime", "pop.previouslyPutIntoDeck")
+            } else {
+                ("pop.discoverShuffled", "pop.earlierDiscoverShuffled")
+            };
         let detail = fetch_details(
             card_id,
             premium,
@@ -165,28 +174,38 @@ pub(super) fn refresh_played() {
                     cards: vec![choice],
                     unknown: 0,
                     highlight: false,
-                    show_summon_stats: false,
+                    stats_display: None,
                 });
             }
             if d.query_side == Some(MatchSide::Opp) {
+                let (selected, earlier_selected) = if symphony {
+                    ("pop.performedMovement", "pop.earlierPerformedMovement")
+                } else {
+                    ("pop.discoverSelected", "pop.earlierDiscoverSelected")
+                };
                 for (label, cards) in [
-                    ("pop.discoverSelected", d.discover_selected),
-                    ("pop.discoverShuffled", d.discover_shuffled),
-                    ("pop.earlierDiscoverSelected", d.earlier_discover_selected),
-                    ("pop.earlierDiscoverShuffled", d.earlier_discover_shuffled),
+                    (selected, d.discover_selected),
+                    (deck_result, d.discover_shuffled),
+                    (earlier_selected, d.earlier_discover_selected),
+                    (earlier_deck_result, d.earlier_discover_shuffled),
                     ("pop.playedSummons", d.played_summons),
                     ("pop.playedEquips", d.played_equips),
+                    ("pop.summonedForUs", d.summoned_for_us),
                     ("pop.equippedForUs", d.equipped_for_us),
                     ("pop.earlierPlaySummons", d.earlier_play_summons),
                     ("pop.earlierPlayEquips", d.earlier_play_equips),
+                    ("pop.earlierSummonedForUs", d.earlier_summoned_for_us),
                     ("pop.earlierEquippedForUs", d.earlier_equipped_for_us),
                     ("pop.givenToUs", d.given_to_us),
                     ("pop.earlierGivenToUs", d.earlier_given_to_us),
                     ("pop.laterSummons", d.later_summons),
+                    ("pop.triggerGifts", d.trigger_gifts),
                     ("pop.triggerReveals", d.trigger_reveals),
                     ("pop.locationReveals", d.location_reveals),
                     ("pop.deckCasts", d.deck_casts),
                     ("pop.earlierDeckCasts", d.earlier_deck_casts),
+                    ("pop.deckCastSummons", d.deck_cast_summons),
+                    ("pop.earlierDeckCastSummons", d.earlier_deck_cast_summons),
                     ("pop.triggeredDeckCasts", d.triggered_deck_casts),
                     ("pop.playedReveals", d.played_reveals),
                     ("pop.earlierPlayReveals", d.earlier_play_reveals),
@@ -197,10 +216,19 @@ pub(super) fn refresh_played() {
                             cards,
                             highlight: false,
                             unknown: 0,
-                            show_summon_stats: matches!(
-                                label,
-                                "pop.playedSummons" | "pop.earlierPlaySummons"
-                            ),
+                            stats_display: match label {
+                                "pop.playedSummons"
+                                | "pop.earlierPlaySummons"
+                                | "pop.summonedForUs"
+                                | "pop.earlierSummonedForUs"
+                                | "pop.laterSummons"
+                                | "pop.deckCastSummons"
+                                | "pop.earlierDeckCastSummons" => Some(StatsDisplay::OnSummon),
+                                "pop.playedReveals" | "pop.earlierPlayReveals" if alarashi => {
+                                    Some(StatsDisplay::OnTransform)
+                                }
+                                _ => None,
+                            },
                         });
                     }
                 }
@@ -215,19 +243,17 @@ pub(super) fn refresh_played() {
                         .any(|group| group.cards.iter().any(|c| c.card_id == card.card_id))
                 })
                 .collect::<Vec<_>>();
-            if !tokens.is_empty() {
-                groups.push(Group {
-                    label: ctx.tr.get(if selected_option {
-                        "pop.otherRelated"
-                    } else {
-                        "pop.related"
-                    }),
-                    cards: tokens,
-                    highlight: false,
-                    unknown: 0,
-                    show_summon_stats: false,
-                });
-            }
+            push_related(
+                ctx,
+                &mut groups,
+                d.card.as_ref(),
+                if selected_option {
+                    "pop.otherRelated"
+                } else {
+                    "pop.related"
+                },
+                tokens,
+            );
             groups.extend(candidates);
             PlayedContent::Ready(groups)
         });
@@ -411,7 +437,7 @@ pub(super) fn sync_opponent(query: Option<Query>) {
             cards: preview.unchosen.clone(),
             highlight: false,
             unknown: 0,
-            show_summon_stats: false,
+            stats_display: None,
         });
     }
     if !preview.selected_gifts.is_empty() {
@@ -420,7 +446,7 @@ pub(super) fn sync_opponent(query: Option<Query>) {
             cards: preview.selected_gifts.clone(),
             highlight: false,
             unknown: 0,
-            show_summon_stats: false,
+            stats_display: None,
         });
     }
     if let Some(cards) = preview.cards.as_ref().filter(|cards| !cards.is_empty()) {
@@ -432,7 +458,7 @@ pub(super) fn sync_opponent(query: Option<Query>) {
             }),
             highlight: false,
             unknown: 0,
-            show_summon_stats: false,
+            stats_display: None,
             cards: cards
                 .iter()
                 .map(|c| CardLiteVM {
@@ -498,6 +524,9 @@ pub(super) fn sync_opponent(query: Option<Query>) {
                                         pool.title_key.as_deref(),
                                         Some(
                                             "pop.shiftingHandForms"
+                                                | "pop.currentHandPoisonous"
+                                                | "pop.currentHandSpellDamage"
+                                                | "pop.currentHandStealth"
                                                 | "pop.alarashiHandForms"
                                                 | "pop.transformedHandForms"
                                         )
@@ -510,7 +539,7 @@ pub(super) fn sync_opponent(query: Option<Query>) {
                             cards: Vec::new(),
                             unknown: 0,
                             highlight: false,
-                            show_summon_stats: false,
+                            stats_display: None,
                         });
                     }
                 }

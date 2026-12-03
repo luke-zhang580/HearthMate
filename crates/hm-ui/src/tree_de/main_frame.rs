@@ -181,7 +181,14 @@ mod tests {
     #[test]
     fn known_deck_card_preserves_source_position_and_text_contracts() {
         use super::super::cards::deck_known_card;
-        for source in ["reveal", "joust", "copied", "shuffledByMe", "dredge"] {
+        for source in [
+            "reveal",
+            "joust",
+            "copied",
+            "shuffledByMe",
+            "dredge",
+            "placedByEffect",
+        ] {
             for position in [
                 json!("top"),
                 json!("bottom"),
@@ -192,7 +199,8 @@ mod tests {
             ] {
                 let card = json!({"cardId":"K", "name":"已知牌", "cost":2, "type":"MINION",
                     "rarity":"RARE", "attack":3, "health":4, "mechanics":["TAUNT"], "pos":1,
-                    "source":source, "position":position, "sourceText":{"key":"known"},
+                    "nameText":{"key":"knownName"}, "source":source, "position":position,
+                    "sourceText":{"key":"known"},
                     "positionText":{"parts":[{"raw":"第"},{"num":2}]}});
                 check_keys(&card, deck_known_card, false, "已知牌");
                 let mut unknown = card.clone();

@@ -1,6 +1,6 @@
 //! 首页与首启引导动作：将宿主给定的
 //! [`StatusActionVM::kind`] 逐一接到现有命令或页内行为（[`run_action`]），外加结论条常驻按钮与
-//! 首启第 5 步的 `set-ui-mode`。
+//! 首启第 4 步的 `set-ui-mode`。
 //!
 //! 设置失败使用 settings.saveFailed 错误提示；打开目录与导出诊断失败也给错误提示；
 //! 按钮 loading 态只切 `.is-loading` + `disabled`（不量宽写 `min-width`，同 `pages/deck.rs`）。
@@ -23,12 +23,11 @@ use crate::pages::{go_settings, lang_or_default};
 use crate::ui_text;
 use crate::value_de::ObjDe;
 
-/// 首页动作共用上下文和三颗常驻按钮的加载信号，行内同类动作
+/// 首页动作共用上下文和两颗常驻按钮的加载信号，行内同类动作
 /// 也驱动对应常驻按钮的加载态。
 #[derive(Clone, Copy)]
 pub(crate) struct Env {
     pub(crate) ctx: AppCtx,
-    pub(crate) preview_busy: RwSignal<bool>,
     pub(crate) refresh_busy: RwSignal<bool>,
     pub(crate) diag_busy: RwSignal<bool>,
 }
@@ -38,7 +37,6 @@ impl Env {
     pub(crate) fn new(ctx: AppCtx) -> Self {
         Self {
             ctx,
-            preview_busy: RwSignal::new(false),
             refresh_busy: RwSignal::new(false),
             diag_busy: RwSignal::new(false),
         }
@@ -59,7 +57,7 @@ fn save_failed(tr: Tr) -> String {
 }
 
 /// 模式写入失败文案按来源区分：设置页使用 toast.settingFailed，
-/// 首启第 5 步使用 settings.saveFailed。
+/// 首启第 4 步使用 settings.saveFailed。
 fn ui_mode_failed_key(source: UiModeSource) -> &'static str {
     match source {
         UiModeSource::Settings => "toast.settingFailed",
@@ -169,8 +167,6 @@ enum Dispatch {
     ExportDiagnostics,
     OpenAbout,
     OpenArchetypes,
-    /// 写的补丁看当前帧（[`preview_patch`]）
-    TogglePreview,
 }
 
 fn dispatch(action: &StatusActionVM) -> Dispatch {
@@ -207,7 +203,6 @@ fn dispatch(action: &StatusActionVM) -> Dispatch {
             json!({ "memoryReaderEnabled": false }),
             json!({ "memoryReaderEnabled": true }),
         ]),
-        StatusActionKind::TogglePreview => Dispatch::TogglePreview,
     }
 }
 
@@ -227,7 +222,6 @@ pub(crate) fn run_action(env: Env, action: &StatusActionVM) {
         Dispatch::ExportDiagnostics => export_diagnostics(env),
         Dispatch::OpenAbout => open_about(ctx),
         Dispatch::OpenArchetypes => crate::pages::matches::open_archetypes(ctx),
-        Dispatch::TogglePreview => toggle_preview(env),
     }
 }
 
@@ -409,34 +403,6 @@ async fn open_dir(
     toast(ToastKind::Err, error);
 }
 
-/// 预览开关的补丁：`settings` = 当前帧的（总开关, 预览）；总开关关着时一次写两键
-/// （「启用并预览」），否则翻转预览；首帧前当作打开。
-fn preview_patch(settings: Option<(bool, bool)>) -> Value {
-    match settings {
-        Some((false, _)) => json!({ "overlayEnabled": true, "overlayPreview": true }),
-        Some((true, preview)) => json!({ "overlayPreview": !preview }),
-        None => json!({ "overlayPreview": true }),
-    }
-}
-
-/// 预览开关。
-pub(crate) fn toggle_preview(env: Env) {
-    let busy = env.preview_busy;
-    if busy.get_untracked() {
-        return;
-    }
-    let patch = preview_patch(env.ctx.state.with_untracked(|s| {
-        s.as_deref()
-            .map(|s| (s.settings.overlay_enabled, s.settings.overlay_preview))
-    }));
-    busy.set(true);
-    let tr = env.ctx.tr;
-    spawn_local(async move {
-        let _saved = write_setting(tr, patch).await;
-        busy.set(false);
-    });
-}
-
 /* ───────────────────────── 修复动作 ───────────────────────── */
 
 /// 「重新选择」安装目录：与设置页「浏览…」同一条命令，结果走 toast。
@@ -567,7 +533,7 @@ struct UiModeArgs {
 
 /// 首启和设置页共用模式写入：宿主在串行闸中拼补丁，
 /// 按到达序写。入参由 `pages::counter_pending::ui_mode_request` 拼——计数器待确认层随请求带上，
-/// 首启另带本会话已发出、未回流的第 4 步落盘。返回是否写成（设置页据此决定模式预览撤不撤）。
+/// 返回是否写成（设置页据此决定是否撤回临时显示的模式）。
 pub(crate) async fn set_ui_mode(tr: Tr, payload: SetUiModeRequest) -> bool {
     let failed_key = ui_mode_failed_key(payload.source);
     let args = UiModeArgs { payload };
@@ -624,8 +590,7 @@ mod tests {
             Dispatch::GoSettings(_)
             | Dispatch::Explain(_)
             | Dispatch::OpenAbout
-            | Dispatch::OpenArchetypes
-            | Dispatch::TogglePreview => None,
+            | Dispatch::OpenArchetypes => None,
         }
     }
 
@@ -671,7 +636,7 @@ mod tests {
     #[test]
     fn every_action_kind_maps_to_its_command() {
         use hm_contract::types::StatusActionKind as K;
-        let cases: [(K, Option<(&str, Value)>); 15] = [
+        let cases: [(K, Option<(&str, Value)>); 14] = [
             (K::DeepLink, None),
             (K::RepickHsPath, Some(("pick-hs-install-dir", Value::Null))),
             (K::Recheck, Some(("recheck-log-config", Value::Null))),
@@ -710,7 +675,6 @@ mod tests {
                     json!({ "patch": { "memoryReaderEnabled": false } }),
                 )),
             ),
-            (K::TogglePreview, None),
         ];
         for (kind, want) in cases {
             let got = first_call(&dispatch(&act(kind, "act.retry", None)));
@@ -764,25 +728,6 @@ mod tests {
         );
     }
 
-    /// 预览开关写入相反状态；
-    /// 总开关关闭时同时启用，首帧前按开启预览处理。
-    #[test]
-    fn preview_patch_follows_the_frame() {
-        assert_eq!(
-            preview_patch(Some((true, false))),
-            json!({ "overlayPreview": true })
-        );
-        assert_eq!(
-            preview_patch(Some((true, true))),
-            json!({ "overlayPreview": false })
-        );
-        assert_eq!(
-            preview_patch(Some((false, true))),
-            json!({ "overlayEnabled": true, "overlayPreview": true })
-        );
-        assert_eq!(preview_patch(None), json!({ "overlayPreview": true }));
-    }
-
     /// `set-ui-mode` 的具名参数包一层 `payload`（`IPC_ARG_NAMES['set-ui-mode'] = ['payload']`，宿主
     /// `parse_set_ui_mode` 读的就是这一层），计数器待确认层原样在里面。
     #[test]
@@ -793,7 +738,6 @@ mod tests {
             payload: SetUiModeRequest {
                 mode: UiMode::Expert,
                 source: UiModeSource::Settings,
-                preview_done: None,
                 pending_counter_modes: vec![CounterModeOverride {
                     id: SpecialCounterId::Fatigue,
                     side: CounterSide::Opp,

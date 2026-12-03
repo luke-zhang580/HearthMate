@@ -191,6 +191,7 @@ fn typed_zone(
 fn tag(entity_id: i64, controller: i64, card_id: &str, tag: &str, value: i64) -> PowerEvent {
     PowerEvent::EntityTag {
         pending_two_mana_cancelled: false,
+        cached_cost: false,
         entity_id,
         controller,
         card_id: card_id.to_string(),
@@ -672,6 +673,7 @@ fn golden_normalization_requires_same_tier() {
 fn hero_tag(entity_id: i64, card_id: &str, tag_name: &str, value: i64, zone: &str) -> PowerEvent {
     PowerEvent::EntityTag {
         pending_two_mana_cancelled: false,
+        cached_cost: false,
         entity_id,
         controller: 1,
         card_id: card_id.to_string(),

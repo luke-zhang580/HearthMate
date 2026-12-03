@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 
 use crate::card_id::{is_the_coin, strip_set_prefix};
 use crate::cards_db::pool_filter::{GenPoolFilter, GenPoolSource};
@@ -232,6 +232,8 @@ impl Clone for OriginPlay {
 pub(crate) struct OriginHistory {
     entities: IndexMap<i64, EntityOriginFact>,
     setup_deck_copies: IndexMap<i64, SetupDeckCopy>,
+    /// Starting-deck C'Thun proved by a conditional skill source, keyed by its controller.
+    pub(super) starting_cthun_owners: IndexSet<i64>,
     plays: VecDeque<OriginPlay>,
     complete: bool,
     observed_raw: bool,
@@ -393,9 +395,12 @@ impl Tracker {
 
     pub(super) fn observed_start_deck_cards(&self, side: MatchSide) -> impl Iterator<Item = &str> {
         let actor = self.related_player_id(side);
-        self.cs
-            .history
-            .origin_history
+        let history = &self.cs.history.origin_history;
+        let observed_cthun = history
+            .starting_cthun_owners
+            .contains(&actor)
+            .then_some(crate::card_id::CTHUN_EYE_OF_THE_EMPIRE);
+        history
             .plays
             .iter()
             .filter_map(move |play| {
@@ -405,6 +410,7 @@ impl Tracker {
                     && !play.card_id.is_empty())
                 .then_some(play.card_id.as_str())
             })
+            .chain(observed_cthun)
     }
 
     pub(super) fn observed_setup_deck_copies(&self, side: MatchSide) -> impl Iterator<Item = &str> {
@@ -647,6 +653,25 @@ impl Tracker {
         query_card: &str,
         filter: &GenPoolFilter,
     ) -> Option<Vec<CardData>> {
+        self.origin_history_cards_until(side, query_card, filter, None)
+    }
+
+    pub(super) fn archimonde_demons_before_play(&self, ev: &ZoneEv<'_>) -> Option<Box<[String]>> {
+        if ev.block_ctx.in_game_reset {
+            return None;
+        }
+        let filter = self.rules.gen_pool_of(ev.card_id)?;
+        self.origin_history_cards_until(MatchSide::Opp, ev.card_id, filter, Some(ev.entity_id))
+            .map(|cards| cards.into_iter().map(|card| card.id).collect())
+    }
+
+    fn origin_history_cards_until(
+        &self,
+        side: MatchSide,
+        query_card: &str,
+        filter: &GenPoolFilter,
+        before_play: Option<i64>,
+    ) -> Option<Vec<CardData>> {
         let history = &self.cs.history.origin_history;
         if self.bg.bg_mode
             || !history.complete
@@ -678,6 +703,17 @@ impl Tracker {
         if actor <= 0 {
             return None;
         }
+        let prior_plays = if let Some(entity) = before_play {
+            // The play was just recorded by note_origin_zone. Skip this
+            // occurrence while keeping earlier plays of the same entity.
+            let play = history.plays.back()?;
+            if play.entity_id != entity || play.actor != actor || play.card_id != query_card {
+                return None;
+            }
+            history.plays.len() - 1
+        } else {
+            history.plays.len()
+        };
         let wanted_type = if casts {
             Some("SPELL")
         } else {
@@ -687,7 +723,7 @@ impl Tracker {
             return Some(Vec::new());
         }
         let mut seen = IndexMap::new();
-        for play in &history.plays {
+        for play in history.plays.iter().take(prior_plays) {
             if play.actor > 0 && play.actor != actor {
                 continue;
             }

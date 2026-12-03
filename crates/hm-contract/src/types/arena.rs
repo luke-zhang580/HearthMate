@@ -34,6 +34,10 @@ contract! {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub hero_power_global: Option<ArenaPowerSample>,
         #[serde(skip_serializing_if = "Option::is_none")]
+        pub class_tier: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub class_guide: Option<UiText>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         pub wr_kind: Option<ArenaWrKind>,
         /// `wr` 的色阶；`wr` 缺省时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -44,6 +48,8 @@ contract! {
         pub pick_rate: Option<f64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pick_rate_high_wins: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub high_win_threshold: Option<i64>,
         /// Firestone pickRateImpact = 高胜选率 − 0 胜选率（百分点）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pick_rate_impact: Option<f64>,
@@ -165,6 +171,9 @@ contract! {
         pub source: ArenaOfferSource,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub hero_power_choice: Option<bool>,
+        /// 相对影响采用了当前职业与英雄技能的联合样本时显示技能、胜率和场次。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub power_baseline: Option<UiText>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub stats_mode: Option<ArenaStatsMode>,
         /// global = 全职业表；mage 等 = Firestone 职业分表
@@ -173,6 +182,49 @@ contract! {
         /// 职业平均入组胜率 0–100（Firestone class overview）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub class_wr: Option<f64>,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArenaChoiceKind {
+    Card,
+    Hero,
+    HeroPower,
+}
+
+/// 竞技场基础英雄技能 ID（`HERO_*bp[0-9]*`，如 `HERO_01bp`、`HERO_08bp`、`HERO_11cbp`），
+/// 排除含字母后缀的衍生物 / 附魔（如 `HERO_10bpe`、`HERO_11bpt`）。
+#[must_use]
+pub fn is_arena_hero_power_id(id: &str) -> bool {
+    let upper = id.to_ascii_uppercase();
+    upper.starts_with("HERO_")
+        && upper
+            .rsplit_once("BP")
+            .is_some_and(|(_, suffix)| suffix.bytes().all(|b| b.is_ascii_digit()))
+}
+
+impl ArenaOfferVM {
+    #[must_use]
+    pub fn choice_kind(&self) -> ArenaChoiceKind {
+        if self.hero_power_choice == Some(true)
+            || (self.hero_power_choice.is_none()
+                && self.cards.len() == 3
+                && self.cards.iter().all(|c| {
+                    is_arena_hero_power_id(&c.card_id) && c.is_package_card != Some(true)
+                }))
+        {
+            ArenaChoiceKind::HeroPower
+        } else if self.cards.len() == 3
+            && self.cards.iter().all(|c| {
+                c.card_id.starts_with("HERO_")
+                    && !is_arena_hero_power_id(&c.card_id)
+                    && c.is_package_card != Some(true)
+            })
+        {
+            ArenaChoiceKind::Hero
+        } else {
+            ArenaChoiceKind::Card
+        }
     }
 }
 
@@ -345,3 +397,45 @@ pub const ARENA_RUN_MAX_DECK_CODES: usize = 8;
 
 /// 轮抽记录滚动上限。
 pub const MAX_ARENA_RUNS: usize = 500;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn choice_kind_distinguishes_hero_powers_from_heroes_without_explicit_flag() {
+        for id in ["HERO_01bp", "HERO_08bp", "HERO_11cbp", "HERO_01aabp2"] {
+            assert!(is_arena_hero_power_id(id), "{id} should be hero power");
+        }
+        for id in ["HERO_01", "HERO_08a", "HERO_10bpe", "HERO_11bpt", "CS2_029"] {
+            assert!(!is_arena_hero_power_id(id), "{id} should not be hero power");
+        }
+        let offer = |ids: [&str; 3], flag: Option<bool>| ArenaOfferVM {
+            hero_power_choice: flag,
+            cards: ids
+                .into_iter()
+                .map(|id| ArenaOfferCard {
+                    card_id: id.to_owned(),
+                    ..ArenaOfferCard::default()
+                })
+                .collect(),
+            ..ArenaOfferVM::default()
+        };
+        assert_eq!(
+            offer(["HERO_01bp", "HERO_08bp", "HERO_11cbp"], None).choice_kind(),
+            ArenaChoiceKind::HeroPower
+        );
+        assert_eq!(
+            offer(["HERO_01q", "HERO_08a", "HERO_11"], None).choice_kind(),
+            ArenaChoiceKind::Hero
+        );
+        assert_eq!(
+            offer(["CS2_034", "CS2_102", "CS2_056"], Some(true)).choice_kind(),
+            ArenaChoiceKind::HeroPower
+        );
+        assert_eq!(
+            offer(["HERO_01bp", "HERO_08bp", "HERO_11cbp"], Some(false)).choice_kind(),
+            ArenaChoiceKind::Card
+        );
+    }
+}

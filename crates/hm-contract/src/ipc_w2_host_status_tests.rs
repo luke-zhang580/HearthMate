@@ -12,12 +12,10 @@ fn set_ui_mode_request_reads_minimal_and_full_shapes() {
         serde_json::from_value(json!({ "mode": "expert", "source": "settings" })).expect("读");
     assert_eq!(min.mode, UiMode::Expert);
     assert_eq!(min.source, UiModeSource::Settings);
-    assert_eq!(min.preview_done, None);
     assert!(min.pending_counter_modes.is_empty());
     let full: SetUiModeRequest = serde_json::from_value(json!({
         "mode": "normal",
         "source": "onboarding",
-        "previewDone": true,
         "pendingCounterModes": [{ "id": "fatigue", "side": "opp", "vis": "never" }],
     }))
     .expect("读");
@@ -29,7 +27,6 @@ fn set_ui_mode_request_reads_minimal_and_full_shapes() {
             vis: CounterVis::Never,
         }]
     );
-    assert_eq!(full.preview_done, Some(true));
     // 非法档位 / 来源读不进来（命令体回 invalid）
     assert!(serde_json::from_value::<SetUiModeRequest>(
         json!({ "mode": "all", "source": "settings" })

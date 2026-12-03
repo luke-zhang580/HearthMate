@@ -387,6 +387,66 @@ fn hoarder_discard_names_the_deathrattle_return_per_entity() {
     );
 }
 
+#[test]
+fn hoarder_uses_the_public_enchantment_to_identify_its_returned_card() {
+    let mut t = tracker();
+    let mut p = begun(
+        &mut t,
+        "+50 CATA_897\n:t=M\n:p=2\n:z=HAND\n+52\n:p=2\n:z=HAND\n+53\n:p=2\n:z=HAND",
+    );
+    log(
+        &mut t,
+        &mut p,
+        &battlecry(
+            50,
+            52,
+            "~52 HELD_A\n:z=GRAVEYARD\n~53 HELD_B\n:z=GRAVEYARD\n\
+             +61 CATA_897e3\n:t=E\n:p=2\n:z=SETASIDE\n:ATTACHED=50\n:CREATOR=50\n\
+             @61 z=PLAY\n@61 TAG_SCRIPT_DATA_NUM_1=52",
+        ),
+    );
+    log(
+        &mut t,
+        &mut p,
+        ">DEATHS 1 0\n@50 z=GRAVEYARD\n@61 z=REMOVEDFROMGAME\n.\n\
+         >TRIGGER 50 0 DEATHRATTLE\n+80\n:p=2\n:z=HAND\n:CREATOR=50\n.",
+    );
+    assert_eq!(
+        opp_hand_identity(&t, 80),
+        (Some("HELD_A".into()), Some("CATA_897".into()))
+    );
+}
+
+#[test]
+fn hoarder_discount_enchantment_prices_only_the_returned_hand_entity() {
+    let mut t = tracker();
+    let mut p = begun(
+        &mut t,
+        "+50 CATA_897\n:t=M\n:p=2\n:z=HAND\n+52\n:p=2\n:z=HAND\n\
+         +53 HELD_A\n:t=S\n:p=2\n:z=HAND",
+    );
+    log(
+        &mut t,
+        &mut p,
+        &battlecry(50, 52, "~52 HELD_A\n:z=GRAVEYARD"),
+    );
+    log(
+        &mut t,
+        &mut p,
+        ">DEATHS 1 0\n@50 z=GRAVEYARD\n.\n\
+         >TRIGGER 50 0 DEATHRATTLE\n+80\n:p=2\n:z=HAND\n:CREATOR=50\n\
+         +90 GBL_003e\n:t=E\n:p=2\n:z=SETASIDE\n:ATTACHED=80\n:CREATOR=50\n@90 z=PLAY\n\
+         +91 GBL_003e\n:t=E\n:p=2\n:z=SETASIDE\n:ATTACHED=53\n:CREATOR=50\n@91 z=PLAY\n.",
+    );
+    let costs = |t: &Tracker| {
+        let hand = t.opp_vm().hand;
+        [80, 53].map(|entity| hand.iter().find(|c| c.entity_id == entity).unwrap().cost)
+    };
+    assert_eq!(costs(&t), [Some(3), Some(4)]);
+    log(&mut t, &mut p, "@80 COST=1");
+    assert_eq!(costs(&t), [Some(1), Some(4)]);
+}
+
 /// 信息不足：弃掉的那张离手时没揭示身份 → 不记身份、回手的新牌不标；同一个囤积者弃过两张不同的牌
 /// （战吼被复读）→ 分不清回的是哪张，不标；悬停时两张都列、未揭示的只计数。
 #[test]

@@ -63,6 +63,7 @@ pub mod decks_impl;
 mod elise;
 mod excavate;
 mod highlights;
+mod kazakus_trials;
 pub mod live_assemble;
 pub mod match_;
 pub mod model;
@@ -75,6 +76,7 @@ pub mod pools;
 pub mod reconnect;
 pub mod related;
 mod relative_pools;
+mod repackage;
 mod rewind;
 pub mod rules_api;
 mod rules_impl;
@@ -850,17 +852,37 @@ impl Tracker {
             | PowerEvent::DeckTransformTarget { .. }
             | PowerEvent::HiddenHandTransform { .. }
             | PowerEvent::TransmogrifierResult { .. }
+            | PowerEvent::ReplicatingSporeSummons { .. }
             | PowerEvent::BeatrixCopyRevealed { .. }
             | PowerEvent::MugZeeOpeningPower { .. }
+            | PowerEvent::SoloistSecretOffered { .. }
+            | PowerEvent::DeckDiscoverOffered { .. }
             | PowerEvent::RaithBattlecry { .. }
+            | PowerEvent::AzureOathstoneCast { .. }
+            | PowerEvent::ArchaedasHammerSpell { .. }
+            | PowerEvent::TomeTranslatorDecoded { .. }
+            | PowerEvent::ImpFormantInserted { .. }
+            | PowerEvent::ImpFormantDrawSummon { .. }
+            | PowerEvent::ArcaneSealAbility { .. }
+            | PowerEvent::KazakusTrialComponentResolved { .. }
+            | PowerEvent::CthunAbilitiesResolved { .. }
+            | PowerEvent::CthunAbilitiesTriggered { .. }
+            | PowerEvent::DemonicDynamicsFinale { .. }
             | PowerEvent::DarkGiftGranted { .. }
             | PowerEvent::TrustFallPartner { .. }
+            | PowerEvent::SuspiciousGuessCopy { .. }
             | PowerEvent::TitanSpawnCopy { .. }
+            | PowerEvent::FootstepsHandSource { .. }
             | PowerEvent::IvoryDiscoveryCost { .. }
             | PowerEvent::UnchosenHandOptions { .. }
             | PowerEvent::AssemblyOptionRevealed { .. }
+            | PowerEvent::TeaSetHandPair { .. }
+            | PowerEvent::FoolsGoldHandPair { .. }
+            | PowerEvent::EmergencyMeetingHandGroup { .. }
             | PowerEvent::IcebeltDrawPair { .. }
             | PowerEvent::BeatrixDeckCopies { .. }
+            | PowerEvent::RepackagedBox { .. }
+            | PowerEvent::SpecimenJarContents { .. }
             | PowerEvent::HoggerCopyRevealed { .. }
             | PowerEvent::HoggerDeckCopies { .. }
             | PowerEvent::GodfreyQueue { .. }
@@ -872,11 +894,15 @@ impl Tracker {
             | PowerEvent::Joust { .. }
             | PowerEvent::DeckShuffled { .. }
             | PowerEvent::DeckEdge { .. }
+            | PowerEvent::DeckTopToBottom { .. }
             | PowerEvent::DrawnSpellCopies { .. }
             | PowerEvent::DrawnSpellCast { .. }
             | PowerEvent::NoxiousBribeCopy { .. }
             | PowerEvent::WorldPillarHand { .. }
             | PowerEvent::DiscoverShuffleResult { .. }
+            | PowerEvent::SymphonyResolved { .. }
+            | PowerEvent::RelicCast { .. }
+            | PowerEvent::HandDiscoveryResult { .. }
             | PowerEvent::EnemyDeckEffectResult { .. }
             | PowerEvent::Hero { .. }
             | PowerEvent::CurrentHero { .. }
@@ -885,6 +911,7 @@ impl Tracker {
             | PowerEvent::SpellTargetOption { .. }
             | PowerEvent::SpellTargetBranch { .. }
             | PowerEvent::SpellTargetOptionsExpired
+            | PowerEvent::UluuChoices { .. }
             | PowerEvent::EntityTag { .. }
             | PowerEvent::ActionCheckpoint { .. }
             | PowerEvent::ActionRollback { .. }
@@ -987,7 +1014,9 @@ impl Tracker {
             self.cs.game.during_mulligan = Some(false);
             // 重打的全量快照不是起手：调度记录到此为止
             self.cs.mulligan_capture.freeze();
-            // 快照不补 0：法伤翻倍层数从此不知道，等下一条标签
+            // 快照之前的法伤可能已改变，等玩家标签重发。
+            self.cs.spell_power.clear();
+            self.cs.temporary_spell_power.clear();
             self.cs.spell_power_double.clear();
             self.synthesized_bind = false;
             self.match_recorded = false;
@@ -1214,6 +1243,10 @@ impl Tracker {
         }
         if self.cs.unobserved_turn == Some(0) && turn > 0 {
             self.cs.unobserved_turn = Some(turn);
+        }
+        if turn != self.cs.game.turn {
+            self.cs.map_offers.clear();
+            self.cs.forget_following_ghosts(None);
         }
         if current_player_id == 0 {
             self.on_turn_without_current_player(turn);
@@ -1787,13 +1820,22 @@ impl Tracker {
                     });
                     let card = self.cards.get_by_alias(face);
                     let sample = arena_samples.filter(|(ids, _)| ids.contains(face));
+                    let assemble = self
+                        .assemble_choice_text(c.entity_id, &c.card_id)
+                        .or_else(|| self.assembled_text(entity_id, face));
                     DiscoverCardVM {
                         entity_id,
                         dark_gift,
                         assemble_half: self.assemble_choice_half(c.entity_id),
-                        assemble: self.assemble_choice_text(c.entity_id, &c.card_id),
+                        assemble,
                         card_id: face.to_owned(),
-                        name: card.map_or_else(|| face.to_owned(), |x| x.name.clone()),
+                        name: card.map_or_else(
+                            || face.to_owned(),
+                            |card| {
+                                self.assembled_name(entity_id, face, &card.name)
+                                    .unwrap_or_else(|| card.name.clone())
+                            },
+                        ),
                         cost: card.map_or(0, |x| x.cost),
                         in_arena_pool: sample.map(|_| true),
                         arena_discover_sample_patch: sample.and_then(|(_, patch)| *patch),
@@ -2160,6 +2202,19 @@ impl Tracker {
         Some(SCHOOLS.into_iter().zip(counts).filter(|&(_, n)| n > 0))
     }
 
+    fn colossus_thaw_note(&self, entity_id: i64) -> Option<hm_contract::presentation::UiText> {
+        use hm_contract::presentation::UiText;
+
+        let state = self.cs.board.get(&entity_id)?;
+        let mana = state
+            .colossus_thaw_mana
+            .filter(|_| state.flags.frozen && !state.flags.silenced)?;
+        Some(UiText::with_vars(
+            "overlay.colossusFrozenSpellMana",
+            [("n", UiText::raw(mana.to_string()))],
+        ))
+    }
+
     /// 组装场面视图。
     #[must_use]
     pub fn board_vm(&self) -> Option<BoardVM> {
@@ -2180,6 +2235,16 @@ impl Tracker {
                     vm.name = name;
                 }
                 vm.assemble = self.assembled_text(eid, &vm.card_id);
+                if vm.card_id == crate::card_id::COLOSSUS_OF_THE_COLD {
+                    let frozen_label = vm.keywords.as_mut().and_then(|labels| {
+                        labels
+                            .iter_mut()
+                            .find(|label| label.key.as_deref() == Some("overlay.boardFrozen"))
+                    });
+                    if let Some((label, updated)) = frozen_label.zip(self.colossus_thaw_note(eid)) {
+                        *label = updated;
+                    }
+                }
             },
         )
     }

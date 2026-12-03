@@ -16,6 +16,27 @@ impl PowerLogParser {
         }
     }
 
+    pub(super) fn note_trust_fall_resolution_stats(&mut self, id: i64) {
+        let Some(frame) = self
+            .play_stack
+            .last()
+            .filter(|frame| frame.card().trust_fall_hands.is_some())
+        else {
+            return;
+        };
+        let Some(stats) = self.trust_fall_hand_stats(id, frame.entity_id) else {
+            return;
+        };
+        if let Some(hands) = self
+            .play_stack
+            .last_mut()
+            .and_then(PlayFrame::card_opt_mut)
+            .and_then(|card| card.trust_fall_hands.as_mut())
+        {
+            hands.note_stats(id, stats);
+        }
+    }
+
     fn trust_fall_source_matches(&self, id: i64, source: i64, controller: i64) -> bool {
         let creator = self.tag_creator_int(id);
         let displayed = self.tag_int(id, "DISPLAYED_CREATOR");
@@ -36,14 +57,14 @@ impl PowerLogParser {
         };
         if self.card_id_str(frame.entity_id) != WORK_001
             || self.synthesized_snapshot_active
-            || ![first, second].iter().all(|&id| {
+            || ![first.id, second.id].iter().all(|&id| {
                 self.tag_of(id, "ZONE") == Some("HAND")
                     && self.trust_fall_source_matches(id, frame.entity_id, frame.actor_controller)
             })
         {
             return;
         }
-        for (id, partner) in [(first, second), (second, first)] {
+        for (id, partner) in [(first.id, second.id), (second.id, first.id)] {
             if let Some(e) = self.entity_mut(id) {
                 e.trust_fall = Some(Box::new(TrustFallMember {
                     before_play: None,
@@ -54,8 +75,12 @@ impl PowerLogParser {
                 }));
             }
         }
-        for id in [first, second] {
-            self.observe_trust_fall_face(id, false);
+        for hand in [first, second] {
+            // A later tag or another enchantment can invalidate the observed pair of values.
+            let fresh_stats = hand.observed_stats.is_some_and(|observed| {
+                self.trust_fall_hand_stats(hand.id, frame.entity_id) == Some(observed)
+            });
+            self.observe_trust_fall_face(hand.id, fresh_stats);
         }
     }
 

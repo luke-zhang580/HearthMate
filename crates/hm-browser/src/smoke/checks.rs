@@ -98,7 +98,8 @@ pub enum CheckFn {
     AsyncReplayRetry,
     TooltipUpdates,
     ExportFocus,
-    SkinPreviewContrast,
+    OverlayPreviewRemoved,
+    OnboardingWithoutDemo,
     OverlayCountContrast,
     OverlayNameContrast,
     OverlayStateContrast,
@@ -504,10 +505,16 @@ pub const CHECKS: &[Check] = &[
         run: CheckFn::ExportFocus,
     },
     Check {
-        id: "R25-SKIN-CONTRAST",
-        title: "皮肤预览卡名、数量和费用在跨明暗底色与透明度下可读（中英文）",
+        id: "R25-OVERLAY-PREVIEW-REMOVED",
+        title: "移除悬浮层预览与截图中的两个入口，正常设置可用（中英文）",
         needs_settings_schema: true,
-        run: CheckFn::SkinPreviewContrast,
+        run: CheckFn::OverlayPreviewRemoved,
+    },
+    Check {
+        id: "HOME-ONBOARDING",
+        title: "首页首启四步、就绪进度和界面模式入口",
+        needs_settings_schema: false,
+        run: CheckFn::OnboardingWithoutDemo,
     },
     Check {
         id: "R25-OVERLAY-COUNT-CONTRAST",
@@ -703,6 +710,8 @@ impl Smoke {
             | CheckFn::AsyncReplayRetry
             | CheckFn::TooltipUpdates
             | CheckFn::ExportFocus
+            | CheckFn::OverlayPreviewRemoved
+            | CheckFn::OnboardingWithoutDemo
             | CheckFn::WU3
             | CheckFn::WO6
             | CheckFn::W32
@@ -718,7 +727,6 @@ impl Smoke {
             | CheckFn::LayoutOvlText
             | CheckFn::LayoutOvlSkin
             | CheckFn::LayoutOvlArena
-            | CheckFn::SkinPreviewContrast
             | CheckFn::OverlayCountContrast
             | CheckFn::OverlayNameContrast
             | CheckFn::OverlayPanelDrag
@@ -770,7 +778,8 @@ impl Smoke {
             | CheckFn::AsyncReplayRetry
             | CheckFn::TooltipUpdates
             | CheckFn::ExportFocus
-            | CheckFn::SkinPreviewContrast
+            | CheckFn::OverlayPreviewRemoved
+            | CheckFn::OnboardingWithoutDemo
             | CheckFn::OverlayCountContrast
             | CheckFn::OverlayNameContrast
             | CheckFn::OverlayStateContrast
@@ -809,7 +818,8 @@ impl Smoke {
             CheckFn::AsyncReplayRetry => self.async_replay_retry().await,
             CheckFn::TooltipUpdates => self.tooltip_updates().await,
             CheckFn::ExportFocus => self.export_focus().await,
-            CheckFn::SkinPreviewContrast => self.skin_preview_contrast().await,
+            CheckFn::OverlayPreviewRemoved => self.overlay_preview_removed().await,
+            CheckFn::OnboardingWithoutDemo => self.onboarding_without_demo().await,
             CheckFn::OverlayCountContrast => self.overlay_count_contrast().await,
             CheckFn::OverlayNameContrast => self.overlay_name_contrast().await,
             CheckFn::OverlayStateContrast => self.overlay_state_contrast().await,
@@ -858,6 +868,30 @@ impl Smoke {
     }
 
     /* ────────────────── */
+    async fn onboarding_without_demo(&self) -> R<Outcome> {
+        self.with_page(
+            "onboarding",
+            OpenOpts::main(1000, 700, "zh-CN"),
+            async |tab: &Tab| {
+                let detail = tab.eval(r#"(() => {
+                    const steps = [...document.querySelectorAll('#onboard-card .step')].map(step => step.dataset.step);
+                    const progress = document.querySelector('.readiness');
+                    return {
+                        expectedSteps: steps.join(',') === 'hsPath,logConfig,cards,uiMode',
+                        ready: progress?.querySelector('.txt').textContent.trim(),
+                        width: progress?.querySelector('.readiness-bar i').style.width,
+                        modeOptions: document.querySelectorAll('#onboard-ui-mode button[role=radio]').length,
+                    };
+                })()"#).await?;
+                let pass = detail.prop("expectedSteps").truthy()
+                    && detail.prop("ready").as_str() == Some("就绪 2 / 4")
+                    && detail.prop("width").as_str() == Some("50%")
+                    && detail.prop("modeOptions").num() == 2.0;
+                Ok(outcome(pass, detail, "四步引导，完成两步时进度为 50%，普通与专家模式可选"))
+            }
+        ).await
+    }
+
     /// 同一份首页帧开两次：默认替身给 `core.Channel`，场景 `status-ok-events` 不给。两次都经 `__HM_MOCK__.patchState`
     /// 推一帧改卡组名，等首页卡组卡换字，再数订阅与回执——回执只在 Channel 路径发，回落事件时一条都不该有。
     async fn stream_transport(&self) -> R<Outcome> {
@@ -992,7 +1026,7 @@ impl Smoke {
         Ok(outcome(
             pass,
             Value::Array(detail),
-            "所有用例：预览入口在页头、不在结论条；健康态：结论条隐藏；\
+            "所有用例：页头无悬浮层预览按钮，侧栏无悬浮层小卡，快捷操作无悬浮层设置；健康态：结论条隐藏；\
              多错误态：结论条显示，文案完整，或可见字符 >=60% 且复述的错误原因（前 16 字）与「n 项错误」计数都在可见区域；\
              文案计算样式为 -webkit-box（新版 Chromium 报 flow-root）+ line-clamp 2 + overflow-y hidden + overflow-wrap:anywhere；按钮行折到文案下方、右缘贴卡片内容区右缘（±1.5px）；\
              所有用例：可见行数 <=2、文案不越出卡片、图标与文案同一行（|icTop-leadTop|<=4）；\
@@ -2126,8 +2160,9 @@ const READ_HERO_LEAD: &str = r"(() => {
       leadTop: lr.top,
       buttonsWrapped: rr.top >= lr.bottom - 1,
       hidden: hero.classList.contains('hidden'),
-      headPreview: !!document.querySelector('#tab-status .page-head #btn-preview'),
-      hasPreview: !!hero.querySelector('#btn-preview'),
+      hasOverlayPreview: !!document.querySelector('#btn-preview'),
+      hasSidebarOverlayCard: !!document.querySelector('#side-overlay'),
+      hasOverlaySettingsQuick: [...document.querySelectorAll('#tab-status [data-i18n]')].some(el => el.dataset.i18n === 'home.overlaySettings'),
       diagnosticsInMenu: !!hero.querySelector('.hero-more .menu #btn-open-logs') &&
         !!hero.querySelector('.hero-more .menu #btn-export-diagnostics'),
     };
@@ -2215,8 +2250,14 @@ fn judge_hero(scenario: &str, m: &Value) -> (bool, Value) {
     let full = m.prop("scrollWidth").num() <= m.prop("clientWidth").num()
         && m.prop("scrollHeight").num() <= m.prop("clientHeight").num();
     let kind = m.prop("kind").js_string();
-    if m.prop("hasPreview").truthy() || !m.prop("headPreview").truthy() {
-        reasons.push("预览入口应在页头，不在结论条".to_owned());
+    if m.prop("hasOverlayPreview").truthy() {
+        reasons.push("首页页头仍残留 #btn-preview 预览按钮".to_owned());
+    }
+    if m.prop("hasSidebarOverlayCard").truthy() {
+        reasons.push("侧栏仍有悬浮层小卡 #side-overlay".to_owned());
+    }
+    if m.prop("hasOverlaySettingsQuick").truthy() {
+        reasons.push("首页快捷操作仍有悬浮层设置入口".to_owned());
     }
     if scenario == "status-ok" {
         if kind != "ok" {
@@ -2457,11 +2498,11 @@ mod tests {
 
     #[test]
     fn js_checks_keep_their_order_then_a10_scenarios() {
-        assert_eq!(CHECKS.len(), 95);
+        assert_eq!(CHECKS.len(), 96);
         assert_eq!(CHECKS[0].id, "OVERLAY-MAX-HEALTH");
         assert_eq!(CHECKS[1].id, "OVERLAY-PANEL-DRAG");
         assert_eq!(
-            CHECKS[90..].iter().map(|c| c.id).collect::<Vec<_>>(),
+            CHECKS[91..].iter().map(|c| c.id).collect::<Vec<_>>(),
             [
                 "D63-HIGHLIGHT-SIDE",
                 "D63-HIGHLIGHT-ZONES",
@@ -2470,17 +2511,17 @@ mod tests {
                 "D63-HIGHLIGHT-LIFECYCLE"
             ]
         );
-        let checks = &CHECKS[2..90];
+        let checks = &CHECKS[2..91];
         // 主窗 / 悬浮层几何 20 条在前，其后悬浮层 / 主窗接线 3 + 3 + 4 + 3 条（A10-W-01 ~ 13）、
         // W-09 补强 3 条（A10-W-14 ~ 16）；再后 boot.js / 主窗样式补锁 4 条（TSPORT-B-01 ~ 04）；
         // 切默认 WASM 悬浮层前补场景：ovl-pre-1 4 条（A10-W-17 ~ 20）、锁定角标 / 切语言 / 折叠 / 工具弹层 4 条
         // （`A10-W-21` ~ `A10-W-24`）、命中矩形 / panic 恢复 4 条（`A10-W-25` ~ `A10-W-28`）、台账 D2 探针
         // P-G27 / P-G25 2 条（A10-W-29 / 30）、「连接 Twitch」按应用 ID 显隐 1 条（A10-W-31）；
         // 审阅 2026-10-11 A04 ~ A06 竞态回归 3 条（AUDIT-A04 ~ 06）；wp17 真机疑点实测 2 条（都要设置页
-        // 元数据：W-O6 的皮肤 VM 夹具由同一步导出）；RR-02～05 异步与无损回归 3 条；R25 异步详情 / 分页 / 回放重试及提示更新 4 条，导出焦点与皮肤预览对比度各 1 条。
+        // 元数据：W-O6 的皮肤 VM 夹具由同一步导出）；RR-02～05 异步与无损回归 3 条；R25 异步详情 / 分页 / 回放重试及提示更新 4 条，导出焦点、皮肤预览对比度与四步首启引导各 1 条。
         // 其后是状态流两条路、竞技场舞台双击复位与副标题胶囊重删各 1 条；再后是悬浮层本地重建观察（`wovl_rebuild.rs`）与 boot.js
         // 共享向量对拍（`tsport_b.rs` 的 `tsp_b05`），最后是布局类源码锁迁来的场景（LAYOUT-*，设置页那条要设置页元数据）。
-        assert_eq!(checks.len(), 88);
+        assert_eq!(checks.len(), 89);
         assert_eq!(
             checks.iter().filter(|c| c.needs_settings_schema).count(),
             17
@@ -2503,16 +2544,17 @@ mod tests {
         assert_eq!(checks[65].id, "R25-REPLAY-RETRY");
         assert_eq!(checks[66].id, "R25-TOOLTIP-UPDATES");
         assert_eq!(checks[67].id, "R25-EXPORT-FOCUS");
-        assert_eq!(checks[68].id, "R25-SKIN-CONTRAST");
-        assert_eq!(checks[69].id, "R25-OVERLAY-COUNT-CONTRAST");
-        assert_eq!(checks[70].id, "R25-OVERLAY-NAME-CONTRAST");
-        assert_eq!(checks[71].id, "R25-OVERLAY-STATE-CONTRAST");
-        assert_eq!(checks[72].id, "H-95-STREAM-TRANSPORT");
-        assert_eq!(checks[73].id, "OVERLAY-ARENA-STAGE-RESET");
-        assert_eq!(checks[74].id, "OVL-SUBCHIPS");
-        assert_eq!(checks[75].id, "A10-W-32");
-        assert_eq!(checks[76].id, "TSPORT-B-05");
-        let layout: Vec<&str> = checks[77..88].iter().map(|c| c.id).collect();
+        assert_eq!(checks[68].id, "R25-OVERLAY-PREVIEW-REMOVED");
+        assert_eq!(checks[69].id, "HOME-ONBOARDING");
+        assert_eq!(checks[70].id, "R25-OVERLAY-COUNT-CONTRAST");
+        assert_eq!(checks[71].id, "R25-OVERLAY-NAME-CONTRAST");
+        assert_eq!(checks[72].id, "R25-OVERLAY-STATE-CONTRAST");
+        assert_eq!(checks[73].id, "H-95-STREAM-TRANSPORT");
+        assert_eq!(checks[74].id, "OVERLAY-ARENA-STAGE-RESET");
+        assert_eq!(checks[75].id, "OVL-SUBCHIPS");
+        assert_eq!(checks[76].id, "A10-W-32");
+        assert_eq!(checks[77].id, "TSPORT-B-05");
+        let layout: Vec<&str> = checks[78..89].iter().map(|c| c.id).collect();
         assert_eq!(
             layout,
             [

@@ -71,6 +71,9 @@ pub struct SideboardRule {
     /// 主人的 dbfId：卡库尚未载入时按卡组码里的 dbf 直接命中。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dbf_id: Option<i64>,
+    /// 竞技场为该「独立备牌区」提供的固定卡号。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arena_cards: Option<Vec<String>>,
     /// 给人看的说明（卡名 + 机制出处），不参与判定。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
@@ -95,6 +98,13 @@ impl SideboardRule {
         if self.dbf_id.is_some_and(|d| d <= 0) {
             return Err("dbfId 必须为正".to_owned());
         }
+        if self.arena_cards.as_ref().is_some_and(|cards| {
+            self.kind != SideboardKindName::Separate
+                || cards.is_empty()
+                || cards.iter().any(|id| id.trim().is_empty())
+        }) {
+            return Err("arenaCards 须为 separate 备牌区的非空卡号列表".to_owned());
+        }
         match (self.kind, self.copies) {
             (SideboardKindName::Merge, Some(n)) if (1..=MERGE_COPIES_MAX).contains(&n) => {
                 Ok(SideboardKind::Merge { copies: n })
@@ -117,6 +127,8 @@ pub struct DeckModelTables {
     sideboards: IndexMap<String, SideboardKind>,
     /// 主人 dbfId → 类型（卡库未载入时的兜底）。
     sideboards_by_dbf: IndexMap<i64, SideboardKind>,
+    /// 竞技场固定备牌区（主人基础 id → 精确卡号）。
+    arena_sideboards: IndexMap<String, Vec<String>>,
     /// 打出后影响打出方牌库模型的卡（基础 id → 说明）。
     taint_on_play: IndexMap<String, String>,
     /// 开局即把自己拆掉的卡（基础 id → 说明）。
@@ -147,13 +159,18 @@ impl DeckModelTables {
         );
         let mut sideboards = IndexMap::new();
         let mut sideboards_by_dbf = IndexMap::new();
+        let mut arena_sideboards = IndexMap::new();
         for (owner, rule) in typed {
             match rule.resolve() {
                 Ok(kind) => {
                     if let Some(dbf) = rule.dbf_id {
                         sideboards_by_dbf.insert(dbf, kind);
                     }
-                    sideboards.insert(strip_set_prefix(&owner).to_owned(), kind);
+                    let owner = strip_set_prefix(&owner).to_owned();
+                    if let Some(cards) = rule.arena_cards {
+                        arena_sideboards.insert(owner.clone(), cards);
+                    }
+                    sideboards.insert(owner, kind);
                 }
                 Err(reason) => loader.note(FILE, format!("条目 {owner} {reason}，已丢弃")),
             }
@@ -211,6 +228,7 @@ impl DeckModelTables {
         Self {
             sideboards,
             sideboards_by_dbf,
+            arena_sideboards,
             taint_on_play,
             consumed_at_start,
             setup_deck_copy_creators,
@@ -262,6 +280,12 @@ impl DeckModelTables {
             .filter(|id| !id.is_empty())
             .and_then(|id| self.sideboards.get(strip_set_prefix(id)).copied())
             .or_else(|| self.sideboards_by_dbf.get(&owner_dbf).copied())
+    }
+
+    pub(crate) fn arena_sideboard(&self, owner: &str) -> Option<&[String]> {
+        self.arena_sideboards
+            .get(strip_set_prefix(owner))
+            .map(Vec::as_slice)
     }
 
     /// 我方打出这张后，卡组模型不再可信。
@@ -345,6 +369,18 @@ impl DeckModelTables {
                 &source.src,
                 &source.verified,
                 self.sideboards.keys().cloned(),
+                Some(RuleExpect::types(&["MINION"])),
+                &source.game_build,
+            ),
+            rule_table(
+                "DECK_MODEL_ARENA_SIDEBOARD_CARDS",
+                &source.src,
+                &source.verified,
+                self.arena_sideboards
+                    .values()
+                    .flatten()
+                    .cloned()
+                    .collect::<IndexSet<String>>(),
                 Some(RuleExpect::types(&["MINION"])),
                 &source.game_build,
             ),

@@ -273,8 +273,6 @@ fn wasm_status(state: Value, tone: &str, err_rows: &[[&str; 4]]) -> Value {
         "steps" => Value::Array(vec![]),
         "ready" => 0,
         "allDone" => false,
-        "previewMarkDue" => false,
-        "previewStepValue" => 0,
         "toggles" => Value::Array(vec![]),
     };
     let new_status = status.spread(jobj! {
@@ -293,12 +291,11 @@ fn healthy_state(base: &Value, state: &Value, lang: &str, now: i64) -> Value {
             "lang" => lang,
             "uiMode" => "normal",
             "onboardingDone" => true,
-            "onboardingStep" => 5,
+            "onboardingModeSelected" => true,
             "overlayHintsSeen" => 9,
             "lastSeenVersion" => base.at(&["hs", "appVersion"]),
             "overlayEnabled" => true,
             "clickThroughLocked" => false,
-            "overlayPreview" => false,
             "obsEnabled" => false,
             "twitchEnabled" => false,
             "httpOverlayEnabled" => false,
@@ -727,7 +724,6 @@ fn opp_secrets_vm(secrets: &Value, game_type: &Value) -> Value {
         );
     }
     let known = secrets.prop("known").items();
-    vm.set("demo", false);
     vm.set(
         "floatReady",
         count > 0 && (!known.is_empty() || !cands.is_empty()),
@@ -762,7 +758,7 @@ fn overlay_constructed(st: &mut Value) {
     st.set("secrets", secrets);
 }
 
-/// ovl-waiting：炉石回到主界面（HUB）。宿主 `overlay_vm`：结算态只认 GAMEPLAY → `settling=false`；全屏层预览关着不挂阶段，
+/// ovl-waiting：炉石回到主界面（HUB）。宿主 `overlay_vm`：结算态只认 GAMEPLAY → `settling=false`；全屏层不挂局外等待阶段，
 /// 卡组独立窗恒按可预览算 → `solo.deckPhase = waiting`；本函数主动设为大厅、非结算状态，不依赖回放的物理帧号。
 fn overlay_back_to_hub(st: &mut Value) {
     st.prop_mut("hs").set("scene", "HUB");
@@ -946,8 +942,8 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &Value) -> R<Valu
             let st = wasm_status(healthy_state(&base, &state, lang, now), "ok", &[]);
             let settings = st
                 .prop("settings")
-                .spread(jobj! { "onboardingDone" => false, "onboardingStep" => 2 });
-            let steps = (0..5)
+                .spread(jobj! { "onboardingDone" => false, "onboardingModeSelected" => false });
+            let steps = (0..4)
                 .map(|i| {
                     jobj! {
                         "done" => i < 2,

@@ -17,10 +17,21 @@ pub(super) const FILE: &str = "opponentCreatorPools.json";
 /// 规则文件的 schema 标识。
 pub const SCHEMA: &str = "hearthmate.rules.opponentCreatorPools/1";
 
+/// 固定费用手牌生成来源白名单（按施放方与动作类型分类）。
+#[derive(Debug, Clone, Default)]
+struct FixedCostHandProducts {
+    any_play: IndexSet<String>,
+    my_play: IndexSet<String>,
+    opp_trigger: IndexSet<String>,
+    opp_location: IndexSet<String>,
+    opp_play: IndexSet<String>,
+}
+
 /// 对手手牌创建者候选池来源表。
 #[derive(Debug, Clone, Default)]
 pub struct OpponentCreatorPoolTables {
     sources: IndexSet<String>,
+    fixed_cost_hand_products: FixedCostHandProducts,
     #[cfg(any(test, feature = "test-support"))]
     source: Option<TableSource>,
 }
@@ -30,11 +41,44 @@ impl OpponentCreatorPoolTables {
         let file = loader.load_rule_file(FILE, SCHEMA);
         let raw = file.as_ref();
         let sources = loader.string_set_noted(FILE, "sources", raw.and_then(|v| v.get("sources")));
+        let fixed_obj = loader.object_section(
+            FILE,
+            "fixedCostHandProducts",
+            raw.and_then(|v| v.get("fixedCostHandProducts")),
+        );
+        let fixed_cost_hand_products = FixedCostHandProducts {
+            any_play: loader.string_set_noted(
+                FILE,
+                "fixedCostHandProducts.anyPlay",
+                fixed_obj.and_then(|m| m.get("anyPlay")),
+            ),
+            my_play: loader.string_set_noted(
+                FILE,
+                "fixedCostHandProducts.myPlay",
+                fixed_obj.and_then(|m| m.get("myPlay")),
+            ),
+            opp_trigger: loader.string_set_noted(
+                FILE,
+                "fixedCostHandProducts.oppTrigger",
+                fixed_obj.and_then(|m| m.get("oppTrigger")),
+            ),
+            opp_location: loader.string_set_noted(
+                FILE,
+                "fixedCostHandProducts.oppLocation",
+                fixed_obj.and_then(|m| m.get("oppLocation")),
+            ),
+            opp_play: loader.string_set_noted(
+                FILE,
+                "fixedCostHandProducts.oppPlay",
+                fixed_obj.and_then(|m| m.get("oppPlay")),
+            ),
+        };
         if let Some(doc) = raw {
             loader.verified_noted(FILE, None, Some(doc));
         }
         Self {
             sources,
+            fixed_cost_hand_products,
             #[cfg(any(test, feature = "test-support"))]
             source: raw.map(|doc| TableSource::of(doc, Some(doc))),
         }
@@ -44,6 +88,26 @@ impl OpponentCreatorPoolTables {
     #[must_use]
     pub fn contains(&self, card_id: &str) -> bool {
         self.sources.contains(card_id) || self.sources.contains(strip_set_prefix(card_id))
+    }
+
+    pub(crate) fn is_fixed_cost_any_play(&self, id: &str) -> bool {
+        self.fixed_cost_hand_products.any_play.contains(id)
+    }
+
+    pub(crate) fn is_fixed_cost_my_play(&self, id: &str) -> bool {
+        self.fixed_cost_hand_products.my_play.contains(id)
+    }
+
+    pub(crate) fn is_fixed_cost_opp_trigger(&self, id: &str) -> bool {
+        self.fixed_cost_hand_products.opp_trigger.contains(id)
+    }
+
+    pub(crate) fn is_fixed_cost_opp_location(&self, id: &str) -> bool {
+        self.fixed_cost_hand_products.opp_location.contains(id)
+    }
+
+    pub(crate) fn is_fixed_cost_opp_play(&self, id: &str) -> bool {
+        self.fixed_cost_hand_products.opp_play.contains(id)
     }
 
     /// 外置白名单（测试与规则表校验用）。
@@ -59,14 +123,35 @@ impl OpponentCreatorPoolTables {
         let Some(source) = &self.source else {
             return Vec::new();
         };
-        vec![rule_table(
+        let mut tables = vec![rule_table(
             "OPPONENT_CREATOR_POOLS",
             &source.src,
             &source.verified,
             self.sources.iter().cloned(),
             None,
             &source.game_build,
-        )]
+        )];
+        let fixed_ids: IndexSet<String> = self
+            .fixed_cost_hand_products
+            .any_play
+            .iter()
+            .chain(&self.fixed_cost_hand_products.my_play)
+            .chain(&self.fixed_cost_hand_products.opp_trigger)
+            .chain(&self.fixed_cost_hand_products.opp_location)
+            .chain(&self.fixed_cost_hand_products.opp_play)
+            .cloned()
+            .collect();
+        if !fixed_ids.is_empty() {
+            tables.push(rule_table(
+                "FIXED_COST_HAND_PRODUCTS",
+                &source.src,
+                &source.verified,
+                fixed_ids,
+                None,
+                &source.game_build,
+            ));
+        }
+        tables
     }
 }
 

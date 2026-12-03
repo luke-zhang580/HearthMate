@@ -2619,43 +2619,6 @@ tr.match-detail-row td {
 .skin-thumb-card i:last-child, .skin-thumb-panel i:last-child { width: 65%; }
 .skin-card[data-preset='linked'] .skin-thumb-panel i { background: rgba(236,234,228,.22); }
 
-/* 可读的牌桌示意：背景明暗只属于预览，面板使用宿主同源 Overlay VM。 */
-.skin-preview-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 12px; }
-.skin-preview-toolbar strong { font-size: var(--hm-fs-13); }
-.skin-preview-backgrounds { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--hm-line); border-radius: var(--hm-radius-sm); }
-.skin-preview-backgrounds button { padding: 4px 7px; border: 0; border-radius: 4px; background: transparent; color: var(--hm-text-2); font: 500 var(--hm-fs-12)/1.4 var(--hm-font); cursor: pointer; }
-.skin-preview-backgrounds button[aria-pressed='true'] { color: var(--hm-accent); background: var(--hm-accent-soft); }
-.skin-preview-table { position: relative; display: grid; align-items: center; min-height: 260px; padding: 20px 12px; overflow: hidden; isolation: isolate; background: radial-gradient(ellipse at 65% 40%, #f1dfad 0, #d4bd89 48%, #8c6b4c 100%); }
-.skin-preview-table.dark { background: radial-gradient(ellipse at 65% 40%, #415056 0, #29353b 48%, #17202c 100%); }
-.skin-preview-board { position: absolute; inset: 24px -32px 24px 22%; border: 12px ridge #997552; border-radius: 45%; background: repeating-linear-gradient(15deg, #72523720 0 12px, #ead7af30 12px 24px); transform: rotate(-9deg); }
-.skin-preview-board::before, .skin-preview-board::after { content: ''; position: absolute; left: 58%; width: 44px; height: 52px; border: 5px double #c59c62; border-radius: 45%; background: #555c69; }
-.skin-preview-board::before { top: -24px; }
-.skin-preview-board::after { bottom: -24px; }
-.skin-preview-board span { position: absolute; top: 40%; width: 32px; height: 40px; border: 3px solid #bd9b68; border-radius: 45%; background: #8d7770; }
-.skin-preview-board span:nth-child(1) { left: 52%; }
-.skin-preview-board span:nth-child(2) { left: 68%; background: #6f8478; }
-.skin-preview-board span:nth-child(3) { left: 84%; background: #6d7a91; }
-.skin-preview-panel { position: relative; width: min(280px, 100%); isolation: isolate; overflow: hidden; border: 1px solid var(--hm-line-strong); border-radius: var(--hm-radius-panel); box-shadow: var(--hm-shadow-2); background: rgb(var(--hm-surface-rgb) / var(--panel-alpha, .94)); color: var(--hm-text); font: 500 calc(var(--hm-fs-12) * var(--preview-font-scale, 1))/1.5 var(--hm-font); }
-.skin-preview-image::before, .skin-preview-image::after { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none; }
-.skin-preview-image::before { background: var(--hm-panel-image) var(--hm-panel-position) / var(--hm-panel-size) no-repeat; filter: blur(var(--hm-panel-blur)); }
-.skin-preview-image::after { background: rgb(var(--hm-surface-rgb) / var(--hm-panel-mask)); }
-.skin-preview-heading { display: flex; justify-content: space-between; gap: 8px; padding: 9px 10px; border-bottom: 1px solid var(--hm-line); }
-.skin-preview-heading strong { color: var(--hm-accent); }
-.skin-preview-body { padding: 8px; }
-.skin-preview-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 7px; min-height: 28px; margin-bottom: 4px; padding: 2px 6px 2px 3px; border-radius: 4px; background: rgb(var(--hm-row-rgb) / .9); }
-.skin-preview-cost { display: grid; place-items: center; min-height: 22px; border-radius: 4px; color: var(--hm-text-on-accent); background: var(--hm-gem-common); font-variant-numeric: tabular-nums; }
-.skin-preview-name, .skin-preview-count { padding: 0 4px; border-radius: 3px; background: rgb(var(--hm-surface-rgb)); }
-/* 卡牌行可独立调色；文字按面板底色求值，底片必须在预览作用域内取同一底色。 */
-.skin-preview-name { min-width: 0; justify-self: start; overflow-wrap: anywhere; }
-.skin-preview-count { color: var(--hm-text-2); font-variant-numeric: tabular-nums; }
-.skin-preview-row.drawn { color: var(--hm-text-2); background: rgb(var(--hm-row-rgb) / .45); }
-.skin-preview-row.drawn .skin-preview-name { text-decoration: line-through; }
-.skin-preview-states { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; font-size: max(var(--hm-fs-11), calc(var(--hm-fs-11) * var(--preview-font-scale, 1))); }
-.skin-preview-ready { color: var(--hm-ok); }
-.skin-preview-ready::before { content: '✓ '; }
-.skin-preview-halo { text-shadow: 0 1px 2px rgb(var(--hm-surface-rgb) / .9); }
-.skin-preview-caption { margin: 0; padding: 10px 12px; color: var(--hm-text-2); font: 400 var(--hm-fs-12)/1.5 var(--hm-font); }
-
 /* 底图缩略图：只有「哪张图」是动态的，其余尺寸与描边固定 */
 .skin-bg-thumb {
   display: none;
@@ -2885,14 +2848,6 @@ tr.match-detail-row td {
     overflow-wrap: anywhere;
   }
 
-  /* 56px 图标轨放不下悬浮层小卡；同样的预览 / 锁定在首页快捷操作里。页脚照旧贴底 */
-  .side-ovl {
-    display: none;
-  }
-
-  #sidebar .side-ovl + #sidebar-footer {
-    margin-top: auto;
-  }
 }
 
 /* ② 内容区 <480（最小 480 宽减 56 图标轨约 424，再减滚动条）：.tab 在 ≤640 档已收成 16 20 内边距、页头不粘顶。
@@ -3041,9 +2996,7 @@ tr.match-detail-row td {
 #tab-settings > .settings { grid-column: 2; min-width: 0; }
 #tab-settings > .settings.col-12 { grid-column: 1 / -1; }
 #tab-settings > .page-head { grid-column: 1 / -1; }
-.skin-editor-layout { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 20px; }
-.skin-editor-controls { flex: 1 1 360px; min-width: 0; }
-.skin-editor-layout .skin-preview { flex: 0 1 320px; width: min(320px, 100%); position: sticky; top: 88px; margin-top: 4px; box-shadow: var(--hm-shadow-1); }
+.skin-editor-controls { min-width: 0; }
 .skin-card[data-preset='alabaster'] .thumb,
 .skin-card[data-preset='dusk'] .thumb,
 .skin-card[data-preset='linked'] .thumb { border-color: var(--hm-accent-line); }

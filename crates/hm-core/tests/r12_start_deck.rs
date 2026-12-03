@@ -13,6 +13,7 @@
 use hm_contract::types::{CardQueryContext, DynamicRelatedKind, HighlightTargetZone, MatchSide};
 use hm_core::cards_db::CardData;
 use hm_core::deckstring::{encode_deckstring, DeckDefinition, SideboardCard};
+use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario::{dealt, lines, ranked_header};
@@ -62,10 +63,17 @@ fn tracker() -> Tracker {
     let db = MapCardsDb {
         alias_lookup: true,
         class_lookup: true,
+        gen_pool: true,
         ..MapCardsDb::from_cards([
             card("WW_0700", 901, 8, "HERO"),
             card("JAIL_806", 902, 6, "MINION"),
             card("LOE_011", 903, 6, "MINION"),
+            card("DEEP_037", 102_741, 6, "MINION"),
+            card("DEEP_999t3", 104_579, 4, "SPELL"),
+            CardData {
+                races: Some(vec!["ELEMENTAL".into()]),
+                ..card("ELEMENTAL", 904, 3, "MINION")
+            },
             card("JAIL_397", BEATRIX_DBF, 5, "MINION"),
             card(PRESTOR.0, PRESTOR.1, 6, "MINION"),
             // 场上洗牌的来源随从（POWER 块的发起者），不在任何卡组里
@@ -212,6 +220,85 @@ fn reno_lists_duplicates_in_the_starting_deck_not_the_current_one() {
         t.dynamic_related("WW_0700").is_none(),
         "条件区块不占原有区块的位置"
     );
+}
+
+#[test]
+fn maruut_candidates_use_starting_duplicates_even_after_drawing_or_shuffling() {
+    let set_context = |t: &mut Tracker| {
+        t.feed_power_events(
+            &[
+                PowerEvent::GameMeta {
+                    build_number: Some(258741),
+                    game_type: Some("GT_RANKED".into()),
+                    format_type: Some("FT_WILD".into()),
+                    scenario_id: None,
+                },
+                PowerEvent::Hero {
+                    player_id: 1,
+                    hero_card_id: "HERO_08".into(),
+                    card_class: Some("MAGE".into()),
+                },
+            ],
+            false,
+            true,
+        );
+    };
+    let candidates = |t: &Tracker, side| {
+        t.dynamic_related_for("DEEP_037", side, None).map(|pool| {
+            pool.cards
+                .into_iter()
+                .map(|card| card.card_id)
+                .collect::<Vec<_>>()
+        })
+    };
+    let mut unknown_deck = tracker();
+    start(&mut unknown_deck);
+    set_context(&mut unknown_deck);
+    let unknown = candidates(&unknown_deck, MatchSide::Me).expect("possible Elementals");
+    assert!(unknown.iter().any(|id| id == "ELEMENTAL"));
+
+    let mut duplicate_deck = tracker();
+    import_deck(&mut duplicate_deck, &[(101, 2), (201, 1)]);
+    let mut parser = begin(
+        &mut duplicate_deck,
+        "11:M_1:1:DECK 12:M_1:1:DECK 21:S_1:1:DECK",
+    );
+    set_context(&mut duplicate_deck);
+    assert!(candidates(&duplicate_deck, MatchSide::Me).is_none());
+    assert_eq!(
+        duplicate_deck.dynamic_related("DEEP_999t3").map(|pool| {
+            pool.cards
+                .into_iter()
+                .map(|card| card.card_id)
+                .collect::<Vec<_>>()
+        }),
+        Some(unknown.clone()),
+        "World Pillar Fragment has no starting-deck condition"
+    );
+    log(&mut parser, &mut duplicate_deck, "@11 z=HAND");
+    assert_eq!(
+        mine(&duplicate_deck, "LOE_011"),
+        want("pop.conditionMet", &[])
+    );
+    assert!(candidates(&duplicate_deck, MatchSide::Me).is_none());
+
+    let mut singleton_deck = tracker();
+    import_deck(&mut singleton_deck, &[(101, 1), (201, 1)]);
+    let mut parser = begin(
+        &mut singleton_deck,
+        "11:M_1:1:DECK 21:S_1:1:DECK 39:SRC:1:PLAY",
+    );
+    set_context(&mut singleton_deck);
+    assert_eq!(
+        candidates(&singleton_deck, MatchSide::Me),
+        Some(unknown.clone())
+    );
+    log(&mut parser, &mut singleton_deck, &shuffled_in(40, "M_1"));
+    assert_eq!(
+        mine(&singleton_deck, "LOE_011"),
+        want("pop.conditionBlockers", &["M_1"])
+    );
+    assert_eq!(candidates(&singleton_deck, MatchSide::Me), Some(unknown));
 }
 
 #[test]

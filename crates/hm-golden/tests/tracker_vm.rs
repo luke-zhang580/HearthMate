@@ -365,7 +365,6 @@ fn golden_overlay(vm: &Value) -> Result<Value, String> {
         trackers_in_background: false,
         flags: OverlayFlags {
             overlay_enabled: d.overlay_enabled,
-            overlay_preview: d.overlay_preview,
             extra_windows: d.extra_windows,
             expert: d.ui_mode == UiMode::Expert,
             click_through_locked: false,
@@ -408,7 +407,6 @@ fn golden_opp_panel(vm: &Value) -> Result<Value, String> {
             show_effects: d.show_effects,
             show_play_order: d.show_play_order,
             show_opp_deck_guess: d.show_opp_deck_guess,
-            overlay_preview: d.overlay_preview,
         },
         // 整局告警（`ingestAlerts`）：与卡组面板 / 战棋面板同口径读 `game` 与缺省 `hs`（金标不带 `hs`）
         ingest: IngestAlertFlags::of(&game, &HsVM::default()),

@@ -5,7 +5,7 @@
 //! `.secret-cands-list` 进穿透白名单（`geometry::OVERLAY_IGNORE_CLOSEST_SEL`），交互委托挂在它上面。
 //!
 //! 门：全屏层（不是独立面板窗）、`OverlayPanelsVM.secretCands`（普通模式、悬浮层开着、对局中、showSecrets、非选秀）、
-//! `OppSecretsVM.floatReady`（对手场上仍有未破的奥秘且有已确认 / 候选的牌；演示数据不进浮窗）。门关着时 `hidden`
+//! `OppSecretsVM.floatReady`（对手场上仍有未破的奥秘且有已确认 / 候选的牌）。门关着时 `hidden`
 //! 且清空。
 
 use leptos::prelude::*;

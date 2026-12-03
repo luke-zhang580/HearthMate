@@ -15,6 +15,7 @@ use crate::rules::deck_affect::{
     card_matches_deck_affect, entity_matches_deck_affect, DeckAffectRule, DeckAffectSource,
     HandAffectEntity,
 };
+pub use crate::rules::gen_pool::exclude_gen_pool_self;
 use crate::rules::gen_pool::{
     card_matches_gen_pool, card_matches_gen_pool_shape, gen_pool_card_of, GenPoolFilter,
     GenPoolSource,
@@ -481,23 +482,6 @@ pub fn resolve_deck_affect_related(
 }
 
 /* ══════════════ 生成池纯函数 ══════════════ */
-
-/// 除非 `excludeSelf: false`，否则剔掉查询卡自身。
-#[must_use]
-pub fn exclude_gen_pool_self(
-    card_id: &str,
-    filter: &GenPoolFilter,
-    cards: Vec<CardData>,
-) -> Vec<CardData> {
-    if filter.exclude_self == Some(false) {
-        return cards;
-    }
-    let source = strip_set_prefix(card_id);
-    cards
-        .into_iter()
-        .filter(|c| strip_set_prefix(&c.id) != source)
-        .collect()
-}
 
 /// 对局内集合（牌库 / 手牌 / 墓地 / 时间线）的生成池匹配口径。
 ///

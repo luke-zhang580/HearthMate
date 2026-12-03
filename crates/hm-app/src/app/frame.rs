@@ -592,7 +592,7 @@ pub(super) fn attach_arena_draft(
 ///
 /// 纯计算，读本帧已叠好的 `opp`（历史交手已叠、对手名已按主播模式脱敏——所以必须在 `mask_opponent_names` 之后）、
 /// `secrets` / `game`，云统计分片原值（`archetypes` / `constructed`，关着时分片是 `null`）与下发给
-/// 渲染层的那份脱敏设置分片（`uiMode` / `show*` / `overlayPreview` 都不是密钥）；不读时钟，内容不变时热帧去重照常生效。
+/// 渲染层的那份脱敏设置分片（`uiMode` / `show*` 都不是密钥）；不读时钟，内容不变时热帧去重照常生效。
 pub(super) fn attach_opp_panel(
     snapshot: &mut hm_contract::types::AppState,
     settings: &Value,

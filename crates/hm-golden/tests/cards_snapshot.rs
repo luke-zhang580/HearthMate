@@ -191,7 +191,7 @@ fn snapshot_round_trips_through_rust() {
 }
 
 /// 随包快照（当时 build 251952）的裁剪不保留 `battlegroundsNormalDbfId`，池内随从的金卡
-/// `TB_BaconUps_*` 靠「同名 + 同 techLevel 的池卡」归一；实查 15 只全部命中、且只有这 15 只。
+/// 用随包 37.2 池核对 `TB_BaconUps_*` 与同名、同酒馆等级池卡的完整映射。
 #[test]
 fn bacon_ups_goldens_normalize_to_pool_cards_in_snapshot() {
     let snap = bundled_snapshot();
@@ -220,16 +220,18 @@ fn bacon_ups_goldens_normalize_to_pool_cards_in_snapshot() {
         ("TB_BaconUps_057", "BGS_008"),
         ("TB_BaconUps_079", "BGS_004"),
         ("TB_BaconUps_085", "BGS_018"),
+        ("TB_BaconUps_087", "BGS_012"),
         ("TB_BaconUps_089", "BGS_020"),
+        ("TB_BaconUps_093", "BG_CFM_315"),
         ("TB_BaconUps_099", "BG_BOT_911"),
         ("TB_BaconUps_109", "BGS_041"),
-        ("TB_BaconUps_149", "BGS_034"),
-        ("TB_BaconUps_154", "BGS_040"),
+        ("TB_BaconUps_123", "BGS_071"),
+        ("TB_BaconUps_135", "BGS_078"),
         ("TB_BaconUps_156", "BGS_115"),
         ("TB_BaconUps_159", "BGS_119"),
         ("TB_BaconUps_162", "BGS_123"),
+        ("TB_BaconUps_165", "BGS_121"),
         ("TB_BaconUps_166", "BGS_126"),
-        ("TB_BaconUps_167", "BGS_116"),
         ("TB_BaconUps_251", "BGS_131"),
     ];
     let want: Vec<(String, String)> = want

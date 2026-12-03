@@ -195,8 +195,10 @@ fn deck_target_zone(
     if main == Some("1") && !depleted {
         return Some(HighlightTargetZone::StartingDeck);
     }
-    (gained == Some("1") || matches!(known, Some("top" | "bottom" | "other")))
-        .then_some(HighlightTargetZone::Deck)
+    if gained == Some("1") {
+        return Some(HighlightTargetZone::AddedDeck);
+    }
+    matches!(known, Some("top" | "bottom" | "other")).then_some(HighlightTargetZone::Deck)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -222,7 +224,10 @@ fn matching_highlight<'a>(
             Some(target.card_id.as_str()) == candidate.card_id
         }) && (target.zone == zone
             || (target.zone == HighlightTargetZone::Deck
-                && zone == HighlightTargetZone::StartingDeck))
+                && matches!(
+                    zone,
+                    HighlightTargetZone::StartingDeck | HighlightTargetZone::AddedDeck
+                )))
             && candidate.side == Some(side_attr(target.side))
             && (!target.known_deck_only || candidate.known_deck)
             && (target.hand_position.is_none() || target.hand_position == candidate.hand_position)
@@ -1078,14 +1083,13 @@ mod tests {
             deck_target_zone(Some("1"), None, None, false),
             Some(HighlightTargetZone::StartingDeck)
         );
-        for (main, gained, known) in [
-            (None, Some("1"), None),
-            (None, None, Some("top")),
-            (None, None, Some("bottom")),
-            (None, None, Some("other")),
-        ] {
+        assert_eq!(
+            deck_target_zone(None, Some("1"), None, false),
+            Some(HighlightTargetZone::AddedDeck)
+        );
+        for known in ["top", "bottom", "other"] {
             assert_eq!(
-                deck_target_zone(main, gained, known, false),
+                deck_target_zone(None, None, Some(known), false),
                 Some(HighlightTargetZone::Deck)
             );
         }
@@ -1095,6 +1099,37 @@ mod tests {
             deck_target_zone(Some("0"), None, Some("unknown"), false),
             None
         );
+    }
+
+    #[test]
+    fn added_deck_target_matches_only_the_local_added_row() {
+        use hm_contract::types::MatchSide;
+        use HighlightTargetZone::{AddedDeck, Deck, Hand, StartingDeck};
+
+        let mut target = HighlightTargetVM {
+            card_id: "CORE_EX1_066".into(),
+            side: MatchSide::Me,
+            zone: AddedDeck,
+            ..Default::default()
+        };
+        let mut candidate = HighlightCandidate {
+            card_id: Some("CORE_EX1_066"),
+            side: Some("me"),
+            ..Default::default()
+        };
+        for zone in [AddedDeck, Deck, Hand, StartingDeck] {
+            candidate.zone = Some(zone);
+            assert_eq!(
+                matching_highlight(&candidate, std::slice::from_ref(&target)).is_some(),
+                zone == AddedDeck
+            );
+        }
+        candidate.zone = Some(AddedDeck);
+        candidate.side = Some("opp");
+        assert!(matching_highlight(&candidate, std::slice::from_ref(&target)).is_none());
+        candidate.side = Some("me");
+        target.zone = Deck;
+        assert!(matching_highlight(&candidate, &[target]).is_some());
     }
 
     fn hover_item(id: &str, rev: u64) -> MemoryHover {

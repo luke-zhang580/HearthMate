@@ -73,6 +73,7 @@ pub enum CloudEndpointKind {
     BgTrinket,
     ArenaCards,
     ArenaDraft,
+    ArenaHeroGuides,
     /// `patches.json` 配置端点：既不是卡表也不是榜单，单列一类。
     ArenaMetaPatch,
     ConstructedOverview,
@@ -851,6 +852,32 @@ impl CloudStatsService {
         )?;
         let map = parse::parse_arena_class_stats(&json);
         (!map.is_empty()).then_some(map)
+    }
+
+    pub(super) fn arena_hero_guides(
+        &mut self,
+        http: &dyn HttpClient,
+    ) -> Option<(super::arena_guides::ArenaHeroGuides, Option<i64>)> {
+        use super::arena_guides;
+        if !self.enabled {
+            return None;
+        }
+        let loaded = self.load_raw_result(
+            http,
+            "arena-hero-strategies",
+            &self.endpoints.arena_hero_guides_url.clone(),
+            arena_guides::valid,
+            CloudEndpointKind::ArenaHeroGuides,
+        )?;
+        let patch_config =
+            self.load_meta_patch(http, |v| slices::parse_arena_meta_patch(v).is_some());
+        let valid_until = loaded
+            .fresh
+            .then(|| loaded.fetched_at as i64 + parse::CLOUD_CACHE_TTL_MS);
+        Some((
+            arena_guides::parse(&loaded.data, patch_config.as_ref()),
+            valid_until,
+        ))
     }
 
     /// Firestone 竞技场发现样本及其统计补丁号。

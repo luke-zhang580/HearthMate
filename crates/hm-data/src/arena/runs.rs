@@ -361,10 +361,10 @@ pub fn arena_run_pick_rows(
     picks.to_vec()
 }
 
-/// 展示名优先级：日志名 → 卡库名 → cardId。
+/// 展示名优先采用日志牌名；只有卡号占位时用卡库补全。
 #[must_use]
 pub fn arena_pick_display_name(name_hint: &str, card_name: Option<&str>, card_id: &str) -> String {
-    if !name_hint.is_empty() {
+    if !name_hint.is_empty() && !name_hint.eq_ignore_ascii_case(card_id) {
         return name_hint.to_string();
     }
     match card_name.filter(|n| !n.is_empty()) {

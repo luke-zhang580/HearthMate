@@ -241,7 +241,6 @@ struct_readers! {
     fn opp_secrets -> OppSecretsVM {
         req title: ui_text,
         opt possible: ui_text,
-        req demo,
         req float_ready,
     }
 
@@ -703,6 +702,7 @@ fn arena_drafted_card(v: &Value) -> Result<ArenaDraftedCardVM, Error> {
         count: f.req("count")?,
         rarity: f.opt("rarity")?,
         pick_rate: f.opt("pickRate")?,
+        pick_rate_tip: f.opt_with("pickRateTip", ui_text)?,
         deck_impact: f.opt("deckImpact")?,
         deck_impact_tip: f.opt_with("deckImpactTip", ui_text)?,
         linked_options: f.opt("linkedOptions")?,

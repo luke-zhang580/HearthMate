@@ -28,8 +28,8 @@ use hm_contract::types::{
     HttpOverlayErrorVM, IngestIssue, IngestIssueKind, MemReaderVM, RankDetail, RankMedal, RankTier,
     RestoreNoticeKind, SecretIssueKind, SessionBgBucket, SessionRecapVM, StatusActionKind,
     StatusActionVM, StatusGroup, StatusHealthVM, StatusHeroVM, StatusPageGroupVM, StatusPageRowVM,
-    StatusPageVM, StatusPreviewVM, StatusRowKind, StatusSessionMetricVM, StatusSessionVM,
-    StatusToastVM, StatusTone, StoreIssue, StoreIssueKind, StoreKind, UiMode, UiText, UiTextFormat,
+    StatusPageVM, StatusRowKind, StatusSessionMetricVM, StatusSessionVM, StatusToastVM, StatusTone,
+    StoreIssue, StoreIssueKind, StoreKind, UiMode, UiText, UiTextFormat,
 };
 use hm_core::err_kind::of_os_code;
 use regex::Regex;
@@ -74,10 +74,8 @@ use system::hotkey_line;
 pub struct StatusPageSettings {
     /// 设置里手填的安装目录（`state.settings.hsPath`：被拒时状态行 / 首启第 1 步复述这条路径）
     pub hs_path: String,
-    pub overlay_preview: bool,
     pub onboarding_done: bool,
-    /// `onboardingStep`（0–5，位编码见 [`crate::onboarding::onboard_flags`]）
-    pub onboarding_step: i64,
+    pub onboarding_mode_selected: bool,
     pub ui_mode: UiMode,
     pub show_session: bool,
 }
@@ -86,15 +84,10 @@ impl StatusPageSettings {
     /// 从设置里取（`uiMode` 只认 `expert`，其余一律按普通）。
     #[must_use]
     pub fn from_settings<S: SettingsView + ?Sized>(settings: &S) -> Self {
-        let step = settings
-            .get("onboardingStep")
-            .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
-            .unwrap_or(0);
         StatusPageSettings {
             hs_path: settings.text("hsPath").to_string(),
-            overlay_preview: settings.flag("overlayPreview"),
             onboarding_done: settings.flag("onboardingDone"),
-            onboarding_step: step,
+            onboarding_mode_selected: settings.flag("onboardingModeSelected"),
             ui_mode: if settings.text("uiMode") == "expert" {
                 UiMode::Expert
             } else {
@@ -652,7 +645,7 @@ fn hero_pending_text(health: &StatusHealthVM, slots: &[RowSlot]) -> UiText {
 }
 
 /// 健康总览结论条：首启旅程卡展开时，安装目录 / 日志配置 /
-/// 卡牌数据三行的错误已在旅程卡上，结论条不再复述；错误全在旅程卡上时只说「就绪 n / 5」、不挂修复按钮。
+/// 卡牌数据三行的错误已在旅程卡上，结论条不再复述；错误全在旅程卡上时只说「就绪 n / 4」、不挂修复按钮。
 fn hero(
     health: &StatusHealthVM,
     slots: &[RowSlot],
@@ -803,23 +796,6 @@ fn session_vm(
     }
 }
 
-/// 结论条「预览」按钮：总开关关着时写「启用并预览」。
-fn preview_vm(f: StatusFlags, s: &StatusPageSettings) -> StatusPreviewVM {
-    let disabled = !f.overlay_enabled;
-    let on = s.overlay_preview && !disabled;
-    let label_key = if disabled {
-        "btn.overlayPreview.enable"
-    } else if on {
-        "btn.overlayPreview.on"
-    } else {
-        "btn.overlayPreview.off"
-    };
-    StatusPreviewVM {
-        label_key: label_key.to_string(),
-        on,
-    }
-}
-
 /// 页脚「独占全屏下悬浮层无法显示」：确认是独占全屏才露出，窗口模式不知道时不提示。
 fn footer_tip(hs: &HsVM) -> bool {
     hs.hs_window.as_ref().and_then(|w| w.mode) == Some(HsWindowMode::Fullscreen)
@@ -925,7 +901,6 @@ pub(crate) fn status_page_vm(
             input.game.game_type.as_deref(),
             extras.settings.show_session,
         ),
-        preview: preview_vm(input.flags, extras.settings),
         footer_tip: footer_tip(input.hs),
         restore_toast: restore_toast(input.hs),
     }

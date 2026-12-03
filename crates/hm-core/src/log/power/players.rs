@@ -199,6 +199,7 @@ impl PowerLogParser {
                 Some(slot) => {
                     if named {
                         slot.name = Some(name.clone());
+                        slot.name_from_game_info = true;
                     }
                 }
                 None => {
@@ -208,6 +209,7 @@ impl PowerLogParser {
                             player_id: pid,
                             entity_id: 0,
                             name: if named { Some(name.clone()) } else { None },
+                            name_from_game_info: named,
                         },
                     );
                 }
@@ -260,7 +262,7 @@ impl PowerLogParser {
         let named: Vec<i64> = self
             .players
             .values()
-            .filter(|p| p.name.is_some())
+            .filter(|p| p.name.is_some() && p.name_from_game_info)
             .map(|p| p.player_id)
             .collect();
         if named.len() >= 2 {
@@ -270,7 +272,7 @@ impl PowerLogParser {
             let local_named = self
                 .players
                 .get(&self.local_player_id)
-                .is_some_and(|p| p.name.is_some());
+                .is_some_and(|p| p.name.is_some() && p.name_from_game_info);
             if self.local_player_id != 0
                 && !self.local_via_names
                 && self.local_conflict_pid == 0
@@ -506,6 +508,7 @@ impl PowerLogParser {
                         player_id: pid,
                         entity_id: id,
                         name: None,
+                        name_from_game_info: false,
                     },
                 );
             }

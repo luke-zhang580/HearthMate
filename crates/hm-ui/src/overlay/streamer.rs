@@ -2,7 +2,8 @@
 //!
 //! - 主贴片 `#streamer-mask`：盖 VS 加载画面的对手名。默认档只在对局开始约 20 秒内显示，常驻档整局显示；
 //! - 战棋贴片 `#streamer-mask-bg`：盖左侧排行榜名字浮窗，战棋对局内整局显示；
-//! - 预览（局外 + `overlayPreview`）时两片都显示，便于拖拽定位。独立面板窗不画。
+//!
+//! 两片遮罩在对局中显示。
 //!
 //! 20 秒窗口的起点在宿主（`GameVM.streamerMaskUntil`，hm-core `StreamerMaskClock`）：这里只拿本机时钟与它比，
 //! 窗口内挂**一只**到点计时器，到点重算一次显隐（剩余 + 250 ms，至少 250 ms），
@@ -43,8 +44,6 @@ const TIMER_PAD_MS: f64 = 250.0;
 struct MaskInputs {
     /// 全屏层、悬浮层开着、主播模式开着
     enabled: bool,
-    /// 局外且开着预览
-    preview: bool,
     in_game: bool,
     /// 常驻档（整局显示）
     always: bool,
@@ -61,12 +60,12 @@ fn within_window(until: Option<i64>, now_ms: f64) -> bool {
 
 /// 主贴片显隐。
 fn main_visible(i: &MaskInputs, now_ms: f64) -> bool {
-    i.enabled && (i.preview || (i.in_game && (i.always || within_window(i.until, now_ms))))
+    i.enabled && i.in_game && (i.always || within_window(i.until, now_ms))
 }
 
 /// 战棋贴片显隐。
 fn bg_visible(i: &MaskInputs) -> bool {
-    i.enabled && (i.preview || (i.in_game && i.has_bg))
+    i.enabled && i.in_game && i.has_bg
 }
 
 /// 到点重算的延迟：`max(pad, 收起时刻 − now + pad)`。
@@ -221,7 +220,6 @@ pub(crate) fn StreamerMasks() -> impl IntoView {
         ctx.frame.settings.with(|s| {
             s.as_ref().map_or_else(MaskInputs::default, |s| MaskInputs {
                 enabled: !solo && s.overlay_enabled && s.streamer_mode,
-                preview: !in_game && s.overlay_preview,
                 in_game,
                 always: s.streamer_mask_always,
                 until,
@@ -372,12 +370,12 @@ mod tests {
         let now = 1_000_000.0;
         let off = MaskInputs::default();
         assert!(!main_visible(&off, now) && !bg_visible(&off));
-        // 预览：两片都显示
-        let preview = MaskInputs {
-            preview: true,
+        let outside_match = MaskInputs {
+            always: true,
+            has_bg: true,
             ..inputs()
         };
-        assert!(main_visible(&preview, now) && bg_visible(&preview));
+        assert!(!main_visible(&outside_match, now) && !bg_visible(&outside_match));
         // 局内默认档：窗口内显示、过点收起
         let fresh = MaskInputs {
             in_game: true,

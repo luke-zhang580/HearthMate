@@ -57,6 +57,28 @@ fn prod() -> Tracker {
 }
 
 #[test]
+fn bundled_event_faces_resolve_with_their_reviewed_flags() {
+    use hm_core::CardsDb as _;
+    let db = hm_golden::cards_fixture::bundled_production_db();
+    for (id, dbf, class) in [
+        ("BE_EVENT_104", 132_666, "PALADIN"),
+        ("BE_EVENT_105", 132_665, "MAGE"),
+        ("BE_EVENT_106", 132_663, "DRUID"),
+        ("BE_EVENT_107", 132_533, "WARRIOR"),
+        ("BE_EVENT_108", 132_536, "ROGUE"),
+    ] {
+        let card = db.get_by_dbf(dbf).expect(id);
+        eq!(card.id.as_str() => id);
+        eq!(card.card_class.as_deref() => Some(class));
+        eq!(card.set.as_deref() => Some("EVENT"));
+        assert!(card.is_deck_eligible(), "{id}");
+        eq!(card.has_mechanic("DONT_PICK_FROM_SUBSETS") => id == "BE_EVENT_106");
+    }
+    let discovery = db.highlight_tags("BE_EVENT_104").expect("exact 37.2 tags");
+    assert!(discovery.iter().any(|tag| tag == "REF_DISCOVER"));
+}
+
+#[test]
 fn arena_discover_keeps_the_public_result_with_an_incomplete_payment_log() {
     use hm_contract::types::CardQueryContext;
     use std::io::{BufRead, BufReader};
@@ -118,6 +140,73 @@ fn log(p: &mut P, t: &mut Tracker, text: &str) {
 
 fn play(eid: i64) -> String {
     format!(">PLAY {eid} 0\n@{eid} z=PLAY\n.")
+}
+
+#[test]
+fn played_discover_keeps_the_acting_hero_when_a_new_copy_uses_the_new_class() {
+    for (source, first_hero, next_hero, first_class, next_class, candidate) in [
+        (
+            "TIME_857", "HERO_04", "HERO_03", "PALADIN", "ROGUE", "LOOT_106",
+        ),
+        ("SCH_270", "HERO_08", "HERO_09", "MAGE", "PRIEST", "TTN_071"),
+    ] {
+        let mut tracker = prod();
+        let mut parser = P::new();
+        tracker.feed_power_events(&ranked_header(&mut parser), false, true);
+        tracker.feed_power_events(
+            &[
+                E::GameMeta {
+                    build_number: Some(PAST_SETS_BUILD),
+                    game_type: Some("GT_RANKED".into()),
+                    format_type: Some("FT_WILD".into()),
+                    scenario_id: None,
+                },
+                E::Hero {
+                    player_id: 2,
+                    hero_card_id: first_hero.into(),
+                    card_class: Some(first_class.into()),
+                },
+            ],
+            false,
+            true,
+        );
+        log(
+            &mut parser,
+            &mut tracker,
+            &format!(
+                "@1 STEP=MAIN_READY\n@1 TURN=4\n@3 CURRENT_PLAYER=1\n+100\n:p=2\n:t=S\n:z=HAND\n~100 {source}\n{}",
+                play(100),
+            ),
+        );
+        let played_pool = |t: &Tracker| {
+            t.opponent_row_details(source, Some(&ctx(Opp, None)))
+                .dynamic
+                .unwrap()
+        };
+        let first = played_pool(&tracker);
+        assert!(first.cards.iter().any(|card| card.card_id == candidate));
+
+        tracker.on_power(&E::CurrentHero {
+            player_id: 2,
+            hero_card_id: next_hero.into(),
+            card_class: Some(next_class.into()),
+            keep_prior_class: false,
+        });
+        log(
+            &mut parser,
+            &mut tracker,
+            &format!("+101\n:p=2\n:t=S\n:z=HAND\n~101 {source}"),
+        );
+        let next = tracker
+            .card_related_context(source, Some(&ctx(Opp, Some(101))))
+            .dynamic
+            .unwrap();
+        assert!(next.cards.iter().all(|card| card.card_id != candidate));
+        assert_eq!(played_pool(&tracker), first, "first cast of {source}");
+
+        log(&mut parser, &mut tracker, &play(101));
+        assert_eq!(played_pool(&tracker), next, "second cast of {source}");
+    }
 }
 
 fn put(eid: i64, card: &str, ctrl: i64, ty: &str, z: &str) -> String {
@@ -436,7 +525,12 @@ K1|DMF_108|CS2_029:3|$6
 K1|LOOT_539@revealSpell|CS2_029|CS2_029
 K1|LOOT_539@summonMinion|CS2_029|$4
 H1|OG_101#100|OG_101:0|$9|@2 RESOURCES=10;@2 TEMP_RESOURCES=2;@2 RESOURCES_USED=3
+H1|OG_101#100|OG_101:2|$4|@2 RESOURCES=6;@2 TEMP_RESOURCES=0;@2 RESOURCES_USED=0
 H1|CATA_EVENT_400#100|CATA_EVENT_400:0|$9|@2 RESOURCES=10;@2 TEMP_RESOURCES=2;@2 RESOURCES_USED=3
+H1|CATA_EVENT_400#100|CATA_EVENT_400:3|$4|@2 RESOURCES=7;@2 TEMP_RESOURCES=1;@2 RESOURCES_USED=1
+H1|CATA_EVENT_400#100|CATA_EVENT_400:2|$5|@2 RESOURCES=7;@2 TEMP_RESOURCES=0;@2 RESOURCES_USED=0
+H1|CATA_EVENT_400#100|CATA_EVENT_400:3|?|@2 RESOURCES=3;@2 TEMP_RESOURCES=0;@2 RESOURCES_USED=0
+H1|CATA_EVENT_400#100|CATA_EVENT_400:3|?|@2 RESOURCES=7;@2 TEMP_RESOURCES=0;@2 RESOURCES_USED=0;@100 CARD_ALTERNATE_COST=99
 H1|YOP_029#100|YOP_029:0|$9|@2 RESOURCES=10;@2 TEMP_RESOURCES=2;@2 RESOURCES_USED=3
 H1|YOP_029#100|YOP_029:1|$9|@2 RESOURCES=10;@2 TEMP_RESOURCES=0;@2 RESOURCES_USED=0
 H1|TLC_461#100|TLC_461:2|$4|@2 RESOURCES=7;@2 TEMP_RESOURCES=1;@2 RESOURCES_USED=2
@@ -458,8 +552,8 @@ H1|MEND_100t#100|MEND_100t:3:0:3|?|@100 TAG_SCRIPT_DATA_NUM_1=3junk"
     check_table(cases, |row| {
         let f: Vec<_> = row.split('|').collect();
         prepare_pool(&mut t, f[0], f[2], f.get(4).copied());
-        // This table exercises the rules from the bundled 256589 card snapshot.
-        t.cs.meta.build_number = Some(256589);
+        // This table exercises the rules from the bundled card snapshot.
+        t.cs.meta.build_number = Some(PAST_SETS_BUILD);
         for query in f[1].split_whitespace() {
             pool(&t, query, f[3]);
         }
@@ -753,7 +847,7 @@ TIME_857|28|1|P
 WON_040|91|1|P
 NX2_001|28|79|P
 TIME_861|79|51|P
-GIL_549|80|51|P
+GIL_549||51 80|P
 TIME_052|81|51 18 32 83|P
 WW_428|82 19|0|P
 TIME_040 ETC_349|81|4|P
@@ -917,7 +1011,7 @@ fn one_effect(t: &Tracker, side: i64) -> hm_contract::types::EffectVM {
 fn objective_effects() {
     let mut t = prod();
     let facts: json::Value = fixture_json("crates/hm-data/data/card-mechanics.json");
-    let mut identities: Vec<_> = facts["builds"]["256589"]["cards"]
+    let mut identities: Vec<_> = facts["builds"][PAST_SETS_BUILD.to_string()]["cards"]
         .as_object()
         .unwrap()
         .iter()
@@ -1053,14 +1147,15 @@ fn player_effects() {
             ("unique", ""),
         ],
     );
-    eq!(rows.len() => 164);
+    eq!(rows.len() => 167);
     // Inventory lock (HDT EffectSystem list plus the Aviana / Tyrande / Wheel of Death / Anachronos
     // counters, sorted rows + LF). The lifecycle takes mode / target from this data, so two rows are
     // pinned to card text: Loatheb (enemy), King Tide (both players).
-    // Additional effects: Stampede and Talanji's three player Boons.
-    eq!(hm_core::util::sha256_hex(format!("{}\n",rows.join("\n")).as_bytes()) => "7c160648689feb82e283eebecd10ce17d923b04c9e0bd22f965bcf214a50d589");
-    for (id, want) in rows![("FP1_030e", "temporary enemy"); ("VAC_524e", "temporary both")] {
-        eq!(format!("{} {}", field(&rules[id], "mode", ""), field(&rules[id], "target", "")) => want, "{id}");
+    // Additional effects include Stampede, Talanji's Boons, Lock and Load, and Harsh Sentence.
+    eq!(hm_core::util::sha256_hex(format!("{}\n",rows.join("\n")).as_bytes()) => "a9670cd11f2f1bbc1cf4b3abe04081a6b61c74d6c1fc12407179b6b206ce65a2");
+    for (id, want) in rows![("AT_061e", "temporary self"); ("FP1_030e", "temporary enemy"); ("VAC_524e", "temporary both"); ("CAP_404e", "temporary enemy"); ("TIME_EVENT_998e1", "temporary self")]
+    {
+        eq!(format!("{} {}", field(&rules[id], "mode", ""), field(&rules[id], "target", "self")) => want, "{id}");
     }
     for (id, rule) in rules {
         let input = match id.as_str() {
@@ -1091,7 +1186,7 @@ fn player_effects() {
                     eq!(list.len() => usize::from(n>0), "{id} owner={owner} side={side} {counts:?}");
                     if let Some(e) = list.first() {
                         eq!((e.card_id.as_str(),e.kind,e.stacks) => (display,kind,(!unique && n>1).then_some(n as i64)), "{id}");
-                        if matches!(id.as_str(), "CAP_406e" | "UNG_916e") {
+                        if matches!(id.as_str(), "AT_061e" | "CAP_406e" | "UNG_916e") {
                             let anchor =
                                 &t.cs.effects[&e.entity_id.expect("hoverable effect entity")];
                             eq!((anchor.controller,anchor.card_id.as_str()) => (side as i64,id.as_str()), "{id}");
@@ -1616,7 +1711,7 @@ EDR_846t2:!CORRUPTED_CARD"
             &repo_root().join(format!("data/cards-snapshot-{locale}.json.gz")),
         )
         .unwrap();
-        eq!(snap.build => 256_589);
+        eq!(snap.build => PAST_SETS_BUILD);
         let cards: Vec<_> = snap
             .cards
             .into_iter()
@@ -1625,7 +1720,7 @@ EDR_846t2:!CORRUPTED_CARD"
         for &(id, tag, has) in &cases {
             let c = cards.iter().find(|c| c.id == id).unwrap();
             eq!(c.mechanics.as_ref().is_some_and(|m| m.iter().any(|v| v == tag)) => false, "{locale} snapshot {id} {tag}");
-            let fact = &table["builds"]["256589"]["cards"][id];
+            let fact = &table["builds"][PAST_SETS_BUILD.to_string()]["cards"][id];
             eq!(fact["dbfId"].as_i64() == Some(c.dbf_id) && fact["mechanics"].as_array().is_some_and(|m| m.contains(&tag.into())) => has, "{locale} table {id} {tag}");
         }
         let dir = tempfile::tempdir().unwrap();

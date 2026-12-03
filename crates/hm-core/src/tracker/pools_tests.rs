@@ -263,7 +263,7 @@ fn played_this_game_lists_the_opponent_plays() {
 }
 
 #[test]
-fn discover_class_fallback_judges_the_whole_any_pool() {
+fn discover_class_fallback_uses_the_whole_any_pool_or_smoke_bombs_combo_pool() {
     let cards = vec![
         card("BAR_030", "MINION", "HUNTER"),
         with(card("N_BEAST", "MINION", "NEUTRAL"), |c| {
@@ -274,6 +274,8 @@ fn discover_class_fallback_judges_the_whole_any_pool() {
         card("H_KODO", "MINION", "HUNTER"),
         card("FIR_920", "SPELL", "ROGUE"),
         mechanic("R_COMBO", "MINION", "ROGUE", "COMBO"),
+        mechanic("R_STEALTH", "MINION", "ROGUE", "STEALTH"),
+        mechanic("S_COMBO", "MINION", "SHAMAN", "COMBO"),
         mechanic("N_BATTLECRY", "MINION", "NEUTRAL", "BATTLECRY"),
         card("H_DISCOVER", "SPELL", "HUNTER"),
     ];
@@ -317,12 +319,38 @@ fn discover_class_fallback_judges_the_whole_any_pool() {
         "单池为空仍回退"
     );
     t.cs.hero_classes.insert(1, "MAGE".into());
-    assert_eq!(pool(&t, "FIR_920", Me), want(&["N_BATTLECRY"]));
+    assert_eq!(pool(&t, "FIR_920", Me), want(&["N_BATTLECRY", "R_COMBO"]));
     assert_eq!(
         pool(&t, "H_KODO", Me),
         want(&["H_SECRET"]),
         "子池全空时整个 any 按来源职业重算"
     );
+    t.cs.hero_classes.insert(1, "SHAMAN".into());
+    assert_eq!(pool(&t, "FIR_920", Me), want(&["N_BATTLECRY", "S_COMBO"]));
+}
+
+#[test]
+fn runes_of_darkness_keeps_an_empty_weapon_pool_in_the_playing_class() {
+    let mut cards = vec![
+        card("YOG_511", "SPELL", "DEATHKNIGHT"),
+        card("DK_WEAPON", "WEAPON", "DEATHKNIGHT"),
+        card("GIL_116", "MINION", "MAGE"),
+        mechanic("M_SECRET", "SPELL", "MAGE", "SECRET"),
+    ];
+    let rules = gen_pool(json!({
+        "YOG_511": { "types": ["WEAPON"], "noClassFallback": true },
+        "GIL_116": { "mechanic": "SECRET", "type": "SPELL" }
+    }));
+    let mut empty = tracker(cards.clone(), std::slice::from_ref(&rules));
+    assert_eq!(pool(&empty, "YOG_511", Me), want(&[]));
+    assert_eq!(pool(&empty, "YOG_511", MatchSide::Opp), want(&[]));
+    assert_eq!(pool(&empty, "GIL_116", Me), want(&["M_SECRET"]));
+    empty.cs.hero_classes.insert(1, "DEATHKNIGHT".into());
+    assert_eq!(pool(&empty, "YOG_511", Me), want(&["DK_WEAPON"]));
+
+    cards.push(card("N_WEAPON", "WEAPON", "NEUTRAL"));
+    let with_neutral = tracker(cards, &[rules]);
+    assert_eq!(pool(&with_neutral, "YOG_511", Me), want(&["N_WEAPON"]));
 }
 
 fn timeline_cards() -> Vec<CardData> {
@@ -584,6 +612,7 @@ fn unknown_facts_hide_collectible_pools_instead_of_emptying_them() {
         card("P_NEW_MINION", "MINION", "PALADIN"),
         card("X_DISC", "SPELL", "ROGUE"),
         mechanic("R_COMBO", "MINION", "ROGUE", "COMBO"),
+        card("R_NEW", "MINION", "ROGUE"),
         card("W_NEW", "MINION", "WARRIOR"),
         card("FIR_920", "SPELL", "ROGUE"),
         mechanic("N_BATTLECRY", "MINION", "NEUTRAL", "BATTLECRY"),
@@ -604,7 +633,9 @@ fn unknown_facts_hide_collectible_pools_instead_of_emptying_them() {
         want(&["R_COMBO"]),
         "本职业池为空，按来源职业回退"
     );
-    assert_eq!(pool(&t, "FIR_920", Me), want(&["N_BATTLECRY"]));
+    assert_eq!(pool(&t, "FIR_920", Me), want(&["N_BATTLECRY", "R_COMBO"]));
+    let t = tracker_with_unknown(cards.clone(), &[rules()], &["R_NEW"]);
+    assert_eq!(pool(&t, "FIR_920", Me), None, "回退池拿不准时隐藏整块候选");
     let t = tracker_with_unknown(cards.clone(), &[rules()], &["P_NEW"]);
     assert_eq!(pool(&t, "CATA_621", Me), None, "未知的圣骑士法术可能是光环");
     let t = tracker_with_unknown(cards.clone(), &[rules()], &["P_NEW_MINION"]);

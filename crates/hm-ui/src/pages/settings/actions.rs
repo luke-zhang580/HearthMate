@@ -430,7 +430,7 @@ fn click_button(env: SettingsCtx, ev: &web_sys::MouseEvent, btn: web_sys::Elemen
         "btn-onboard-reshow" => {
             spawn_write(
                 env,
-                json_map(json!({ "onboardingDone": false, "onboardingStep": 0 })),
+                json_map(json!({ "onboardingDone": false, "onboardingModeSelected": false })),
             );
             toast_saved(tr);
         }
@@ -732,7 +732,6 @@ pub(super) fn switch_mode(env: SettingsCtx, expert: bool) {
     let req = counter_pending::ui_mode_request(
         mode,
         UiModeSource::Settings,
-        None,
         &state.settings.counter_modes,
     );
     let local = Value::String(if expert { "expert" } else { "normal" }.to_owned());

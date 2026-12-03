@@ -41,6 +41,7 @@ impl Tracker {
                     .player_names
                     .keys()
                     .chain(self.cs.history.secret_triggers.keys())
+                    .chain(self.cs.history.origin_history.starting_cthun_owners.iter())
                     .chain(self.cs.history.hogger_copies.keys().map(|(actor, _)| actor))
                     .chain(
                         self.cs
@@ -81,7 +82,7 @@ impl Tracker {
     }
 
     /// 抽牌池 `playedThisGame`：这一方本局打出过的牌（剥前缀）。打出记录有缺口时不知道，为 `None`。
-    pub(super) fn played_this_game(&self, side: MatchSide) -> Option<Vec<&str>> {
+    pub(in crate::tracker) fn played_this_game(&self, side: MatchSide) -> Option<Vec<&str>> {
         if self.cs.play_timeline.has_gap() {
             return None;
         }
@@ -90,6 +91,26 @@ impl Tracker {
                 .map(strip_set_prefix)
                 .collect(),
         )
+    }
+
+    pub(in crate::tracker) fn opponent_played_draw_candidates(&self) -> Option<Box<[String]>> {
+        let side = MatchSide::Opp;
+        let played = self.played_this_game(side)?;
+        let cards = if self.deck_count_observed(side) && self.related_deck_unknown(side) == 0 {
+            let mut deck = self.related_deck_cards(side)?;
+            deck.retain(|card| played.contains(&strip_set_prefix(&card.id)));
+            deck
+        } else {
+            // An unobserved deck can still contain a copy of any public play.
+            let mut seen = IndexSet::new();
+            played_ids(self.related_played(side))
+                .filter_map(|id| self.cards.get_by_alias(id))
+                .filter(|card| seen.insert(strip_set_prefix(&card.id)))
+                .cloned()
+                .collect()
+        };
+        let cards = sort_gen_pool(cards);
+        (!cards.is_empty()).then(|| cards.into_iter().map(|card| card.id).collect())
     }
 
     pub(in crate::tracker) fn related_grave(
@@ -152,9 +173,9 @@ impl Tracker {
         self.has_imported_deck() && !self.my_deck_model_tainted()
     }
 
-    /// A resolved mass replacement invalidates the imported list unless every
-    /// remaining copy can be accounted for and is exempt from the spell.
-    pub(in crate::tracker) fn note_deck_replacement_spell(&mut self, side: MatchSide, spell: &str) {
+    /// A mass replacement invalidates the imported list unless every remaining
+    /// copy can be accounted for and is exempt from the effect.
+    pub(in crate::tracker) fn note_deck_replacement(&mut self, side: MatchSide, source: &str) {
         let (size, deck, reliable) = match side {
             MatchSide::Me => (
                 self.cs.counts.deck.mine,
@@ -167,8 +188,9 @@ impl Tracker {
                 self.opp_deck_model_reliable(),
             ),
         };
-        let spell = strip_set_prefix(spell);
-        let exempt = |card: &CardData| match spell {
+        let source = strip_set_prefix(source);
+        let exempt = |card: &CardData| match source {
+            "DRG_062" | "EDR_873" => neutral_of(&draw_pool_card_of(card)) == Some(false),
             "VAC_941" => card
                 .classes
                 .as_deref()
@@ -257,6 +279,115 @@ impl Tracker {
             .chain(self.beatrix_deck_faces(side).map(|(_, face)| face))
     }
 
+    pub(in crate::tracker) fn current_deck_has_minion(&self, side: MatchSide) -> Option<bool> {
+        fn minion_presence<'a>(cards: impl Iterator<Item = Option<&'a CardData>>) -> Option<bool> {
+            let mut known = Some(false);
+            for card in cards {
+                match card.and_then(|card| card.card_type.as_deref()) {
+                    Some("MINION") => return Some(true),
+                    Some("SPELL" | "WEAPON" | "HERO" | "LOCATION") => (),
+                    _ => known = None,
+                }
+            }
+            known
+        }
+
+        let observed_size = self.observed_current_deck_size(side);
+        if let Some(size) = observed_size {
+            let public: Vec<_> = self.public_deck_copies(side).collect();
+            let known = public.len() as i64;
+            if known > size {
+                return None;
+            }
+            let presence = minion_presence(public.into_iter().map(Some));
+            if presence == Some(true) || known == size {
+                return presence;
+            }
+        }
+        match side {
+            MatchSide::Me => {
+                let deck = self.my_deck_copies_matching_size(observed_size)?;
+                minion_presence(deck.iter().map(|(card, _)| Some(card)))
+            }
+            MatchSide::Opp if observed_size.is_some() && self.opp_deck_model_reliable() => {
+                minion_presence(
+                    self.cs
+                        .history
+                        .opp_deck
+                        .values()
+                        .filter(|entry| entry.remaining > 0)
+                        .map(|entry| self.cards.get_by_dbf(entry.dbf_id)),
+                )
+            }
+            MatchSide::Opp => None,
+        }
+    }
+
+    fn my_deck_copies_matching_size(
+        &self,
+        observed_size: Option<i64>,
+    ) -> Option<Vec<(CardData, i64)>> {
+        self.my_deck_copies().filter(|deck| {
+            observed_size
+                .is_none_or(|size| size == deck.iter().map(|(_, count)| count).sum::<i64>())
+        })
+    }
+
+    fn observed_current_deck_size(&self, side: MatchSide) -> Option<i64> {
+        ((self.cs.game.in_game || self.cs.game.result.is_some()) && self.deck_count_observed(side))
+            .then_some(match side {
+                MatchSide::Me => self.cs.counts.deck.mine,
+                MatchSide::Opp => self.cs.counts.deck.opp,
+            })
+    }
+
+    /// A confirmed pair blocks the battlecry even if the rest of the deck is hidden.
+    pub(in crate::tracker) fn known_current_deck_duplicates(
+        &self,
+        card_id: &str,
+        side: MatchSide,
+    ) -> bool {
+        let Some(rule) = self
+            .rules
+            .deck_condition_of(card_id)
+            .filter(|rule| rule.duplicates == Some(true) && rule.start_deck != Some(true))
+        else {
+            return false;
+        };
+        let observed_size = self.observed_current_deck_size(side);
+        let modeled = match side {
+            MatchSide::Me => self.my_deck_copies_matching_size(observed_size),
+            MatchSide::Opp if observed_size.is_some() && self.opp_deck_model_reliable() => self
+                .cs
+                .history
+                .opp_deck
+                .values()
+                .filter(|entry| entry.remaining > 0)
+                .map(|entry| {
+                    self.cards
+                        .get_by_dbf(entry.dbf_id)
+                        .map(|card| (card.clone(), entry.remaining))
+                })
+                .collect(),
+            MatchSide::Opp => None,
+        };
+        if modeled
+            .and_then(|deck| select_deck_list(card_id, rule, &deck))
+            .is_some_and(|cards| !cards.is_empty())
+        {
+            return true;
+        }
+        let Some(size) = observed_size else {
+            return false;
+        };
+        let public: Vec<_> = self
+            .public_deck_copies(side)
+            .map(|face| (face.clone(), 1))
+            .collect();
+        public.len() as i64 <= size
+            && select_deck_list(card_id, rule, &public).is_some_and(|cards| !cards.is_empty())
+    }
+
     pub(super) fn public_deck_candidates(&self, side: MatchSide) -> Vec<CardData> {
         let mut seen = IndexSet::new();
         sort_gen_pool(
@@ -265,6 +396,58 @@ impl Tracker {
                 .cloned()
                 .collect(),
         )
+    }
+
+    /// Exclude only spells that still occupy a slot. An imported starting list alone is not evidence.
+    pub(in crate::tracker) fn confirmed_opponent_deck_spells(
+        &self,
+        caster: MatchSide,
+    ) -> Vec<String> {
+        let side = crate::tracker::related::other_side(caster);
+        let counted = self.deck_count_observed(side);
+        let size = match side {
+            MatchSide::Me => self.cs.counts.deck.mine,
+            MatchSide::Opp => self.cs.counts.deck.opp,
+        };
+        let public: Vec<_> = self.public_deck_copies(side).collect();
+        if counted && public.len() as i64 > size {
+            return Vec::new();
+        }
+        let trusted_model = counted
+            && match side {
+                MatchSide::Opp => self.opp_deck_model_reliable(),
+                MatchSide::Me => {
+                    self.my_related_deck_reliable()
+                        && self
+                            .deck
+                            .values()
+                            .map(|entry| entry.remaining.max(0))
+                            .sum::<i64>()
+                            + self
+                                .cs
+                                .created
+                                .values()
+                                .map(|count| (*count).max(0))
+                                .sum::<i64>()
+                            == size
+                }
+            };
+        let mut spells: IndexSet<_> = public
+            .into_iter()
+            .filter(|card| card.card_type.as_deref() == Some("SPELL"))
+            .map(|card| card.id.clone())
+            .collect();
+        if let Some(deck) = trusted_model
+            .then(|| self.related_deck_cards(side))
+            .flatten()
+        {
+            spells.extend(
+                deck.into_iter()
+                    .filter(|card| card.card_type.as_deref() == Some("SPELL"))
+                    .map(|card| card.id),
+            );
+        }
+        spells.into_iter().collect()
     }
 
     pub(super) fn unmodeled_own_deck_observed(&self, deck_side: MatchSide) -> bool {
@@ -299,7 +482,44 @@ impl Tracker {
         side: MatchSide,
         entity: i64,
     ) -> Option<DynamicRelatedVM> {
-        let filter = self.rules.gen_pool_of(id)?;
+        if !self
+            .identified_hand_cards(side)
+            .into_iter()
+            .any(|(held, face)| held == entity && face == id)
+        {
+            return None;
+        }
+        self.known_deck_gen_pool(id, side)
+    }
+
+    pub(in crate::tracker) fn known_deck_gen_pool(
+        &self,
+        id: &str,
+        side: MatchSide,
+    ) -> Option<DynamicRelatedVM> {
+        self.known_deck_gen_pool_for_filter(id, side, self.rules.gen_pool_of(id)?)
+    }
+
+    pub(in crate::tracker) fn banker_deck_related(
+        &self,
+        side: MatchSide,
+        quickdraw: bool,
+    ) -> Option<DynamicRelatedVM> {
+        let id = crate::card_id::BENEVOLENT_BANKER;
+        let mut filter = self.rules.gen_pool_of(id)?.clone();
+        if quickdraw {
+            filter.source = Some(GenPoolSource::OppDeck);
+        }
+        self.related_filter(id, &filter, side, None)
+            .or_else(|| self.known_deck_gen_pool_for_filter(id, side, &filter))
+    }
+
+    fn known_deck_gen_pool_for_filter(
+        &self,
+        id: &str,
+        side: MatchSide,
+        filter: &GenPoolFilter,
+    ) -> Option<DynamicRelatedVM> {
         let source @ (GenPoolSource::Deck | GenPoolSource::OppDeck) = filter.source? else {
             return None;
         };
@@ -307,16 +527,12 @@ impl Tracker {
             source: Some(source),
             card_type: filter.card_type.clone(),
             race: filter.race.clone(),
+            ids: filter.ids.clone(),
             any_class: filter.any_class,
             exclude_self: filter.exclude_self,
             ..Default::default()
         };
-        if *filter != simple
-            || !self
-                .identified_hand_cards(side)
-                .into_iter()
-                .any(|(held, face)| held == entity && face == id)
-        {
+        if *filter != simple {
             return None;
         }
         let deck_side = relative_source_side(source, side);
@@ -881,35 +1097,27 @@ impl Tracker {
     /// 同段登记的手牌条件（本局 / 本回合 / 上回合 / 牌库张数 / 起始随从总消耗）走 `Tracker::condition_hint_for`。
     #[must_use]
     pub fn deck_condition_for(&self, card_id: &str, side: MatchSide) -> Option<DynamicRelatedVM> {
+        self.deck_condition_at(card_id, side, None)
+    }
+
+    pub(in crate::tracker) fn deck_condition_at(
+        &self,
+        card_id: &str,
+        side: MatchSide,
+        entity_id: Option<i64>,
+    ) -> Option<DynamicRelatedVM> {
         if let Some(rule) = self.rules.hand_condition_of(card_id) {
-            return self.condition_hint_for(card_id, rule, side);
+            return self.condition_hint_for(card_id, rule, side, entity_id);
         }
         let rule = self.rules.deck_condition_of(card_id)?;
         if side == MatchSide::Opp {
             return None;
         }
-        let start_deck = rule.start_deck == Some(true);
-        let filter = DrawPoolFilter {
-            start_deck: None,
-            ..rule.clone()
-        };
-        let deck = if start_deck {
-            self.my_start_deck_copies()?
-        } else {
-            self.my_deck_copies()?
-        };
-        if filter.neutral.is_some()
-            && deck
-                .iter()
-                .any(|(card, _)| neutral_of(&draw_pool_card_of(card)).is_none())
-        {
-            return None;
-        }
-        let cards = select_deck_list(card_id, &filter, &deck)?;
+        let cards = self.deck_condition_blockers(card_id, side, rule)?;
         let title_key = if cards.is_empty() {
             "pop.conditionMet"
-        } else if start_deck {
-            start_deck_condition_title(&filter)
+        } else if rule.start_deck == Some(true) {
+            start_deck_condition_title(rule)
         } else {
             "pop.conditionBlockers"
         };
@@ -919,6 +1127,31 @@ impl Tracker {
             cards: sort_gen_pool(cards).iter().map(CardData::to_lite).collect(),
             ..DynamicRelatedVM::default()
         })
+    }
+
+    pub(super) fn deck_condition_blockers(
+        &self,
+        card_id: &str,
+        side: MatchSide,
+        rule: &DrawPoolFilter,
+    ) -> Option<Vec<CardData>> {
+        let filter = DrawPoolFilter {
+            start_deck: None,
+            ..rule.clone()
+        };
+        let deck = match (rule.start_deck == Some(true), side) {
+            (true, _) => self.start_deck_copies(side)?,
+            (false, MatchSide::Me) => self.my_deck_copies()?,
+            (false, MatchSide::Opp) => return None,
+        };
+        if filter.neutral.is_some()
+            && deck
+                .iter()
+                .any(|(card, _)| neutral_of(&draw_pool_card_of(card)).is_none())
+        {
+            return None;
+        }
+        select_deck_list(card_id, &filter, &deck)
     }
 
     /// 手牌 + 「获得账」的实体级上下文（来源谓词 `gained` / `copiedFromOpponent` / `otherClass` 的输入）。

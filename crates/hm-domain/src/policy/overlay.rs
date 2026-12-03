@@ -8,7 +8,6 @@ use super::*;
 #[derive(Debug, Clone, Copy, Default)]
 pub struct OverlayShowInput {
     pub overlay_enabled: bool,
-    pub overlay_preview: bool,
     pub hide_when_hs_exited: bool,
     pub in_game: bool,
     pub scene_gameplay: bool,
@@ -37,9 +36,6 @@ pub struct OverlayShowInput {
 pub fn overlay_should_show(o: &OverlayShowInput) -> bool {
     if !o.overlay_enabled {
         return false;
-    }
-    if o.overlay_preview {
-        return true;
     }
     if o.hide_when_hs_exited {
         return false;

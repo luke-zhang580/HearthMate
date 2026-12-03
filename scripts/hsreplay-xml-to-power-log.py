@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""HSReplay annotated XML -> Hearthstone Power.log (GameState.DebugPrintPower lines).
+"""HSReplay XML -> Hearthstone Power.log (GameState.DebugPrintPower lines).
 
 Used to build the real-shape Battlegrounds Duo fixture from HearthSim/hsreplay-test-data
 (CC0) `hsreplaynet-tests/replays/battlegrounds_duos_trinkets.annotated.xml`.
@@ -7,26 +7,70 @@ Used to build the real-shape Battlegrounds Duo fixture from HearthSim/hsreplay-t
 Rules:
 - Only GameState.* channels are produced (DebugPrintPower / DebugPrintGame /
   DebugPrintEntityChoices / DebugPrintEntitiesChosen), same as the real logs we have.
-- Tag names come from `GameTagName`, else the numeric tag. Enum values use the XML
-  annotation (`ZoneName`, `CardTypeName`, `StepName`, ...) when present, else the number.
+- Tag, block and enum names prefer the XML annotations. Decode the numeric tags
+  that the tracker needs for basic game state and effect attribution.
 - Entity refs: GameEntity -> `GameEntity`; player entities -> their name; others ->
   `[entityName=... id=... zone=... zonePos=... cardId=... player=...]` from tracked state.
 - Timestamps: the latest `ts` seen on an element (block/choices), formatted HH:MM:SS.fffffff.
-- Options / SendOption / SubSpell are not converted (the tracker ignores them).
+- SubSpell preserves its targets and nested game events. Options / SendOption are omitted.
 
-Usage: hsreplay_xml_to_power_log.py <in.xml> <out.log> [--max-turn N]
+Usage: hsreplay-xml-to-power-log.py <in.xml> <out.log> [--max-turn N]
 """
-import sys
+import argparse
 import xml.etree.ElementTree as ET
 
 ENUM_ATTRS = (
     "ZoneName", "CardTypeName", "StepName", "PlayStateName", "MulliganName", "StateName",
     "FactionName", "RaceName", "SpellSchoolName", "RarityName", "CardClassName",
 )
-GAME_TYPES = {23: "GT_BATTLEGROUNDS", 24: "GT_BATTLEGROUNDS_FRIENDLY", 37: "GT_BATTLEGROUNDS_DUO",
-              38: "GT_BATTLEGROUNDS_DUO_VS_AI", 39: "GT_BATTLEGROUNDS_DUO_FRIENDLY"}
-FORMAT_TYPES = {0: "FT_UNKNOWN", 1: "FT_WILD", 2: "FT_STANDARD"}
-CHOICE_TYPES = {1: "MULLIGAN", 2: "GENERAL"}
+GAME_TYPES = {
+    1: "GT_VS_AI", 2: "GT_VS_FRIEND", 4: "GT_TUTORIAL", 5: "GT_ARENA",
+    7: "GT_RANKED", 8: "GT_CASUAL", 16: "GT_TAVERNBRAWL",
+    23: "GT_BATTLEGROUNDS", 24: "GT_BATTLEGROUNDS_FRIENDLY",
+    37: "GT_BATTLEGROUNDS_DUO", 38: "GT_BATTLEGROUNDS_DUO_VS_AI",
+    39: "GT_BATTLEGROUNDS_DUO_FRIENDLY", 42: "GT_UNDERGROUND_ARENA",
+}
+FORMAT_TYPES = {0: "FT_UNKNOWN", 1: "FT_WILD", 2: "FT_STANDARD", 3: "FT_CLASSIC", 4: "FT_TWIST"}
+CHOICE_TYPES = {1: "MULLIGAN", 2: "GENERAL", 3: "TARGET"}
+# See HearthSim/python-hearthstone, GameTag, BlockType and MetaDataType.
+RAW_TAG_NAMES = {
+    "2": "TAG_SCRIPT_DATA_NUM_1", "12": "PREMIUM", "17": "PLAYSTATE", "19": "STEP",
+    "20": "TURN", "23": "CURRENT_PLAYER", "25": "RESOURCES_USED", "26": "RESOURCES",
+    "27": "HERO_ENTITY", "44": "DAMAGE", "45": "HEALTH", "47": "ATK", "48": "COST",
+    "49": "ZONE", "50": "CONTROLLER", "198": "NEXT_STEP", "202": "CARDTYPE", "204": "STATE",
+    "263": "ZONE_POSITION", "292": "ARMOR", "313": "CREATOR", "386": "POWERED_UP",
+    "1284": "CREATOR_DBID",
+}
+BLOCK_TYPES = {
+    "1": "ATTACK", "3": "POWER", "5": "TRIGGER", "6": "DEATHS", "7": "PLAY",
+    "8": "FATIGUE", "11": "GAME_RESET", "12": "MOVE_MINION",
+}
+META_TYPES = {"1": "DAMAGE", "2": "HEALING", "3": "JOUST", "7": "HISTORY_TARGET"}
+STEPS = {str(index): label for index, label in enumerate((
+    "INVALID", "BEGIN_FIRST", "BEGIN_SHUFFLE", "BEGIN_DRAW", "BEGIN_MULLIGAN",
+    "MAIN_BEGIN", "MAIN_READY", "MAIN_RESOURCE", "MAIN_DRAW", "MAIN_START", "MAIN_ACTION",
+    "MAIN_COMBAT", "MAIN_END", "MAIN_NEXT", "FINAL_WRAPUP", "FINAL_GAMEOVER", "MAIN_CLEANUP",
+    "MAIN_START_TRIGGERS", "MAIN_SET_ACTION_STEP_TYPE", "MAIN_PRE_ACTION", "MAIN_POST_ACTION",
+))}
+RAW_TAG_VALUES = {
+    "ZONE": {
+        "0": "INVALID", "1": "PLAY", "2": "DECK", "3": "HAND", "4": "GRAVEYARD",
+        "5": "REMOVEDFROMGAME", "6": "SETASIDE", "7": "SECRET",
+    },
+    "CARDTYPE": {
+        "0": "INVALID", "1": "GAME", "2": "PLAYER", "3": "HERO", "4": "MINION",
+        "5": "SPELL", "6": "ENCHANTMENT", "7": "WEAPON", "10": "HERO_POWER",
+        "39": "LOCATION", "40": "BATTLEGROUND_QUEST_REWARD", "42": "BATTLEGROUND_SPELL",
+        "43": "BATTLEGROUND_ANOMALY", "44": "BATTLEGROUND_TRINKET", "45": "PET",
+    },
+    "PLAYSTATE": {
+        "0": "INVALID", "1": "PLAYING", "2": "WINNING", "3": "LOSING",
+        "4": "WON", "5": "LOST", "6": "TIED", "7": "DISCONNECTED", "8": "CONCEDED",
+    },
+    "STATE": {"0": "INVALID", "1": "LOADING", "2": "RUNNING", "3": "COMPLETE"},
+    "STEP": STEPS,
+    "NEXT_STEP": STEPS,
+}
 
 
 class Conv:
@@ -35,10 +79,12 @@ class Conv:
         self.ts = "00:00:00.0000000"
         self.ents = {}  # id -> {card, name, tags}
         self.players = {}  # entity id -> name
+        self.player_meta = []
         self.game_entity = None
         self.max_turn = max_turn
         self.stop = False
         self.game_turn = 0
+        self.subspell_target_idx = 0
 
     def emit(self, depth, payload, channel="GameState.DebugPrintPower()"):
         self.out.append(f"D {self.ts} {channel} - {'    ' * depth}{payload}")
@@ -47,19 +93,21 @@ class Conv:
         ts = el.get("ts")
         if ts:
             # 2024-09-10T21:36:22.403848+00:00 -> 21:36:22.4038480
-            t = ts.split("T", 1)[1].split("+", 1)[0]
+            t = ts.split("T", 1)[1].split("+", 1)[0].split("-", 1)[0].removesuffix("Z")
             hms, _, frac = t.partition(".")
             self.ts = f"{hms}.{(frac + '0000000')[:7]}"
 
     def tag_name(self, el):
-        return el.get("GameTagName") or el.get("tag")
+        tag = el.get("tag")
+        return el.get("GameTagName") or RAW_TAG_NAMES.get(tag, tag)
 
     def tag_value(self, el):
         for a in ENUM_ATTRS:
             v = el.get(a)
             if v:
                 return v
-        return el.get("value")
+        value = el.get("value")
+        return RAW_TAG_VALUES.get(self.tag_name(el), {}).get(value, value)
 
     def ent(self, eid):
         return self.ents.setdefault(eid, {"card": "", "name": "", "tags": {}})
@@ -108,8 +156,8 @@ class Conv:
             eid = int(el.get("id"))
             self.players[eid] = el.get("name")
             self.player_meta.append((el.get("playerID"), el.get("name")))
-            self.emit(depth, f"Player EntityID={eid} PlayerID={el.get('playerID')} "
-                             f"GameAccountId=[hi={el.get('accountHi')} lo={el.get('accountLo')}]")
+            self.emit(depth, f"Player EntityID={eid} PlayerID={el.get('playerID') or '0'} "
+                             f"GameAccountId=[hi={el.get('accountHi') or '0'} lo={el.get('accountLo') or '0'}]")
             self.tags_block(el, eid, depth + 1)
         elif tag == "FullEntity":
             eid = int(el.get("id"))
@@ -121,15 +169,17 @@ class Conv:
         elif tag in ("ShowEntity", "ChangeEntity"):
             eid = int(el.get("entity"))
             kind = "SHOW_ENTITY" if tag == "ShowEntity" else "CHANGE_ENTITY"
-            self.emit(depth, f"{kind} - Updating Entity={self.ref(eid)} CardID={el.get('cardID')}")
+            card_id = el.get("cardID") or ""
+            self.emit(depth, f"{kind} - Updating Entity={self.ref(eid)} CardID={card_id}")
             e = self.ent(eid)
-            e["card"] = el.get("cardID") or e["card"]
+            e["card"] = card_id or e["card"]
             if el.get("EntityName"):
                 e["name"] = el.get("EntityName")
             self.tags_block(el, eid, depth + 1)
         elif tag == "HideEntity":
             eid = int(el.get("entity"))
-            zone = el.get("ZoneName") or el.get("zone")
+            zone = el.get("ZoneName") or el.get("zone") or "INVALID"
+            zone = RAW_TAG_VALUES["ZONE"].get(zone, zone)
             self.emit(depth, f"HIDE_ENTITY - Entity={self.ref(eid)} tag=ZONE value={zone}")
             self.apply(eid, "ZONE", zone)
         elif tag == "TagChange":
@@ -138,14 +188,16 @@ class Conv:
             self.emit(depth, f"TAG_CHANGE Entity={self.ref(eid)} tag={n} value={v} ")
             self.apply(eid, n, v)
             if eid == self.game_entity and n == "TURN":
-                self.game_turn = int(el.get("value"))
+                self.game_turn = int(el.get("value") or 0)
                 if self.max_turn and self.game_turn > self.max_turn:
                     self.stop = True
         elif tag == "Block":
             eid = el.get("entity")
             target = el.get("target")
             tk = el.get("TriggerKeywordName") or "TAG_NOT_SET"
-            self.emit(depth, f"BLOCK_START BlockType={el.get('BlockTypeName') or el.get('type')} "
+            raw_type = el.get("type")
+            block_type = el.get("BlockTypeName") or BLOCK_TYPES.get(raw_type, raw_type)
+            self.emit(depth, f"BLOCK_START BlockType={block_type} "
                              f"Entity={self.ref(eid)} EffectCardId={el.get('effectCardId', '')} "
                              f"EffectIndex={el.get('effectIndex', '-1')} "
                              f"Target={self.ref(target) if target and target != '0' else '0'} "
@@ -155,30 +207,56 @@ class Conv:
                 self.emit(depth, "BLOCK_END")
         elif tag == "MetaData":
             infos = el.findall("Info")
-            self.emit(depth, f"META_DATA - Meta={el.get('MetaName') or el.get('meta')} "
-                             f"Data={el.get('data')} InfoCount={el.get('infoCount')}")
-            for i in infos:
-                self.emit(depth + 3, f"Info[{i.get('index')}] = {self.ref(i.get('entity'))}")
+            meta = el.get("MetaName") or el.get("meta")
+            info_count = el.get("infoCount", str(len(infos)))
+            data = el.get("data")
+            data_str = "0" if data is None else data
+            self.emit(depth, f"META_DATA - Meta={META_TYPES.get(meta, meta)} "
+                             f"Data={data_str} InfoCount={info_count}")
+            for idx, i in enumerate(infos):
+                info_idx = i.get("index")
+                if info_idx is None:
+                    info_idx = str(idx)
+                self.emit(depth + 3, f"Info[{info_idx}] = {self.ref(i.get('entity'))}")
+        elif tag == "SubSpell":
+            source = el.get("source") or "0"
+            self.emit(depth, f"SUB_SPELL_START - SpellPrefabGUID={el.get('spellPrefabGuid', '')} "
+                             f"Source={source} TargetCount={el.get('targetCount', '0')}")
+            prev_target_idx = self.subspell_target_idx
+            self.subspell_target_idx = 0
+            self.walk(el, depth + 1)
+            self.subspell_target_idx = prev_target_idx
+            if not self.stop:
+                self.emit(depth, "SUB_SPELL_END")
+        elif tag == "SubSpellTarget":
+            target_idx = el.get("index")
+            if target_idx is None:
+                target_idx = str(self.subspell_target_idx)
+            self.subspell_target_idx += 1
+            self.emit(depth, f"Targets[{target_idx}] = {self.ref(el.get('entity'))}")
         elif tag == "Choices":
             ch = "GameState.DebugPrintEntityChoices()"
-            ctype = CHOICE_TYPES.get(int(el.get("type")), el.get("type"))
+            raw_ctype = el.get("type")
+            ctype = CHOICE_TYPES.get(int(raw_ctype), raw_ctype) if raw_ctype and raw_ctype.isdecimal() else raw_ctype
             self.out.append(f"D {self.ts} {ch} - id={el.get('id')} Player={self.ref(el.get('entity'))} "
                             f"TaskList={el.get('taskList', '')} ChoiceType={ctype} "
                             f"CountMin={el.get('min')} CountMax={el.get('max')}")
             self.out.append(f"D {self.ts} {ch} -   Source={self.ref(el.get('source'))}")
-            for c in el.findall("Choice"):
-                self.out.append(f"D {self.ts} {ch} -   Entities[{c.get('index')}]={self.ref(c.get('entity'))}")
+            for index, c in enumerate(el.findall("Choice")):
+                self.out.append(f"D {self.ts} {ch} -   Entities[{c.get('index', index)}]={self.ref(c.get('entity'))}")
         elif tag == "ChosenEntities":
             ch = "GameState.DebugPrintEntitiesChosen()"
             chosen = el.findall("Choice")
             self.out.append(f"D {self.ts} {ch} - id={el.get('id')} Player={self.ref(el.get('entity'))} "
                             f"EntitiesCount={len(chosen)}")
-            for c in chosen:
-                self.out.append(f"D {self.ts} {ch} -   Entities[{c.get('index')}]={self.ref(c.get('entity'))}")
-        # Options / SendOption / SendChoices / SubSpell: not converted
+            for index, c in enumerate(chosen):
+                self.out.append(f"D {self.ts} {ch} -   Entities[{c.get('index', index)}]={self.ref(c.get('entity'))}")
+        # Options / SendOption / SendChoices: not converted
 
     def run(self, root, build):
         game = root.find("Game")
+        if game is None:
+            raise ValueError("HSReplay XML is missing a <Game> element")
         self.set_ts(game)
         self.player_meta = []
         self.emit(0, "CREATE_GAME")
@@ -189,12 +267,16 @@ class Conv:
             self.node(children[i], 1)
             i += 1
         gi = "GameState.DebugPrintGame()"
-        gt = GAME_TYPES.get(int(game.get("type")), game.get("type"))
-        ft = FORMAT_TYPES.get(int(game.get("format")), game.get("format"))
-        self.out.append(f"D {self.ts} {gi} - BuildNumber={build}")
-        self.out.append(f"D {self.ts} {gi} - GameType={gt}")
-        self.out.append(f"D {self.ts} {gi} - FormatType={ft}")
-        self.out.append(f"D {self.ts} {gi} - ScenarioID={game.get('scenarioID')}")
+        metadata = (
+            ("BuildNumber", build, {}),
+            ("GameType", game.get("type"), GAME_TYPES),
+            ("FormatType", game.get("format"), FORMAT_TYPES),
+            ("ScenarioID", game.get("scenarioID"), {}),
+        )
+        for label, raw, names in metadata:
+            if raw is not None:
+                value = names.get(int(raw), raw) if names and raw.isdecimal() else raw
+                self.out.append(f"D {self.ts} {gi} - {label}={value}")
         for pid, name in self.player_meta:
             self.out.append(f"D {self.ts} {gi} - PlayerID={pid}, PlayerName={name}")
         for child in children[i:]:
@@ -204,14 +286,17 @@ class Conv:
 
 
 def main():
-    src, dst = sys.argv[1], sys.argv[2]
-    max_turn = 0
-    if "--max-turn" in sys.argv:
-        max_turn = int(sys.argv[sys.argv.index("--max-turn") + 1])
-    root = ET.parse(src).getroot()
-    conv = Conv(max_turn)
+    parser = argparse.ArgumentParser(
+        description="Convert HSReplay XML into Hearthstone GameState Power.log lines."
+    )
+    parser.add_argument("src", help="Input HSReplay XML path")
+    parser.add_argument("dst", help="Output Power.log path")
+    parser.add_argument("--max-turn", type=int, default=0, help="Stop after game TURN > N (0 = full)")
+    args = parser.parse_args()
+    root = ET.parse(args.src).getroot()
+    conv = Conv(args.max_turn)
     conv.run(root, root.get("build"))
-    with open(dst, "w", encoding="utf-8", newline="\r\n") as fh:
+    with open(args.dst, "w", encoding="utf-8", newline="\r\n") as fh:
         fh.write("\n".join(conv.out) + "\n")
     print(f"{len(conv.out)} lines, last game TURN {conv.game_turn}")
 

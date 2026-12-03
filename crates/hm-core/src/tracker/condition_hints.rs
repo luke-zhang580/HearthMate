@@ -3,7 +3,7 @@
 //! 卡牌详情的条件区块（[`Tracker::deck_condition_for`]）。规则登在 `poolRules.json` 的 `deckCondition`
 //! 段（[`HandCondition`]），这里只做判定与拼 VM。
 //!
-//! 区块形状：条件满足 → 标题 `pop.conditionMet`、空列表；不满足 → 按条件类别给标题
+//! 上回合施法条件可列出已结算法术的卡图；其他已满足的条件显示 `pop.conditionMet`。未满足时按条件类别给标题
 //! （[`HandCondition::title_key`]），能列的相关牌列出来（上回合打出的随从 / 起始卡组里的随从），
 //! 列不出的只给标题、空列表。
 //!
@@ -18,11 +18,11 @@
 //! `heartroot-stones.ts` / `scrappy-defender.ts` / `p1ck-p0k3t.ts` / `vyranoth.ts`）：
 //! 本局 / 本回合的打出记录含被反制的；“上回合”是本方上一个完整回合；起始随从看卡组码的清单，不随抽牌变化。
 
-use crate::card_id::strip_set_prefix;
+use crate::card_id::{strip_set_prefix, uses_entity_battlecry_flag};
 use crate::cards_db::CardData;
 use crate::rules::pools::{BoardAlly, HandCondition};
 use hm_contract::presentation::UiText;
-use hm_contract::types::{DynamicRelatedKind, DynamicRelatedVM, MatchSide};
+use hm_contract::types::{DynamicRelatedKind, DynamicRelatedVM, GraveKind, MatchSide};
 
 use super::related::{last_played_turn_of, sort_gen_pool};
 use super::Tracker;
@@ -31,7 +31,7 @@ use super::Tracker;
 struct ConditionVerdict {
     /// 条件已满足。
     met: bool,
-    /// 不满足时能列出的相关牌（上回合打出的随从 / 起始卡组里的随从）；其它类别为空。
+    /// 有公开记录的条件牌，例如上回合施放的法术或阻止条件达成的随从。
     cards: Vec<CardData>,
 }
 
@@ -156,16 +156,20 @@ impl Tracker {
         card_id: &str,
         rule: &HandCondition,
         side: MatchSide,
+        entity_id: Option<i64>,
     ) -> Option<DynamicRelatedVM> {
         if side == MatchSide::Opp {
             return None;
         }
-        let verdict = self.condition_verdict(card_id, rule)?;
-        let (title_key, cards) = if verdict.met {
-            ("pop.conditionMet", Vec::new())
-        } else {
-            (rule.title_key(), verdict.cards)
-        };
+        let verdict = self.condition_verdict(card_id, rule, entity_id, true)?;
+        let (title_key, cards) =
+            if verdict.met && rule == &HandCondition::LastTurnSpell && !verdict.cards.is_empty() {
+                ("pop.spellsCastLastTurn", verdict.cards)
+            } else if verdict.met {
+                ("pop.conditionMet", Vec::new())
+            } else {
+                (rule.title_key(), verdict.cards)
+            };
         Some(DynamicRelatedVM {
             kind: DynamicRelatedKind::Drawpool,
             title_key: Some(title_key.to_owned()),
@@ -178,15 +182,76 @@ impl Tracker {
     /// 卡组行 / 手牌行的「条件已满足」标记（`CardVM.conditionMet`）从这里取。
     #[must_use]
     pub fn condition_met_reason(&self, card_id: &str) -> Option<UiText> {
+        self.condition_met_reason_at(card_id, None)
+    }
+
+    pub(super) fn condition_met_reason_at(
+        &self,
+        card_id: &str,
+        entity_id: Option<i64>,
+    ) -> Option<UiText> {
+        if card_id == crate::card_id::UNSTABLE_SPELLCASTER {
+            return (self.cs.game.in_game
+                && !self.bg.bg_mode
+                && self.cs.game.turn > 0
+                && entity_id.is_some_and(|id| self.awaiting_play(MatchSide::Me, id, card_id))
+                && self.cs.last_spell_damage_turn.get(&self.cs.my_player_id)
+                    == Some(&self.cs.game.turn))
+            .then(|| UiText::key("pop.conditionMet"));
+        }
+        if uses_entity_battlecry_flag(card_id) {
+            let entity = entity_id?;
+            return (self.cs.game.in_game
+                && !self.bg.bg_mode
+                && self.awaiting_play(MatchSide::Me, entity, card_id)
+                && self.cs.hand_powered_up.get(&entity) == Some(&true))
+            .then(|| UiText::key("pop.conditionMet"));
+        }
+        if self
+            .rules
+            .card_families()
+            .is_some_and(|f| f.uses_recent_friendly_undead_death(card_id))
+        {
+            return self
+                .has_recent_friendly_undead_death()
+                .then(|| UiText::key("pop.conditionMet"));
+        }
         let rule = self.rules.hand_condition_of(card_id)?;
-        self.condition_verdict(card_id, rule)?
+        self.condition_verdict(card_id, rule, entity_id, false)?
             .met
             .then(|| condition_reason(rule))
     }
 
+    fn has_recent_friendly_undead_death(&self) -> bool {
+        if !self.cs.game.in_game || self.bg.bg_mode {
+            return false;
+        }
+        let last_turn = self.last_completed_turn(MatchSide::Me).unwrap_or(0);
+        let current_turn = self.cs.game.turn;
+        self.related_grave(MatchSide::Me).values().any(|entry| {
+            entry.kind == GraveKind::Died
+                && entry
+                    .deaths
+                    .iter()
+                    .any(|death| death.turn > last_turn && death.turn <= current_turn)
+                && self
+                    .cards
+                    .get_by_alias(&entry.card_id)
+                    .is_some_and(|card| card.has_race("UNDEAD"))
+        })
+    }
+
     /// 按条件类型分派；不在对局中时这些条件没有意义，一律拿不准。
-    fn condition_verdict(&self, card_id: &str, rule: &HandCondition) -> Option<ConditionVerdict> {
-        if !self.cs.game.in_game {
+    fn condition_verdict(
+        &self,
+        card_id: &str,
+        rule: &HandCondition,
+        entity_id: Option<i64>,
+        include_cards: bool,
+    ) -> Option<ConditionVerdict> {
+        if !self.cs.game.in_game
+            || crate::card_id::soot_spewer_had_no_battlecry(card_id, self.cs.meta.build_number)
+        {
             return None;
         }
         match rule {
@@ -202,8 +267,16 @@ impl Tracker {
             HandCondition::FriendlyMinion(ally) => self
                 .board_allies(*ally)
                 .map(|cards| ConditionVerdict::of(!cards.is_empty())),
-            HandCondition::SchoolThisTurn { school } => self.school_cast_this_turn(school),
-            HandCondition::LastTurnSpell => self.spell_cast_last_turn(),
+            HandCondition::SchoolThisTurn { school } => self
+                .played_spell_school_this_turn(
+                    school,
+                    MatchSide::Me,
+                    strip_set_prefix(card_id) == crate::card_id::ERUPTING_VOLCANO,
+                )
+                .map(ConditionVerdict::of),
+            HandCondition::LastTurnSpell => {
+                self.spell_cast_last_turn(card_id, entity_id, include_cards)
+            }
             HandCondition::LastTurnNoMinion => self.no_minion_last_turn(),
             HandCondition::DeckAtLeast { min } => self.deck_at_least(*min),
             HandCondition::StartMinionCost { total } => self.start_minion_cost_is(*total),
@@ -271,17 +344,21 @@ impl Tracker {
         Some(ConditionVerdict::of(met))
     }
 
-    /// 本回合从手牌打出过该学派的法术（含被反制的，Firestone `cardsPlayedThisTurn` 同口径；回合号换了就是
-    /// 新回合，对手回合里按没打出算）。逐张查本回合的打出记录：见到一张该学派的法术就是满足；有一张卡库查不到
-    /// （类型 / 学派未知）、或本回合的记录不完整（重连 / 缓冲溢出）而又没见到时，不知道。
+    /// 查询指定一方本回合从手牌打出的学派。要求成功施放的条件等待 PLAY 封口并排除反制。
+    /// 已有符合的记录即可确认。相关身份或结算未知、回合历史有缺口时，不能断定条件未满足。
     ///
     /// 不读延系的 `KindredLog`：那边卡库查不到的牌直接不记学派，会把“不知道”当成“没施放”。
-    fn school_cast_this_turn(&self, school: &str) -> Option<ConditionVerdict> {
+    pub(super) fn played_spell_school_this_turn(
+        &self,
+        school: &str,
+        side: MatchSide,
+        completed_casts: bool,
+    ) -> Option<bool> {
         let timeline = &self.cs.play_timeline;
         let turn = self.cs.game.turn.max(1);
         let mut unknown = false;
-        for (play, _) in timeline.records(false) {
-            if play.side != MatchSide::Me || play.turn != turn {
+        for (play, resolution) in timeline.records(completed_casts) {
+            if play.side != side || play.turn != turn {
                 continue;
             }
             let Some(card) = self.cards.get_by_alias(&play.card_id) else {
@@ -294,32 +371,48 @@ impl Tracker {
                     .as_deref()
                     .is_some_and(|s| s.eq_ignore_ascii_case(school))
             {
-                return Some(ConditionVerdict::of(true));
+                if resolution.is_some() {
+                    return Some(true);
+                }
+                unknown = true;
             }
         }
-        (!unknown && timeline.turn_complete(false, turn)).then(|| ConditionVerdict::of(false))
+        (!unknown && timeline.turn_complete(completed_casts, turn)).then_some(false)
     }
 
-    fn spell_cast_last_turn(&self) -> Option<ConditionVerdict> {
-        // The game can update the hand before it announces the next TURN.
-        let mut observed = self
-            .cs
-            .marshspawn_powered
-            .iter()
-            .filter_map(|(entity, active)| {
-                self.cs
-                    .my_hand
-                    .get(entity)
-                    .filter(|id| {
-                        strip_set_prefix(id) == "BT_115"
-                            && !self.cs.pending_hand_exits.contains(entity)
-                    })
-                    .map(|_| *active)
-            });
-        if let Some(active) = observed.next() {
-            return observed
-                .all(|other| other == active)
-                .then(|| ConditionVerdict::of(active));
+    fn spell_cast_last_turn(
+        &self,
+        card_id: &str,
+        entity_id: Option<i64>,
+        include_cards: bool,
+    ) -> Option<ConditionVerdict> {
+        // The game can update each Marshspawn before it announces the next TURN.
+        let marshspawn_flag = if strip_set_prefix(card_id) == "BT_115" {
+            let mut observed = self
+                .cs
+                .hand_powered_up
+                .iter()
+                .filter_map(|(&entity, &active)| {
+                    (entity_id.is_none_or(|selected| selected == entity)
+                        && !self.cs.pending_hand_exits.contains(&entity)
+                        && self
+                            .cs
+                            .my_hand
+                            .get(&entity)
+                            .is_some_and(|id| strip_set_prefix(id) == "BT_115"))
+                    .then_some(active)
+                });
+            observed
+                .next()
+                .filter(|&active| observed.all(|other| other == active))
+        } else {
+            None
+        };
+        if marshspawn_flag == Some(false) {
+            return Some(ConditionVerdict::of(false));
+        }
+        if marshspawn_flag == Some(true) && !include_cards {
+            return Some(ConditionVerdict::of(true));
         }
         let timeline = &self.cs.play_timeline;
         let last = self
@@ -327,17 +420,36 @@ impl Tracker {
             .my_completed
             .or_else(|| last_played_turn_of(true, self.cs.game.turn, self.cs.game.my_turn));
         let Some(last) = last else {
+            if marshspawn_flag == Some(true) {
+                return Some(ConditionVerdict::of(true));
+            }
             return timeline.complete(true).then(|| ConditionVerdict::of(false));
         };
         let mine = |play: &hm_contract::types::MatchTimelinePlay| {
             play.side == MatchSide::Me && play.turn == last
         };
         let mut uncertain = false;
-        for (_, result) in timeline.records(true).filter(|(play, _)| mine(play)) {
-            if result.is_some() {
-                return Some(ConditionVerdict::of(true));
+        let mut confirmed = ConditionVerdict::of(false);
+        for (play, result) in timeline.records(true).filter(|(play, _)| mine(play)) {
+            if result.is_none() {
+                uncertain = true;
+                continue;
             }
-            uncertain = true;
+            confirmed.met = true;
+            if !include_cards {
+                break;
+            }
+            if let Some(card) = self.cards.get_by_alias(&play.card_id) {
+                if !confirmed.cards.iter().any(|known| known.id == card.id) {
+                    confirmed.cards.push(card.clone());
+                }
+            }
+        }
+        if confirmed.met {
+            return Some(confirmed);
+        }
+        if marshspawn_flag == Some(true) {
+            return Some(ConditionVerdict::of(true));
         }
         let unknown_type = timeline.records(false).any(|(play, _)| {
             mine(play)

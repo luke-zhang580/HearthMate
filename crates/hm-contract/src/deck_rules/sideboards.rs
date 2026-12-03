@@ -1,6 +1,9 @@
 //! 千变机甲的构筑模块白名单与完整性；只影响游戏规则提示，不阻断草稿编码。
 
-use super::{card_class_conflicts, max_copies, DraftCard, BUILDER_FORMAT_STANDARD};
+use super::{
+    card_class_conflicts, is_black_empire_old_god, known_rarity, main_old_gods, max_copies,
+    DraftCard, BUILDER_FORMAT_STANDARD,
+};
 use crate::ipc::DeckSideboardCard;
 
 pub const ETC_DBF: i64 = 90749;
@@ -60,6 +63,7 @@ pub enum SideboardIssue {
     Banned,
     Full,
     Copies,
+    OldGodLimit,
     Exclusive,
     MoveMain,
     Runes,
@@ -77,6 +81,7 @@ impl SideboardIssue {
             Self::Banned => "builder.sideboardBanned",
             Self::Full => "builder.sideboardFull",
             Self::Copies => "builder.copiesCap",
+            Self::OldGodLimit => "builder.oldGodLimit",
             Self::Exclusive | Self::MoveMain => "builder.sideboardExclusive",
             Self::Runes => "builder.runeConflict",
             Self::Incomplete => "builder.sideboardNotFull",
@@ -109,6 +114,28 @@ fn side_card<'a>(row: &DeckSideboardCard, details: &'a [DraftCard]) -> Option<&'
     details.iter().find(|c| c.dbf_id == row.card)
 }
 
+fn band_old_gods<'a>(
+    main: &[DraftCard],
+    rows: &'a [DeckSideboardCard],
+) -> impl Iterator<Item = i64> + 'a {
+    let has_band = main
+        .iter()
+        .any(|card| card.dbf_id == ETC_DBF && card.count > 0);
+    rows.iter()
+        .filter(move |row| {
+            has_band && row.owner == ETC_DBF && row.count > 0 && is_black_empire_old_god(row.card)
+        })
+        .map(|row| row.card)
+}
+
+/// The deckbuilding limit applies to the main deck and E.T.C.'s band together.
+/// Per-card copies are checked separately.
+#[must_use]
+pub fn old_god_limit_exceeded(main: &[DraftCard], rows: &[DeckSideboardCard]) -> bool {
+    let mut gods = main_old_gods(main).chain(band_old_gods(main, rows));
+    gods.next().is_some_and(|first| gods.any(|id| id != first))
+}
+
 /// 候选池准入；当前牌组的份数、符文与容量由下方统一检查。
 pub fn sideboard_candidate(
     owner: &DraftCard,
@@ -129,14 +156,17 @@ pub fn sideboard_candidate(
     if card.deck_eligible != Some(true) {
         return Err(SideboardIssue::Candidate);
     }
-    if format == BUILDER_FORMAT_STANDARD && card.standard_legal != Some(true) {
-        return Err(if card.standard_legal == Some(false) {
-            SideboardIssue::Format
-        } else {
-            SideboardIssue::Unknown
-        });
+    if card.has_format_conflict(format) {
+        return Err(SideboardIssue::Format);
     }
-    if kind != SideboardKind::King && card_class_conflicts(card, hero) {
+    if format == BUILDER_FORMAT_STANDARD && card.standard_legal.is_none() {
+        return Err(SideboardIssue::Unknown);
+    }
+    let want_hero = hero.trim().to_uppercase();
+    if kind != SideboardKind::King
+        && !want_hero.is_empty()
+        && card_class_conflicts(card, &want_hero)
+    {
         return Err(SideboardIssue::Class);
     }
     if kind == SideboardKind::Beatrix
@@ -167,18 +197,19 @@ pub fn sideboard_copy_issue(
 ) -> Option<SideboardIssue> {
     let main_count: i64 = main
         .iter()
-        .filter(|c| same_deck_card(c, card))
-        .map(|c| c.count)
-        .sum();
+        .filter(|c| c.count > 0 && same_deck_card(c, card))
+        .fold(0_i64, |total, c| total.saturating_add(c.count));
     let side_count: i64 = rows
         .iter()
         .filter(|r| {
-            r.card == card.dbf_id || side_card(r, details).is_some_and(|c| same_deck_card(c, card))
+            r.count > 0
+                && (r.card == card.dbf_id
+                    || side_card(r, details).is_some_and(|c| same_deck_card(c, card)))
         })
-        .map(|r| r.count)
-        .sum();
+        .fold(0_i64, |total, r| total.saturating_add(r.count));
     let exclusive = rows.iter().any(|r| {
-        r.owner == BEATRIX_DBF
+        r.count > 0
+            && r.owner == BEATRIX_DBF
             && (r.card == card.dbf_id
                 || side_card(r, details).is_some_and(|c| same_deck_card(c, card)))
     });
@@ -192,8 +223,17 @@ pub fn sideboard_copy_issue(
         if main_count > 0 {
             return Some(SideboardIssue::MoveMain);
         }
-    } else if main_count + side_count >= max_copies(card.rarity.as_deref()) {
+    } else if main_count.saturating_add(side_count)
+        >= max_copies(known_rarity(card.dbf_id, card.rarity.as_deref()))
+    {
         return Some(SideboardIssue::Copies);
+    }
+    if is_black_empire_old_god(card.dbf_id)
+        && adding_owner.is_none_or(|owner| owner == ETC_DBF)
+        && (band_old_gods(main, rows).any(|id| id != card.dbf_id)
+            || (adding_owner == Some(ETC_DBF) && main_old_gods(main).any(|id| id != card.dbf_id)))
+    {
+        return Some(SideboardIssue::OldGodLimit);
     }
     None
 }
@@ -219,19 +259,28 @@ pub fn sideboard_can_add(
         .map_or(0, |r| r.max_sideboard_cards);
     if rows
         .iter()
-        .filter(|r| r.owner == owner_id)
-        .map(|r| r.count)
-        .sum::<i64>()
+        .filter(|r| r.owner == owner_id && r.count > 0)
+        .fold(0_i64, |total, r| total.saturating_add(r.count))
         >= cap
     {
         return Err(SideboardIssue::Full);
     }
-    if hero == "DEATHKNIGHT" {
+    if hero.trim().eq_ignore_ascii_case("DEATHKNIGHT") {
         let mut all = main.to_vec();
-        all.extend(rows.iter().filter_map(|r| side_card(r, details)).cloned());
+        all.extend(
+            rows.iter()
+                .filter(|r| r.count > 0)
+                .filter_map(|r| side_card(r, details))
+                .cloned(),
+        );
         all.push(card.clone());
         let runes = super::draft_runes(&all);
-        if runes.blood + runes.frost + runes.unholy > 3 {
+        if runes
+            .blood
+            .saturating_add(runes.frost)
+            .saturating_add(runes.unholy)
+            > 3
+        {
             return Err(SideboardIssue::Runes);
         }
     }
@@ -255,7 +304,11 @@ pub fn sideboard_group_issue(
     if kind == SideboardKind::Zilliax {
         return (!zilliax_complete(rows)).then_some(SideboardIssue::Incomplete);
     }
+    let mut old_god_conflict = false;
     for row in rows.iter().filter(|r| r.owner == owner_id) {
+        if row.count <= 0 {
+            return Some(SideboardIssue::Copies);
+        }
         let Some(card) = side_card(row, details) else {
             return Some(SideboardIssue::Unknown);
         };
@@ -265,33 +318,50 @@ pub fn sideboard_group_issue(
         let mut remaining = rows.to_vec();
         let at = remaining
             .iter()
-            .position(|r| r.owner == owner_id && r.card == row.card)?;
+            .position(|r| r.owner == owner_id && r.card == row.card && r.count > 0)?;
         remaining[at].count -= 1;
         remaining.retain(|r| r.count > 0);
-        if let Some(issue) = sideboard_copy_issue(main, &remaining, details, card, Some(owner_id)) {
-            return Some(issue);
+        match sideboard_copy_issue(main, &remaining, details, card, Some(owner_id)) {
+            Some(SideboardIssue::OldGodLimit) => old_god_conflict = true,
+            Some(issue) => return Some(issue),
+            None => {}
         }
     }
-    if hero == "DEATHKNIGHT" {
+    if hero.trim().eq_ignore_ascii_case("DEATHKNIGHT") {
         let mut all = main.to_vec();
-        all.extend(rows.iter().filter_map(|r| side_card(r, details)).cloned());
+        all.extend(
+            rows.iter()
+                .filter(|r| r.count > 0)
+                .filter_map(|r| side_card(r, details))
+                .cloned(),
+        );
         let runes = super::draft_runes(&all);
-        if runes.blood + runes.frost + runes.unholy > 3 {
+        if runes
+            .blood
+            .saturating_add(runes.frost)
+            .saturating_add(runes.unholy)
+            > 3
+        {
             return Some(SideboardIssue::Runes);
         }
     }
     let count: i64 = rows
         .iter()
-        .filter(|r| r.owner == owner_id)
-        .map(|r| r.count)
-        .sum();
+        .filter(|r| r.owner == owner_id && r.count > 0)
+        .fold(0_i64, |total, r| total.saturating_add(r.count));
     let cap = owner
         .construction
         .as_ref()?
         .sideboard
         .as_ref()?
         .max_sideboard_cards;
-    (count != cap).then_some(SideboardIssue::Incomplete)
+    if count > cap {
+        Some(SideboardIssue::Full)
+    } else if count < cap {
+        Some(SideboardIssue::Incomplete)
+    } else {
+        old_god_conflict.then_some(SideboardIssue::OldGodLimit)
+    }
 }
 
 /// 奇利亚斯豪华版 3000 型的主牌 dbfId。

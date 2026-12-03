@@ -201,8 +201,9 @@ impl ArenaService {
             ArenaOfferSignature::new(choices, input.packages.as_deref().unwrap_or_default());
         let has_memory_draft =
             !choices.is_empty() || input.package_popup.as_ref().is_some_and(|p| !p.is_empty());
-        let (live, draft_mode, run, offer_epoch) = {
-            let state = lock(&self.state);
+        let (live, draft_mode, run, offer_epoch, selected_mode) = {
+            let mut state = lock(&self.state);
+            let selected_mode = state.store.select_live_offer_mode(input.selected_mode);
             if state.store.is_stale_offer(&signature) {
                 return crate::arena_pick_score::resolve_arena_live_offer(
                     None,
@@ -217,15 +218,28 @@ impl ArenaService {
                 state.store.draft_mode().map(str::to_owned),
                 state.store.current().cloned(),
                 state.store.live_offer_epoch(),
+                selected_mode,
             )
         };
         if !has_memory_draft && live.is_none() {
             return None;
         }
+        let inherited_input = selected_mode
+            .filter(|mode| input.selected_mode != Some(*mode))
+            .map(|mode| ArenaOfferInput {
+                selected_mode: Some(mode),
+                ..input.clone()
+            });
+        let input = inherited_input.as_ref().unwrap_or(input);
         let mut hash = std::collections::hash_map::DefaultHasher::new();
         hash_serialized(
             &mut hash,
-            &(&input.choices, &input.packages, &input.package_popup),
+            &(
+                &input.choices,
+                &input.packages,
+                &input.package_popup,
+                input.selected_mode,
+            ),
         );
         hash_serialized(&mut hash, &run);
         let key = format!("{:016x}|{cards_revision}|{cloud_token}", hash.finish());

@@ -4,7 +4,7 @@
 //!
 //! 参数：`--cards <file>`（离线；不给时经 curl 联网拉取）、`--out <file>`、
 //! `--ids <file>`（直接给 id 列表，跳过 cargo）、`--source <s>`（写进夹具头的来源说明）。
-//! 表内 id 在 cards.json 中找不到时退出码 1 并列出——先改表再生成。
+//! 缺任何一条规则卡号会逐个列出，并以退出码 1 结束。
 
 use std::collections::HashMap;
 use std::fs;
@@ -71,10 +71,7 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
     }
 
     if !missing.is_empty() {
-        eprintln!(
-            "规则表里有 {} 个 id 在 cards.json 中不存在：",
-            missing.len()
-        );
+        eprintln!("规则表里有 {} 个 id 在卡库中不存在：", missing.len());
         for id in &missing {
             eprintln!("  {id}");
         }

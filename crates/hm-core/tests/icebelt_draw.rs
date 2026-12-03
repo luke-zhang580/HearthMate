@@ -62,6 +62,25 @@ fn two_hidden_draws_share_one_clue_until_a_face_is_public() {
 }
 
 #[test]
+fn interleaved_direct_summons_identify_both_hidden_draws() {
+    for (extra_water, expected) in [(false, NonMinion), (true, PairContainsNonMinion)] {
+        let mut game = Game::new("");
+        game.feed("@110 z=HAND");
+        game.water(121, 90);
+        if extra_water {
+            game.water(123, 90);
+        }
+        game.feed("@111 z=HAND");
+        game.water(122, 90);
+        assert_eq!(game.hint(110), None);
+        assert_eq!(game.hint(111), None);
+        game.feed(".\n.");
+        assert_eq!(game.hint(110), Some(expected));
+        assert_eq!(game.hint(111), Some(expected));
+    }
+}
+
+#[test]
 fn only_the_printed_battlecrys_own_summon_constrains_the_draws() {
     for (tags, creator, nested, expected) in [
         ("", 90, false, Some(NonMinion)),

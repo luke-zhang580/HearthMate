@@ -46,19 +46,33 @@ pub(super) fn play_order_row(tr: Tr, m: &BoardMinionVM) -> HudRowData {
             )
         })
         .and_then(non_empty);
-    let marks = m
-        .keywords
-        .as_deref()
-        .map(|labels| tr.keyword_labels(labels))
-        .unwrap_or_default();
+    let labels = m.keywords.as_deref().unwrap_or_default();
+    let marks = tr.keyword_labels(labels);
     let has_extra = !marks.is_empty() || titan.is_some() || m.assemble.is_some();
     let mut bits = vec![first];
     if let Some(titan) = titan {
         bits.push(titan);
     }
-    bits.extend(marks);
-    bits.retain(|s| !s.is_empty());
-    let right = crate::ui_text::compact_labels(&bits, 4, " ");
+    let mut compact_freeze = None;
+    for (label, mark) in labels.iter().zip(marks) {
+        if mark.is_empty() {
+            continue;
+        }
+        if label.key.as_deref() == Some("overlay.colossusFrozenSpellMana") {
+            let mut text = label.clone();
+            text.key = Some("overlay.colossusFrozenSpellManaCompact".to_owned());
+            compact_freeze =
+                non_empty(crate::ui_text::render(tr, &text, "")).map(|short| (bits.len(), short));
+        }
+        bits.push(mark);
+    }
+    let right = if let Some((index, compact)) = compact_freeze {
+        let mut right_bits = bits.clone();
+        right_bits[index] = compact;
+        crate::ui_text::compact_labels(&right_bits, 4, " ")
+    } else {
+        crate::ui_text::compact_labels(&bits, 4, " ")
+    };
     if let Some(text) = &m.assemble {
         bits.push(tr.assemble_text(text));
     }
@@ -193,6 +207,29 @@ mod tests {
         let row = play_order_row(tr, &partial);
         assert_eq!(row.right, "3/5 #2");
         assert_eq!(row.tip, None);
+    }
+
+    #[test]
+    fn colossus_remaining_spell_mana_uses_the_existing_frozen_label_in_both_languages() {
+        use hm_contract::types::UiText;
+
+        let minion = BoardMinionVM {
+            atk_hp: Some("10/10".to_owned()),
+            keywords: Some(vec![UiText::with_vars(
+                "overlay.colossusFrozenSpellMana",
+                [("n", UiText::raw("13"))],
+            )]),
+            ..minion("BE_254", 2)
+        };
+        for (locale, compact, full) in [
+            ("en-US", "Frozen 13", "Frozen · 13 spell mana left"),
+            ("zh-CN", "冻结 13", "冻结 · 还需 13 点法术法力"),
+        ] {
+            let tr = crate::test_support::tr_locale(locale);
+            let row = play_order_row(tr, &minion);
+            assert_eq!(row.right, format!("10/10 #2 {compact}"));
+            assert_eq!(row.tip, Some(format!("10/10 #2 · {full}")));
+        }
     }
 
     /// 古神写 `titanMax = 4`，分母跟着变；缺省按泰坦 3。

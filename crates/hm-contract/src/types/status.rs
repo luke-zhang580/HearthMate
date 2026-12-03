@@ -115,7 +115,7 @@ contract! {
         pub arena_context: bool,
         /// 状态页整页：每行说哪句 / 什么色档 / 显不显 / 给什么动作、结论条、会话条，全由宿主判定
         pub page: StatusPageVM,
-        /// 首启引导卡：五步的完成判定与文案
+        /// 首启引导卡：四步的完成判定与文案
         pub onboarding: OnboardingVM,
     }
 }
@@ -123,7 +123,7 @@ contract! {
 /* ═════════════════════════ 状态页 / 首启引导 ═════════════════════════ */
 //
 // 状态页「每行说哪一句 / 什么色档 / 显不显 / 给什么修复动作」与首启
-// 五步的完成判定由 `hm_domain::status_page` / `hm_domain::onboarding` 提供，
+// 四步的完成判定由 `hm_domain::status_page` / `hm_domain::onboarding` 提供，
 // 文案一律给键 + 变量（[`UiText`]），渲染层只取词插值、不在前端拼句。
 
 /// 状态行 / 引导步骤 / 结论条修复动作的种类。渲染层按它绑定点击行为。
@@ -159,8 +159,6 @@ pub enum StatusActionKind {
     OpenArchetypes,
     /// 侧车「重试」：关掉再打开 `memoryReaderEnabled`（`retryMemoryReader`）
     RetryMemoryReader,
-    /// 首启第 4 步：切换预览（`runTogglePreview`，总开关关着时一次写 `overlayEnabled` + `overlayPreview`）
-    TogglePreview,
 }
 
 contract! {
@@ -217,16 +215,6 @@ contract! {
 }
 
 contract! {
-    /// 结论条常驻「预览」按钮的状态（`#btn-preview`）。
-    pub struct StatusPreviewVM {
-        /// 按钮文案键：`btn.overlayPreview.enable`（总开关关着）/ `.on` / `.off`
-        pub label_key: String,
-        /// 预览开着（`aria-pressed`，图标 `i-eye-off`，次要样式）
-        pub on: bool,
-    }
-}
-
-contract! {
     /// 会话条右侧的一格 mini 指标（`[data-metric]`）。
     pub struct StatusSessionMetricVM {
         /// `data-metric`：`bgAvg` / `bgTop4` / `bgTop1`
@@ -276,7 +264,6 @@ contract! {
         pub groups: Vec<StatusPageGroupVM>,
         pub hero: StatusHeroVM,
         pub session: StatusSessionVM,
-        pub preview: StatusPreviewVM,
         /// 页脚「独占全屏下悬浮层无法显示」（`#status-tip`）露出：窗口模式未知或确为独占全屏
         pub footer_tip: bool,
         /// 本次启动「从备份恢复」的结论 toast
@@ -294,7 +281,7 @@ contract! {
         pub loading: bool,
         /// `.state` 的文案
         pub text: UiText,
-        /// `.act` 里的按钮（第 5 步的分段控件是静态的，恒缺省）
+        /// `.act` 里的按钮（第 4 步的分段控件是静态的，恒缺省）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub action: Option<StatusActionVM>,
     }
@@ -333,20 +320,15 @@ contract! {
     pub struct OnboardingVM {
         /// 引导未完成（`!settings.onboardingDone`）：卡片展开、侧栏胶囊让位给就绪进度
         pub active: bool,
-        /// 五步（页面顺序，恒五项）
+        /// 四步（页面顺序，恒四项）
         pub steps: Vec<OnboardStepVM>,
-        /// 已完成步数（侧栏 `status.readiness` 的 `{n}`、进度条 n / 5）
+        /// 已完成步数（侧栏 `status.readiness` 的 `{n}`、进度条 n / 4）
         pub ready: i64,
-        /// 五步全绿（渲染层 400 ms 后折叠并写 `onboardingDone`）
+        /// 四步全绿（渲染层 400 ms 后折叠并写 `onboardingDone`）
         pub all_done: bool,
-        /// 第 5 步分段的选中值；还没选过档时缺省（两项都不选中）
+        /// 第 4 步分段的选中值；还没选过档时缺省（两项都不选中）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub ui_mode_pick: Option<UiMode>,
-        /// 第 4 步因「正在对局」而算完成、但还没落盘：渲染层应写 `{ onboardingStep: previewStepValue }`
-        ///（「开过又关掉预览」的会话记忆仍在渲染层，满足时同样写这个值）
-        pub preview_mark_due: bool,
-        /// 第 4 步落盘时要写的 `onboardingStep`（保留已选档那一位，位编码由宿主计算）
-        pub preview_step_value: i64,
         /// 卡片底部的就地开关（恒两项、页面顺序：内存读取、云统计）。跳过引导不另弹窗，状态页照旧
         pub toggles: Vec<OnboardToggleVM>,
     }

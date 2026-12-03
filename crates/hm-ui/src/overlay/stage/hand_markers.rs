@@ -1301,7 +1301,7 @@ mod tests {
         assert_eq!(chip_row(tr, "zh-CN", slot, &host, None).turn, "");
     }
 
-    /// 错排重量只跟字号倍率 / 悬浮层大小两项设置（[`chip_sizing`]）——拖拽回显、预览、锁定、
+    /// 错排重量只跟字号倍率 / 悬浮层大小两项设置（[`chip_sizing`]）——拖拽回显、锁定、
     /// 透明度这类别的设置变了值相等（`sizing` Memo 不通知，不多量一轮）；两项任一变了值不等。
     #[test]
     fn relayout_sizing_follows_only_font_scale_and_overlay_size() {
@@ -1315,7 +1315,6 @@ mod tests {
             same(|s| s.overlay_pos_opp_hand_markers.x += 40.0),
             "拖拽回显"
         );
-        assert!(same(|s| s.overlay_preview = !s.overlay_preview));
         assert!(same(|s| s.click_through_locked = !s.click_through_locked));
         assert!(same(|s| s.overlay_opacity /= 2.0));
         assert!(same(|s| s.show_timer = !s.show_timer));

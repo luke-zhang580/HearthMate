@@ -27,18 +27,26 @@ impl Tracker {
                 rec.health_payment_override = None;
                 rec.recovered_card_id = None;
                 rec.confirmed_choice = None;
+                rec.tea_set_twin = None;
                 rec.icebelt_draw = None;
+                rec.ordered_draw = None;
+                rec.played_draw_candidates = None;
+                rec.tutor_draw_cost = None;
+                rec.tutor_draw_cost_delta = None;
                 rec.identified_by_bwonsamdi_boon = false;
+                if ev.identity_changed {
+                    rec.footsteps_carrier = None;
+                }
                 rec.unchosen_options = None;
                 rec.ivory_discovery = None;
                 rec.trust_fall = None;
                 rec.arcanomicon_leyline = None;
                 if let Some(actor) = rec.creator_pool_actor.as_mut() {
-                    actor.discover_mana = None;
+                    actor.discover_cost = None;
                     if actor
                         .displayed_source_card_id
                         .as_deref()
-                        .is_some_and(crate::card_id::discovers_at_remaining_mana)
+                        .is_some_and(crate::card_id::discovers_at_resolved_cost)
                     {
                         actor.action = None;
                     }
@@ -126,213 +134,249 @@ impl Tracker {
                 let dark_gift_proxy = dark_gift_creator
                     .and(ev.block_ctx.dark_gift_hand_proxy)
                     .map(|entity| entity.get());
+                let exact_hand_birth = matches!(
+                    ev.block_ctx.public_hand_effect,
+                    Some(
+                        crate::card_id::PublicHandEffect::SizedCopy { .. }
+                            | crate::card_id::PublicHandEffect::Fixed
+                            | crate::card_id::PublicHandEffect::DefeatedMinionCopy
+                    )
+                );
                 let creator_pool_actor = (created_in_hand
                     && !ev.setup_phase
-                    && (card_id.is_none() || ev.block_ctx.astrobiologist_parent.is_some()))
-                .then(|| {
-                    let (displayed_source, controller) = if let Some(source) = dark_gift_creator {
-                        (dark_gift_proxy.map(|_| source.entity_id), source.controller)
-                    } else if ev.creator_card_id.is_some() && ev.block_ctx.creator_controller > 0 {
-                        let source = ev
-                            .block_ctx
-                            .hidden_hand_pool_source
-                            .map(|(source, _)| source)
-                            .filter(|source| {
-                                Some(*source) == ev.block_ctx.creator_entity_id.map(|id| id.get())
-                                    && ev.block_ctx.hidden_hand_pool_source_card_id.as_deref()
-                                        == ev.creator_card_id
-                            });
-                        (source, ev.block_ctx.creator_controller)
-                    } else {
-                        let (source, controller) = ev.block_ctx.hidden_hand_pool_source?;
-                        (Some(source), controller)
-                    };
-                    let side = if controller == self.cs.my_player_id && controller > 0 {
-                        MatchSide::Me
-                    } else if controller == ev.controller && controller > 0 {
-                        MatchSide::Opp
-                    } else {
-                        return None;
-                    };
-                    let opposing_controller = if side == MatchSide::Me {
-                        ev.controller
-                    } else {
-                        self.cs.my_player_id
-                    };
-                    let opponent_class = self.current_pool_hero_class(opposing_controller);
-                    let opponent_class_changed = self
-                        .class_of_player(opposing_controller)
-                        .is_some_and(|initial| Some(&initial) != opponent_class.as_ref());
-                    use crate::tracker::session::CreatorPoolAction;
-                    let action = displayed_source
-                        .filter(|_| {
-                            !ev.synthesized_snapshot
-                                && !ev.identity_changed
-                                && !ev.block_ctx.in_game_reset
-                        })
-                        .and_then(|_| {
-                            let block = ev.block_ctx;
-                            block
-                                .location_activation
-                                .clone()
-                                .map(CreatorPoolAction::Location)
-                                .or_else(|| {
-                                    block.related_pool_play_seq.map(CreatorPoolAction::Play)
-                                })
-                                .or_else(|| {
-                                    block
-                                        .related_pool_trigger_seq
-                                        .map(CreatorPoolAction::Trigger)
-                                })
-                        });
-                    let displayed_source_card_id = displayed_source
-                        .and_then(|_| ev.block_ctx.hidden_hand_pool_source_card_id.clone());
-                    if displayed_source_card_id
-                        .as_deref()
-                        .is_some_and(crate::card_id::discovers_at_remaining_mana)
-                        && ev.block_ctx.mana_discover.is_none()
-                    {
-                        return None;
-                    }
-                    if displayed_source_card_id
-                        .as_deref()
-                        .or(ev.creator_card_id)
-                        .map(crate::card_id::strip_set_prefix)
-                        == Some(crate::card_id::BLOODSCALP_STRATEGIST)
-                        && (!matches!(action, Some(CreatorPoolAction::Play(_)))
-                            || self.weapon_slot(controller).flatten().is_none())
-                    {
-                        return None;
-                    }
-                    let deck_candidates = (action.is_some()
-                        && displayed_source_card_id.as_deref()
-                            == Some(crate::card_id::NIGHTMARE_FUEL))
-                    .then(|| self.nightmare_fuel_deck_candidates(side))
-                    .flatten();
-                    Some(CreatorPoolActor {
-                        side,
-                        hero: self.generation_hero(controller),
-                        opponent_class,
-                        opponent_class_changed,
-                        displayed_source,
-                        displayed_source_card_id,
-                        astrobiologist_play: ev.block_ctx.astrobiologist_parent.and_then(
-                            |parent| {
-                                let play =
-                                    self.cs.astrobiologist_effects.get(&displayed_source?)?;
-                                (parent == play.0
-                                    && matches!(action, Some(CreatorPoolAction::Trigger(_))))
-                                .then_some(*play)
-                            },
-                        ),
-                        dark_gift_proxy,
-                        deck_candidates,
-                        confirmed_by_creator: dark_gift_proxy.is_none()
-                            && ev.creator_card_id.is_some()
-                            && ev.block_ctx.creator_controller > 0,
-                        sands_of_time_rewound: action
-                            .as_ref()
-                            .and(ev.block_ctx.sands_of_time_rewound),
-                        action,
-                        discover_mana: if ev.synthesized_snapshot || ev.identity_changed {
-                            None
+                    && (card_id.is_none()
+                        || ev.block_ctx.player_effect_parent.is_some()
+                        || exact_hand_birth))
+                    .then(|| {
+                        let (displayed_source, controller) = if let Some(source) = dark_gift_creator
+                        {
+                            (dark_gift_proxy.map(|_| source.entity_id), source.controller)
+                        } else if ev.creator_card_id.is_some()
+                            && ev.block_ctx.creator_controller > 0
+                        {
+                            let source = ev
+                                .block_ctx
+                                .hidden_hand_pool_source
+                                .map(|(source, _)| source)
+                                .filter(|source| {
+                                    Some(*source)
+                                        == ev.block_ctx.creator_entity_id.map(|id| id.get())
+                                        && ev.block_ctx.hidden_hand_pool_source_card_id.as_deref()
+                                            == ev.creator_card_id
+                                });
+                            (source, ev.block_ctx.creator_controller)
                         } else {
-                            displayed_source
-                                .and(ev.block_ctx.mana_discover)
-                                .and_then(|pick| pick.mana_after_payment)
-                        },
-                        moon_blessing: ev.block_ctx.moon_blessing.map(|pick| {
-                            crate::tracker::session::MoonBlessingBirth {
-                                source_entity: pick.source_entity,
-                                remaining_mana: pick.remaining_mana,
-                                imbue: self.cs.imbue.get(&controller).copied(),
-                            }
-                        }),
-                        public_hand_birth: displayed_source
-                            .filter(|source| {
-                                ev.block_ctx.block_source_entity == Some(*source)
-                                    && !ev.block_ctx.in_game_reset
+                            let (source, controller) = ev.block_ctx.hidden_hand_pool_source?;
+                            (Some(source), controller)
+                        };
+                        let side = if controller == self.cs.my_player_id && controller > 0 {
+                            MatchSide::Me
+                        } else if controller == ev.controller && controller > 0 {
+                            MatchSide::Opp
+                        } else {
+                            return None;
+                        };
+                        let opposing_controller = if side == MatchSide::Me {
+                            ev.controller
+                        } else {
+                            self.cs.my_player_id
+                        };
+                        let opponent_class = self.current_pool_hero_class(opposing_controller);
+                        let opponent_class_changed = self
+                            .class_of_player(opposing_controller)
+                            .is_some_and(|initial| Some(&initial) != opponent_class.as_ref());
+                        use crate::tracker::session::CreatorPoolAction;
+                        let action = displayed_source
+                            .filter(|_| {
+                                !ev.synthesized_snapshot
                                     && !ev.identity_changed
+                                    && !ev.block_ctx.in_game_reset
                             })
-                            .and_then(|source| {
-                                let id = ev.block_ctx.draw_source_card_id.as_deref()?;
-                                let gallywix = ev.block_ctx.gallywix_result.as_deref();
-                                let mut target_dbf = gallywix
-                                    .map(|birth| birth.card_id.as_str())
-                                    .or(ev.block_ctx.amalgam_target.as_deref())
-                                    .and_then(|target| self.cards.get_by_alias(target))
-                                    .map(|target| target.dbf_id);
-                                let effect = if matches!(
-                                    ev.block_ctx.public_hand_effect,
-                                    Some(crate::card_id::PublicHandEffect::Assembly { .. })
-                                ) {
-                                    self.rules.assemble()?.rule(id)?;
-                                    let selected_half =
-                                        ev.block_ctx.assembly_donor.as_deref().and_then(|donor| {
-                                            target_dbf = Some(self.assembly_donor_dbf(donor)?);
-                                            Some(donor.half)
-                                        });
-                                    crate::card_id::PublicHandEffect::Assembly { selected_half }
-                                } else if let Some(birth) = gallywix.filter(|_| {
-                                    target_dbf.is_some()
-                                        && crate::card_id::strip_set_prefix(id)
-                                            == crate::card_id::GALLYWIX
-                                }) {
-                                    crate::card_id::PublicHandEffect::Gallywix {
-                                        copied_from: birth.copied_from,
-                                    }
-                                } else if target_dbf.is_some()
-                                    && crate::card_id::strip_set_prefix(id)
-                                        == crate::card_id::AMALGAM_OF_THE_DEEP
-                                {
-                                    crate::card_id::PublicHandEffect::AmalgamTribe
-                                } else {
-                                    ev.block_ctx
-                                        .public_hand_effect
-                                        .or_else(|| crate::card_id::public_hand_effect(id))?
-                                };
-                                let generation_cost = match effect {
-                                    crate::card_id::PublicHandEffect::JadeGuardians {
-                                        unpublished_payments,
-                                    } => {
-                                        let paid = self
-                                            .cs
-                                            .history
-                                            .two_mana
-                                            .opp
-                                            .saturating_add(i64::from(unpublished_payments));
-                                        (!self.cs.play_timeline.has_gap() || paid >= 8)
-                                            .then(|| 8 - paid.clamp(0, 8))
-                                    }
-                                    crate::card_id::PublicHandEffect::MerithraDiscount => Some(1),
-                                    _ => None,
-                                };
-                                Some(crate::tracker::session::PublicHandBirth {
-                                    pending_assembly_option: ev.block_ctx.assembly_option.filter(
-                                        |_| {
-                                            matches!(
-                                                effect,
-                                                crate::card_id::PublicHandEffect::Assembly {
-                                                    selected_half: None
-                                                }
-                                            )
-                                        },
-                                    ),
-                                    effect,
-                                    generation_cost,
-                                    target_dbf,
-                                    script_value: self.cs.script_data_num1.get(&source).copied(),
-                                    health_payment_turn: (effect
-                                        == crate::card_id::PublicHandEffect::OnyxiaMinion
-                                        && self.cs.game.turn > 0)
-                                        .then_some(self.cs.game.turn),
-                                })
+                            .and_then(|_| {
+                                let block = ev.block_ctx;
+                                block
+                                    .location_activation
+                                    .clone()
+                                    .map(CreatorPoolAction::Location)
+                                    .or_else(|| {
+                                        block.related_pool_play_seq.map(CreatorPoolAction::Play)
+                                    })
+                                    .or_else(|| {
+                                        block
+                                            .related_pool_trigger_seq
+                                            .map(CreatorPoolAction::Trigger)
+                                    })
+                            });
+                        let displayed_source_card_id = displayed_source
+                            .and_then(|_| ev.block_ctx.hidden_hand_pool_source_card_id.clone());
+                        if displayed_source_card_id
+                            .as_deref()
+                            .is_some_and(crate::card_id::discovers_at_resolved_cost)
+                            && ev.block_ctx.cost_bound_discover.is_none()
+                        {
+                            return None;
+                        }
+                        if displayed_source_card_id
+                            .as_deref()
+                            .or(ev.creator_card_id)
+                            .map(crate::card_id::strip_set_prefix)
+                            == Some(crate::card_id::BLOODSCALP_STRATEGIST)
+                            && (!matches!(action, Some(CreatorPoolAction::Play(_)))
+                                || self.weapon_slot(controller).flatten().is_none())
+                        {
+                            return None;
+                        }
+                        let deck_candidates = (action.is_some()
+                            && displayed_source_card_id.as_deref()
+                                == Some(crate::card_id::NIGHTMARE_FUEL))
+                        .then(|| self.nightmare_fuel_deck_candidates(side))
+                        .flatten();
+                        let opponent_deck_spells_at_birth = (action.is_some()
+                            && displayed_source_card_id
+                                .as_deref()
+                                .map(crate::card_id::strip_set_prefix)
+                                == Some(crate::card_id::HIPSTER))
+                        .then(|| self.confirmed_opponent_deck_spells(side).into_boxed_slice());
+                        Some(CreatorPoolActor {
+                            side,
+                            hero: self.generation_hero(controller),
+                            opponent_class,
+                            opponent_class_changed,
+                            displayed_source,
+                            displayed_source_card_id,
+                            player_effect_play: ev.block_ctx.player_effect_parent.and_then(
+                                |parent| {
+                                    let play = self
+                                        .cs
+                                        .player_generation_effects
+                                        .get(&displayed_source?)?;
+                                    (parent == play.entity
+                                        && matches!(action, Some(CreatorPoolAction::Trigger(_))))
+                                    .then_some(*play)
+                                },
+                            ),
+                            dark_gift_proxy,
+                            creator_proxy: None,
+                            deck_candidates,
+                            opponent_deck_spells_at_birth,
+                            confirmed_by_creator: dark_gift_proxy.is_none()
+                                && ev.creator_card_id.is_some()
+                                && ev.block_ctx.creator_controller > 0,
+                            sands_of_time_rewound: action
+                                .as_ref()
+                                .and(ev.block_ctx.sands_of_time_rewound),
+                            primus_ability: action.as_ref().and(ev.block_ctx.primus_ability),
+                            action,
+                            discover_cost: if ev.synthesized_snapshot || ev.identity_changed {
+                                None
+                            } else {
+                                displayed_source
+                                    .and(ev.block_ctx.cost_bound_discover)
+                                    .and_then(|pick| pick.cost)
+                            },
+                            moon_blessing: ev.block_ctx.moon_blessing.map(|pick| {
+                                crate::tracker::session::MoonBlessingBirth {
+                                    source_entity: pick.source_entity,
+                                    remaining_mana: pick.remaining_mana,
+                                    imbue: self.cs.imbue.get(&controller).copied(),
+                                }
                             }),
+                            fools_gold_race: None,
+                            emergency_meeting_product: None,
+                            public_hand_birth: displayed_source
+                                .filter(|source| {
+                                    ev.block_ctx.block_source_entity == Some(*source)
+                                        && !ev.block_ctx.in_game_reset
+                                        && !ev.identity_changed
+                                })
+                                .and_then(|source| {
+                                    let id = ev.block_ctx.draw_source_card_id.as_deref()?;
+                                    let gallywix = ev.block_ctx.gallywix_result.as_deref();
+                                    let mut target_dbf = gallywix
+                                        .map(|birth| birth.card_id.as_str())
+                                        .or(ev.block_ctx.amalgam_target.as_deref())
+                                        .or(ev.block_ctx.defeated_minion_copy.as_deref())
+                                        .and_then(|target| self.cards.get_by_alias(target))
+                                        .map(|target| target.dbf_id);
+                                    let effect = if matches!(
+                                        ev.block_ctx.public_hand_effect,
+                                        Some(crate::card_id::PublicHandEffect::Assembly { .. })
+                                    ) {
+                                        self.rules.assemble()?.rule(id)?;
+                                        let selected_half = ev
+                                            .block_ctx
+                                            .assembly_donor
+                                            .as_deref()
+                                            .and_then(|donor| {
+                                                target_dbf = Some(self.assembly_donor_dbf(donor)?);
+                                                Some(donor.half)
+                                            });
+                                        crate::card_id::PublicHandEffect::Assembly { selected_half }
+                                    } else if let Some(birth) = gallywix.filter(|_| {
+                                        target_dbf.is_some()
+                                            && crate::card_id::strip_set_prefix(id)
+                                                == crate::card_id::GALLYWIX
+                                    }) {
+                                        crate::card_id::PublicHandEffect::Gallywix {
+                                            copied_from: birth.copied_from,
+                                        }
+                                    } else if target_dbf.is_some()
+                                        && crate::card_id::strip_set_prefix(id)
+                                            == crate::card_id::AMALGAM_OF_THE_DEEP
+                                    {
+                                        crate::card_id::PublicHandEffect::AmalgamTribe
+                                    } else {
+                                        ev.block_ctx
+                                            .public_hand_effect
+                                            .or_else(|| crate::card_id::public_hand_effect(id))?
+                                    };
+                                    let generation_cost = match effect {
+                                        crate::card_id::PublicHandEffect::JadeGuardians {
+                                            unpublished_payments,
+                                        } => {
+                                            let paid =
+                                                self.cs.history.two_mana.opp.saturating_add(
+                                                    i64::from(unpublished_payments),
+                                                );
+                                            (!self.cs.play_timeline.has_gap() || paid >= 8)
+                                                .then(|| 8 - paid.clamp(0, 8))
+                                        }
+                                        crate::card_id::PublicHandEffect::MerithraDiscount => {
+                                            Some(1)
+                                        }
+                                        _ => None,
+                                    };
+                                    Some(crate::tracker::session::PublicHandBirth {
+                                        pending_assembly_option: ev
+                                            .block_ctx
+                                            .assembly_option
+                                            .filter(|_| {
+                                                matches!(
+                                                    effect,
+                                                    crate::card_id::PublicHandEffect::Assembly {
+                                                        selected_half: None
+                                                    }
+                                                )
+                                            }),
+                                        effect,
+                                        generation_cost,
+                                        target_dbf,
+                                        script_value: self
+                                            .cs
+                                            .script_data_num1
+                                            .get(&source)
+                                            .copied(),
+                                        health_payment_turn: (effect
+                                            == crate::card_id::PublicHandEffect::OnyxiaMinion
+                                            && self.cs.game.turn > 0)
+                                            .then_some(self.cs.game.turn),
+                                    })
+                                }),
+                        })
                     })
-                })
-                .flatten()
-                .or_else(|| self.dark_gift_redraw(ev, from_mine))
-                .or_else(|| self.generated_deck_origin(ev));
+                    .flatten()
+                    .or_else(|| self.dark_gift_redraw(ev, from_mine))
+                    .or_else(|| self.generated_deck_origin(ev));
                 let frozen_creator = creator_pool_actor
                     .as_ref()
                     .and_then(|actor| actor.displayed_source_card_id.as_deref())
@@ -362,9 +406,7 @@ impl Tracker {
                                         .get(&ev.controller)
                                         .copied()
                                         .filter(|attack| *attack > 0)?,
-                                    source => {
-                                        crate::card_id::permanent_generation_discount(source)?
-                                    }
+                                    source => self.permanent_generation_discount(source)?,
                                 };
                                 pending_discount_source = pending_source;
                                 Some(-discount)
@@ -390,6 +432,17 @@ impl Tracker {
                         self.displayed_informant_class(ev.entity_id, *source)
                     })
                     .flatten();
+                let direct_draw = origin == OppHandOrigin::Drawn
+                    && ev.from == "DECK"
+                    && ev.from_controller.is_none()
+                    && !ev.synthesized_snapshot
+                    && !ev.identity_changed;
+                let tutor_draw_cost_delta =
+                    ev.block_ctx.tutor_draw_cost_delta.filter(|_| direct_draw);
+                if tutor_draw_cost_delta.is_some() {
+                    // A cost read in the deck predates the draw's price change.
+                    self.cs.entity_cost.shift_remove(&ev.entity_id);
+                }
                 self.cs.opp_hand.insert(
                     ev.entity_id,
                     OppHandRec {
@@ -398,8 +451,10 @@ impl Tracker {
                         cost_transform: None,
                         transform_hero: None,
                         mirror_form: None,
+                        imposter_form: None,
                         attack_pool_pick,
                         unchosen_options: None,
+                        footsteps_carrier: None,
                         ivory_discovery: None,
                         trust_fall: None,
                         ascent: None,
@@ -419,6 +474,11 @@ impl Tracker {
                             _ => None,
                         },
                         confirmed_choice: None,
+                        tea_set_twin: None,
+                        ordered_draw: None,
+                        played_draw_candidates: None,
+                        tutor_draw_cost: ev.block_ctx.tutor_draw_cost.filter(|_| direct_draw),
+                        tutor_draw_cost_delta,
                         icebelt_draw: None,
                         identified_by_bwonsamdi_boon: false,
                         arcanomicon_leyline: None,

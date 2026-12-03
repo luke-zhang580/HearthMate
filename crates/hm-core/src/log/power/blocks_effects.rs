@@ -168,19 +168,22 @@ impl PowerLogParser {
         from: &str,
         to: &str,
     ) {
-        if !self.play_stack.last().is_some_and(|frame| {
+        let Some(frame) = self.play_stack.last().filter(|frame| {
             frame.card().drawn_spell_shuffle.is_some()
                 && frame.actor_controller == controller
                 && controller > 0
                 && frame.entity_id != id
-        }) {
+        }) else {
             return;
-        }
+        };
         let selected = from == "SETASIDE" && to == "HAND";
         let copy = matches!(from, "CREATED" | "SETASIDE") && to == "DECK";
         if !selected && !copy {
             return;
         }
+        let copy_limit =
+            crate::card_id::fixed_drawn_spell_product(self.card_id_str(frame.entity_id))
+                .map_or(2, |(_, count)| count);
         let Some(batch) = self
             .play_stack
             .last_mut()
@@ -193,7 +196,7 @@ impl PowerLogParser {
             batch.ambiguous |= batch.selected.replace(id).is_some_and(|old| old != id);
         }
         if copy && !batch.copies.contains(&id) {
-            if batch.copies.len() == 2 {
+            if batch.copies.len() == copy_limit {
                 batch.ambiguous = true;
             } else {
                 batch.copies.push(id);
@@ -224,7 +227,7 @@ impl PowerLogParser {
         {
             return;
         }
-        let fixed = crate::card_id::tripwire_product(source_card);
+        let fixed = crate::card_id::fixed_drawn_spell_product(source_card).map(|(id, _)| id);
         let card_id = if let Some(fixed) = fixed {
             fixed
         } else {
@@ -235,7 +238,7 @@ impl PowerLogParser {
                 || self.tag_of(selected, "ZONE") != Some("HAND")
                 || self.tag_of(selected, "CARDTYPE") != Some("SPELL")
                 || self.controller_of(selected) != frame.actor_controller
-                || !self.is_drawn_spell_product(selected, frame.entity_id)
+                || !self.has_unambiguous_creator(selected, frame.entity_id)
             {
                 return;
             }
@@ -258,7 +261,7 @@ impl PowerLogParser {
                         || self.tag_of(id, "1077") == Some("1"))
                     && (self.card_id_str(id) == card_id
                         || fixed.is_none() && self.card_id_str(id).is_empty())
-                    && self.is_drawn_spell_product(id, frame.entity_id)
+                    && self.has_unambiguous_creator(id, frame.entity_id)
             })
             .collect();
         if !entities.is_empty() {
@@ -273,7 +276,7 @@ impl PowerLogParser {
         }
     }
 
-    pub(super) fn is_drawn_spell_product(&self, entity: i64, source: i64) -> bool {
+    pub(super) fn has_unambiguous_creator(&self, entity: i64, source: i64) -> bool {
         self.origin_observation(entity).is_some_and(|origin| {
             let refs = origin.creator.iter().chain(origin.displayed_creator.iter());
             !origin.identity_changed
@@ -284,26 +287,158 @@ impl PowerLogParser {
         })
     }
 
-    pub(super) fn note_noxious_bribe_hand_entry(&mut self, id: i64) {
+    pub(super) fn note_produced_hand_entry(&mut self, id: i64) {
+        use crate::card_id::{EMERGENCY_MEETING, FOOLS_GOLD, NOXIOUS_BRIBE, THISTLE_TEA_SET};
+
         let Some(frame) = self.play_stack.last() else {
             return;
         };
         if frame.block_type != BlockType::Power
-            || self.card_id_str(frame.entity_id) != crate::card_id::NOXIOUS_BRIBE
+            || !matches!(
+                self.card_id_str(frame.entity_id),
+                NOXIOUS_BRIBE | THISTLE_TEA_SET | FOOLS_GOLD | EMERGENCY_MEETING
+            )
         {
             return;
         }
         if let Some(frame) = self.play_stack.last_mut() {
-            let entries = &mut frame.card_mut().bribe_hand_entries;
+            let entries = &mut frame.card_mut().produced_hand_entries;
             if !entries.contains(&id) {
                 entries.push(id);
             }
         }
     }
 
+    pub(super) fn emit_tea_set_pair(&mut self, frame: &PlayFrame) {
+        let [first, second] = frame.card().produced_hand_entries.as_slice() else {
+            return;
+        };
+        let source = frame.entity_id;
+        let controller = frame.actor_controller;
+        let cards = [*first, *second];
+        if self.card_id_str(source) != crate::card_id::THISTLE_TEA_SET
+            || self.local_player_id <= 0
+            || controller <= 0
+            || controller == self.local_player_id
+            || self.synthesized_snapshot_active
+            || self.in_game_reset()
+            || !cards.iter().all(|&id| {
+                self.controller_of(id) == controller
+                    && self.tag_of(id, "ZONE") == Some("HAND")
+                    && self
+                        .tag_of(id, "CARDTYPE")
+                        .is_none_or(|kind| matches!(kind, "SPELL" | "INVALID"))
+                    && self.has_unambiguous_creator(id, source)
+            })
+        {
+            return;
+        }
+        let a = self.card_id_str(cards[0]);
+        let b = self.card_id_str(cards[1]);
+        if a.is_empty() || b.is_empty() || a == b {
+            self.emit(PowerEvent::TeaSetHandPair {
+                source,
+                controller,
+                cards,
+            });
+        }
+    }
+
+    pub(super) fn emit_fools_gold_pair(&mut self, frame: &PlayFrame) {
+        let source = frame.entity_id;
+        let controller = frame.actor_controller;
+        if self.card_id_str(source) != crate::card_id::FOOLS_GOLD
+            || controller <= 0
+            || self.synthesized_snapshot_active
+            || self.in_game_reset()
+        {
+            return;
+        }
+        // Both golden minions enter in card-text order in the observed POWER blocks.
+        let [pirate, elemental] = frame.card().produced_hand_entries.as_slice() else {
+            return;
+        };
+        let cards = [*pirate, *elemental];
+        if !cards.iter().all(|&id| {
+            self.controller_of(id) == controller
+                && self.tag_of(id, "ZONE") == Some("HAND")
+                && self
+                    .tag_of(id, "CARDTYPE")
+                    .is_none_or(|kind| matches!(kind, "MINION" | "INVALID"))
+                && self.entities.get(&id).is_some_and(|entity| {
+                    entity.origin.definition
+                        == crate::events::OriginDefinition::LiveCreationObserved
+                })
+                && self.has_unambiguous_creator(id, source)
+        }) {
+            return;
+        }
+        if let Some(play_seq) = self
+            .source_payment_play(source, controller)
+            .and_then(|play| NonZeroI64::new(play.seq))
+        {
+            self.emit(PowerEvent::FoolsGoldHandPair {
+                source,
+                controller,
+                play_seq,
+                cards,
+            });
+        }
+    }
+
+    pub(super) fn emit_emergency_meeting_group(&mut self, frame: &PlayFrame) {
+        let source = frame.entity_id;
+        let controller = frame.actor_controller;
+        let [first, second, third] = frame.card().produced_hand_entries.as_slice() else {
+            return;
+        };
+        if self.card_id_str(source) != crate::card_id::EMERGENCY_MEETING
+            || self.local_player_id <= 0
+            || controller <= 0
+            || controller == self.local_player_id
+            || self.synthesized_snapshot_active
+            || self.in_game_reset()
+        {
+            return;
+        }
+        let mut positions =
+            [*first, *second, *third].map(|id| (self.tag_int(id, "ZONE_POSITION"), id));
+        positions.sort_unstable();
+        let [(left, first), (middle, second), (right, third)] = positions;
+        let cards = [first, second, third];
+        if left <= 0
+            || left.checked_add(1) != Some(middle)
+            || middle.checked_add(1) != Some(right)
+            || !cards.iter().all(|&id| {
+                self.controller_of(id) == controller
+                    && self.tag_of(id, "ZONE") == Some("HAND")
+                    && self
+                        .tag_of(id, "CARDTYPE")
+                        .is_none_or(|kind| matches!(kind, "MINION" | "INVALID"))
+                    && self.origin_observation(id).is_some_and(|origin| {
+                        origin.definition == crate::events::OriginDefinition::LiveCreationObserved
+                    })
+                    && self.has_unambiguous_creator(id, source)
+            })
+        {
+            return;
+        }
+        if let Some(play_seq) = self
+            .source_payment_play(source, controller)
+            .and_then(|play| NonZeroI64::new(play.seq))
+        {
+            self.emit(PowerEvent::EmergencyMeetingHandGroup {
+                source,
+                controller,
+                play_seq,
+                cards,
+            });
+        }
+    }
+
     pub(super) fn emit_noxious_bribe_copy(&mut self, frame: &PlayFrame) {
         let local = self.local_player_id;
-        let bribe_entries = &frame.card().bribe_hand_entries;
+        let bribe_entries = &frame.card().produced_hand_entries;
         if bribe_entries.is_empty()
             || local <= 0
             || frame.actor_controller <= 0
@@ -435,6 +570,47 @@ impl PowerLogParser {
         });
     }
 
+    pub(super) fn finish_archaedas_hammer_spell(&mut self, frame: &PlayFrame) {
+        if frame.block_type != BlockType::Power
+            || self.is_bg()
+            || self.in_game_reset()
+            || self.setup_phase
+            || self.synthesized_snapshot_active
+        {
+            return;
+        }
+        let Some(trigger) = self.play_stack.last() else {
+            return;
+        };
+        let spell = frame.entity_id;
+        let weapon = trigger.entity_id;
+        let controller = frame.actor_controller;
+        let card_id = self.card_id_str(spell);
+        // The last swing can break the hammer before its spell's POWER closes.
+        if trigger.block_type != BlockType::Trigger
+            || self.card_id_str(weapon) != crate::card_id::ARCHAEDAS_HAMMER
+            || !matches!(self.tag_of(weapon, "ZONE"), Some("PLAY" | "GRAVEYARD"))
+            || self.tag_int(weapon, "DISPLAY_CARD_ON_MOUSEOVER") > 0
+            || controller <= 0
+            || controller != trigger.actor_controller
+            || controller != self.controller_of(weapon)
+            || controller != self.controller_of(spell)
+            || self.tag_int(spell, "CREATOR") != weapon
+            || self.tag_int(spell, "REVEALED") != 1
+            || self.tag_of(spell, "CARDTYPE") != Some("SPELL")
+            || self.is_entity_countered(spell)
+            || card_id.is_empty()
+        {
+            return;
+        }
+
+        self.emit(PowerEvent::ArchaedasHammerSpell {
+            weapon,
+            controller,
+            card_id: card_id.to_owned(),
+        });
+    }
+
     pub(super) fn emit_drawn_spell_cast(&mut self, frame: &PlayFrame) {
         let Some(card_id) = frame.card().drawn_spell.as_ref() else {
             return;
@@ -463,6 +639,7 @@ impl PowerLogParser {
             controller: frame.actor_controller,
             card_id: card_id.clone(),
             creator_entity_id,
+            cast_seq: std::num::NonZeroI64::new(frame.seq),
         });
     }
 
@@ -515,7 +692,10 @@ impl PowerLogParser {
             if cry.draws.is_empty() {
                 cry.incomplete = true;
             } else {
-                cry.water_summoned = true;
+                let summoned = &mut cry.water_after_draw[cry.draws.len() - 1];
+                if !summoned.contains(&id) {
+                    summoned.push(id);
+                }
             }
         }
     }
@@ -535,8 +715,9 @@ impl PowerLogParser {
     pub(super) fn finish_icebelt(&mut self, frame: &PlayFrame, cry: &IcebeltBattlecry) {
         let [a, b] = cry.draws.as_slice() else { return };
         let cards = [*a, *b];
+        let [after_first, after_second] = &cry.water_after_draw;
         if cry.incomplete
-            || !cry.water_summoned
+            || (after_first.is_empty() && after_second.is_empty())
             || !self.printed_icebelt(frame.entity_id)
             || self.controller_of(frame.entity_id) != frame.actor_controller
             || cards.iter().any(|&id| {
@@ -551,11 +732,16 @@ impl PowerLogParser {
             return;
         }
         let card_types = cards.map(|id| self.tag_of(id, "CARDTYPE").map(str::to_owned));
+        let both_non_minions = matches!(
+            (after_first.as_slice(), after_second.as_slice()),
+            ([first], [second]) if first != second
+        );
         self.emit(PowerEvent::IcebeltDrawPair {
             source: frame.entity_id,
             controller: frame.actor_controller,
             cards,
             card_types,
+            both_non_minions,
         });
     }
 
@@ -686,6 +872,366 @@ impl PowerLogParser {
         });
     }
 
+    pub(super) fn note_rafaam_replacements(&mut self) {
+        let [play, power] = self.play_stack.as_slice() else {
+            return;
+        };
+        let source = power.entity_id;
+        let controller = power.actor_controller;
+        let source_card = self.card_id_str(source);
+        if !play.root_hand_play
+            || source != play.entity_id
+            || controller <= 0
+            || controller != play.actor_controller
+            || play.counted_play_countered
+            || self.tag_int(source, "COUNTER") != 0
+            || self.tag_of(source, "ZONE") != Some("PLAY")
+            || self.tag_int(source, "ASSEMBLED_MINION") != 0
+            || self.tag_int(source, "CRAFTABLE_FIRST_HALF_DBID") != 0
+            || self.tag_int(source, "CRAFTABLE_SECOND_HALF_DBID") != 0
+        {
+            return;
+        }
+        let Some(play_seq) = self.direct_deck_effect_play(source, source_card) else {
+            return;
+        };
+        let cause = crate::events::HandTransformCause::Rafaam {
+            source,
+            play_seq,
+            core_reprint: source_card == crate::card_id::ARCH_VILLAIN_RAFAAM_CORE,
+        };
+        // The printed Battlecry replaces all cards already in these two zones.
+        // Capture the slots before any draws or effects nested in its POWER.
+        let affected: Vec<_> = self
+            .entities
+            .keys()
+            .copied()
+            .filter_map(|entity| {
+                if entity == source || self.controller_of(entity) != controller {
+                    return None;
+                }
+                match self.tag_of(entity, "ZONE")? {
+                    "HAND" => Some((entity, true)),
+                    "DECK" => Some((entity, false)),
+                    _ => None,
+                }
+            })
+            .collect();
+        if let Some(power) = self.play_stack.last_mut() {
+            power.card_mut().rafaam_replacements = Some(affected.clone());
+        }
+        for (entity, in_hand) in affected {
+            if in_hand {
+                self.conceal_rafaam_hand(entity, controller, cause);
+            } else {
+                self.note_deck_transform_target(entity, source);
+            }
+        }
+    }
+
+    /// Miniaturize and Gigantify create a separately marked entity in the direct hand play.
+    pub(super) fn sized_copy_at_birth(&self, result: i64, play: &PlayFrame) -> Option<bool> {
+        let source = play.entity_id;
+        if source <= 0
+            || source == result
+            || play.block_type != BlockType::Play
+            || !play.root_hand_play
+            || play.actor_controller <= 0
+            || self.tag_of(result, "ZONE") != Some("HAND")
+        {
+            return None;
+        }
+        let gigantic = match (
+            self.tag_int(result, "CREATED_BY_MINIATURIZE"),
+            self.tag_int(result, "CREATED_BY_GIGANTIFY"),
+        ) {
+            (mini, 0) if mini == source => false,
+            (0, large) if large == source => true,
+            _ => return None,
+        };
+        if self.controller_of(source) != play.actor_controller
+            || self.controller_of(result) != play.actor_controller
+            || self.tag_of(source, "ZONE") != Some("PLAY")
+            || self.synthesized_snapshot_active
+            || self.is_bg()
+            || self.in_game_reset()
+            || ["CREATOR", "DISPLAYED_CREATOR"].iter().any(|tag| {
+                let creator = self.tag_int(result, tag);
+                creator != 0 && creator != source
+            })
+        {
+            return None;
+        }
+        let state = self.entities.get(&result)?;
+        if state.origin.definition != crate::events::OriginDefinition::LiveCreationObserved
+            || state.origin.identity_changed
+        {
+            return None;
+        }
+        Some(gigantic)
+    }
+
+    /// The retained Visions of Darkness enters hand before the same play's Discover POWER.
+    pub(super) fn retained_vision_at_birth(&self, result: i64, play: &PlayFrame) -> bool {
+        let source = play.entity_id;
+        let displayed_creator = self.tag_int(result, "DISPLAYED_CREATOR");
+        play.block_type == BlockType::Play
+            && play.root_hand_play
+            && !play.card().visions_discover_started
+            && source != result
+            && self.card_id_str(source) == crate::card_id::VISIONS_OF_DARKNESS
+            && self.tag_of(source, "ZONE") == Some("PLAY")
+            && self.tag_of(result, "ZONE") == Some("HAND")
+            && self.controller_of(source) == play.actor_controller
+            && self.controller_of(result) == play.actor_controller
+            && self.tag_int(result, "CREATOR") == source
+            && (displayed_creator == 0 || displayed_creator == source)
+            && matches!(
+                self.card_id_str(result),
+                "" | crate::card_id::VISIONS_OF_DARKNESS
+            )
+            && self
+                .tag_of(result, "CARDTYPE")
+                .is_none_or(|kind| matches!(kind, "INVALID" | "SPELL"))
+            && !self.synthesized_snapshot_active
+            && self.entities.get(&result).is_some_and(|entity| {
+                entity.origin.definition == crate::events::OriginDefinition::LiveCreationObserved
+                    && !entity.origin.identity_changed
+            })
+    }
+
+    fn is_gibberer_hero_attack(&self, attack: &PlayFrame) -> bool {
+        attack.block_type == BlockType::Attack
+            && attack.actor_controller > 0
+            && self.card_id_str(attack.entity_id) == crate::card_id::FERAL_GIBBERER
+            && !self.is_bg()
+            && !self.in_game_reset()
+            && attack.target_entity_id.is_some_and(|target| {
+                self.tag_of(target, "CARDTYPE") == Some("HERO")
+                    && self.is_constructed_current_hero(target)
+            })
+    }
+
+    pub(super) fn sabretooth_trigger_target(
+        &self,
+        line: &str,
+        block: &BlockType,
+        source: Option<i64>,
+    ) -> Option<i64> {
+        if *block != BlockType::Trigger
+            || self.card_id_str(source?) != crate::card_id::PRIMAL_SABRETOOTH
+        {
+            return None;
+        }
+        Self::explicit_block_target(line)
+    }
+
+    /// Called only for the active ATTACK's defender when a positive DAMAGE packet is read.
+    pub(super) fn note_sabretooth_combat_damage(
+        &mut self,
+        attacker: i64,
+        defender: i64,
+        amount: i64,
+    ) {
+        if self.card_id_str(attacker) != crate::card_id::PRIMAL_SABRETOOTH
+            || self.tag_of(attacker, "ZONE") != Some("PLAY")
+            || self.tag_of(defender, "ZONE") != Some("PLAY")
+        {
+            return;
+        }
+        if let Some(attack) = self.play_stack.last_mut() {
+            attack.card_mut().sabretooth_damage = Some(SabretoothDamage {
+                defender,
+                amount,
+                attacker_recorded: false,
+                lethal_card: None,
+            });
+        }
+    }
+
+    pub(super) fn note_sabretooth_damage_tag(
+        &mut self,
+        id: i64,
+        tag: &str,
+        value: &str,
+        old: Option<&str>,
+    ) {
+        let Some(attack) = self
+            .play_stack
+            .last()
+            .filter(|frame| frame.target_entity_id == Some(id))
+        else {
+            return;
+        };
+        let attacker = attack.entity_id;
+        let Some(damage) = attack.card().sabretooth_damage.as_ref() else {
+            return;
+        };
+        let reported = strict_int(value);
+        // A health-setting DAMAGE tag or a stale LAST_AFFECTED_BY alone cannot prove a kill.
+        let lethal_card = if tag == "DAMAGE" && damage.attacker_recorded {
+            let before = strict_int(old.unwrap_or("0"));
+            let health = self.tag_int(id, "HEALTH");
+            let face = self.card_id_str(id);
+            reported
+                .zip(before)
+                .filter(|&(after, before)| {
+                    health > 0
+                        && before >= 0
+                        && before < health
+                        && after >= health
+                        && after.checked_sub(before) == Some(damage.amount)
+                        && !face.is_empty()
+                })
+                .map(|_| Box::from(face))
+        } else {
+            None
+        };
+        if let Some(damage) = self
+            .play_stack
+            .last_mut()
+            .and_then(PlayFrame::card_opt_mut)
+            .and_then(|card| card.sabretooth_damage.as_mut())
+        {
+            if tag == "LAST_AFFECTED_BY" {
+                damage.attacker_recorded = reported == Some(attacker) && damage.amount > 0;
+            } else {
+                // A fresh damage packet is required for each DAMAGE change.
+                damage.amount = 0;
+                damage.lethal_card = lethal_card;
+            }
+        }
+    }
+
+    fn sabretooth_victim(attack: &PlayFrame) -> Option<(i64, &str)> {
+        let damage = attack.card().sabretooth_damage.as_ref()?;
+        (attack.block_type == BlockType::Attack && attack.target_entity_id == Some(damage.defender))
+            .then_some((damage.defender, damage.lethal_card.as_deref()?))
+    }
+
+    pub(super) fn note_completed_attack_copy(&mut self, frame: &PlayFrame) {
+        if frame.block_type == BlockType::Trigger
+            && self.tag_of(frame.entity_id, "ZONE") == Some("COSMETIC")
+        {
+            if let Some(attack) = self
+                .completed_attack_copy
+                .as_mut()
+                .filter(|attack| attack.next_trigger == frame.seq)
+            {
+                attack.next_trigger = self.block_seq + 1;
+            }
+            return;
+        }
+        let defeated = Self::sabretooth_victim(frame);
+        self.completed_attack_copy = (defeated.is_some() || self.is_gibberer_hero_attack(frame))
+            .then(|| CompletedAttackCopy {
+                source: frame.entity_id,
+                controller: frame.actor_controller,
+                next_trigger: self.block_seq + 1,
+                defeated: defeated.map(|(entity, face)| (entity, Box::from(face))),
+            });
+    }
+
+    fn attack_copy_target(&self, trigger: &PlayFrame) -> Option<AttackCopyFace<'_>> {
+        match self.play_stack.as_slice() {
+            [_] => self
+                .completed_attack_copy
+                .as_ref()
+                .filter(|attack| {
+                    attack.source == trigger.entity_id
+                        && attack.controller == trigger.actor_controller
+                        && attack.next_trigger == trigger.seq
+                })
+                .map(|attack| match &attack.defeated {
+                    Some((entity, card)) => AttackCopyFace::Defender {
+                        entity: *entity,
+                        card,
+                    },
+                    None => AttackCopyFace::Attacker,
+                }),
+            [.., attack, _]
+                if attack.entity_id == trigger.entity_id
+                    && attack.actor_controller == trigger.actor_controller =>
+            {
+                Self::sabretooth_victim(attack)
+                    .map(|(entity, card)| AttackCopyFace::Defender { entity, card })
+                    .or_else(|| {
+                        self.is_gibberer_hero_attack(attack)
+                            .then_some(AttackCopyFace::Attacker)
+                    })
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn attack_copy_at_birth(
+        &self,
+        result: i64,
+        trigger: &PlayFrame,
+    ) -> Option<AttackCopyFace<'_>> {
+        use crate::card_id::{FERAL_GIBBERER, PRIMAL_SABRETOOTH};
+        let source = trigger.entity_id;
+        let controller = trigger.actor_controller;
+        let source_face = self.card_id_str(source);
+        if trigger.block_type != BlockType::Trigger
+            || !matches!(source_face, FERAL_GIBBERER | PRIMAL_SABRETOOTH)
+            || source == result
+            || controller <= 0
+            || self.controller_of(source) != controller
+            || self.controller_of(result) != controller
+            || self.tag_of(source, "ZONE") != Some("PLAY")
+            || self.tag_of(result, "ZONE") != Some("HAND")
+            || self
+                .tag_of(result, "CARDTYPE")
+                .is_some_and(|kind| !matches!(kind, "INVALID" | "MINION"))
+            || self.is_bg()
+            || self.in_game_reset()
+            || self.synthesized_snapshot_active
+        {
+            return None;
+        }
+        let creator = self.tag_int(result, "CREATOR");
+        let displayed = self.tag_int(result, "DISPLAYED_CREATOR");
+        if (creator != 0 && creator != source) || (displayed != 0 && displayed != source) {
+            return None;
+        }
+        // A separate DISPLAYED_CREATOR line can follow the entity definition.
+        // The tracker still requires that relationship before identifying a hidden card.
+        let copy = self.attack_copy_target(trigger)?;
+        let face = match (source_face, &copy) {
+            (FERAL_GIBBERER, AttackCopyFace::Attacker) => FERAL_GIBBERER,
+            (PRIMAL_SABRETOOTH, AttackCopyFace::Defender { entity, card }) => {
+                let defender = *entity;
+                let still_lethal = match self.tag_of(defender, "ZONE") {
+                    Some("PLAY") => {
+                        let health = self.tag_int(defender, "HEALTH");
+                        health > 0 && self.tag_int(defender, "DAMAGE") >= health
+                    }
+                    Some("GRAVEYARD") => true,
+                    _ => false,
+                };
+                if !still_lethal
+                    || trigger
+                        .target_entity_id
+                        .is_some_and(|target| target != defender)
+                    || self.card_id_str(defender) != *card
+                {
+                    return None;
+                }
+                card
+            }
+            _ => return None,
+        };
+        self.entities
+            .get(&result)
+            .is_some_and(|entity| {
+                entity.origin.definition == crate::events::OriginDefinition::LiveCreationObserved
+                    && !entity.origin.identity_changed
+                    && (entity.card_id.is_empty() || entity.card_id == face)
+            })
+            .then_some(copy)
+    }
+
     /// Bind effects that require more than the creator's printed card ID.
     pub(super) fn public_hand_effect_at_birth(
         &self,
@@ -695,8 +1241,8 @@ impl PowerLogParser {
         effect: &PlayFrame,
     ) -> Option<crate::card_id::PublicHandEffect> {
         use crate::card_id::{
-            fixed_play_hand_card, PublicHandEffect, BREAKOUT_ARCHITECT, FLAMESPITTER,
-            MERITHRA_OF_THE_DREAM, TINKER,
+            fixed_play_hand_card, PublicHandEffect, BREAKOUT_ARCHITECT, ENTOMOLOGIST_TORU,
+            FLAMESPITTER, MERITHRA_OF_THE_DREAM, SWAMPQUEEN_HAGATHA, TINKER,
         };
 
         if effect.entity_id != source
@@ -738,9 +1284,18 @@ impl PowerLogParser {
         {
             return Some(PublicHandEffect::Fixed);
         }
+        if self.reckless_detective_clothes_birth(result, source, effect) {
+            return Some(PublicHandEffect::Fixed);
+        }
         if fixed_play_hand_card(card).is_some()
             && effect.block_type == BlockType::Power
             && self.source_payment_play(source, controller).is_some()
+            && (!matches!(
+                crate::card_id::strip_set_prefix(card),
+                SWAMPQUEEN_HAGATHA | ENTOMOLOGIST_TORU
+            ) || self
+                .tag_of(result, "CARDTYPE")
+                .is_none_or(|kind| matches!(kind, "INVALID" | "MINION")))
             && self.entities.get(&result).is_some_and(|entity| {
                 entity.origin.definition == crate::events::OriginDefinition::LiveCreationObserved
                     && !entity.origin.identity_changed
@@ -752,6 +1307,11 @@ impl PowerLogParser {
             crate::card_id::strip_set_prefix(card),
             self.tag_of(result, "CARDTYPE"),
         ) {
+            (crate::card_id::FRANTIC_FORGER, None | Some("INVALID" | "SPELL")) => {
+                let play = self.source_payment_play(source, controller)?;
+                let remaining_mana = self.mana_after_source_payment(play)?;
+                Some(PublicHandEffect::FranticForgerSpell { remaining_mana })
+            }
             ("ETC_206", None | Some("INVALID" | "SPELL")) => {
                 Some(PublicHandEffect::FixedDiscount(1))
             }
@@ -835,6 +1395,28 @@ impl PowerLogParser {
             && self.tag_of(actor, "ZONE") == Some("PLAY")
             && self.tag_of(actor, "CARDTYPE") == Some("HERO");
         (flamespitter || hero).then_some(PublicHandEffect::Overdrive)
+    }
+
+    fn reckless_detective_clothes_birth(
+        &self,
+        result: i64,
+        source: i64,
+        effect: &PlayFrame,
+    ) -> bool {
+        self.card_id_str(source) == crate::card_id::RECKLESS_DETECTIVE
+            && effect.block_type == BlockType::Trigger
+            && self.tag_of(source, "ZONE") == Some("GRAVEYARD")
+            && self.tag_of(source, "DEATHRATTLE") == Some("1")
+            && self.tag_int(result, "CREATOR") == source
+            && self.tag_int(result, "CREATOR_DBID") == crate::card_id::RECKLESS_DETECTIVE_DBF
+            && self.tag_int(result, "DISPLAYED_CREATOR") == source
+            && self
+                .tag_of(result, "CARDTYPE")
+                .is_none_or(|kind| matches!(kind, "INVALID" | "SPELL"))
+            && self.entities.get(&result).is_some_and(|entity| {
+                entity.origin.definition == crate::events::OriginDefinition::LiveCreationObserved
+                    && !entity.origin.identity_changed
+            })
     }
 
     pub(super) fn attack_pool_pick_at_birth(
@@ -1071,6 +1653,47 @@ impl PowerLogParser {
             source_entity: source,
             remaining_mana: self.mana_after_source_payment(play),
         })
+    }
+
+    pub(super) fn observe_tome_translation(
+        &mut self,
+        source: i64,
+        new_card: &str,
+        changes_identity: bool,
+    ) {
+        use crate::card_id::{TOME_TRANSLATIONS, TOME_TRANSLATOR};
+
+        if !changes_identity
+            || self.card_id_str(source) != TOME_TRANSLATOR
+            || !TOME_TRANSLATIONS.contains(&new_card)
+            || self.synthesized_snapshot_active
+            || self.tag_of(source, "ZONE") != Some("PLAY")
+        {
+            return;
+        }
+        let [play, power] = self.play_stack.as_slice() else {
+            return;
+        };
+        let controller = self.controller_of(source);
+        if !play.root_hand_play
+            || play.entity_id != source
+            || play.actor_controller != controller
+            || power.block_type != BlockType::Power
+            || power.entity_id != source
+            || power.actor_controller != controller
+            || play.counted_play_countered
+            || self.tag_int(source, "COUNTER") != 0
+        {
+            return;
+        }
+        if let Some(play_seq) = NonZeroI64::new(play.seq) {
+            self.emit(PowerEvent::TomeTranslatorDecoded {
+                source,
+                controller,
+                play_seq,
+                card_id: new_card.to_owned(),
+            });
+        }
     }
 
     pub(super) fn source_payment_play(&self, source: i64, controller: i64) -> Option<&PlayFrame> {

@@ -564,7 +564,7 @@ pub(crate) fn decode_reply(
                     unholy: r.unholy,
                 }
             }),
-            deck_eligible: card.map(|c| c.is_constructed_card()),
+            deck_eligible: card.map(|c| c.is_deck_eligible()),
             standard_legal: card.and_then(|c| db.standard_legality(c.set.as_deref())),
             dbf_id,
             count,

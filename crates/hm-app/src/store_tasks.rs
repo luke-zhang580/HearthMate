@@ -14,6 +14,7 @@ use hm_data::clock::Clock;
 use hm_data::cloud::orchestrate::startup_delay_ms;
 
 use crate::context::AppContext;
+use crate::engine_host::EngineFacts;
 use crate::stores::{
     current_arena_hero_class, refresh_cloud_stats_blocking, refresh_leaderboard_blocking,
     spawn_archetype_backfill, FirestoneRefreshOutcome, SettingsSnapshot, Stores,
@@ -415,6 +416,25 @@ pub fn sync_cloud_stats(app: &AppHandle) {
 
 /* ───────────────────── 竞技场职业分表（按需拉） ───────────────────── */
 
+/// 局内使用对局日志确认的赛制和职业，局外为当前选秀英雄预取职业分表。
+pub(crate) fn claim_arena_class_stats(
+    stores: &Stores,
+    facts: &EngineFacts,
+    now: i64,
+) -> Option<hm_data::cloud::runtime::ArenaClassFetch> {
+    use hm_data::arena_pick_score::arena_class_context;
+
+    let cloud = stores.cloud();
+    if facts.in_game {
+        let (mode, hero) = facts.arena_meta_keys.as_ref()?;
+        let class = arena_class_context(hero.as_deref())?;
+        cloud.claim_arena_class_fetch_for_mode(&class, Some(*mode), now)
+    } else {
+        let class = arena_class_context(current_arena_hero_class(stores).as_deref())?;
+        cloud.claim_arena_class_fetch(&class, now)
+    }
+}
+
 /// 按当前英雄职业补拉竞技场职业分表。
 ///
 /// 每次推帧后的钩子里调（`app::after_flush_now`），不阻塞广播——
@@ -422,17 +442,9 @@ pub fn sync_cloud_stats(app: &AppHandle) {
 ///
 /// 普通 / 地下**各判各的**。上游常见「一个 200 一个 404」，用「有一份就不再拉」
 /// 会让另一份在整个 TTL 周期里永远补不上。
-pub fn ensure_arena_class_stats(app: &AppHandle) {
+pub fn ensure_arena_class_stats(app: &AppHandle, facts: &EngineFacts) {
     let Some(stores) = stores_of(app) else { return };
-    let Some(class_ctx) = current_arena_hero_class(&stores)
-        .and_then(|k| hm_data::arena_pick_score::arena_class_context(Some(&k)))
-    else {
-        return;
-    };
-    let Some(fetch) = stores
-        .cloud()
-        .claim_arena_class_fetch(&class_ctx, Clock::System.now_ms())
-    else {
+    let Some(fetch) = claim_arena_class_stats(&stores, facts, Clock::System.now_ms()) else {
         return;
     };
     let handle = app.clone();
@@ -443,6 +455,32 @@ pub fn ensure_arena_class_stats(app: &AppHandle) {
                 stores_bg.cloud().refresh_arena_class(
                     fetch,
                     stores_bg.http().as_ref(),
+                    Clock::System.now_ms(),
+                )
+            })
+            .await
+            .unwrap_or(false);
+        if changed {
+            stores.bump_arena_revision();
+            crate::bus::broadcast(&handle);
+        }
+    });
+}
+
+/// Fetch guides only while the player is choosing a hero, independently of the statistics refresh.
+pub fn ensure_arena_hero_guides(app: &AppHandle, ctx: &AppContext) {
+    let stores = ctx.stores();
+    let Some(job) = stores.cloud().claim_arena_guides(Clock::System.now_ms()) else {
+        return;
+    };
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let worker = Arc::clone(&stores);
+        let changed =
+            crate::supervise::blocking_logged("[cloud] 竞技场职业攻略", move || {
+                worker.cloud().refresh_arena_guides(
+                    job,
+                    worker.http().as_ref(),
                     Clock::System.now_ms(),
                 )
             })

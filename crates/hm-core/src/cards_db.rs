@@ -61,7 +61,8 @@ pub struct CardData {
 }
 
 impl CardData {
-    /// 可作为构筑主牌的卡面。HSJSON 的初始英雄/皮肤也可能 collectible=true，
+    /// 构筑主牌的卡面类型和收藏标志，也可用于判断历史对局里的卡牌。
+    /// HSJSON 的初始英雄/皮肤也可能 collectible=true，
     /// HERO_SKINS 只能选作英雄；英雄卡（如 ICC_833）仍可进入主牌。
     #[must_use]
     pub fn is_constructed_card(&self) -> bool {
@@ -72,6 +73,13 @@ impl CardData {
                     .iter()
                     .any(|allowed| kind.eq_ignore_ascii_case(allowed))
             })
+    }
+
+    /// 当前可在标准或狂野组卡器中选作主牌。经典快照与退役核心版本仍可按卡号查找。
+    #[must_use]
+    pub fn is_deck_eligible(&self) -> bool {
+        self.is_constructed_card()
+            && !matches!(self.set.as_deref(), Some("CORE_HIDDEN" | "VANILLA"))
     }
 
     /// 规则判定看的稀有度：没有稀有度、带传说边框的衍生牌按传说牌算
@@ -106,6 +114,9 @@ impl CardData {
             retained_cost: None,
             generation_cost: None,
             generation_discount: None,
+            generation_stat_bonus: None,
+            unconfirmed_self_candidate: None,
+            finale_bonus: None,
             name: self.name.clone(),
             cost: self.cost,
             card_type: self.card_type.clone(),
@@ -265,7 +276,7 @@ pub struct BgCard {
 /// 机制补充表（hm-data `card-mechanics.json`）按 CardDefs 标签补进 `mechanics` 的关键词。HearthstoneJSON 的
 /// `mechanics` 漏了它们（OLD_GOD、PALADIN_AURA、OBJECTIVE、CORRUPTED_CARD、DONT_PICK_FROM_SUBSETS 原生一次都不出现），
 /// 补充事实未知的牌上它们有没有都说不准。生成器按这张表取标签。
-pub const SUPPLEMENT_TAGS: [&str; 21] = [
+pub const SUPPLEMENT_TAGS: [&str; 22] = [
     "REWIND",
     "KINDRED",
     "HERALD",
@@ -286,6 +297,7 @@ pub const SUPPLEMENT_TAGS: [&str; 21] = [
     "SIGIL",
     "PALADIN_AURA",
     "OLD_GOD",
+    "ZERG",
     // 标签 676：不从普通随机生成的子集里挑（`card-support-questions.md` Q25）
     "DONT_PICK_FROM_SUBSETS",
 ];

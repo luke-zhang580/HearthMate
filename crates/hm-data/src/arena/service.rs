@@ -648,6 +648,7 @@ mod tests {
                     cards,
                     normal: none(),
                     underground: none(),
+                    hero_guides: None,
                     classes_normal: None,
                     classes_underground: None,
                 };

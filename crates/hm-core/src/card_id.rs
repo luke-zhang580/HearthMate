@@ -13,9 +13,12 @@ use regex::Regex;
 
 pub use hm_contract::card_id::{card_id_lookup_keys, mixed_case_core_alias, strip_set_prefix};
 
+pub(crate) const SADDLE_UP: &str = "WW_812";
+pub(crate) const SADDLE_UP_ENCHANTMENT: &str = "WW_812e";
+
 /// Public enchantments that identify a recurring hand transformation.
 /// The Imposters' separate keyword enchantments do not establish a new form.
-pub(crate) const HAND_SHIFTS: [(&str, &str); 8] = [
+pub(crate) const HAND_SHIFTS: [(&str, &str); 9] = [
     ("OG_123e", "OG_123"),
     ("LOOT_104e", "LOOT_104"),
     ("UNG_929e", "UNG_929"),
@@ -24,6 +27,7 @@ pub(crate) const HAND_SHIFTS: [(&str, &str); 8] = [
     ("WON_077e", "WON_077"),
     ("GIL_142e", "GIL_142"),
     ("TTN_741e", "TTN_741"),
+    ("SC_003te", "SC_003t"),
 ];
 
 pub(crate) fn hand_shift_enchantment(buff: &str) -> Option<&'static str> {
@@ -44,66 +48,188 @@ pub(crate) fn starcraft_hero(id: &str) -> Option<&'static str> {
 }
 
 pub const YOGG_ASCENT: &str = "BE_009t3";
+pub(crate) const YOGG_IN_THE_BOX: &str = "TOY_372";
+pub(crate) const APEXIS_BLAST: &str = "BT_291";
+pub(crate) const DRAGONQUEEN_ALEXSTRASZA: &str = "DRG_089";
+
+pub(crate) fn uses_deck_minion_status(card_id: &str) -> bool {
+    matches!(strip_set_prefix(card_id), YOGG_IN_THE_BOX | APEXIS_BLAST)
+}
+
+pub(crate) const FALLEN_HORUSATH: &str = "BE_EVENT_105";
+pub(crate) const ARCANE_SEAL: &str = "BE_EVENT_106";
+pub(crate) const ARCANE_SEAL_DBF: i64 = 132_663;
+pub(crate) const REMNANT_OF_THE_EMPIRE: &str = "BE_EVENT_107";
+pub(crate) const REMNANT_OF_THE_EMPIRE_DBF: i64 = 132_533;
+pub(crate) const TOME_TRANSLATOR: &str = "BE_327";
+pub(crate) const TOME_TRANSLATIONS: [&str; 4] = ["BE_327t", "BE_327t1", "BE_327t2", "BE_327t3"];
+pub(crate) const IMP_FORMANT: &str = "CAP_400t2t";
+pub(crate) const DARK_DEACON: &str = "BE_012";
+pub(crate) const DARK_DEACON_DBF: i64 = 132_348;
+pub(crate) const CTHUN_EYE_OF_THE_EMPIRE: &str = "BE_013";
+pub(crate) const SPAWN_OF_CTHUN: &str = "BE_014";
+pub(crate) const SPAWN_OF_CTHUN_DBF: i64 = 132_347;
+pub(crate) const GARGANTUAN_SLITHERER: &str = "BE_204";
+pub(crate) const GARGANTUAN_SLITHERER_DBF: i64 = 128_215;
+pub(crate) const WATCH_OVER: &str = "BE_778";
+pub(crate) const WATCH_OVER_DBF: i64 = 131_357;
+pub(crate) const CTHUN_ABILITIES: [&str; 4] = ["BE_013t1", "BE_013t2", "BE_013t3", "BE_013t4"];
+pub(crate) const RITUAL_OF_CTHUN: &str = "BE_726";
+pub(crate) const TENTACLE_LASH: &str = "BE_771";
+pub(crate) const WHISPERS_OF_THE_OLD_GODS: &str = "BE_EVENT_108";
 pub const MOON_BLESSING: &str = "EDR_449p";
 pub(crate) const TEMPORARY_TAG: &str = "TEMPORARY";
 
-/// One-turn enchantments that grant a fresh Discover when a specific hand card is played.
-pub(crate) fn followup_discover(enchantment: &str) -> Option<(&'static str, &'static str)> {
-    match enchantment {
-        "GDB_136e" => Some(("GDB_136", "pop.followupSpellDiscount")),
-        "TTN_317e" => Some(("TTN_317", "pop.followupNature")),
-        "CAP_002e" => Some(("CAP_002", "pop.followupStealth")),
-        "SCH_507e" => Some(("SCH_507", "pop.followupSpellOne")),
-        "NX2_029e" => Some(("NX2_029", "pop.followupTaunt")),
+pub(crate) fn cthun_ability_index(tag: &str) -> Option<usize> {
+    Some(match tag {
+        "CTHUN_ABILITY1_USED" => 0,
+        "CTHUN_ABILITY2_USED" => 1,
+        "CTHUN_ABILITY3_USED" => 2,
+        "CTHUN_ABILITY4_USED" => 3,
+        _ => return None,
+    })
+}
+
+pub(crate) fn delayed_cthun_source(card_id: &str) -> Option<(&'static str, i64)> {
+    match card_id {
+        RITUAL_OF_CTHUN => Some((RITUAL_OF_CTHUN, 130_281)),
+        TENTACLE_LASH => Some((TENTACLE_LASH, 131_262)),
         _ => None,
     }
 }
 
-/// Held cards whose conditional Battlecry can be read from POWERED_UP.
-pub(crate) fn has_hand_power_flag(id: &str) -> bool {
-    matches!(strip_set_prefix(id), "BT_115" | "WC_803")
+pub(crate) const FOLLOW_THE_FOOTSTEPS: &str = "CAP_002";
+pub(crate) const FOLLOW_THE_FOOTSTEPS_DBF: i64 = 127041;
+pub(crate) const FOLLOW_PLAYER_ENCHANT: &str = "CAP_101e2";
+pub(crate) const FOLLOW_THE_GHOSTS: &str = "CAP_802";
+pub(crate) const FOLLOWING_THE_GHOSTS: &str = "CAP_802e1";
+pub(crate) const SPOOKY_GHOST: &str = "CAP_802t";
+pub(crate) const SHALADRASSIL: &str = "EDR_846";
+
+pub(crate) fn shaladrassil_dream_is_corrupted(id: &str) -> Option<bool> {
+    match id {
+        "DREAM_01" | "DREAM_02" | "DREAM_03" | "DREAM_04" | "DREAM_05" => Some(false),
+        "EDR_846t1" | "EDR_846t2" | "EDR_846t3" | "EDR_846t4" | "EDR_846t5" => Some(true),
+        _ => None,
+    }
 }
+
+/// Held cards with an observable POWERED_UP condition.
+pub(crate) fn has_hand_power_flag(id: &str) -> bool {
+    let face = strip_set_prefix(id);
+    uses_entity_battlecry_flag(face)
+        || matches!(
+            face,
+            "BT_115" | "WC_803" | SCORCHFIST_SCHOLAR | SHALADRASSIL
+        )
+        || powered_discover_cost_delta(face).is_some()
+}
+
+pub(crate) fn uses_entity_battlecry_flag(id: &str) -> bool {
+    matches!(id, SPELLCOILER | FIRST_CORRUPTED | UNSTABLE_SPELLCASTER)
+}
+
+pub(crate) const SPELLCOILER: &str = "TSC_643";
+pub(crate) const FIRST_CORRUPTED: &str = "BE_EVENT_104";
+pub(crate) const SCORCHFIST_SCHOLAR: &str = "BE_303";
+pub(crate) const UNSTABLE_SPELLCASTER: &str = "CATA_483";
 
 /// These triggers can create a card in the other player's hand.
 pub(crate) fn trigger_generates_for_opponent(id: &str) -> bool {
-    matches!(strip_set_prefix(id), "BE_997" | "ETC_098t")
+    opponent_trigger_gift_type(id).is_some()
 }
 
-/// Every card received directly from these effects is temporary.
-pub(crate) fn creates_temporary_hand_card(id: &str) -> bool {
-    matches!(
-        strip_set_prefix(id),
-        "BT_006" | "GDB_723" | "MIS_104" | "TID_707" | "TLC_449"
-    )
+pub(crate) fn opponent_trigger_gift_type(id: &str) -> Option<&'static str> {
+    match strip_set_prefix(id) {
+        "BE_997" => Some("SPELL"),
+        "ETC_098t" => Some("WEAPON"),
+        _ => None,
+    }
 }
 pub(crate) const SANDS_OF_TIME: &str = "TIME_EVENT_999";
 pub(crate) const SANDS_OF_TIME_REWIND: &str = "TIME_EVENT_999t";
 pub const GODFREY_ATLAS: &str = "JAIL_509e";
+pub const KILJAEDEN_PORTAL: &str = "GDB_145e";
+pub const KILJAEDEN_PORTAL_DBF: i64 = 112_362;
 pub const SLIME_EM: &str = "CAP_805";
 pub const ECTOPLASM: &str = "CAP_805t";
 pub const CHATTY_MACAW: &str = "VAC_407";
 pub const MYRMIDON: &str = "TID_098";
 pub(crate) const CLASH_OF_THE_COLOSSALS: &str = "TID_715";
 
-/// Reduction on cards generated for the source's controller, independent of turn and board state.
-pub(crate) fn permanent_generation_discount(source: &str) -> Option<i64> {
+/// Cost change for the selected Discover option when the source publicly reveals POWERED_UP.
+pub(crate) fn powered_discover_cost_delta(source: &str) -> Option<i64> {
     match strip_set_prefix(source) {
-        "GDB_136" | "GIL_836" | "LOE_006" | "TIME_613" | "WON_056" => Some(1),
-        "AV_710" | "EDR_270" | "END_015" | "GDB_844" | "JAIL_328" | "JAIL_407" | "JAIL_458t4"
-        | "JAIL_706" | "MEND_045" | "RLK_215" | "TTN_716" | "UNG_941" => Some(2),
-        "GDB_862" | "GVG_003" | "TIME_000" | "TTN_076t" => Some(3),
+        "WW_404" => Some(-1),
+        "RLK_834" => Some(-2),
         _ => None,
     }
 }
 
-pub(crate) fn discounts_only_casters_gift(source: &str) -> bool {
-    matches!(
-        strip_set_prefix(source),
-        CLASH_OF_THE_COLOSSALS | "AT_007" | "WON_344"
-    )
+pub(crate) const RITUAL_OF_EXCESS: &str = "BE_005";
+pub(crate) const RITUAL_OF_SUBJUGATION: &str = "BE_090t2";
+pub(crate) const PLANTED_EVIDENCE: &str = "REV_313";
+
+/// Planted Evidence expires at the turn boundary, even if the generated card stays in hand.
+pub(crate) fn planted_evidence_discount_active(source: &str, received: i64, current: i64) -> bool {
+    strip_set_prefix(source) == PLANTED_EVIDENCE && received > 0 && received == current
+}
+
+/// Patch 27.2 updated the original printings before their Caverns of Time reprints.
+const CAVERNS_OF_TIME_UPDATE: i64 = 183_876;
+
+pub(crate) fn soot_spewer_had_no_battlecry(card_id: &str, build: Option<i64>) -> bool {
+    card_id == "GVG_123" && build.is_some_and(|n| (1..CAVERNS_OF_TIME_UPDATE).contains(&n))
+}
+
+/// Printed stat bonus given to the minion selected by this Discover.
+pub(crate) fn discover_stat_bonus(source: &str, build: Option<i64>) -> Option<[i64; 2]> {
+    match strip_set_prefix(source) {
+        "OG_311" => {
+            let build = build.filter(|&n| n > 0)?;
+            Some(if build < CAVERNS_OF_TIME_UPDATE {
+                [1, 1]
+            } else {
+                [2, 2]
+            })
+        }
+        "CFM_940" if build? >= CAVERNS_OF_TIME_UPDATE => Some([1, 2]),
+        "WON_350" => Some([1, 2]),
+        "WON_333" => Some([2, 2]),
+        _ => None,
+    }
+}
+
+pub(crate) fn discounts_only_casters_gift(source: &str, build: Option<i64>) -> bool {
+    match strip_set_prefix(source) {
+        CLASH_OF_THE_COLOSSALS | "WON_344" => true,
+        "AT_007" => build.is_some_and(|n| n >= CAVERNS_OF_TIME_UPDATE),
+        _ => false,
+    }
 }
 pub(crate) const ORION_MANSION_MANAGER: &str = "REV_515";
 pub(crate) const VIOLET_TREASUREGILL: &str = "TLC_438";
+pub(crate) const AZURE_OATHSTONE: &str = "TIME_852t3";
+pub(crate) const ERUPTING_VOLCANO: &str = "CATA_584";
+pub(crate) const GODFATHER_KAZAKUS: &str = "CAP_405";
+
+/// The spell's face fixes its duration and the corresponding choice card.
+pub(crate) fn kazakus_trial(id: &str) -> Option<(i64, &'static str, u8)> {
+    Some(match id {
+        "CAP_405tb1" => (132_829, "CAP_405tb1b", 0),
+        "CAP_405tb2" => (132_830, "CAP_405tb2b", 1),
+        "CAP_405tb3" => (132_831, "CAP_405tb3b", 4),
+        _ => return None,
+    })
+}
+
+pub(crate) fn is_kazakus_trial_component(id: &str) -> bool {
+    matches!(
+        id.strip_prefix("CAP_405t").map(str::as_bytes),
+        Some([b'1'..=b'9'])
+    )
+}
+
 pub(crate) const SHRED_OF_TIME: &str = "TIME_025t";
 pub(crate) const MERCH_SELLER: &str = "ETC_111";
 pub(crate) const COMMANDER_BEATRIX: &str = "JAIL_397";
@@ -111,7 +237,71 @@ pub(crate) const MUG_ZEE: &str = "JAIL_800";
 pub(crate) const CAPTURED_ARCHMAGE: &str = "JAIL_974";
 pub(crate) const CHAINBREAKER_HOGGER: &str = "JAIL_384";
 pub(crate) const CHRONO_LORD_EPOCH: &str = "TIME_714";
+pub(crate) const ARCHIMONDE: &str = "GDB_128";
+pub(crate) const LYNESSA_SUNSORROW: &str = "LOOT_216";
+pub(crate) const XYMOX: &str = "REV_937";
+pub(crate) const XYMOX_INFUSED: &str = "REV_937t";
+pub(crate) const GRIFTAH_TRUSTED_VENDOR: &str = "VAC_959";
+pub(crate) const POTION_BELT: &str = "RLK_569";
 pub(crate) const RAITH_VAN_GEIST: &str = "CAP_806";
+
+pub(crate) fn is_relic(id: &str) -> bool {
+    matches!(strip_set_prefix(id), "REV_508" | "REV_834" | "REV_943")
+}
+
+pub(crate) fn is_griftah_amulet(id: &str, counterfeit: bool) -> bool {
+    let Some(face) = id.strip_prefix("VAC_959t") else {
+        return false;
+    };
+    let face = if counterfeit {
+        face
+    } else {
+        let Some(genuine) = face.strip_suffix('t') else {
+            return false;
+        };
+        genuine
+    };
+    matches!(face, "01" | "05" | "06" | "07" | "08" | "09" | "10")
+}
+
+pub(crate) fn is_basic_concoction(id: &str) -> bool {
+    matches!(
+        id.strip_prefix("RLK_570t").map(str::as_bytes),
+        Some([b'1'..=b'5'])
+    )
+}
+
+pub(crate) fn is_mixed_concoction(id: &str) -> bool {
+    matches!(
+        id.strip_prefix("RLK_570t"),
+        Some(
+            "1t1"
+                | "1t2"
+                | "1t3"
+                | "1t4"
+                | "2t1"
+                | "2t2"
+                | "3t"
+                | "4t1"
+                | "4t2"
+                | "4t3"
+                | "t1"
+                | "t2"
+                | "t3"
+                | "t4"
+                | "t5"
+        )
+    )
+}
+
+pub(crate) fn is_rafaam_family(card: &str) -> bool {
+    let face = strip_set_prefix(card);
+    face == "TIME_005"
+        || matches!(
+            face.strip_prefix("TIME_005t").map(str::as_bytes),
+            Some([b'1'..=b'9'] | [b'9', b't'])
+        )
+}
 
 pub(crate) fn casts_secret_from_deck(id: &str) -> bool {
     matches!(
@@ -133,41 +323,135 @@ pub(crate) fn casts_shred_of_time_from_deck(id: &str) -> bool {
 
 pub(crate) const NIGHTMARE_LORD_XAVIUS: &str = "EDR_856";
 pub(crate) const ACADEMIC_ESPIONAGE: &str = "BOT_087";
+pub(crate) const BEFUDDLED_SUMMONER: &str = "BE_196";
+pub(crate) const COLOSSUS_OF_THE_COLD: &str = "BE_254";
 pub(crate) const AGENCY_ESPIONAGE: &str = "WORK_004";
 pub(crate) const RUNIC_ADORNMENT: &str = "TTN_845";
 pub(crate) const COSMIC_MANIFESTATIONS: &str = "JAIL_892";
+pub(crate) const AMBASSADOR_FAELIN: &str = "TSC_067";
+pub(crate) const PRINCE_MALCHEZAAR: &str = "KAR_096";
+pub(crate) const HIPSTER: &str = "ETC_103";
+pub(crate) const REPACKAGE: &str = "TOY_879";
+pub(crate) const REPACKAGED_BOX: &str = "TOY_879t";
+pub(crate) const ENTOMOLOGIST_TORU: &str = "TLC_841";
+pub(crate) const SPECIMEN_JAR: &str = "TLC_841t";
+pub(crate) const GEMSTONE_HOARDER: &str = "CATA_897";
 
-pub(crate) fn tripwire_product(source: &str) -> Option<&'static str> {
+pub(crate) fn fixed_drawn_spell_product(source: &str) -> Option<(&'static str, usize)> {
     match source {
-        "JAIL_879" => Some("JAIL_879t"),
-        "JAIL_881" => Some("JAIL_881t"),
+        "JAIL_386" => Some(("JAIL_386t", 5)),
+        "JAIL_879" => Some(("JAIL_879t", 2)),
+        "JAIL_881" => Some(("JAIL_881t", 2)),
         _ => None,
     }
 }
 
 pub(crate) const KALDOREI_CULTIVATOR: &str = "TIME_730";
+pub(crate) const FIRES_OF_ZIN_AZSHARI: &str = "TSC_944";
+pub(crate) const ARCH_VILLAIN_RAFAAM: &str = "DAL_422";
+pub(crate) const ARCH_VILLAIN_RAFAAM_CORE: &str = "CORE_DAL_422";
+pub(crate) const GOLDEN_KOBOLD: &str = "LOOT_998k";
+pub(crate) const GOLDEN_KOBOLD_MANAGER: &str = "VAC_702t4";
+pub(crate) const EXPLORER_RAFAAM: &str = "TIME_005t3";
+pub(crate) const CURSED_CATACOMBS: &str = "TLC_451";
+pub(crate) const BENEVOLENT_BANKER: &str = "WW_384";
+pub(crate) const NAIELLE_TRACKING_POWER: &str = "GDB_846hp";
+pub(crate) const INTERTWINED_FATE: &str = "TIME_432";
+pub(crate) const MOONLIT_GUIDANCE: &str = "DED_002";
+
+pub(crate) fn is_legendary_hand_replacement(id: &str) -> bool {
+    matches!(
+        strip_set_prefix(id),
+        ARCH_VILLAIN_RAFAAM | GOLDEN_KOBOLD | GOLDEN_KOBOLD_MANAGER
+    )
+}
+
+pub(crate) fn discovers_into_hand_from_deck(card: &str) -> bool {
+    // The Classic print of Tracking draws one of the top three and discards the others.
+    matches!(card, "DS1_184" | "CORE_DS1_184" | NAIELLE_TRACKING_POWER)
+        || matches!(
+            strip_set_prefix(card),
+            EXPLORER_RAFAAM
+                | CURSED_CATACOMBS
+                | BENEVOLENT_BANKER
+                | "CS3_028"
+                | "LEG_CS3_028"
+                | "DEEP_026"
+                | "TTN_487"
+        )
+}
+
+pub(crate) fn deck_discover_copy_limit(card: &str) -> Option<usize> {
+    match card {
+        "TTN_430t" | INTERTWINED_FATE => Some(2),
+        "TTN_430" | "CS3_015" | "LEG_CS3_015" | "UNG_029" | MOONLIT_GUIDANCE => Some(1),
+        _ => None,
+    }
+}
 
 pub(crate) fn transforms_cards_in_own_deck(id: &str) -> bool {
     matches!(
         strip_set_prefix(id),
-        "DRG_062" | "EDR_873" | "GIL_694" | "SW_078" | "DMF_108" | "VAC_941"
+        "DRG_062"
+            | "EDR_873"
+            | "GIL_694"
+            | "SW_078"
+            | "DMF_108"
+            | "VAC_941"
+            | FIRES_OF_ZIN_AZSHARI
+            | ARCH_VILLAIN_RAFAAM
     )
+}
+
+/// These effects put a newly created or discovered card on their owner's deck.
+pub(crate) fn creates_on_own_deck_top(card_id: &str) -> bool {
+    matches!(card_id, "WORK_014" | "BE_150" | "TOT_116")
 }
 
 pub(crate) fn is_deck_generation_source(card_id: &str) -> bool {
     matches!(
         card_id,
-        ACADEMIC_ESPIONAGE | AGENCY_ESPIONAGE | COSMIC_MANIFESTATIONS
+        ACADEMIC_ESPIONAGE
+            | AGENCY_ESPIONAGE
+            | COSMIC_MANIFESTATIONS
+            | AMBASSADOR_FAELIN
+            | PRINCE_MALCHEZAAR
+            | "CATA_190t13"
+            | "TSC_641td"
+            | "WORK_014"
     )
 }
 pub const IRIDA_VOID: &str = "JAIL_719e2";
+pub(crate) const THISTLE_TEA_SET: &str = "TOY_514";
 pub(crate) const NOXIOUS_BRIBE: &str = "JAIL_861";
+pub(crate) const FOOLS_GOLD: &str = "DEEP_022";
+pub(crate) const VISIONS_OF_DARKNESS: &str = "RLK_816t3";
+pub(crate) const EMERGENCY_MEETING: &str = "GDB_119";
 pub(crate) const ARCANOMICON: &str = "MEND_505";
 pub(crate) const ARCANOMICON_LEYLINES: [&str; 3] = ["MEND_500", "MEND_502", "MEND_504"];
 pub(crate) const BREAKOUT_ARCHITECT: &str = "JAIL_123";
 pub(crate) const BREAKOUT_DOUBLE_CAST: &str = "JAIL_123e";
 pub(crate) const ASTROBIOLOGIST: &str = "GDB_874";
 pub(crate) const ASTROBIOLOGIST_EFFECT: &str = "GDB_874e";
+pub(crate) const GUITAR_SOLOIST: &str = "ETC_026";
+pub(crate) const METROGNOME: &str = "ETC_422";
+pub(crate) const CLOCKSWORTH_FORMS: [&str; 4] =
+    ["TIME_038", "TIME_038t1", "TIME_038t2", "TIME_038t3"];
+pub(crate) const PRISMATIC_LENS: &str = "BOT_436";
+pub(crate) const SAXOPHONE_SOLOIST: &str = "ETC_358";
+pub(crate) const HARMONICA_SOLOIST: &str = "ETC_028";
+pub(crate) const PERJURY: &str = "MAW_018";
+pub(crate) const LOCK_AND_LOAD_EFFECT: &str = "AT_061e";
+
+pub(crate) fn player_generator_sources(effect: &str) -> &'static [&'static str] {
+    match effect {
+        ASTROBIOLOGIST_EFFECT => &[ASTROBIOLOGIST],
+        "UNG_916e" => &["UNG_916"],
+        LOCK_AND_LOAD_EFFECT => &["AT_061", "CORE_AT_061", "WON_023"],
+        _ => &[],
+    }
+}
+
 pub(crate) const DARK_GIFT_PROXY: &str = "EDR_102t";
 pub(crate) const NIGHTMARE_FUEL: &str = "EDR_528";
 pub(crate) const MERITHRA_OF_THE_DREAM: &str = "CATA_140";
@@ -176,24 +460,13 @@ pub(crate) fn discovers_at_remaining_mana(id: &str) -> bool {
     matches!(strip_set_prefix(id), "TLC_461" | "YOP_029")
 }
 
-/// These spells set their selected hand card to zero without a turn limit.
-pub(crate) fn sets_discovered_card_free(id: &str) -> bool {
-    matches!(id, "WW_001t3" | "WW_001t9" | "WW_001t14" | "REV_951t")
-}
+pub(crate) const GRACE_OF_THE_HIGHFATHER: &str = "TTN_745";
+pub(crate) const MOMENT_OF_DISCOVERY: &str = "TOY_700t";
+pub(crate) const INFEST_THE_SCULLERY: &str = "JAIL_200";
+pub(crate) const EMERALD_PORTAL: &str = "EDR_445pt3";
 
-pub(crate) fn generates_one_mana_cards(id: &str) -> bool {
-    matches!(
-        strip_set_prefix(id),
-        "BE_090t2"
-            | "CATA_153"
-            | "CATA_527t2"
-            | "GDB_301"
-            | "TLC_334"
-            | "TOY_037"
-            | "WW_415"
-            | ACADEMIC_ESPIONAGE
-            | AGENCY_ESPIONAGE
-    )
+pub(crate) fn discovers_at_resolved_cost(id: &str) -> bool {
+    discovers_at_remaining_mana(id) || matches!(id, GRACE_OF_THE_HIGHFATHER | MOMENT_OF_DISCOVERY)
 }
 
 pub(crate) const FLAMESPITTER: &str = "BE_552";
@@ -207,25 +480,42 @@ pub(crate) fn is_bwonsamdi_player_boon(id: &str) -> bool {
     matches!(id, "TIME_619e" | "TIME_619e2" | "TIME_619e3")
 }
 pub(crate) const YSHAARJ_TITAN_BANE: &str = "BE_784";
+/// The Death Knight location that tracks which runes have been played since entry.
+pub(crate) const ULDIR_QUARANTINE: &str = "BE_780";
 pub(crate) const BROODQUEEN_SHAKAR: &str = "BE_565";
 pub(crate) const BROODQUEEN_SHAKAR_EFFECT: &str = "BE_565e";
 pub(crate) const SUNDANCER: &str = "BE_152";
 pub(crate) const SUNS_BLESSING: &str = "BE_152t";
+pub(crate) const RECKLESS_DETECTIVE: &str = "JAIL_447";
+pub(crate) const RECKLESS_DETECTIVE_DBF: i64 = 126_479;
+pub(crate) const FERAL_GIBBERER: &str = "LOOT_218";
+pub(crate) const PRIMAL_SABRETOOTH: &str = "TLC_247";
 pub(crate) const TINKER: &str = "BE_553";
 pub(crate) const OVERDRIVE: &str = "BE_553t";
 pub(crate) const SPAWNING_POOL: &str = "SC_000";
+pub(crate) const AMIRDRASSIL: &str = "FIR_907";
 pub(crate) const GORGONZORMU: &str = "VAC_955";
 pub(crate) const DELICIOUS_CHEESE: &str = "VAC_955t";
+pub(crate) const SWARM_OF_LIGHTBUGS: &str = "WW_052";
+pub(crate) const LIGHTBUG: &str = "WW_052t";
+pub(crate) const BOTTLED_LIGHTBUGS: &str = "WW_052t2";
+pub(crate) const LIGHTBUG_BOTTLE_TAG: &str = "HM_LIGHTBUG_BOTTLE";
+pub(crate) const REPLICATING_SPORE: &str = "GDB_234t";
 pub(crate) const ARCHAEDAS: &str = "BE_055";
 pub(crate) const BLOODSCALP_STRATEGIST: &str = "TRL_349";
+pub(crate) const THE_PRIMUS: &str = "TTN_737";
+pub(crate) const ULUU: &str = "GDB_854";
 pub(crate) const ARCHAEDAS_HAMMER: &str = "BE_055t";
 pub(crate) const FINS_BEYOND_TIME: &str = "TIME_706";
 pub(crate) const FINS_HAND_SWAP: &str = "TIME_706e3";
 pub(crate) const AMALGAM_OF_THE_DEEP: &str = "TSC_069";
 pub(crate) const SCHOOL_TEACHER: &str = "TSC_052";
 pub(crate) const NAGALING: &str = "TSC_052t";
+pub(crate) const SWAMPQUEEN_HAGATHA: &str = "DAL_431";
+pub(crate) const DRUSTVAR_HORROR: &str = "DAL_431t";
 pub(crate) const DREAMPLANNER_ZEPHRYS: &str = "WORK_027";
 pub(crate) const JADE_GUARDIANS: &str = "JAIL_474";
+pub(crate) const FRANTIC_FORGER: &str = "JAIL_986";
 pub(crate) const ZEPHRYS_TOURS: [(&str, &str); 3] = [
     ("WORK_027t1", "zephrysModestTour"),
     ("WORK_027t2", "zephrysExtravagantTour"),
@@ -241,6 +531,10 @@ pub(crate) fn zephrys_tour_id(id: &str) -> Option<&'static str> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PublicHandEffect {
     Fixed,
+    SizedCopy {
+        gigantic: bool,
+    },
+    DefeatedMinionCopy,
     OnyxiaMinion,
     SinestraSpell,
     Assembly {
@@ -250,6 +544,9 @@ pub(crate) enum PublicHandEffect {
     Overdrive,
     BreakoutSpell,
     MerithraDiscount,
+    FranticForgerSpell {
+        remaining_mana: i64,
+    },
     /// Two-mana plays already paid for but still awaiting their first Zone publication.
     JadeGuardians {
         unpublished_payments: u8,
@@ -276,19 +573,34 @@ pub(crate) fn public_hand_effect(id: &str) -> Option<PublicHandEffect> {
 
 pub(crate) fn fixed_public_hand_card(source: &str) -> Option<&'static str> {
     match strip_set_prefix(source) {
-        SUNDANCER => Some(SUNS_BLESSING),
         SPAWNING_POOL => Some("SC_010"),
         GORGONZORMU => Some(DELICIOUS_CHEESE),
-        id => fixed_play_hand_card(id),
+        id => fixed_trigger_hand_card(id).or_else(|| fixed_play_hand_card(id)),
+    }
+}
+
+pub(crate) fn fixed_trigger_hand_card(source: &str) -> Option<&'static str> {
+    match source {
+        SUNDANCER => Some(SUNS_BLESSING),
+        RECKLESS_DETECTIVE => Some("JAIL_447t"),
+        FERAL_GIBBERER => Some(FERAL_GIBBERER),
+        _ => None,
     }
 }
 
 /// Fixed hand products whose creation is bound to a POWER inside the source's PLAY.
 pub(crate) fn fixed_play_hand_card(source: &str) -> Option<&'static str> {
     match strip_set_prefix(source) {
+        SAXOPHONE_SOLOIST => Some(SAXOPHONE_SOLOIST),
         ARCHAEDAS => Some(ARCHAEDAS_HAMMER),
         SCHOOL_TEACHER => Some(NAGALING),
+        SWAMPQUEEN_HAGATHA => Some(DRUSTVAR_HORROR),
+        ENTOMOLOGIST_TORU => Some(SPECIMEN_JAR),
+        "BE_802" => Some("BE_802t"),
         "CAP_107" => Some("CAP_107t"),
+        "JAIL_312" => Some("EX1_277"),
+        "JAIL_436" => Some("JAIL_436t"),
+        "MEND_100" => Some("MEND_100t"),
         _ => None,
     }
 }
@@ -345,6 +657,10 @@ pub(crate) const GALLYWIX_COIN: &str = "GVG_028t";
 pub(crate) const MAGIC_WISDOMBALL: &str = "TOY_373t";
 pub(crate) const AGENT_OF_THE_OLD_ONES: &str = "CATA_200";
 pub(crate) const TRANSMOGRIFIER: &str = "DRG_092";
+pub(crate) const CHALK_ARTIST: &str = "TOY_388";
+pub(crate) const HUNGERING_ANCIENT: &str = "EDR_494";
+pub(crate) const HUNGERING_ANCIENT_FEED: &str = "EDR_494e";
+pub(crate) const SAVORY_DEVIATE_DELIGHT: &str = "WC_017";
 pub(crate) const ALARASHI: &str = "EDR_493";
 pub(crate) const AYA_COIN_OPTIONS: [&str; 3] = ["JAIL_504t", "JAIL_504t2", "JAIL_504t3"];
 
@@ -352,33 +668,6 @@ pub(crate) fn aya_coin_variant(card_id: &str) -> Option<&'static str> {
     AYA_COIN_OPTIONS
         .into_iter()
         .find(|id| *id == strip_set_prefix(card_id))
-}
-
-/// CardDefs FORGES_INTO. Eulogizer links its forged form with COLLECTION_RELATED_CARD_DATABASE_ID.
-pub(crate) fn forged_variant(card_id: &str) -> Option<&'static str> {
-    Some(match strip_set_prefix(card_id) {
-        "DEEP_024" => "DEEP_024t",
-        "DEEP_027" => "DEEP_027t",
-        "TTN_039" => "TTN_039t",
-        "TTN_042" => "TTN_042t",
-        "TTN_076" => "TTN_076t",
-        "TTN_302" => "TTN_302t",
-        "TTN_430" => "TTN_430t",
-        "TTN_457" => "TTN_457t",
-        "TTN_458" => "TTN_458t",
-        "TTN_477" => "TTN_477t1",
-        "TTN_490" => "TTN_490t",
-        "TTN_724" | "TTN_724t" => "TTN_724t",
-        "TTN_730" => "TTN_730t",
-        "TTN_753" => "TTN_753t",
-        "TTN_801" => "TTN_801t",
-        "TTN_855t" => "TTN_855",
-        "TTN_865" => "TTN_865t",
-        "TTN_951" => "TTN_951t",
-        "YOG_502" => "YOG_502t",
-        "YOG_525" => "YOG_525t",
-        _ => return None,
-    })
 }
 
 /// Al’Akir, Lord of Storms.
@@ -396,6 +685,20 @@ pub(crate) fn attack_pool_creator(id: &str) -> Option<&'static str> {
 
 pub(crate) fn is_ivory_knight(id: &str) -> bool {
     matches!(id, "KAR_057" | "CORE_KAR_057" | "WON_045")
+}
+
+/// Cards that discover for their controller and award a copy for a correct guess.
+pub(crate) fn suspicious_discoverer(id: &str) -> Option<&'static str> {
+    match id {
+        "REV_000" => Some("REV_000"),
+        "CORE_REV_000" => Some("CORE_REV_000"),
+        "REV_002" => Some("REV_002"),
+        "CORE_REV_002" => Some("CORE_REV_002"),
+        "REV_006" => Some("REV_006"),
+        "CORE_REV_006" => Some("CORE_REV_006"),
+        "NX2_044" => Some("NX2_044"),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

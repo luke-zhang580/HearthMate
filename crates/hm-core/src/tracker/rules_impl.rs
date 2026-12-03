@@ -209,6 +209,12 @@ impl RulesProvider for RuleSet {
         self.opponent_creator_pools().contains(card_id)
     }
 
+    fn opponent_creator_pools(
+        &self,
+    ) -> Option<&crate::rules::opponent_creator_pools::OpponentCreatorPoolTables> {
+        Some(RuleSet::opponent_creator_pools(self))
+    }
+
     fn card_families(&self) -> Option<&crate::rules::card_families::CardFamilyTables> {
         Some(RuleSet::card_families(self))
     }
@@ -226,6 +232,10 @@ impl RulesProvider for RuleSet {
 
     fn enchantment_grants_mechanic(&self, enchantment_id: &str, mechanic: &str) -> bool {
         self.deck_affect().grants_mechanic(enchantment_id, mechanic)
+    }
+
+    fn arena_sideboard(&self, owner: &str) -> Option<&[String]> {
+        self.deck_model().arena_sideboard(owner)
     }
 
     fn sideboard_kind(&self, owner_card_id: Option<&str>, owner_dbf: i64) -> Option<SideboardKind> {
@@ -409,6 +419,7 @@ mod tests {
             "CATA_570e",
             "MEND_504",
             "EDR_234",
+            "TLC_515",
             "TLC_515e",
             "TLC_603",
             "TIME_023",

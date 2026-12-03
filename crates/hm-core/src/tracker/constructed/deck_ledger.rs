@@ -117,6 +117,65 @@ impl Tracker {
         .unwrap_or_default()
     }
 
+    pub(super) fn note_deck_edge(
+        &mut self,
+        entity: i64,
+        controller: i64,
+        card_id: &str,
+        edge: hm_contract::types::DeckPositionNamed,
+        observed_cost: Option<i64>,
+    ) {
+        use hm_contract::types::DeckPositionNamed;
+
+        if self.bg.bg_mode || entity <= 0 || controller <= 0 {
+            return;
+        }
+        // 新的位置优先于揭示时缓存的绝对序号。
+        self.cs.history.deck_positions.shift_remove(&entity);
+        if edge == DeckPositionNamed::Top {
+            self.cs
+                .history
+                .deck_positions
+                .retain(|_, (owner, index)| *owner != controller || *index != 1);
+        }
+        self.note_deck_known(
+            entity,
+            controller,
+            card_id,
+            DeckKnownSource::Reveal,
+            Some(DeckPosition::Named(edge)),
+        );
+        let observed_cost = observed_cost.filter(|cost| *cost >= 0);
+        if let Some(cost) = observed_cost {
+            self.cs.entity_cost.insert(entity, cost);
+        }
+        let known = if controller == self.cs.my_player_id {
+            &mut self.cs.history.deck_known.mine
+        } else {
+            &mut self.cs.history.deck_known.opp
+        };
+        if edge == DeckPositionNamed::Top {
+            for (_, entry) in known.iter_mut().filter(|(id, _)| **id != entity) {
+                if matches!(
+                    entry.position,
+                    Some(DeckPosition::Named(DeckPositionNamed::Top) | DeckPosition::Index(1))
+                ) {
+                    entry.position = None;
+                }
+            }
+        }
+        if let Some((index, _, entry)) = known.get_full_mut(&entity) {
+            if observed_cost.is_some() {
+                entry.observed_cost = observed_cost;
+            }
+            let target = match edge {
+                DeckPositionNamed::Top => 0,
+                DeckPositionNamed::Bottom => known.len() - 1,
+            };
+            known.move_index(index, target);
+        }
+    }
+
     /// 记录已知牌库位置；集成测试可调用此入口建立已知位置前提。
     pub fn note_deck_known(
         &mut self,
@@ -126,21 +185,33 @@ impl Tracker {
         source: DeckKnownSource,
         position: Option<DeckPosition>,
     ) {
-        if entity_id <= 0 || controller <= 0 || card_id.is_empty() || self.bg.bg_mode {
+        if entity_id <= 0 || controller <= 0 || self.bg.bg_mode {
             return;
         }
         if let Some(DeckPosition::Named(edge)) = position {
             self.deck_ends_mut(controller).placed(entity_id, edge);
         }
-        let position = position.or_else(|| {
-            self.cs
-                .history
-                .deck_positions
-                .get(&entity_id)
-                .filter(|(pid, pos)| *pid == controller && *pos > 0)
-                .map(|(_, pos)| DeckPosition::Index(*pos))
-        });
+        if card_id.is_empty() {
+            return;
+        }
         let mine = controller == self.cs.my_player_id;
+        let position = position
+            .or_else(|| {
+                self.cs
+                    .history
+                    .deck_positions
+                    .get(&entity_id)
+                    .filter(|(pid, pos)| *pid == controller && *pos > 0)
+                    .map(|(_, pos)| DeckPosition::Index(*pos))
+            })
+            .or_else(|| {
+                let ends = if mine {
+                    &self.cs.history.deck_ends.mine
+                } else {
+                    &self.cs.history.deck_ends.opp
+                };
+                ends.exact_edge(entity_id).map(DeckPosition::Named)
+            });
         let known = if mine {
             &mut self.cs.history.deck_known.mine
         } else {
@@ -257,6 +328,90 @@ impl Tracker {
         }
     }
 
+    pub(super) fn move_deck_top_to_bottom(
+        &mut self,
+        controller: i64,
+        entity: Option<i64>,
+        card_id: &str,
+    ) {
+        if self.bg.bg_mode || controller <= 0 || self.cs.my_player_id <= 0 {
+            return;
+        }
+        self.cs
+            .history
+            .deck_positions
+            .retain(|_, (owner, _)| *owner != controller);
+        if let Some(entity) = entity {
+            self.note_deck_known(entity, controller, card_id, DeckKnownSource::Reveal, None);
+        }
+        let (ends, known) = if controller == self.cs.my_player_id {
+            (
+                &mut self.cs.history.deck_ends.mine,
+                &mut self.cs.history.deck_known.mine,
+            )
+        } else {
+            (
+                &mut self.cs.history.deck_ends.opp,
+                &mut self.cs.history.deck_known.opp,
+            )
+        };
+        ends.move_top_to_bottom(entity);
+        for (&id, card) in known {
+            card.position = ends.exact_edge(id).map(DeckPosition::Named);
+        }
+    }
+
+    fn note_top_creation(&mut self, ev: &ZoneEv<'_>) {
+        use crate::tracker::session::DeckTopEffect;
+        if self.bg.bg_mode
+            || self.cs.my_player_id <= 0
+            || ev.setup_phase
+            || ev.identity_changed
+            || ev.synthesized_snapshot
+            || ev.block_ctx.in_game_reset
+            || !matches!(ev.from, "CREATED" | "SETASIDE")
+        {
+            return;
+        }
+        let block = ev.block_ctx;
+        let (Some(source), Some(source_id)) = (
+            block.block_source_entity,
+            block.draw_source_card_id.as_deref(),
+        ) else {
+            return;
+        };
+        let Some(effect) = DeckTopEffect::from_card(source_id) else {
+            return;
+        };
+        let valid = match effect {
+            DeckTopEffect::MerchSeller => {
+                ev.from == "CREATED"
+                    && block.related_pool_trigger_seq.is_some()
+                    && block.block_controller > 0
+                    && block.block_controller != ev.controller
+            }
+            DeckTopEffect::SweetDreams => false, // The gift moves an existing target, whose creator is the proxy.
+            _ => {
+                block.deck_generation_play_seq.is_some() && block.block_controller == ev.controller
+            }
+        };
+        if !valid || source <= 0 {
+            return;
+        }
+        let ends = self.deck_ends_mut(ev.controller);
+        ends.begin_top_creation(ev.entity_id, source, effect);
+        if let Some(origin) = block.origin.as_deref() {
+            for creator in origin
+                .creator
+                .iter()
+                .chain(origin.displayed_creator.iter())
+                .filter(|c| c.entity_id > 0)
+            {
+                ends.check_top_creator(ev.entity_id, creator.entity_id);
+            }
+        }
+    }
+
     /// pipeline 1：牌库侧结算。
     pub(super) fn apply_deck_zone(&mut self, ev: &ZoneEv<'_>, from_mine: bool, az_copy: bool) {
         let previous = ev.from_controller.unwrap_or(ev.controller);
@@ -278,35 +433,23 @@ impl Tracker {
             && (ev.from != "DECK" || ev.from_controller.is_some())
         {
             self.deck_ends_mut(ev.controller).enter(ev.entity_id);
+            self.note_top_creation(ev);
         }
         if ev.from == "DECK" && ev.to != "DECK" {
             self.drop_deck_known(ev.entity_id);
-            // 隐藏洗入的生成牌 origin 记的是空串：离库时身份可见就补上
-            if self
-                .deck_origins(from_mine)
-                .get(&ev.entity_id)
-                .is_none_or(String::is_empty)
-            {
-                self.deck_origins_mut(from_mine)
-                    .insert(ev.entity_id, ev.card_id.to_owned());
-            }
             if az_copy {
                 self.deck_generated_mut(from_mine).insert(ev.entity_id);
             }
             if ev.card_id.is_empty() {
                 // 身份未知（日志先移区、后揭示）：挂账
+                self.deck_origins_mut(from_mine)
+                    .entry(ev.entity_id)
+                    .or_default();
                 self.cs
                     .pending_deck_exit
                     .insert(ev.entity_id, PendingDeckExit { mine: from_mine });
-            } else if !self.deck_debited(from_mine).contains(&ev.entity_id) && from_mine {
-                self.debit_my_deck_card(ev.entity_id, ev.card_id);
-                self.cs.my_deck_debited.insert(ev.entity_id);
-            } else if !self.deck_debited(from_mine).contains(&ev.entity_id) {
-                // 对手的牌离开其牌库且身份已知
-                if !self.cs.history.opp_deck_generated.contains(&ev.entity_id) {
-                    self.opp_dec_remaining(ev.card_id);
-                }
-                self.cs.history.opp_deck_debited.insert(ev.entity_id);
+            } else {
+                self.settle_deck_exit(ev.entity_id, from_mine, ev.card_id);
             }
         }
         if ev.to != "DECK" {
@@ -348,8 +491,12 @@ impl Tracker {
         if returning_to_same_deck {
             self.cs.pending_deck_exit.shift_remove(&ev.entity_id);
             if !ev.card_id.is_empty() {
-                self.deck_origins_mut(to_mine)
-                    .insert(ev.entity_id, ev.card_id.to_owned());
+                if to_mine && self.cs.my_deck_generated.contains(&ev.entity_id) {
+                    self.note_my_deck_reveal(ev.entity_id, ev.card_id, false);
+                } else {
+                    self.deck_origins_mut(to_mine)
+                        .insert(ev.entity_id, ev.card_id.to_owned());
+                }
             }
             self.deck_debited_mut(to_mine).shift_remove(&ev.entity_id);
             return;
@@ -374,7 +521,12 @@ impl Tracker {
         }
         // synthesized 初始快照可能先声明 STEP=MAIN_ACTION、再枚举整副牌库；
         // 这类 FULL_ENTITY 不是本局刚生成。仅有 creator 证据时按生成牌处理。
-        if ev.from == "CREATED"
+        let portal_birth = ev.from == "SETASIDE"
+            && ev.creator_card_id.map_or_else(
+                || ev.creator_dbf_id == Some(crate::card_id::KILJAEDEN_PORTAL_DBF),
+                |creator| creator == crate::card_id::KILJAEDEN_PORTAL,
+            );
+        if (ev.from == "CREATED" || portal_birth)
             && !ev.setup_phase
             && !ev.during_mulligan
             && !self.deck_origins(to_mine).contains_key(&ev.entity_id)

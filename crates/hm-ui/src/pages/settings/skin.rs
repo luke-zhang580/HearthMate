@@ -40,7 +40,6 @@
 mod advanced;
 mod evaluation;
 mod gallery;
-mod preview;
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;
@@ -67,8 +66,7 @@ use crate::pages::status_page::report_refused;
 
 /* ───────────────────────── 组件 ───────────────────────── */
 
-/// 外观组的内容（`details.settings-fold[data-group="appearance"]` 的 `<summary>` 之后，外壳归 core）：预览框、预设画廊、
-/// `children`（core 包的设置行宿主 `div[data-setting-rows="appearance"]`）、高级层折叠与底部按钮行。
+/// 外观组的预设画廊、设置行和高级编辑器。`children` 挂载外观设置行。
 #[component]
 pub(crate) fn SkinEditor(children: Children) -> impl IntoView {
     let env = use_settings();
@@ -77,13 +75,10 @@ pub(crate) fn SkinEditor(children: Children) -> impl IntoView {
     install_host_issues(env);
     ensure_presets(env.app.tr);
     view! {
-        <div class="skin-editor-layout">
         <div class="skin-editor-controls">
             {gallery::gallery(env)}
             {children()}
             {advanced::advanced(env)}
-        </div>
-        <preview::SkinPreview/>
         </div>
     }
 }

@@ -5,31 +5,32 @@
   "current_helper_commit": "92649619b522ac476878ba521678434272c0b64e",
   "capture_kind": "synthetic Power.log via actual parser, EngineHost, card_detail and frame builder; production deck codec; no manually authored targets",
   "input_sha256": "9206f38deb5d97207721d99833d4026e1ef420f6ea5e83997405846781043c33",
-  "projection_sha256": "16bdd686d9806f20c29ecd4ba6ccfcbc4b4914903d4ad2bdc3863d402ed28d58",
+  "projection_sha256": "666d492cf3ae74f7f591c0ef44875c3267dfe010e2c7ee53984e92fe3e2744b9",
+  "projection_revision": "Re-exported with the 258741 card snapshot and December 3 rules. The assembled DINO_434 component excludes itself from its random 1-Cost minion pool. This one removed candidate is the sole change from the December 2 capture.",
   "cards": {
     "path": "data/cards-snapshot-enUS.json.gz",
-    "gzip_sha256": "fc8168b1f94beb89bdc7b85a8436a82e7de676829ede4c309b5eb1b12df59cf1",
-    "json_sha256": "e9289367543ffd7847b421db137c4a72c3d61b90b3e78d84a683d0eac9c08c4c",
-    "build": 256589
+    "gzip_sha256": "69069ee95515ebd4da0569169f935f7a403f2cc19907272bdb4e20910eb1e83f",
+    "json_sha256": "f472cd7176d32a9f405cdd02db2f2f4fe3fe1ac688a37ad9c30c10bfd78819ae",
+    "build": 258741
   },
   "rule_inputs": {
-    "data/rules/assemble.json": "eb7b46db8a833ca91b04d138dfd74b912f674a63362e8c50589607291875264d",
-    "data/rules/cardFamilies.json": "b12a6f15bfca40599d088f971bde125c00fdd95412fd9544b923b43d94afcb6f",
-    "data/rules/deckAffect.json": "7f6acdc458050cfedd28cbec067ed21039456e4c2ddfbcb588b869d2006cbb66",
-    "data/rules/deckModel.json": "d77d7b2f74955a997c87ee6d27f8b21e1ea53086d9d43e7f48153fcc5d7ed1e6",
-    "data/rules/genPool.json": "1cc323b3bec19fec833c70e4f715239bbc986acff48a75825a674b1a62720c32",
-    "data/rules/highlights.json": "2ab9f18b43eaae69f7b87777e87e88254ff974a13f7da5296296c93d87ef7097",
-    "data/rules/oncePerGame.json": "e4c852b6135cd8df390de7ba1345f6fa528e1af6fe96fd76e69fc5f5f77d7383",
-    "data/rules/opponentCreatorPools.json": "409c7b385cc8f96fed6bccdb474a55904e2024229bb5e1ff83210e2af2578fd8",
-    "data/rules/oracles.json": "4258b539dce953792beb450b607777c8379178800814477cde83b382731ea2c2",
-    "data/rules/poolRules.json": "883e434279f49c6a3e985e362fbfb70b6eaa447d99efd5c678c95cb82c514ca2",
-    "data/rules/secrets.json": "2149cfab87f36272aef04cd8f77235d28d462f1c839c236bae01b382114cc77c",
-    "data/rules/specialCounters.json": "080014c78dbef6167d55faa427489a2b460d4f6078904a679e0b67f3a7150009",
-    "data/rules/startDeckGroups.json": "6faaa720eab517a7bc2e6ec5a1615c924eec33e6b3d051a0cb0ab2d221f19a55"
+    "data/rules/assemble.json": "fc60bc15418a591886abbf1f0ac2cc4bde006a44e3b09519759bd29520ed5d28",
+    "data/rules/cardFamilies.json": "e0bac3feb6cb78e694ef95120393639eaf4dcf38ebed050a4f365876728cef0b",
+    "data/rules/deckAffect.json": "8b8f7190bb17069b69156f640ff9e4066165338b097cf655444dd8891911812a",
+    "data/rules/deckModel.json": "c63096930757589727175e1d2482dba42e83c8a882e069bb862a990302861535",
+    "data/rules/genPool.json": "fe1b62090271deca27f07adfb9975a4d95e0e8a876bd4a5fde0a9da37eab6a13",
+    "data/rules/highlights.json": "3d840a64ff303be3a85f23214e8f8acd1bf21b3a137e9a6a78840aef4339df87",
+    "data/rules/oncePerGame.json": "aa169d01cc747d203921bb86399172d72e8de03ff1de66c14de8ceb21e8f5a3a",
+    "data/rules/opponentCreatorPools.json": "6b6777a04eeb587e4dbcd27061e73f754c16715ab1792316525ede011cfc9392",
+    "data/rules/oracles.json": "26c8ca65772e88745cd4d44b029dd85c8503ba127fc22f32d4acdb0094be1596",
+    "data/rules/poolRules.json": "31e461e3be5522317b988d01f614f449fa8e09eeaabe74cbe3326d1223f9bfdd",
+    "data/rules/secrets.json": "1e44181b2a53d538e32f8982ca34f56fd123a7ab7631b379bbd49658c0f013a9",
+    "data/rules/specialCounters.json": "232f6a529ba610253096d2ed9194ab8a10aafbda2809c8cb17269f6afc0f011f",
+    "data/rules/startDeckGroups.json": "d8c211973f0e150f0ff9c47595018f0f74c6dfef0782168cf895cd72ad5ff9e5"
   },
   "derived_tags": {
     "path": "crates/hm-data/data/firestone-card-tags.json",
-    "sha256": "2e8756dd6424f09442b24f4bdd8be6ad4a142f0683c547a89c78f062621d713f"
+    "sha256": "4fbe3efafdbffa1eb81f4268017c34353d7ee302acc3f75c4b16550d52ad7276"
   },
   "clock_variations": [
     {

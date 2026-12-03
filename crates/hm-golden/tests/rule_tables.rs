@@ -3,7 +3,7 @@
 //! 没有这一组校验时，`data/rules/*.json` 改卡、改 id、拼错 id、写错卡文语义都不会有任何测试红
 //! （`tests/rules.rs` 只拿规则表跟它自己的旧快照比）。本文件：
 //!
-//! * 夹具 `fixtures/rules/rule-cards.json`：HearthstoneJSON enUS `cards.json` 的子集，只收
+//! * 夹具 `fixtures/rules/rule-cards.json`：HearthstoneJSON enUS `cards.json` 的子集。只收
 //!   [`RuleSet::rule_tables`] 引用到的 id（外加全部可收藏奥秘），带 `text` / `mechanics` /
 //!   `referencedTags` / `set`，由 `cargo xtask build-rule-fixture` 生成；
 //! * 逐表对 [`RuleExpect`] 求值（类型 / 机制 / 系列 / 名称 / 卡文）；
@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use hm_contract::repo_root;
-use hm_core::rules::gen_pool::GenPoolFilter;
+use hm_core::rules::gen_pool::{GenPoolFilter, GenPoolSource};
 use hm_core::rules::meta::{RuleExpect, RuleTable};
 use hm_core::rules::RuleSet;
 use hm_golden::checked_rules as rules;
@@ -137,6 +137,7 @@ fn every_table_is_registered_with_src_and_date() {
         "EXCAVATE_REWARDS",
         "EXCAVATE_RANDOM_HERO_POWERS",
         "ENEMY_TARGET_SPELL_SUPPLIERS",
+        "TEMPORARY_HAND_CARD_CREATORS",
         "DECK_MODEL_CREATOR_POOL_EXCLUSIONS",
         "DECK_MODEL_CREATOR_DISPLAY_PARENTS",
     ] {
@@ -455,35 +456,70 @@ fn generated_genpool_semantics_hold() {
     for (id, f) in g.manual() {
         assert_eq!(g.rules().get(id), Some(f), "{id} 手写规则应压过生成表");
     }
-    // Discover 缺省排除自身；随机生成（非 Discover）一律 excludeSelf: false
+    // 发现、随机获得与随机召唤收藏牌都排除来源；直接施放与已有实体池（牌库/手牌/墓地）保留来源。
     let discover = re(r"(?i)\bDiscover\b");
     let random = re(r"(?i)\brandom\b");
-    let mut random_without_flag = Vec::new();
+    let get_or_summon_random =
+        re(r"(?i)\b(?:add|get|summon) (?:(?:an?|two|three|\d+) )?random\b");
+    let cast_random = re(r"(?i)\bcast (?:(?:an?|two|three|\d+) )?random\b");
+    let mut collection_generation_with_source = Vec::new();
     let mut discover_with_flag = Vec::new();
+    let mut existing_or_cast_missing_flag = Vec::new();
     for (id, f) in g.generated() {
         if g.manual().contains_key(id) || f.branches.is_some() {
             continue;
         }
         let text = cards.get(id).and_then(|c| c.text.as_deref()).unwrap_or("");
         let is_discover = discover.is_match(text);
-        if !is_discover && f.exclude_self != Some(false) {
-            random_without_flag.push(id.clone());
+        let existing_entities = matches!(
+            f.source,
+            Some(
+                GenPoolSource::Deck
+                    | GenPoolSource::OppDeck
+                    | GenPoolSource::Hand
+                    | GenPoolSource::Died
+            )
+        );
+        if get_or_summon_random.is_match(text)
+            && !cast_random.is_match(text)
+            && matches!(
+                f.source,
+                None | Some(GenPoolSource::Collectible | GenPoolSource::OppClass)
+            )
+            && f.exclude_self == Some(false)
+        {
+            collection_generation_with_source.push(id.clone());
         }
         if is_discover && !random.is_match(text) && f.exclude_self == Some(false) {
             discover_with_flag.push(id.clone());
         }
+        if !is_discover
+            && f.ids.is_none()
+            && (existing_entities
+                || (cast_random.is_match(text) && !get_or_summon_random.is_match(text)))
+            && f.exclude_self != Some(false)
+        {
+            existing_or_cast_missing_flag.push(id.clone());
+        }
     }
     assert!(
-        random_without_flag.is_empty(),
-        "随机生成规则缺 excludeSelf: false：{random_without_flag:?}"
+        collection_generation_with_source.is_empty(),
+        "从收藏池随机获得/随机召唤仍包含来源：{collection_generation_with_source:?}"
     );
     assert!(
         discover_with_flag.is_empty(),
         "纯 Discover 规则不该写 excludeSelf: false：{discover_with_flag:?}"
     );
+    assert!(
+        existing_or_cast_missing_flag.is_empty(),
+        "已有实体池或纯随机施放规则缺少 excludeSelf: false：{existing_or_cast_missing_flag:?}"
+    );
     for (id, f) in g.rules() {
         if hm_core::rules::gen_pool::gen_pool_needs_klass(f) {
             assert_ne!(f.any_class, Some(true), "{id} anyClass 与需要职业矛盾");
+        }
+        if f.no_class_fallback == Some(true) {
+            assert_ne!(f.any_class, Some(true), "{id} anyClass 与 noClassFallback 矛盾");
         }
     }
 }
@@ -534,6 +570,144 @@ fn production_db() -> hm_data::cards::CardsDb {
         .join("data")
         .join("cards-snapshot-enUS.json.gz");
     hm_golden::cards_fixture::production_snapshot_db(&snapshot, &dir).expect("生产库读 enUS 快照")
+}
+
+#[test]
+fn firestone_candidate_differences_keep_their_evidence_boundaries() {
+    use hm_contract::types::{CardLiteVM, MatchSide};
+    use hm_core::card_id::strip_set_prefix;
+    use hm_core::cards_db::{CardPoolFormat, CardsDb};
+    use hm_core::events::PowerEvent;
+    use hm_core::tracker::Tracker;
+    use std::sync::Arc;
+
+    let db = hm_golden::cards_fixture::bundled_production_db();
+    let rules = hm_golden::shared_rules();
+    let keysmith = rules.gen_pool_of("GIL_116").expect("Arcane Keysmith rule");
+    let uncertain_sources = ["EDR_493", "WON_026", "WON_039", "WON_077"];
+    let summon_sources = ["DINO_431", "SC_013", "EDR_465", "AT_018", "WON_063"];
+    let rewind_forms = ["TIME_038", "TIME_038t1", "TIME_038t2", "TIME_038t3"];
+    let modes = [
+        (
+            "GT_RANKED",
+            Some("FT_STANDARD"),
+            CardPoolFormat::Standard,
+            9,
+        ),
+        ("GT_RANKED", Some("FT_WILD"), CardPoolFormat::Wild, 7),
+        ("GT_ARENA", None, CardPoolFormat::Arena, 9),
+        ("GT_UNDERGROUND_ARENA", None, CardPoolFormat::Arena, 9),
+    ];
+    for (game_type, format_type, format, expected_fallbacks) in modes {
+        let mut tracker = Tracker::new(Box::new(Arc::clone(&db)))
+            .with_rules(Box::new(hm_golden::checked_rules()));
+        tracker.feed_power_events(
+            &[
+                PowerEvent::GameStart {
+                    synthesized: None,
+                    reconnect: None,
+                    log_time: None,
+                },
+                PowerEvent::LocalPlayer {
+                    player_id: 1,
+                    name: None,
+                },
+                PowerEvent::GameMeta {
+                    build_number: Some(hm_data::cards::db::PAST_SETS_BUILD),
+                    game_type: Some(game_type.into()),
+                    format_type: format_type.map(str::to_owned),
+                    scenario_id: None,
+                },
+            ],
+            false,
+            true,
+        );
+        let mage_secrets = db.collectible_pool(keysmith, format, Some("MAGE"));
+        let hunter_secrets = db.collectible_pool(keysmith, format, Some("HUNTER"));
+        assert!(!mage_secrets.is_empty(), "{game_type} {format:?}");
+        assert!(!hunter_secrets.is_empty(), "{game_type} {format:?}");
+        let mut fallbacks = 0;
+        for hero in 1..=11 {
+            let hero = format!("HERO_{hero:02}");
+            let class = db.class_of(&hero).expect("base hero class");
+            tracker.cs.heroes.insert(1, hero.clone());
+            tracker.cs.heroes.insert(2, hero);
+            let class_secrets = db.collectible_pool(keysmith, format, Some(&class));
+            let (expected_keysmith, expected_soloist) = if class_secrets.is_empty() {
+                fallbacks += 1;
+                (&mage_secrets, &hunter_secrets)
+            } else {
+                (&class_secrets, &class_secrets)
+            };
+            let read_pool = |source, side| {
+                tracker
+                    .dynamic_related_for(source, side, None)
+                    .unwrap_or_else(|| panic!("{source} {side:?} {class} {game_type} {format:?}"))
+                    .cards
+            };
+            let ids = |cards: Vec<CardLiteVM>| {
+                cards
+                    .into_iter()
+                    .map(|c| c.card_id)
+                    .collect::<BTreeSet<_>>()
+            };
+            for side in [MatchSide::Me, MatchSide::Opp] {
+                assert_eq!(
+                    ids(read_pool("GIL_116", side)),
+                    expected_keysmith.iter().map(|c| c.id.clone()).collect(),
+                    "奥术锁匠 {class} {game_type} {format:?} {side:?}",
+                );
+                assert_eq!(
+                    ids(read_pool("ETC_028", side)),
+                    expected_soloist.iter().map(|c| c.id.clone()).collect(),
+                    "口琴独演者 {class} {game_type} {format:?} {side:?}",
+                );
+                for source in uncertain_sources {
+                    let candidates = read_pool(source, side);
+                    let self_expected = format == CardPoolFormat::Wild
+                        || (format == CardPoolFormat::Standard && source == "EDR_493");
+                    let is_source = |card: &CardLiteVM| strip_set_prefix(&card.card_id) == source;
+                    assert_eq!(
+                        candidates.iter().any(is_source),
+                        self_expected,
+                        "{source} {class} {format:?}"
+                    );
+                    assert!(
+                        candidates.iter().all(|card| {
+                            card.unconfirmed_self_candidate == is_source(card).then_some(true)
+                        }),
+                        "{source} {class} {format:?} {side:?}"
+                    );
+                }
+                for source in summon_sources {
+                    let candidates = read_pool(source, side);
+                    assert!(
+                        candidates.iter().all(|card| {
+                            strip_set_prefix(&card.card_id) != source
+                                && card.unconfirmed_self_candidate.is_none()
+                        }),
+                        "{source} {class} {format:?} {side:?}"
+                    );
+                    if source == "SC_013" {
+                        assert!(candidates
+                            .iter()
+                            .all(|c| strip_set_prefix(&c.card_id) != "TSC_962"));
+                    }
+                }
+                for source in rewind_forms {
+                    let candidates = ids(read_pool(source, side));
+                    for form in rewind_forms {
+                        assert_eq!(
+                            candidates.contains(form),
+                            form != source,
+                            "{source} -> {form} {class} {format:?} {side:?}"
+                        );
+                    }
+                }
+            }
+        }
+        assert_eq!(fallbacks, expected_fallbacks, "{game_type} {format:?}");
+    }
 }
 
 /// 衍生卡补充表（hm-data `data/related-supplement.json`）自检：来源卡与衍生卡的 id、dbfId 都与随包快照一致，衍生卡不是魔法效果；
@@ -978,15 +1152,15 @@ fn any_of_and_bound_guards_reject_misuse() {
 /// 协同高亮表（`highlights.json`，`card-support-questions.md` Q28）：每条的卡号都在随包 enUS 快照里、区域非空、
 /// 过滤器不自相矛盾；表的规模不塌（Firestone 19.3.2 选择器里能用静态卡面谓词表达的有六百多张）。
 #[test]
-fn highlight_rules_exist_in_the_snapshot_and_are_not_self_contradictory() {
+fn highlight_rules_resolve_and_are_not_self_contradictory() {
     let names = snapshot_en_names();
     let set = rules();
     let table = set.highlights();
-    assert_eq!(table.rules().len(), 911, "协同高亮表的登记数量");
+    assert_eq!(table.rules().len(), 927, "协同高亮表的登记数量");
     let mut problems = Vec::new();
     for (id, rule) in table.rules() {
         if !names.contains_key(id) {
-            problems.push(format!("{id} 不在随包 enUS 快照里"));
+            problems.push(format!("{id} 在随包快照中无记录"));
         }
         if rule.zones.is_empty() {
             problems.push(format!("{id} zones 为空"));
@@ -1548,9 +1722,11 @@ fn collectible_pool_ids(
     }
     // Runtime COST is resolved by Tracker, not by a stateless database. Check the
     // collectible basis here; exact state, empty buckets and unknowns live in card_support.
-    let mut basis = filter.without_source();
+    let mut basis = filter.collectible_filter_at_build(db.build)?;
     basis.cost_state = None;
     basis.relative_cost = None;
+    basis.exclude_starting_deck = None;
+    basis.exclude_opponent_deck = None;
     Some(
         db.collectible_pool(&basis, hm_core::cards_db::CardPoolFormat::Wild, Some(klass))
             .into_iter()
@@ -1656,14 +1832,30 @@ const SUMMON_INTO_PLAY_TEXT: [&str; 5] = [
     r#"(?i)\btransforms?\b[^.;"]*\b(?:random|that costs?|ones that cost|into ones)\b"#,
 ];
 
-/// 命中 [`SUMMON_INTO_PLAY_TEXT`] 而允许巨型的来源。手牌 / 牌库变形不直接上场；王冠的发现池有多次实盘观测。
+/// 命中 [`SUMMON_INTO_PLAY_TEXT`] 而允许巨型的来源。手牌 / 牌库变形不直接上场，
+/// 王冠和充能召唤的发现池有公开实盘统计支持。
 /// 登记的例外必须仍然命中且没有写禁配。
-const COLOSSAL_GUARD_EXCEPTIONS: [(&str, &str); 10] = [
+const COLOSSAL_GUARD_EXCEPTIONS: [(&str, &str); 16] = [
     ("DRG_062", "牌库里的中立牌变形成随机本职业牌，不上场"),
     ("DRG_092", "抽到的牌在手牌里变形成随机传说随从，不上场"),
     ("EDR_493", "手牌里的随从变形成随机恶魔，不上场"),
+    ("EDR_873", "牌库里的中立牌变形成随机德鲁伊牌，不上场"),
+    (
+        "LOOT_998j",
+        "原版王冠与 VAC_702t 卡文一致，Firestone 两个模块均先发现再召唤复制，公开汇总有巨型实选",
+    ),
     ("OG_123", "每回合在手牌里变形成随机随从，不上场"),
+    ("SC_003", "入手的是幼虫，虫群候选用于该实体后续的手牌变形"),
+    (
+        "SC_003t",
+        "244584 狂野原局逐回合变形时，幼虫实体一直留在手牌",
+    ),
+    (
+        "SW_035",
+        "Firestone 256589 的构筑发现统计记录 TID_712 出选 22 次、实选 18 次",
+    ),
     ("SW_078", "牌库里的随从变形成随机龙，不上场"),
+    ("TOY_388", "先从牌库抽随从，再在手牌里变形成随机传说随从"),
     ("WON_026", "每回合在手牌里变形成随机 3 费随从，不上场"),
     ("WON_039", "每回合在手牌里变形成随机 2 费随从，不上场"),
     ("WON_077", "每回合在手牌里变形成随机 4 费随从，不上场"),
@@ -1675,7 +1867,7 @@ const COLOSSAL_GUARD_EXCEPTIONS: [(&str, &str); 10] = [
 ];
 
 /// 收藏源 / 过去源的随从叶子（分支各算一片、`any` 子池按运行期 `merged_for_any_branch` 合并）
-/// 是否都带 `excludeMechanic: COLOSSAL`；点名 id 的固定集与显式巨型池（`CATA_EVENT_000`）不算。
+/// 是否都带 `randomToBoard`；点名 id 的固定集与显式巨型池（`CATA_EVENT_000`）不算。
 /// 返回 `(叶子数, 缺禁配的叶子数)`。
 ///
 /// 「不限牌型」的叶子（既没写 `type` 也没写 `types`）也算随从叶子：这样的池什么类型都出得来，自然也
@@ -1712,11 +1904,11 @@ fn colossal_coverage(filter: &GenPoolFilter) -> (usize, usize) {
     if !collectible || !minion || explicit {
         return (0, 0);
     }
-    let covered = filter.exclude_mechanic.as_deref() == Some("COLOSSAL");
+    let covered = filter.random_to_board == Some(true);
     (1, usize::from(!covered))
 }
 
-/// 直接上场的随机 / 发现随从池必须排除巨型（`excludeMechanic: COLOSSAL`）。
+/// 直接上场的随机 / 发现随从池用 `randomToBoard` 排除巨型与须由战吼启动的休眠牌。
 ///
 /// 依据：官方 28.0.2 补丁同一批修了两条——许愿井（进手）「couldn't be created」是 bug，Glaciate /
 /// Azerite Ox「could summon Colossal minions directly into play」也是 bug；27.0.2 / 28.2 又给
@@ -1758,7 +1950,7 @@ fn summon_into_play_pools_exclude_colossal() {
     );
     assert!(
         missing.is_empty(),
-        "直接上场的随机 / 发现随从池缺 excludeMechanic: COLOSSAL（补禁配，或附理由登进 COLOSSAL_GUARD_EXCEPTIONS）：\n{}",
+        "直接上场的随机 / 发现随从池缺 randomToBoard（补禁配，或附理由登进 COLOSSAL_GUARD_EXCEPTIONS）：\n{}",
         missing.join("\n")
     );
     let stale: Vec<&str> = exceptions
@@ -1795,7 +1987,7 @@ fn colossal_coverage_sees_through_branches_and_skips_explicit_pools() {
     );
     assert_eq!(
         colossal_coverage(&f(serde_json::json!({
-            "anyClass": true, "cost": 3, "excludeMechanic": "COLOSSAL"
+            "anyClass": true, "cost": 3, "randomToBoard": true
         }))),
         (1, 0),
         "不限牌型但写了禁配"
@@ -1814,13 +2006,13 @@ fn colossal_coverage_sees_through_branches_and_skips_explicit_pools() {
     );
     assert_eq!(
         colossal_coverage(&f(serde_json::json!({
-            "anyClass": true, "cost": 9, "type": "MINION", "excludeSelf": false, "excludeMechanic": "COLOSSAL"
+            "anyClass": true, "cost": 9, "type": "MINION", "excludeSelf": false, "randomToBoard": true
         }))),
         (1, 0)
     );
     assert_eq!(
         colossal_coverage(&f(serde_json::json!({ "branches": [
-            { "label": "cost6", "filter": { "anyClass": true, "cost": 6, "type": "MINION", "excludeMechanic": "COLOSSAL" } },
+            { "label": "cost6", "filter": { "anyClass": true, "cost": 6, "type": "MINION", "randomToBoard": true } },
             { "label": "cost5", "filter": { "anyClass": true, "cost": 5, "type": "MINION" } },
             { "label": "spell", "filter": { "anyClass": true, "cost": 5, "type": "SPELL" } }
         ] }))),
@@ -1829,7 +2021,7 @@ fn colossal_coverage_sees_through_branches_and_skips_explicit_pools() {
     );
     assert_eq!(
         colossal_coverage(&f(serde_json::json!({
-            "anyClass": true, "excludeMechanic": "COLOSSAL",
+            "anyClass": true, "randomToBoard": true,
             "any": [{ "race": "BEAST", "type": "MINION" }, { "race": "DRAGON", "type": "MINION" }]
         }))),
         (2, 0),
@@ -1966,7 +2158,13 @@ fn every_highlight_branch_matches_a_collectible_card_or_the_exact_coin_set() {
     let table: serde_json::Value =
         serde_json::from_str(include_str!("../../hm-data/data/firestone-card-tags.json"))
             .expect("tag table");
-    let entries = table["builds"]["19.3.2@2026-11-07"]["cards"]
+    let build = hm_data::cards::db::PAST_SETS_BUILD.to_string();
+    let entries = table["builds"]
+        .as_object()
+        .expect("exact builds")
+        .values()
+        .find(|entry| entry["hsBuild"] == build.as_str())
+        .expect("exact highlight tags for the bundled build")["cards"]
         .as_object()
         .expect("exact entries");
     // Generated treasures can be held alongside collectible copy sources.
@@ -2017,7 +2215,8 @@ fn every_highlight_branch_matches_a_collectible_card_or_the_exact_coin_set() {
             card
         })
         .collect();
-    assert_eq!(coins.len(), 68);
+    assert_eq!(coins.len(), 69);
+    assert!(coins.iter().any(|c| c.id == "BE_COIN4"));
     let set = rules();
     let coin_rule = set
         .highlights()
@@ -2052,6 +2251,8 @@ fn every_highlight_branch_matches_a_collectible_card_or_the_exact_coin_set() {
             let fixed_token = match id.as_str() {
                 "CAP_401" | "CAP_406" | "CAP_406e" => Some("CAP_400t2t"),
                 "CAP_103" | "CAP_106" | "CAP_107" => Some("CAP_107t"),
+                "TIME_890" => Some("TIME_890t2"),
+                "TIME_890t2" => Some("TIME_890t"),
                 _ => None,
             };
             let exact_token = fixed_token.is_some_and(|token| {

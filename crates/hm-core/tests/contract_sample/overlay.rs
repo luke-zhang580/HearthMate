@@ -103,7 +103,6 @@ pub(super) fn opp_panel() -> OppPanelVM {
         secrets: Some(OppSecretsVM {
             title: ui_text("status.health.errors"),
             possible: Some(ui_text("status.health.errors")),
-            demo: false,
             float_ready: true,
         }),
         alerts: Some(vec![PanelAlertVM {

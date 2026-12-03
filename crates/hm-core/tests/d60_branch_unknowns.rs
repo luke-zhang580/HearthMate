@@ -56,6 +56,7 @@ const OPP_UNLISTED_DBF: i64 = 299;
 fn cards() -> Vec<CardData> {
     vec![
         card("TIME_432", 120_001, "纠缠宿命", 3, "SPELL", "PRIEST"),
+        card("DED_002", 65_583, "月光指引", 2, "SPELL", "DRUID"),
         // 追踪术：现有的单支 `source: deck` 池（"Discover a card from your deck"）
         card("DS1_184", 120_002, "追踪术", 1, "SPELL", "HUNTER"),
         card("HERO_09", 813, "安度因·乌瑞恩", 0, "HERO", "PRIEST"),
@@ -172,6 +173,242 @@ fn branch<'a>(vm: &'a DynamicRelatedVM, label: &str) -> &'a DynamicRelatedBranch
         .iter()
         .find(|b| b.label == label)
         .unwrap_or_else(|| panic!("缺 {label} 支：{:?}", vm.branches))
+}
+
+#[test]
+fn intertwined_fate_records_both_copies_and_keeps_each_casts_deck_snapshot() {
+    use hm_core::test_support::scenario::{parse, power};
+
+    let mut t = tracker();
+    import_my_deck(&mut t);
+    let mut p = begin(&mut t, &format!("{DEAL} 80:TIME_432:2:HAND"));
+    import_opp_deck(&mut t);
+    let mut meta = Vec::new();
+    for line in [
+        "BuildNumber=258741",
+        "GameType=GT_RANKED",
+        "FormatType=FT_STANDARD",
+        "PlayerID=2, PlayerName=Bob#222",
+    ] {
+        parse(&mut p, &mut meta, "Game", line);
+    }
+    t.feed_power_events(&meta, false, true);
+    power(
+        &mut p,
+        &mut t,
+        "@1 TURN=4\n@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n>PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n",
+        1,
+    );
+    for (choice, entity) in [(3, 91), (4, 92)] {
+        power(
+            &mut p,
+            &mut t,
+            &format!("+{entity}\n:p=2\n:z=SETASIDE\n"),
+            1,
+        );
+        let mut events = Vec::new();
+        let option = format!(
+            "Entities[0]=[entityName=UNKNOWN ENTITY id={entity} zone=SETASIDE zonePos=0 cardId= player=2]"
+        );
+        for (channel, line) in [
+            ("EntityChoices", format!("id={choice} Player=Bob#222 TaskList=1 ChoiceType=GENERAL CountMin=1 CountMax=1")),
+            ("EntityChoices", "Source=[entityName=Intertwined Fate id=80 zone=PLAY zonePos=0 cardId=TIME_432 player=2]".into()),
+            ("EntityChoices", option.clone()),
+            ("EntitiesChosen", format!("id={choice} Player=Bob#222 EntitiesCount=1")),
+            ("EntitiesChosen", option),
+        ] {
+            parse(&mut p, &mut events, channel, &line);
+        }
+        t.feed_power_events(&events, false, true);
+        power(
+            &mut p,
+            &mut t,
+            &format!("@{entity} 385=80\n@{entity} z=HAND\n"),
+            1,
+        );
+    }
+    power(&mut p, &mut t, ".\n@80 z=GRAVEYARD\n.\n", 1);
+
+    let row_query = CardQueryContext {
+        side: MatchSide::Opp,
+        entity_id: None,
+        match_started_at: t.match_started_at().expect("match in progress"),
+    };
+    let slot = |t: &Tracker, entity| {
+        let query = CardQueryContext {
+            entity_id: Some(entity),
+            ..row_query.clone()
+        };
+        let detail = t.card_related_context("TIME_432", Some(&query));
+        assert!(
+            detail.entity_pool_confirmed,
+            "unbound copy {entity}: {detail:?}"
+        );
+        let actual = detail.dynamic.unwrap();
+        assert!(actual.branches.is_none());
+        actual
+    };
+    let own = slot(&t, 91);
+    let enemy = slot(&t, 92);
+    assert_eq!(own.pool_source, Some(PoolSource::Deck));
+    assert_eq!(ids(&own.cards), ["OPP_LOC", "OPP_M", "OPP_HERO"]);
+    assert_eq!(enemy.pool_source, Some(PoolSource::OppDeck));
+    assert_eq!(ids(&enemy.cards), ["MY_S", "MY_M", "MY_LOC", "MY_HERO"]);
+    let copies: Vec<_> = t
+        .opp_vm()
+        .hand
+        .into_iter()
+        .filter(|card| [91, 92].contains(&card.entity_id))
+        .collect();
+    assert_eq!(copies.len(), 2);
+    assert!(copies
+        .iter()
+        .all(|card| card.live_creator_pool == Some(true)));
+
+    // Leaving the deck later won't change either the original row or this hand slot.
+    power(
+        &mut p,
+        &mut t,
+        "@11 z=HAND\n~11 MY_S\n:p=1\n:t=S\n:z=HAND\n@1 STEP=MAIN_ACTION\n",
+        1,
+    );
+    let after_draw = slot(&t, 92);
+    assert_eq!(after_draw, enemy);
+    let played = t.opponent_row_details("TIME_432", Some(&row_query));
+    assert_eq!(
+        ids(&branch(played.dynamic.as_ref().unwrap(), "opp").cards),
+        ids(&enemy.cards)
+    );
+    assert!(played.discover_selected.is_empty());
+    power(
+        &mut p,
+        &mut t,
+        "~92 MY_S\n:p=2\n:t=S\n:z=HAND\n:385=80\n@1 STEP=MAIN_ACTION\n",
+        1,
+    );
+    let played = t.opponent_row_details("TIME_432", Some(&row_query));
+    assert_eq!(ids(&played.discover_selected), ["MY_S"]);
+}
+
+#[test]
+fn moonlit_guidance_binds_the_original_draw_to_the_selected_copy_and_cast() {
+    use hm_core::events::{HandDiscoveryKind, PowerEvent};
+    use hm_core::test_support::scenario::{parse, power};
+
+    let mut t = tracker();
+    let mut p = begin(&mut t, &format!("{DEAL} 80:DED_002:2:HAND 83:OPP_M:2:HAND"));
+    import_opp_deck(&mut t);
+    let mut meta = Vec::new();
+    for line in [
+        "BuildNumber=258741",
+        "GameType=GT_RANKED",
+        "FormatType=FT_WILD",
+        "PlayerID=2, PlayerName=Bob#222",
+    ] {
+        parse(&mut p, &mut meta, "Game", line);
+    }
+    t.feed_power_events(&meta, false, true);
+    power(
+        &mut p,
+        &mut t,
+        "@1 TURN=4\n@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n>PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n+91\n:p=2\n:z=SETASIDE\n",
+        1,
+    );
+    let option =
+        "Entities[0]=[entityName=UNKNOWN ENTITY id=91 zone=SETASIDE zonePos=0 cardId= player=2]";
+    let mut choices = Vec::new();
+    for (channel, line) in [
+        ("EntityChoices", "id=3 Player=Bob#222 TaskList=1 ChoiceType=GENERAL CountMin=1 CountMax=1"),
+        ("EntityChoices", "Source=[entityName=Moonlit Guidance id=80 zone=PLAY zonePos=0 cardId=DED_002 player=2]"),
+        ("EntityChoices", option),
+        ("EntitiesChosen", "id=3 Player=Bob#222 EntitiesCount=1"),
+        ("EntitiesChosen", option),
+    ] {
+        parse(&mut p, &mut choices, channel, line);
+    }
+    t.feed_power_events(&choices, false, true);
+    let selection = power(
+        &mut p,
+        &mut t,
+        "@91 z=HAND\n@91 385=80\n+93 DED_002e\n:p=2\n:t=ENCHANTMENT\n:z=SETASIDE\n:ATTACHED=3\n:CREATOR=80\n:TAG_ONE_TURN_EFFECT=1\n@93 z=PLAY\n@93 TAG_SCRIPT_DATA_NUM_1=91\n@93 TAG_SCRIPT_DATA_NUM_2=21\n.\n@80 z=GRAVEYARD\n.\n",
+        1,
+    );
+    let selected_at = selection
+        .iter()
+        .find_map(|event| match event {
+            PowerEvent::HandDiscoveryResult {
+                source: 80,
+                play_seq,
+                cards,
+                ..
+            } if cards.iter().any(|card| {
+                card.entity_id == 91
+                    && card.card_id.is_none()
+                    && card.kind == HandDiscoveryKind::Selected
+            }) =>
+            {
+                Some(*play_seq)
+            }
+            _ => None,
+        })
+        .expect("the selected copy actually entered hand");
+    let query = CardQueryContext {
+        side: MatchSide::Opp,
+        entity_id: None,
+        match_started_at: t.match_started_at().expect("match in progress"),
+    };
+    let row = |t: &Tracker| t.opponent_row_details("DED_002", Some(&query));
+    let slot = t.card_related_context(
+        "DED_002",
+        Some(&CardQueryContext {
+            entity_id: Some(91),
+            ..query.clone()
+        }),
+    );
+    assert!(slot.entity_pool_confirmed);
+    assert_eq!(slot.dynamic, row(&t).dynamic);
+    let wrong_card = power(
+        &mut p,
+        &mut t,
+        ">PLAY 83 0\n@83 z=PLAY\n>TRIGGER 93 0\n@22 z=HAND\n.\n.\n",
+        1,
+    );
+    assert!(wrong_card
+        .iter()
+        .all(|event| !matches!(event, PowerEvent::HandDiscoveryResult { .. })));
+    assert!(row(&t).followup_discovers.is_empty());
+    let draw = power(
+        &mut p,
+        &mut t,
+        ">PLAY 91 0\n~91 OPP_M\n:p=2\n:t=M\n:z=HAND\n@91 z=PLAY\n>TRIGGER 93 0\n@21 z=HAND\n@93 z=GRAVEYARD\n.\n.\n",
+        1,
+    );
+    assert!(draw.iter().any(|event| matches!(event,
+        PowerEvent::HandDiscoveryResult { source: 80, play_seq, controller: 2, cards, .. }
+        if *play_seq == selected_at && matches!(cards.as_slice(), [card]
+            if card.entity_id == 21 && card.kind == HandDiscoveryKind::DrawnOriginal && card.card_id.is_none())
+    )));
+    let observed = row(&t);
+    assert_eq!(ids(&observed.discover_selected), ["OPP_M"]);
+    let [drawn] = observed.followup_discovers.as_slice() else {
+        panic!(
+            "expected one original draw: {:?}",
+            observed.followup_discovers
+        );
+    };
+    assert_eq!(drawn.kind, DynamicRelatedKind::Drawpool);
+    assert_eq!(drawn.pool_source, Some(PoolSource::Deck));
+    assert_eq!(drawn.unknown_count, Some(1));
+    power(
+        &mut p,
+        &mut t,
+        "~21 OPP_M\n:p=2\n:t=M\n:z=HAND\n@1 STEP=MAIN_ACTION\n",
+        1,
+    );
+    let revealed = row(&t);
+    assert_eq!(ids(&revealed.discover_selected), ["OPP_M"]);
+    assert_eq!(ids(&revealed.followup_discovers[0].cards), ["OPP_M"]);
+    assert_eq!(revealed.followup_discovers[0].unknown_count, None);
 }
 
 /* ───────────────────────────── 断言 ───────────────────────────── */

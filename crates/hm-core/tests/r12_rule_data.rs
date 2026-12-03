@@ -188,10 +188,161 @@ fn ids(t: &Tracker, query: &str) -> Option<Vec<String>> {
     })
 }
 
+#[test]
+fn random_spell_sources_do_not_cast_themselves_when_the_card_has_that_restriction() {
+    let tracker = tracker_with([
+        card("REV_365", 78_509, 10, "SPELL", "DRUID"),
+        card("CORE_REV_365", 118_100, 10, "SPELL", "DRUID"),
+        card("ULD_216", 53_442, 10, "SPELL", "MAGE"),
+        card("TOY_372", 103_270, 7, "SPELL", "MAGE"),
+        card("OG_134", 38_505, 10, "MINION", "NEUTRAL"),
+    ]);
+
+    for source in ["REV_365", "CORE_REV_365"] {
+        assert_eq!(ids(&tracker, source), want(&["S_NATURE_DRUID"]));
+    }
+    let puzzle_box = ids(&tracker, "ULD_216").expect("Puzzle Box spell candidates");
+    assert!(!puzzle_box.iter().any(|id| id == "ULD_216"));
+    assert!(puzzle_box.iter().any(|id| id == "REV_365"));
+    assert!(puzzle_box.iter().any(|id| id == "TOY_372"));
+    assert!(puzzle_box.iter().any(|id| id == "S_MAGE_3"));
+
+    let yogg = ids(&tracker, "OG_134").expect("Yogg-Saron spell candidates");
+    assert!(yogg.iter().any(|id| id == "ULD_216"));
+    assert!(yogg.iter().any(|id| id == "REV_365"));
+}
+
+#[test]
+fn resort_valet_uses_the_latest_released_set_for_the_source_side() {
+    use hm_contract::types::MatchSide;
+
+    let printing = |id, dbf, class, set: &str| CardData {
+        set: Some(set.into()),
+        ..card(id, dbf, 4, "MINION", class)
+    };
+    let mut tracker = tracker_with([
+        printing("VAC_432", 107851, "NEUTRAL", "ISLAND_VACATION"),
+        printing("BE_169", 130027, "NEUTRAL", "BE"),
+        printing("BE_150", 129872, "MAGE", "BE"),
+        printing("BE_196", 130092, "PRIEST", "BE"),
+        printing("TIME_430", 120458, "NEUTRAL", "TIME_TRAVEL"),
+    ]);
+    let ids_for = |tracker: &Tracker, side| {
+        tracker
+            .dynamic_related_for("VAC_432", side, None)
+            .map(|pool| {
+                pool.cards
+                    .into_iter()
+                    .map(|card| card.card_id)
+                    .collect::<Vec<_>>()
+            })
+    };
+    for build in [
+        None,
+        Some(254_477),
+        Some(255_790),
+        Some(258_741),
+        Some(259_000),
+    ] {
+        tracker.on_power(&PowerEvent::GameMeta {
+            build_number: build,
+            game_type: Some("GT_RANKED".into()),
+            format_type: Some("FT_WILD".into()),
+            scenario_id: None,
+        });
+        if matches!(build, Some(255_790 | 258_741)) {
+            assert_eq!(
+                ids_for(&tracker, MatchSide::Me).unwrap(),
+                ["BE_150", "BE_169"]
+            );
+            assert_eq!(
+                ids_for(&tracker, MatchSide::Opp).unwrap(),
+                ["BE_169", "BE_196"]
+            );
+        } else {
+            assert!(ids_for(&tracker, MatchSide::Me).is_none());
+            assert!(ids_for(&tracker, MatchSide::Opp).is_none());
+        }
+    }
+}
+
 fn want(list: &[&str]) -> Option<Vec<String>> {
     let mut v: Vec<String> = list.iter().map(|s| (*s).to_owned()).collect();
     v.sort();
     Some(v)
+}
+
+#[test]
+fn deja_vu_discover_preserves_the_only_assembled_option_and_its_hand_entity() {
+    let mut tracker = tracker_with([
+        card("TIME_039", 120647, 1, "SPELL", "ROGUE"),
+        card("CORE_SW_072", 102221, 3, "MINION", "NEUTRAL"),
+        card("BE_749", 131157, 5, "MINION", "NEUTRAL"),
+    ]);
+    let mut parser = hm_core::log::power::PowerLogParser::new();
+    tracker.feed_power_events(&scenario::ranked_header(&mut parser), false, true);
+    scenario::power(
+        &mut parser,
+        &mut tracker,
+        "@1 STEP=MAIN_READY\n@1 TURN=3\n@2 CURRENT_PLAYER=1\n@1 STEP=MAIN_ACTION\n\
+         +60 TIME_039\n:t=S\n:p=1\n:z=HAND\n:COST=1\n\
+         +70 CORE_SW_072\n:t=M\n:p=2\n:z=HAND\n:COST=3\n:ASSEMBLED_MINION=1\n\
+         :CRAFTABLE_FIRST_HALF_DBID=102221\n:CRAFTABLE_SECOND_HALF_DBID=131157\n\
+         >PLAY 60 0\n@60 z=PLAY\n>POWER 60 0\n\
+         +71 CORE_SW_072\n:t=M\n:p=1\n:z=SETASIDE\n:COST=3\n:CREATOR=60\n\
+         :COPIED_FROM_ENTITY_ID=70\n:ASSEMBLED_MINION=1\n\
+         :CRAFTABLE_FIRST_HALF_DBID=102221\n:CRAFTABLE_SECOND_HALF_DBID=131157\n\
+         @1 STEP=MAIN_ACTION",
+        1,
+    );
+
+    assert_eq!(tracker.opp_vm().hand.len(), 1);
+    let mut events = Vec::new();
+    for line in [
+        "id=3 Player=Alice#111 TaskList=1 ChoiceType=GENERAL CountMin=1 CountMax=1",
+        "Source=60",
+        "Entities[0]=71",
+    ] {
+        scenario::parse(&mut parser, &mut events, "EntityChoices", line);
+    }
+    tracker.feed_power_events(&events, false, true);
+    let offer = tracker
+        .discover_vm()
+        .expect("single visible discover option");
+    let [row] = offer.cards.as_slice() else {
+        panic!("expected the sole copied entity: {:?}", offer.cards);
+    };
+    assert_eq!((row.entity_id, row.card_id.as_str()), (71, "CORE_SW_072"));
+    assert_eq!(row.assemble_half, None);
+    assert_eq!(row.name, "CORE_SW_072 · BE_749");
+    let assembled = row.assemble.as_ref().expect("both completed halves");
+    assert!(assembled.en[0].contains("Tradeable"));
+    assert!(assembled.en[1].contains("Attack"));
+    assert!(assembled.zh[0].contains("可交易"));
+    assert!(assembled.zh[1].contains("攻击力"));
+
+    events.clear();
+    for line in ["id=3 Player=Alice#111 EntitiesCount=1", "Entities[0]=71"] {
+        scenario::parse(&mut parser, &mut events, "EntitiesChosen", line);
+    }
+    tracker.feed_power_events(&events, false, true);
+    scenario::power(
+        &mut parser,
+        &mut tracker,
+        "@71 DISPLAYED_CREATOR=60\n@71 z=HAND\n.\n.\n@60 z=GRAVEYARD",
+        1,
+    );
+    assert!(tracker.discover_vm().is_none());
+    assert_eq!(
+        tracker.cs.my_hand.get(&71).map(String::as_str),
+        Some("CORE_SW_072")
+    );
+    assert_eq!(tracker.cs.assembled.get(&71), Some(&[102221, 131157]));
+    assert!(tracker
+        .opp_vm()
+        .hand
+        .iter()
+        .any(|card| card.entity_id == 70));
 }
 
 #[test]
@@ -351,6 +502,86 @@ fn opponent_choose_one_pool_follows_the_latest_play_option() {
 
 #[test]
 fn alarashi_changes_only_the_hand_entities_transformed_in_its_battlecry() {
+    assert_alarashi_hand_transforms(&["POWER"], "EX1_310");
+    assert_alarashi_hand_transforms(&["TRIGGER"], "EDR_493");
+    assert_alarashi_hand_transforms(&["POWER", "TRIGGER"], "EDR_493");
+}
+
+#[test]
+fn alarashi_details_report_only_stats_observed_in_the_transform_definition() {
+    use hm_contract::types::{CardQueryContext, MatchSide};
+
+    let mut felhound = card("EDR_891", 114497, 5, "MINION", "DEMONHUNTER");
+    felhound.attack = Some(5);
+    felhound.health = Some(3);
+    let mut alarashi = card("EDR_493", 115928, 5, "MINION", "DEMONHUNTER");
+    alarashi.attack = Some(5);
+    alarashi.health = Some(5);
+    let mut wheel = card("TOY_914", 104854, 8, "MINION", "WARLOCK");
+    wheel.attack = Some(4);
+    wheel.health = Some(4);
+    let mut t = tracker_with([alarashi, felhound, wheel]);
+    let mut p = hm_core::log::power::PowerLogParser::new();
+    for event in scenario::ranked_header(&mut p) {
+        t.on_power(&event);
+    }
+    scenario::power(
+        &mut p,
+        &mut t,
+        "\
++90 EDR_493\n:p=2\n:t=M\n:z=HAND\n\
++70\n:p=2\n:t=M\n:z=DECK\n+71\n:p=2\n:t=M\n:z=DECK\n+72\n:p=2\n:t=M\n:z=DECK\n\
+@1 STEP=MAIN_READY\n@1 TURN=4\n@3 CURRENT_PLAYER=1\n\
+@70 z=HAND\n@70 COST=7\n@71 z=HAND\n@71 COST=2\n@71 ATK=9\n@71 HEALTH=9\n\
+@72 z=HAND\n@72 COST=1\n\
+>PLAY 90 0\n@90 z=PLAY\n>POWER 90 0\n\
+!70 EDR_891\n:t=M\n:ATK=4\n:HEALTH=20\n!71 EDR_493\n!72 TOY_914\n:t=M\n:ATK=0\n\
+.\n.\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    assert_eq!(t.cs.hand_attack.get(&70), Some(&4));
+    assert_eq!(t.cs.hand_attack.get(&71), Some(&9));
+    assert_eq!(t.cs.hand_attack.get(&72), Some(&0));
+    let query = CardQueryContext {
+        side: MatchSide::Opp,
+        entity_id: None,
+        match_started_at: t.match_started_at().expect("ranked scenario has a match"),
+    };
+    assert!(t
+        .opponent_row_details("EDR_493", Some(&query))
+        .played_reveals
+        .is_empty());
+    scenario::power(
+        &mut p,
+        &mut t,
+        "~70 EDR_891\n:t=M\n:ATK=9\n:HEALTH=9\n~71 EDR_493\n~72 TOY_914\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    let forms = t
+        .opponent_row_details("EDR_493", Some(&query))
+        .played_reveals;
+    let observed: Vec<_> = forms
+        .iter()
+        .map(|card| {
+            (
+                card.card_id.as_str(),
+                card.retained_cost,
+                card.attack,
+                card.health,
+            )
+        })
+        .collect();
+    assert_eq!(
+        observed,
+        [
+            ("EDR_891", Some(7), Some(4), Some(20)),
+            ("EDR_493", Some(2), None, None),
+            ("TOY_914", Some(1), Some(0), None),
+        ]
+    );
+}
+
+fn assert_alarashi_hand_transforms(blocks: &[&str], result: &str) {
     use hm_contract::types::{CardQueryContext, MatchSide};
     let mut t = tracker_with([
         card("EDR_493", 115928, 5, "MINION", "DEMONHUNTER"),
@@ -362,18 +593,26 @@ fn alarashi_changes_only_the_hand_entities_transformed_in_its_battlecry() {
     }
     let setup = "+90 EDR_493\n:p=2\n:t=M\n:z=HAND\n+91 CS2_182\n:p=2\n:t=M\n:z=PLAY\n+70\n:p=2\n:z=DECK\n+71\n:p=2\n:z=DECK\n+72\n:p=2\n:z=DECK\n@1 STEP=MAIN_READY\n@1 TURN=4\n@3 CURRENT_PLAYER=1\n@70 z=HAND\n@71 z=HAND\n@72 z=HAND";
     scenario::power(&mut parser, &mut t, setup, 1);
+    let opening = blocks
+        .iter()
+        .map(|block| format!(">{block} 90 0\n"))
+        .collect::<String>();
+    let closing = ".\n".repeat(blocks.len());
     scenario::power(&mut parser, &mut t,
-        "@71 COST=2\n>PLAY 90 0\n@90 z=PLAY\n>POWER 90 0\n!70 \n!71 EX1_310\n~71 EX1_310\n>TRIGGER 91 0\n!72 \n.\n.\n.\n@1 STEP=MAIN_ACTION", 1);
+        &format!("@71 COST=2\n>PLAY 90 0\n@90 z=PLAY\n{opening}!70 \n!71 {result}\n~71 {result}\n>TRIGGER 91 0\n!72 \n.\n{closing}.\n@1 STEP=MAIN_ACTION"), 1);
     let hand = t.opp_vm().hand;
     for (entity, source) in [(70, Some("EDR_493")), (71, Some("EDR_493")), (72, None)] {
-        let slot = hand.iter().find(|card| card.entity_id == entity).unwrap();
+        let slot = hand
+            .iter()
+            .find(|card| card.entity_id == entity)
+            .expect("transformed slot stays in the opponent's hand");
         assert_eq!(slot.shifting_source_card_id.as_deref(), source);
         assert!(slot.card_id.is_none());
     }
     let row = CardQueryContext {
         side: MatchSide::Opp,
         entity_id: None,
-        match_started_at: t.match_started_at().unwrap(),
+        match_started_at: t.match_started_at().expect("ranked scenario has a match"),
     };
     assert!(t
         .opponent_row_details("EDR_493", Some(&row))
@@ -382,7 +621,7 @@ fn alarashi_changes_only_the_hand_entities_transformed_in_its_battlecry() {
     scenario::power(
         &mut parser,
         &mut t,
-        ">TRIGGER 91 0\n!70 \n.\n~71 EX1_310\n@1 STEP=MAIN_ACTION",
+        &format!(">TRIGGER 91 0\n!70 \n.\n~71 {result}\n@1 STEP=MAIN_ACTION"),
         1,
     );
     let hand = t.opp_vm().hand;
@@ -392,15 +631,16 @@ fn alarashi_changes_only_the_hand_entities_transformed_in_its_battlecry() {
     assert_eq!(
         hand.iter()
             .find(|slot| slot.entity_id == 71)
-            .unwrap()
+            .expect("revealed slot stays in the opponent's hand")
             .card_id
             .as_deref(),
-        Some("EX1_310")
+        Some(result)
     );
     let revealed = t.opponent_row_details("EDR_493", Some(&row)).played_reveals;
     assert_eq!(revealed.len(), 1);
-    assert_eq!(revealed[0].card_id, "EX1_310");
+    assert_eq!(revealed[0].card_id, result);
     assert_eq!(revealed[0].retained_cost, Some(2));
+    assert!(revealed[0].unconfirmed_self_candidate.is_none());
 }
 
 #[test]
@@ -495,6 +735,190 @@ fn alarashi_records_public_hand_exits_without_requiring_a_play() {
         .played
         .iter()
         .all(|row| !matches!(row.card_id.as_str(), "EDR_421" | "TOY_914")));
+}
+
+#[test]
+fn researcher_excludes_only_its_controllers_active_secrets_at_that_play() {
+    use hm_contract::types::{CardQueryContext, MatchSide};
+
+    let mut t = tracker_with([
+        card("WW_432", 101939, 4, "MINION", "MAGE"),
+        with_mechanic(card("EX1_287", 113, 3, "SPELL", "MAGE"), "SECRET"),
+        with_mechanic(card("EX1_289", 621, 3, "SPELL", "MAGE"), "SECRET"),
+    ]);
+    let mut p = hm_core::log::power::PowerLogParser::new();
+    for event in scenario::ranked_header(&mut p) {
+        t.on_power(&event);
+    }
+    let build = |t: &mut Tracker, n| {
+        t.on_power(&PowerEvent::GameMeta {
+            build_number: Some(n),
+            game_type: Some("GT_RANKED".into()),
+            format_type: Some("FT_WILD".into()),
+            scenario_id: None,
+        })
+    };
+    build(&mut t, 189384);
+    run!(p, t, 1; "@1 STEP=MAIN_READY\n@1 TURN=6\n@2 CURRENT_EXCAVATE_TIER=2\n@3 CURRENT_EXCAVATE_TIER=2\n+50 WW_432\n:p=2\n:t=M\n:z=HAND\n+51 WW_432\n:p=1\n:t=M\n:z=HAND\n+52 WW_432\n:p=2\n:t=M\n:z=HAND\n+60 EX1_287\n:p=2\n:t=S\n:z=SECRET\n+61 EX1_289\n:p=1\n:t=S\n:z=SECRET\n+62\n:p=2\n:z=SECRET\n@1 STEP=MAIN_ACTION");
+    let pool = |t: &Tracker, side, entity_id| {
+        t.card_related_context(
+            "WW_432",
+            Some(&CardQueryContext {
+                side,
+                entity_id,
+                match_started_at: t.match_started_at().unwrap(),
+            }),
+        )
+        .dynamic
+        .into_iter()
+        .flat_map(|p| p.cards)
+        .map(|c| c.card_id)
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(pool(&t, MatchSide::Opp, Some(50)).len(), 2);
+    build(&mut t, 256589);
+    assert_eq!(pool(&t, MatchSide::Opp, Some(50)), ["EX1_289"]);
+    assert_eq!(pool(&t, MatchSide::Me, Some(51)), ["EX1_287"]);
+    run!(p, t, 1; ">PLAY 50 0\n@50 z=PLAY\n>POWER 50 0\n+63 EX1_289\n:p=2\n:t=S\n:CREATOR=50\n:z=SECRET\n.\n.\n@60 z=GRAVEYARD\n@1 STEP=MAIN_ACTION");
+    assert_eq!(pool(&t, MatchSide::Opp, None), ["EX1_289"]);
+    assert_eq!(pool(&t, MatchSide::Opp, Some(52)), ["EX1_287"]);
+    // An objective and three unidentified secret-zone cards still take slots.
+    run!(p, t, 1; "+64 AV_147\n:p=2\n:t=S\n:z=SECRET\n+65\n:p=2\n:z=SECRET\n+66\n:p=2\n:z=SECRET\n@1 STEP=MAIN_ACTION");
+    assert!(pool(&t, MatchSide::Opp, Some(52)).is_empty());
+    assert_eq!(pool(&t, MatchSide::Me, Some(51)), ["EX1_287"]);
+    run!(p, t, 1; "@66 z=GRAVEYARD\n@1 STEP=MAIN_ACTION");
+    assert_eq!(pool(&t, MatchSide::Opp, Some(52)), ["EX1_287"]);
+    run!(p, t, 1; ">PLAY 52 0\n@52 z=PLAY\n.\n@1 STEP=MAIN_ACTION");
+    assert_eq!(pool(&t, MatchSide::Opp, None), ["EX1_287"]);
+}
+
+#[test]
+fn saddle_up_binds_the_pool_to_the_carrier_and_the_summons_to_the_spell() {
+    use hm_contract::types::{CardQueryContext, MatchSide};
+
+    let mut t = tracker_with([
+        card("WW_812", 100178, 3, "SPELL", "HUNTER"),
+        token("WW_812e", 100190, 0, "ENCHANTMENT", "HUNTER"),
+        with_race(card("TSC_632", 72417, 1, "MINION", "NEUTRAL"), "BEAST"),
+        with_race(card("RLK_711", 80663, 2, "MINION", "DEATHKNIGHT"), "BEAST"),
+    ]);
+    let mut p = hm_core::log::power::PowerLogParser::new();
+    for event in scenario::ranked_header(&mut p) {
+        t.on_power(&event);
+    }
+    t.on_power(&PowerEvent::GameMeta {
+        build_number: Some(256589),
+        game_type: Some("GT_RANKED".into()),
+        format_type: Some("FT_WILD".into()),
+        scenario_id: None,
+    });
+    scenario::power(&mut p, &mut t,
+        "@1 STEP=MAIN_READY\n@1 TURN=5\n+40 WW_812\n:p=2\n:t=S\n:z=HAND\n+41 TSC_632\n:p=2\n:t=M\n:z=PLAY\n+42 TSC_632\n:p=2\n:t=M\n:z=PLAY\n>PLAY 40 0\n@40 z=PLAY\n>POWER 40 0\n+50 WW_812e\n:p=2\n:t=ENCHANTMENT\n:CREATOR=40\n:ATTACHED=41\n:z=PLAY\n.\n@40 z=GRAVEYARD\n.\n@1 STEP=MAIN_ACTION", 1);
+    let q = CardQueryContext {
+        side: MatchSide::Opp,
+        entity_id: None,
+        match_started_at: t.match_started_at().unwrap(),
+    };
+    let preview = |t: &Tracker, entity_id| {
+        t.card_related_context(
+            "TSC_632",
+            Some(&CardQueryContext {
+                entity_id: Some(entity_id),
+                ..q.clone()
+            }),
+        )
+        .followup_discovers
+        .into_iter()
+        .any(|p| {
+            p.title_key.as_deref() == Some("pop.saddleUpBeasts")
+                && p.cards.iter().any(|c| c.card_id == "RLK_711")
+        })
+    };
+    assert!(preview(&t, 41));
+    assert!(!preview(&t, 42));
+    let grant = |p: &mut hm_core::log::power::PowerLogParser, t: &mut Tracker, enchant| {
+        scenario::power(p, t, &format!("+{enchant} WW_812e\n:p=2\n:t=ENCHANTMENT\n:CREATOR=40\n:ATTACHED=42\n:z=PLAY\n@1 STEP=MAIN_ACTION"), 1);
+    };
+    grant(&mut p, &mut t, 51);
+    assert!(preview(&t, 42));
+    scenario::power(&mut p, &mut t, "@42 SILENCED=1\n@1 STEP=MAIN_ACTION", 1);
+    assert!(!preview(&t, 42));
+    grant(&mut p, &mut t, 52);
+    grant(&mut p, &mut t, 53);
+    scenario::power(&mut p, &mut t, "@52 ATTACHED=0\n@1 STEP=MAIN_ACTION", 1);
+    assert!(preview(&t, 42));
+    scenario::power(&mut p, &mut t, "@53 ATTACHED=0\n@1 STEP=MAIN_ACTION", 1);
+    assert!(!preview(&t, 42));
+    grant(&mut p, &mut t, 54);
+    scenario::power(
+        &mut p,
+        &mut t,
+        "@42 z=HAND\n@42 z=PLAY\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    assert!(!preview(&t, 42));
+    grant(&mut p, &mut t, 55);
+    assert!(preview(&t, 42));
+    scenario::power(
+        &mut p,
+        &mut t,
+        "!42 RLK_711\n!42 TSC_632\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    assert!(!preview(&t, 42));
+    assert!(preview(&t, 41));
+    scenario::power(&mut p, &mut t,
+        "@41 z=GRAVEYARD\n>TRIGGER 50 0\n+60 RLK_711\n:p=2\n:t=M\n:CREATOR=41\n:z=PLAY\n+61 RLK_711\n:p=2\n:t=M\n:CREATOR=42\n:z=PLAY\n+62 TSC_632\n:p=2\n:t=M\n:CREATOR=50\n:DISPLAYED_CREATOR=42\n:z=PLAY\n.\n>TRIGGER 41 0\n+63 TSC_632\n:p=2\n:t=M\n:CREATOR=41\n:z=PLAY\n.\n@50 z=GRAVEYARD\n@1 STEP=MAIN_ACTION", 1);
+    assert!(!preview(&t, 41));
+    let summons = t.opponent_row_details("WW_812", Some(&q)).later_summons;
+    assert_eq!(
+        summons
+            .iter()
+            .map(|c| c.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["RLK_711"]
+    );
+}
+
+#[test]
+fn opposing_triggers_give_visible_cards_to_our_hand() {
+    use hm_contract::types::{CardQueryContext, MatchSide};
+
+    let mut tracker = tracker_with([
+        token("ETC_098t", 94860, 2, "MINION", "NEUTRAL"),
+        card("ETC_813", 90781, 3, "WEAPON", "SHAMAN"),
+        card("BE_997", 132135, 2, "MINION", "NEUTRAL"),
+    ]);
+    let mut parser = hm_core::log::power::PowerLogParser::new();
+    for event in scenario::ranked_header(&mut parser) {
+        tracker.on_power(&event);
+    }
+    scenario::power(&mut parser, &mut tracker,
+        "@1 STEP=MAIN_READY\n@1 TURN=4\n+45 ETC_098t\n:p=2\n:t=M\n:z=PLAY\n+46 BE_997\n:p=2\n:t=M\n:z=PLAY\n+47 ETC_098t\n:p=1\n:t=M\n:z=PLAY\n@1 STEP=MAIN_ACTION", 1);
+    let q = CardQueryContext {
+        side: MatchSide::Opp,
+        entity_id: None,
+        match_started_at: tracker.match_started_at().unwrap(),
+    };
+    let gifts = |t: &Tracker, id: &str| {
+        t.opponent_row_details(id, Some(&q))
+            .trigger_gifts
+            .into_iter()
+            .map(|card| card.card_id)
+            .collect::<Vec<_>>()
+    };
+    scenario::power(&mut parser, &mut tracker,
+        ">TRIGGER 45 0\n+80 ETC_813\n:p=1\n:CREATOR=45\n:z=HAND\n+81 S_PRIEST_5\n:p=1\n:CREATOR=45\n:z=HAND\n+82 ETC_813\n:p=1\n:CREATOR=47\n:z=HAND\n.\n>TRIGGER 46 0\n+83 S_PRIEST_5\n:p=1\n:CREATOR=46\n:z=HAND\n.\n>TRIGGER 47 0\n+84 ETC_813\n:p=1\n:CREATOR=47\n:z=HAND\n.\n@1 STEP=MAIN_ACTION", 1);
+    assert_eq!(gifts(&tracker, "ETC_098t"), ["ETC_813"]);
+    assert_eq!(gifts(&tracker, "BE_997"), ["S_PRIEST_5"]);
+    scenario::power(
+        &mut parser,
+        &mut tracker,
+        "@80 DISPLAYED_CREATOR=47\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    assert!(gifts(&tracker, "ETC_098t").is_empty());
+    assert_eq!(gifts(&tracker, "BE_997"), ["S_PRIEST_5"]);
 }
 
 #[test]
@@ -896,6 +1320,308 @@ fn hand_followup_discovers_bind_the_selected_copy_until_its_effect_ends() {
 }
 
 #[test]
+fn follow_the_ghosts_uses_the_exact_hand_attachment_for_one_turn() {
+    use hm_contract::types::MatchSide;
+
+    let mut tracker = tracker_with([
+        card("CAP_802", 127062, 2, "SPELL", "PRIEST"),
+        card("TOY_877", 105473, 4, "SPELL", "PRIEST"),
+        token("CAP_802t", 127063, 2, "MINION", "PRIEST"),
+        token("CAP_802e1", 132351, 0, "ENCHANTMENT", "PRIEST"),
+    ]);
+    let mut parser = scenario::game(&mut tracker, "41:TOY_877:1:HAND 42:TOY_877:1:HAND");
+    tracker.on_power(&PowerEvent::GameMeta {
+        build_number: Some(258741),
+        game_type: Some("GT_RANKED".into()),
+        format_type: Some("FT_STANDARD".into()),
+        scenario_id: None,
+    });
+    let pools = |tracker: &Tracker, entity, side| {
+        tracker
+            .card_related_context("TOY_877", Some(&scenario::ctx(side, Some(entity))))
+            .followup_discovers
+    };
+    scenario::power(
+        &mut parser,
+        &mut tracker,
+        "@1 TURN=3\n@2 CURRENT_PLAYER=1\n@3 CURRENT_PLAYER=0\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    assert!(pools(&tracker, 41, MatchSide::Me).is_empty());
+    let grant = |parser: &mut _, tracker: &mut _, entity| {
+        scenario::power(parser, tracker,
+            &format!("+{entity} CAP_802e1\n:p=1\n:t=ENCHANTMENT\n:ATTACHED=41\n:z=PLAY\n@1 STEP=MAIN_ACTION"), 1);
+    };
+    grant(&mut parser, &mut tracker, 50);
+    let output = pools(&tracker, 41, MatchSide::Me);
+    assert_eq!(output.len(), 1);
+    assert_eq!(
+        output[0].title_key.as_deref(),
+        Some("pop.pool_summonMinion")
+    );
+    assert_eq!(output[0].cards.len(), 1);
+    assert_eq!(output[0].cards[0].card_id, "CAP_802t");
+    assert!(pools(&tracker, 42, MatchSide::Me).is_empty());
+    assert!(pools(&tracker, 41, MatchSide::Opp).is_empty());
+    scenario::power(
+        &mut parser,
+        &mut tracker,
+        "@1 TURN=5\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    assert!(pools(&tracker, 41, MatchSide::Me).is_empty());
+    grant(&mut parser, &mut tracker, 51);
+    assert_eq!(pools(&tracker, 41, MatchSide::Me).len(), 1);
+    scenario::power(
+        &mut parser,
+        &mut tracker,
+        "@51 ATTACHED=0\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    assert!(pools(&tracker, 41, MatchSide::Me).is_empty());
+    grant(&mut parser, &mut tracker, 52);
+    scenario::power(
+        &mut parser,
+        &mut tracker,
+        "@41 z=DECK\n@41 z=HAND\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    assert!(pools(&tracker, 41, MatchSide::Me).is_empty());
+}
+
+fn footsteps_match() -> (hm_core::log::power::PowerLogParser, Tracker) {
+    let mut tracker = tracker_with([
+        card("CAP_002", 127041, 1, "SPELL", "ROGUE"),
+        card("GVG_109", 99104, 2, "MINION", "NEUTRAL"),
+    ]);
+    let mut parser = hm_core::log::power::PowerLogParser::new();
+    for event in scenario::ranked_header(&mut parser) {
+        tracker.on_power(&event);
+    }
+    tracker.on_power(&PowerEvent::GameMeta {
+        build_number: Some(256589),
+        game_type: Some("GT_RANKED".into()),
+        format_type: Some("FT_WILD".into()),
+        scenario_id: None,
+    });
+    scenario::power(
+        &mut parser,
+        &mut tracker,
+        "+5 HERO_08\n:t=H\n:p=2\n:z=PLAY\n@3 HERO_ENTITY=5\n@1 STEP=MAIN_READY\n@1 TURN=4\n@3 CURRENT_PLAYER=1\n\
+         +45 CAP_002\n:p=2\n:z=GRAVEYARD\n+51 GVG_109\n:t=M\n:p=2\n:z=HAND\n+50 GVG_109\n:t=M\n:p=2\n:z=HAND\n\
+         >PLAY 50 0\n@50 z=PLAY\n>POWER 50 0\n\
+         +60 CAP_002e\n:p=2\n:t=ENCHANTMENT\n:ATTACHED=51\n:CREATOR=45\n:z=PLAY\n\
+         +70\n:p=2\n:z=HAND\n@70 DISPLAYED_CREATOR=50\n+71\n:p=2\n:z=HAND\n@71 DISPLAYED_CREATOR=50\n\
+         +80 CAP_101e2\n:t=ENCHANTMENT\n:p=2\n:ATTACHED=3\n:CREATOR=50\n:z=PLAY\n\
+         @80 TAG_SCRIPT_DATA_NUM_1=70\n@80 TAG_SCRIPT_DATA_NUM_2=127041\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    (parser, tracker)
+}
+
+#[test]
+fn repeated_footsteps_matches_the_selected_hand_and_its_physical_carrier() {
+    use hm_contract::types::{CardQueryContext, MatchSide};
+    let (mut parser, mut tracker) = footsteps_match();
+    let source = |tracker: &Tracker, entity| {
+        tracker
+            .opp_vm()
+            .hand
+            .into_iter()
+            .find(|c| c.entity_id == entity)
+            .unwrap()
+            .creator_card_id
+    };
+    assert_ne!(
+        source(&tracker, 70).as_deref(),
+        Some("CAP_002"),
+        "another copy carries the enchant"
+    );
+    scenario::power(
+        &mut parser,
+        &mut tracker,
+        "@80 TAG_SCRIPT_DATA_NUM_2=127013\n@60 ATTACHED=50\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    assert_ne!(
+        source(&tracker, 70).as_deref(),
+        Some("CAP_002"),
+        "different Follow spell"
+    );
+    scenario::power(
+        &mut parser,
+        &mut tracker,
+        "@80 TAG_SCRIPT_DATA_NUM_2=127041\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    scenario::power(&mut parser, &mut tracker, ".\n.\n@1 STEP=MAIN_ACTION", 1);
+    assert_eq!(source(&tracker, 70).as_deref(), Some("CAP_002"));
+    assert_ne!(source(&tracker, 71).as_deref(), Some("CAP_002"));
+    let query = CardQueryContext {
+        side: MatchSide::Opp,
+        entity_id: Some(70),
+        match_started_at: tracker.match_started_at().unwrap(),
+    };
+    let slot = tracker
+        .opp_vm()
+        .hand
+        .into_iter()
+        .find(|c| c.entity_id == 70)
+        .unwrap();
+    assert!(slot.card_id.is_none());
+    let pool = tracker
+        .card_related_context("CAP_002", Some(&query))
+        .dynamic
+        .unwrap();
+    assert!(pool.cards.iter().any(|c| c.card_id == "M_STEALTH_MAGE"));
+    assert!(!pool.cards.iter().any(|c| c.card_id == "M_STEALTH_ROGUE"));
+    scenario::power(
+        &mut parser,
+        &mut tracker,
+        "~70 M_STEALTH_MAGE\n~80 CAP_101e2\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    assert_eq!(
+        tracker
+            .card_related_context("M_STEALTH_MAGE", Some(&query))
+            .followup_discovers[0]
+            .title_key
+            .as_deref(),
+        Some("pop.followupStealth")
+    );
+    scenario::power(
+        &mut parser,
+        &mut tracker,
+        "@71 DISPLAYED_CREATOR=51\n~71 M_STEALTH_MAGE\n@80 TAG_SCRIPT_DATA_NUM_1=71\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    let other = CardQueryContext {
+        entity_id: Some(71),
+        ..query.clone()
+    };
+    assert!(tracker
+        .card_related_context("M_STEALTH_MAGE", Some(&other))
+        .followup_discovers
+        .is_empty());
+    scenario::power(
+        &mut parser,
+        &mut tracker,
+        "@80 TAG_SCRIPT_DATA_NUM_1=70\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    scenario::power(
+        &mut parser,
+        &mut tracker,
+        "@80 z=GRAVEYARD\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    assert!(tracker
+        .card_related_context("M_STEALTH_MAGE", Some(&query))
+        .followup_discovers
+        .is_empty());
+    assert_eq!(
+        source(&tracker, 70).as_deref(),
+        Some("CAP_002"),
+        "the generation source survives effect expiry"
+    );
+    let row_query = CardQueryContext {
+        entity_id: None,
+        ..query
+    };
+    tracker.on_power(&PowerEvent::UnchosenHandOptions {
+        target: 70,
+        source: 50,
+        source_card: "GVG_109".into(),
+        cards: vec!["M_STEALTH_ROGUE".into(), "UNKNOWN_TO_CATALOG".into()],
+        cost_delta: None,
+    });
+    let row = tracker.opponent_row_details("GVG_109", Some(&row_query));
+    assert!(row
+        .followup_discovers
+        .iter()
+        .any(|g| g.title_key.as_deref() == Some("pop.footstepsPoolAtPlay")));
+    assert_eq!(
+        row.discover_selected
+            .iter()
+            .map(|c| c.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["M_STEALTH_MAGE"]
+    );
+    scenario::power(
+        &mut parser,
+        &mut tracker,
+        ">PLAY 51 0\n@51 z=PLAY\n.\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    let row = tracker.opponent_row_details("GVG_109", Some(&row_query));
+    assert!(row.discover_selected.is_empty());
+    assert_eq!(
+        row.earlier_discover_selected
+            .iter()
+            .map(|c| c.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["M_STEALTH_MAGE"]
+    );
+    assert_eq!(row.followup_discovers.len(), 1);
+    let earlier = &row.followup_discovers[0];
+    assert_eq!(
+        earlier.title_key.as_deref(),
+        Some("pop.footstepsEarlierUnchosen")
+    );
+    assert_eq!(earlier.cards[0].card_id, "M_STEALTH_ROGUE");
+    assert_eq!(earlier.unknown_count, Some(1));
+}
+
+#[test]
+fn footsteps_history_follows_a_public_exit_and_retracts_a_conflicting_creator() {
+    use hm_contract::types::{CardQueryContext, MatchSide};
+    for (event, expected) in [
+        ("~70 M_STEALTH_MAGE\n:z=PLAY", Some("M_STEALTH_MAGE")),
+        ("~70 M_STEALTH_MAGE\n:z=GRAVEYARD", Some("M_STEALTH_MAGE")),
+        ("~70 M_STEALTH_MAGE\n@70 DISPLAYED_CREATOR=51", None),
+    ] {
+        let (mut parser, mut tracker) = footsteps_match();
+        scenario::power(
+            &mut parser,
+            &mut tracker,
+            "@60 ATTACHED=50\n.\n.\n@1 STEP=MAIN_ACTION",
+            1,
+        );
+        let query = CardQueryContext {
+            side: MatchSide::Opp,
+            entity_id: None,
+            match_started_at: tracker.match_started_at().unwrap(),
+        };
+        let before = tracker.opponent_row_details("GVG_109", Some(&query));
+        assert!(!before.followup_discovers.is_empty());
+        assert!(before.discover_selected.is_empty());
+        scenario::power(
+            &mut parser,
+            &mut tracker,
+            &format!("{event}\n@1 STEP=MAIN_ACTION"),
+            1,
+        );
+        let row = tracker.opponent_row_details("GVG_109", Some(&query));
+        assert_eq!(
+            row.discover_selected.first().map(|c| c.card_id.as_str()),
+            expected,
+            "{event}"
+        );
+        if expected.is_none() {
+            assert!(row.followup_discovers.is_empty());
+            let hand = CardQueryContext {
+                entity_id: Some(70),
+                ..query
+            };
+            assert!(tracker
+                .card_related_context("M_STEALTH_MAGE", Some(&hand))
+                .followup_discovers
+                .is_empty());
+        }
+    }
+}
+
+#[test]
 fn disguised_kthir_uses_the_opposing_deck_for_its_next_form() {
     use hm_contract::types::{CardQueryContext, MatchSide};
     let mut tracker = tracker_with([card("TTN_741", 99014, 3, "MINION", "PRIEST")]);
@@ -960,6 +1686,432 @@ fn disguised_kthir_uses_the_opposing_deck_for_its_next_form() {
         .card_related_context("GAME_005", Some(&query))
         .next_hand_form
         .is_none());
+}
+
+#[test]
+fn larva_keeps_its_zerg_pool_only_on_the_attached_hand_entity() {
+    use hm_contract::types::{DynamicRelatedVM, MatchSide};
+
+    let faces = |pool: Option<DynamicRelatedVM>| {
+        let mut cards = pool
+            .unwrap()
+            .cards
+            .into_iter()
+            .map(|card| card.card_id)
+            .collect::<Vec<_>>();
+        cards.sort();
+        cards
+    };
+    let mut tracker = tracker_with([
+        card("HERO_05", 31, 0, "HERO", "HUNTER"),
+        with_mechanic(card("SC_003", 112834, 3, "MINION", "HUNTER"), "ZERG"),
+        with_mechanic(card("SC_009", 112862, 4, "MINION", "DEMONHUNTER"), "ZERG"),
+        with_mechanic(card("SC_012", 112872, 2, "MINION", "HUNTER"), "ZERG"),
+        with_mechanic(card("SC_015", 113576, 3, "SPELL", "HUNTER"), "ZERG"),
+        with_mechanic(token("SC_003t", 113569, 1, "MINION", "HUNTER"), "ZERG"),
+        card("TOY_382", 103493, 3, "MINION", "PRIEST"),
+    ]);
+    let mut parser = scenario::game(&mut tracker, "41:SC_003t:1:HAND 42:SC_009:1:HAND");
+    tracker.cs.heroes.insert(1, "HERO_05".into());
+    tracker.on_power(&PowerEvent::GameMeta {
+        build_number: Some(258741),
+        game_type: Some("GT_RANKED".into()),
+        format_type: Some("FT_WILD".into()),
+        scenario_id: None,
+    });
+    let side = MatchSide::Me;
+    let detail = |tracker: &Tracker, face, entity| {
+        tracker.card_related_context(face, Some(&scenario::ctx(side, Some(entity))))
+    };
+    let expected = ["SC_009", "SC_012"];
+    assert_eq!(
+        faces(tracker.dynamic_related_for("SC_003", side, None)),
+        expected
+    );
+    let initial = detail(&tracker, "SC_003t", 41);
+    assert_eq!(faces(initial.dynamic), expected);
+    assert!(initial.next_hand_form.is_none());
+
+    scenario::power(
+        &mut parser, &mut tracker,
+        ">TRIGGER 41 0\n!41 SC_009\n+51 SC_003te\n:p=1\n:t=ENCHANTMENT\n:40=41\n:z=PLAY\n.\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    assert_eq!(
+        faces(detail(&tracker, "SC_009", 41).next_hand_form),
+        expected
+    );
+    assert!(detail(&tracker, "SC_009", 42).next_hand_form.is_none());
+    scenario::power(
+        &mut parser, &mut tracker,
+        ">TRIGGER 51 0\n@51 z=REMOVEDFROMGAME\n!41 SC_012\n+52 SC_003te\n:p=1\n:t=ENCHANTMENT\n:ATTACHED=41\n:z=PLAY\n.\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    assert_eq!(
+        faces(detail(&tracker, "SC_012", 41).next_hand_form),
+        expected
+    );
+    scenario::power(
+        &mut parser,
+        &mut tracker,
+        "@52 40=0\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    assert!(detail(&tracker, "SC_012", 41).next_hand_form.is_none());
+}
+
+#[test]
+fn specimen_jar_shows_the_confirmed_contents_of_each_live_entity() {
+    use hm_contract::types::MatchSide;
+
+    let mut tracker = tracker_with([
+        token("TLC_841t", 120598, 1, "MINION", "DEMONHUNTER"),
+        card("SC_012", 112872, 2, "MINION", "HUNTER"),
+        token("CAP_802t", 127063, 2, "MINION", "PRIEST"),
+        card("TOY_877", 105473, 4, "SPELL", "PRIEST"),
+    ]);
+    let mut parser = scenario::game(
+        &mut tracker,
+        "41:TLC_841t:1:HAND 42:TLC_841t:1:HAND 43::2:HAND 49:SC_012:1:HAND",
+    );
+    tracker.on_power(&PowerEvent::GameMeta {
+        build_number: Some(258741),
+        game_type: Some("GT_RANKED".into()),
+        format_type: Some("FT_STANDARD".into()),
+        scenario_id: None,
+    });
+    let contents = |tracker: &Tracker, side, entity| {
+        tracker
+            .card_related_context("TLC_841t", Some(&scenario::ctx(side, Some(entity))))
+            .dynamic
+            .map(|pool| {
+                assert_eq!(pool.cards.len(), 1);
+                pool.cards[0].card_id.clone()
+            })
+    };
+    let mine = MatchSide::Me;
+    let opp = MatchSide::Opp;
+    assert!(contents(&tracker, mine, 41).is_none());
+    scenario::power(
+        &mut parser, &mut tracker,
+        "@41 2921=112872\n@42 TAG_SCRIPT_DATA_NUM_6=127063\n@43 2921=112872\n+44 TLC_841t\n:p=2\n:t=M\n:z=PLAY\n:2921=127063\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    assert_eq!(contents(&tracker, mine, 41).as_deref(), Some("SC_012"));
+    assert_eq!(contents(&tracker, mine, 42).as_deref(), Some("CAP_802t"));
+    assert_eq!(contents(&tracker, opp, 44).as_deref(), Some("CAP_802t"));
+    assert!(contents(&tracker, opp, 41).is_none());
+    assert!(contents(&tracker, opp, 43).is_none());
+    assert!(tracker
+        .dynamic_related_for("TLC_841t", mine, None)
+        .is_none());
+
+    scenario::power(
+        &mut parser, &mut tracker,
+        "@41 z=PLAY\n@42 2921=120598\n!49 TLC_841t\n:p=1\n:t=M\n:z=HAND\n:2921=127063\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    assert_eq!(contents(&tracker, mine, 41).as_deref(), Some("SC_012"));
+    assert!(contents(&tracker, mine, 42).is_none());
+    assert_eq!(contents(&tracker, mine, 49).as_deref(), Some("CAP_802t"));
+    scenario::power(
+        &mut parser, &mut tracker,
+        "@41 2921=105473\n@44 z=GRAVEYARD\n@44 z=PLAY\n@49 TAG_SCRIPT_DATA_NUM_6=0\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    assert!(contents(&tracker, mine, 41).is_none());
+    assert!(contents(&tracker, opp, 44).is_none());
+    assert!(contents(&tracker, mine, 49).is_none());
+    scenario::power(
+        &mut parser,
+        &mut tracker,
+        "@44 2921=112872\n!41 SC_012\n!41 TLC_841t\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    assert!(contents(&tracker, mine, 41).is_none());
+    assert_eq!(contents(&tracker, opp, 44).as_deref(), Some("SC_012"));
+    scenario::power(
+        &mut parser,
+        &mut tracker,
+        "@44 188=1\n@44 2921=112872\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    assert!(contents(&tracker, opp, 44).is_none());
+}
+
+#[test]
+fn toru_binds_untagged_jars_in_target_order_without_revealing_an_unknown_minion() {
+    use hm_contract::types::MatchSide;
+
+    for (player, side) in [(1, MatchSide::Me), (2, MatchSide::Opp)] {
+        let mut tracker = tracker_with([
+            card("TLC_841", 119755, 8, "MINION", "DEMONHUNTER"),
+            token("TLC_841t", 120598, 1, "MINION", "DEMONHUNTER"),
+            card("SC_012", 112872, 2, "MINION", "HUNTER"),
+            token("CAP_802t", 127063, 2, "MINION", "PRIEST"),
+        ]);
+        let mut parser = scenario::game(
+            &mut tracker,
+            &format!("40:TLC_841:{player}:HAND 41:CAP_802t:{player}:HAND 42:SC_012:{player}:HAND 43::{player}:HAND"),
+        );
+        if player == 2 {
+            scenario::power(
+                &mut parser,
+                &mut tracker,
+                "@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1",
+                1,
+            );
+        }
+        let face = if player == 1 { "TLC_841t" } else { "" };
+        scenario::power(
+            &mut parser,
+            &mut tracker,
+            &format!(
+                ">PLAY 40 0\n@40 z=PLAY\n>POWER 40 0\n\
+                 SUB_SPELL_START - SpellPrefabGUID=Fixture:0 Source=40 TargetCount=3\n\
+                 Targets[0] = 42\nTargets[1] = 43\nTargets[2] = 41\n\
+                 @41 z=SETASIDE\n@43 z=REMOVEDFROMGAME\n@42 z=SETASIDE\nSUB_SPELL_END\n\
+                 +80 {face}\n:p={player}\n:t=M\n:z=HAND\n:DISPLAYED_CREATOR=40\n\
+                 +81 {face}\n:p={player}\n:t=M\n:z=HAND\n:DISPLAYED_CREATOR=40\n\
+                 +82 {face}\n:p={player}\n:t=M\n:z=SETASIDE\n:DISPLAYED_CREATOR=40\n\
+                 @82 z=HAND\n.\n.\n@1 STEP=MAIN_ACTION"
+            ),
+            1,
+        );
+        let contents = |tracker: &Tracker, entity| {
+            tracker
+                .card_related_context("TLC_841t", Some(&scenario::ctx(side, Some(entity))))
+                .dynamic
+                .and_then(|pool| pool.cards.into_iter().next())
+                .map(|card| card.card_id)
+        };
+        assert_eq!(
+            contents(&tracker, 80).as_deref(),
+            Some("SC_012"),
+            "{side:?}"
+        );
+        assert_eq!(contents(&tracker, 81), None, "{side:?}");
+        assert_eq!(
+            contents(&tracker, 82).as_deref(),
+            Some("CAP_802t"),
+            "{side:?}"
+        );
+
+        if player == 2 {
+            scenario::power(
+                &mut parser,
+                &mut tracker,
+                "~80 TLC_841t\n:p=2\n:t=M\n:z=HAND\n@1 STEP=MAIN_ACTION",
+                1,
+            );
+        }
+        scenario::power(
+            &mut parser,
+            &mut tracker,
+            "@80 z=PLAY\n@82 2921=112872\n@1 STEP=MAIN_ACTION",
+            1,
+        );
+        assert_eq!(
+            contents(&tracker, 80).as_deref(),
+            Some("SC_012"),
+            "{side:?}"
+        );
+        assert_eq!(
+            contents(&tracker, 82).as_deref(),
+            Some("SC_012"),
+            "{side:?}"
+        );
+        scenario::power(
+            &mut parser,
+            &mut tracker,
+            "@80 2921=0\n@1 STEP=MAIN_ACTION",
+            1,
+        );
+        assert_eq!(contents(&tracker, 80), None, "{side:?}");
+    }
+}
+
+#[test]
+fn toru_keeps_resolutions_separate_and_uses_explicit_jar_tags_first() {
+    use hm_contract::types::MatchSide;
+
+    for (second_tag, expected) in [
+        ("", Some("CAP_802t")),
+        (":2921=112872\n", Some("SC_012")),
+        (":2921=0\n", None),
+    ] {
+        let mut tracker = tracker_with([
+            card("TLC_841", 119755, 8, "MINION", "DEMONHUNTER"),
+            token("TLC_841t", 120598, 1, "MINION", "DEMONHUNTER"),
+            card("SC_012", 112872, 2, "MINION", "HUNTER"),
+            token("CAP_802t", 127063, 2, "MINION", "PRIEST"),
+        ]);
+        let mut parser = scenario::game(
+            &mut tracker,
+            "40:TLC_841:1:HAND 41:SC_012:1:HAND 42:CAP_802t:1:HAND 43:SC_012:1:HAND",
+        );
+        scenario::power(
+            &mut parser,
+            &mut tracker,
+            &format!(
+                ">PLAY 40 0\n@40 z=PLAY\n>POWER 40 0\n\
+             +80 TLC_841t\n:p=1\n:t=M\n:z=HAND\n:CREATOR=40\n\
+             SUB_SPELL_START - SpellPrefabGUID=Fixture:0 Source=40 TargetCount=2\n\
+             Targets[0] = 41\n@41 z=SETASIDE\nSUB_SPELL_END\n\
+             SUB_SPELL_START - SpellPrefabGUID=Fixture:0 Source=40 TargetCount=1\n\
+             Targets[0] = 42\n@42 z=SETASIDE\nSUB_SPELL_END\n\
+             +81 TLC_841t\n:p=1\n:t=M\n:z=HAND\n:CREATOR=40\n{second_tag}\
+             SUB_SPELL_START - SpellPrefabGUID=Fixture:0 Source=40 TargetCount=2\n\
+             Targets[0] = 43\nTargets[1] = 43\n@43 z=SETASIDE\nSUB_SPELL_END\n\
+             +82 TLC_841t\n:p=1\n:t=M\n:z=HAND\n:DISPLAYED_CREATOR=40\n\
+             +83 TLC_841t\n:p=1\n:t=M\n:z=HAND\n:DISPLAYED_CREATOR=40\n\
+             SUB_SPELL_START - SpellPrefabGUID=Fixture:0 Source=40 TargetCount=1\n\
+             Targets[0] = 41\nSUB_SPELL_END\n\
+             +84 TLC_841t\n:p=1\n:t=M\n:z=HAND\n:DISPLAYED_CREATOR=40\n.\n.\n@1 STEP=MAIN_ACTION"
+            ),
+            1,
+        );
+        let contents = |entity| {
+            tracker
+                .card_related_context(
+                    "TLC_841t",
+                    Some(&scenario::ctx(MatchSide::Me, Some(entity))),
+                )
+                .dynamic
+                .and_then(|pool| pool.cards.into_iter().next())
+                .map(|card| card.card_id)
+        };
+        assert_eq!(contents(80), None);
+        assert_eq!(contents(81).as_deref(), expected, "{second_tag}");
+        assert_eq!(contents(82), None);
+        assert_eq!(contents(83), None);
+        assert_eq!(contents(84), None);
+    }
+}
+
+#[test]
+fn toru_never_borrows_a_jar_from_an_unclosed_effect() {
+    use hm_contract::types::MatchSide;
+
+    let mut tracker = tracker_with([
+        card("TLC_841", 119755, 8, "MINION", "DEMONHUNTER"),
+        token("TLC_841t", 120598, 1, "MINION", "DEMONHUNTER"),
+        card("SC_012", 112872, 2, "MINION", "HUNTER"),
+        token("CAP_802t", 127063, 2, "MINION", "PRIEST"),
+    ]);
+    let mut parser = scenario::game(
+        &mut tracker,
+        "40:TLC_841:1:HAND 41:SC_012:1:HAND 42:CAP_802t:1:HAND",
+    );
+    scenario::power(
+        &mut parser,
+        &mut tracker,
+        ">PLAY 40 0\n@40 z=PLAY\n>POWER 40 0\n\
+         SUB_SPELL_START - SpellPrefabGUID=Fixture:0 Source=40 TargetCount=1\n\
+         Targets[0] = 41\n@41 z=SETASIDE\nSUB_SPELL_END\n\
+         SUB_SPELL_START - SpellPrefabGUID=Fixture:1 Source=40 TargetCount=1\n\
+         Targets[0] = 42\n@42 z=SETASIDE\n\
+         +80 TLC_841t\n:p=1\n:t=M\n:z=HAND\n:CREATOR=40\n.\n.\n@1 STEP=MAIN_ACTION",
+        1,
+    );
+    assert!(tracker
+        .card_related_context("TLC_841t", Some(&scenario::ctx(MatchSide::Me, Some(80))))
+        .dynamic
+        .is_none());
+}
+
+#[test]
+fn chalk_artist_separates_drawn_minions_from_legendary_replacements() {
+    use hm_contract::types::{MatchSide, OppHandOrigin, PoolSource};
+    use hm_core::deckstring::DeckDefinition;
+
+    let source = "TOY_388";
+    let mut t = tracker_with([
+        card(source, 103_566, 4, "MINION", "MAGE"),
+        with_rarity(card("S_LEG", 103_001, 4, "SPELL", "MAGE"), "LEGENDARY"),
+        with_rarity(
+            token("M_LEG_TOKEN", 103_002, 0, "MINION", "NEUTRAL"),
+            "LEGENDARY",
+        ),
+    ]);
+    let mut p = scenario::game(&mut t, "80:TOY_388:2:HAND 90::2:DECK 91::2:DECK 92::2:DECK");
+    t.on_power(&PowerEvent::GameMeta {
+        build_number: Some(258_741),
+        game_type: Some("GT_RANKED".into()),
+        format_type: Some("FT_STANDARD".into()),
+        scenario_id: None,
+    });
+    t.set_active_deck(&scenario::deck_code(&DeckDefinition {
+        format: 2,
+        heroes: vec![637],
+        cards: vec![(103_566, 1), (2001, 1), (2101, 1)],
+        sideboards: Vec::new(),
+    }))
+    .expect("active deck");
+    let pool = t.dynamic_related_for(source, MatchSide::Me, None).unwrap();
+    let branches = pool.branches.unwrap();
+    let draw = branches
+        .iter()
+        .find(|b| b.pool_source == Some(PoolSource::Deck))
+        .expect("known deck minions");
+    let draw_ids: Vec<_> = draw.cards.iter().map(|c| c.card_id.as_str()).collect();
+    assert_eq!(want(&draw_ids), want(&[source, "M_MAGE_2"]));
+    let replacement = branches.iter().find(|b| b.pool_source.is_none()).unwrap();
+    let legendary = want(&["M_LEG_NEU", "M_LEG_WARLOCK"]);
+    let ids: Vec<_> = replacement
+        .cards
+        .iter()
+        .map(|c| c.card_id.as_str())
+        .collect();
+    assert_eq!(want(&ids), legendary);
+
+    scenario::power(
+        &mut p,
+        &mut t,
+        "@1 TURN=4\n@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n\
+         @90 z=HAND\n>PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n\
+         @91 z=HAND\nCHANGE_ENTITY - Updating Entity=91 CardID=\n\
+         @91 DISPLAYED_CREATOR=80\n.\n.\n@90 DISPLAYED_CREATOR=80\n@92 z=HAND\n@1 STEP=MAIN_ACTION",
+        usize::MAX,
+    );
+    let hand = t.opp_vm().hand;
+    for entity in [90, 91, 92] {
+        let slot = hand.iter().find(|card| card.entity_id == entity).unwrap();
+        assert_eq!(slot.origin, OppHandOrigin::Drawn);
+        assert!(slot.card_id.is_none());
+        assert_eq!(slot.live_creator_pool, (entity == 91).then_some(true));
+        assert_eq!(
+            slot.creator_card_id.as_deref(),
+            (entity == 91).then_some(source)
+        );
+        assert_eq!(
+            slot.known_card_type.as_deref(),
+            (entity == 91).then_some("MINION")
+        );
+        assert_eq!(
+            slot.known_rarity.as_deref(),
+            (entity == 91).then_some("LEGENDARY")
+        );
+        assert!(slot.generation_cost.is_none());
+    }
+    let detail = t.card_related_context(source, Some(&scenario::ctx(MatchSide::Opp, Some(91))));
+    let pool = detail
+        .dynamic
+        .expect("explicitly attributed hand replacement");
+    assert!(pool.branches.is_none());
+    let ids: Vec<_> = pool.cards.iter().map(|c| c.card_id.as_str()).collect();
+    assert_eq!(want(&ids), legendary);
+
+    scenario::power(
+        &mut p,
+        &mut t,
+        "@91 DISPLAYED_CREATOR=0\n@1 STEP=MAIN_ACTION",
+        usize::MAX,
+    );
+    let hand = t.opp_vm().hand;
+    let slot = hand.iter().find(|card| card.entity_id == 91).unwrap();
+    assert!(slot.live_creator_pool.is_none());
+    assert!(slot.known_rarity.is_none());
 }
 
 #[test]
@@ -1342,6 +2494,907 @@ fn fixed_id_pools_list_tokens_and_fixed_identities() {
     assert_eq!(ids(&t, "JAIL_504t5"), want(&["JAIL_504t3p"]));
 }
 
+#[test]
+fn malygos_offers_only_the_nine_upgraded_spells_to_either_class() {
+    use hm_contract::types::MatchSide;
+
+    let spells = [
+        "DRG_270t1",
+        "DRG_270t11",
+        "DRG_270t2",
+        "DRG_270t4",
+        "DRG_270t5",
+        "DRG_270t6",
+        "DRG_270t7",
+        "DRG_270t8",
+        "DRG_270t9",
+    ];
+    let mut t = tracker_with(
+        spells
+            .into_iter()
+            .enumerate()
+            .map(|(index, id)| token(id, 80_000 + index as i64, 1, "SPELL", "MAGE"))
+            .chain([
+                card("DRG_270", 56_161, 5, "MINION", "MAGE"),
+                token("DRG_270t6t", 56_373, 1, "MINION", "NEUTRAL"),
+                card("CS2_029", 315, 4, "SPELL", "MAGE"),
+            ]),
+    );
+    let mut parser = scenario::game(&mut t, "");
+    t.on_power(&PowerEvent::GameMeta {
+        build_number: Some(258_741),
+        game_type: Some("GT_RANKED".into()),
+        format_type: Some("FT_WILD".into()),
+        scenario_id: None,
+    });
+    for side in [MatchSide::Me, MatchSide::Opp] {
+        let pool = t.dynamic_related_for("DRG_270", side, None).unwrap();
+        let mut ids: Vec<_> = pool
+            .cards
+            .iter()
+            .map(|card| card.card_id.as_str())
+            .collect();
+        ids.sort_unstable();
+        assert_eq!(ids, spells);
+    }
+
+    scenario::power(
+        &mut parser,
+        &mut t,
+        "@1 TURN=4\n@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n\
+        +80 DRG_270\n:t=M\n:p=2\n:z=HAND\n>PLAY 80 0\n@80 z=PLAY\n\
+        >POWER 80 0\n+90\n:p=2\n:z=HAND\n:CREATOR=80\n.\n.\n",
+        1,
+    );
+    let opp = t.opp_vm();
+    let slot = opp.hand.iter().find(|slot| slot.entity_id == 90).unwrap();
+    assert!(slot.card_id.is_none());
+    assert_eq!(slot.creator_card_id.as_deref(), Some("DRG_270"));
+    let query = scenario::ctx(MatchSide::Opp, Some(90));
+    let hand = t.card_related_context("DRG_270", Some(&query));
+    let pool = hand
+        .dynamic
+        .expect("the anonymous card has a verified source");
+    let mut ids: Vec<_> = pool
+        .cards
+        .iter()
+        .map(|card| card.card_id.as_str())
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids, spells);
+}
+
+#[test]
+fn garroshs_gift_stays_fixed_and_marks_its_product_temporary() {
+    use hm_contract::types::MatchSide;
+
+    let mut t = tracker_with([
+        card("GIFT_07", 103_660, 1, "SPELL", "WARRIOR"),
+        card("CS2_108", 785, 1, "SPELL", "WARRIOR"),
+        card("EX1_407", 75, 5, "SPELL", "WARRIOR"),
+        card("EX1_606", 1023, 2, "SPELL", "WARRIOR"),
+        token("SCH_259t", 62_233, 0, "SPELL", "NEUTRAL"),
+    ]);
+    let mut p = scenario::game(&mut t, "");
+    t.on_power(&PowerEvent::GameMeta {
+        build_number: Some(258_741),
+        game_type: Some("GT_RANKED".into()),
+        format_type: Some("FT_WILD".into()),
+        scenario_id: None,
+    });
+    assert_eq!(ids(&t, "GIFT_07"), want(&["CS2_108", "EX1_407", "EX1_606"]));
+    scenario::power(
+        &mut p,
+        &mut t,
+        "@1 TURN=4\n@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n\
+        +80 GIFT_07\n:t=S\n:p=2\n:z=HAND\n>PLAY 80 0\n@80 z=PLAY\n\
+        >POWER 80 0\n+90\n:p=2\n:z=HAND\n:CREATOR=80\n.\n@80 z=GRAVEYARD\n.\n\
+        +91\n:p=2\n:z=DECK\n@91 z=HAND\n",
+        1,
+    );
+    let cards = t.opp_vm().hand;
+    let gift_card = cards.iter().find(|slot| slot.entity_id == 90).unwrap();
+    assert!(gift_card.card_id.is_none());
+    assert_eq!(gift_card.temporary, Some(true));
+    assert_eq!(gift_card.live_creator_pool, Some(true));
+    assert_eq!(
+        cards
+            .iter()
+            .find(|slot| slot.entity_id == 91)
+            .unwrap()
+            .temporary,
+        None
+    );
+    let query = scenario::ctx(MatchSide::Opp, Some(90));
+    let pool = t
+        .card_related_context("GIFT_07", Some(&query))
+        .dynamic
+        .unwrap();
+    let mut got: Vec<_> = pool.cards.into_iter().map(|card| card.card_id).collect();
+    got.sort_unstable();
+    assert_eq!(Some(got), want(&["CS2_108", "EX1_407", "EX1_606"]));
+    scenario::power(&mut p, &mut t, "@90 3630=0\n", 1);
+    assert_eq!(
+        t.opp_vm()
+            .hand
+            .iter()
+            .find(|slot| slot.entity_id == 90)
+            .unwrap()
+            .temporary,
+        None
+    );
+}
+
+#[test]
+fn osks_deathrattle_face_applies_the_discount_for_its_own_play() {
+    use hm_contract::types::MatchSide;
+
+    let mut t = tracker_with([
+        card("TLC_452", 117_956, 6, "MINION", "MAGE"),
+        token("TLC_452t4", 121_299, 6, "MINION", "MAGE"),
+        with_mechanic(
+            card("DR_PICK", 88_001, 5, "MINION", "NEUTRAL"),
+            "DEATHRATTLE",
+        ),
+        with_mechanic(card("DR_MAGE", 88_002, 3, "MINION", "MAGE"), "DEATHRATTLE"),
+    ]);
+    let mut p = scenario::game(&mut t, "");
+    t.on_power(&PowerEvent::GameMeta {
+        build_number: Some(258_741),
+        game_type: Some("GT_RANKED".into()),
+        format_type: Some("FT_WILD".into()),
+        scenario_id: None,
+    });
+    t.cs.heroes.insert(1, "HERO_08".into());
+    t.cs.heroes.insert(2, "HERO_09".into());
+    assert!(ids(&t, "TLC_452").is_none());
+    assert_eq!(ids(&t, "TLC_452t4"), want(&["DR_MAGE", "DR_PICK"]));
+    scenario::power(
+        &mut p,
+        &mut t,
+        "@1 TURN=4\n@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n\
+        +80 TLC_452t4\n:t=M\n:p=2\n:z=HAND\n>PLAY 80 0\n@80 z=PLAY\n\
+        >POWER 80 0\n+90 DR_PICK\n:t=M\n:p=2\n:z=HAND\n:CREATOR=80\n.\n.\n",
+        1,
+    );
+    let cards = t.opp_vm().hand;
+    let product = cards.iter().find(|slot| slot.entity_id == 90).unwrap();
+    assert_eq!(product.card_id.as_deref(), Some("DR_PICK"));
+    assert_eq!(product.cost, Some(2));
+    let query = scenario::ctx(MatchSide::Opp, None);
+    let details = t.opponent_row_details("TLC_452t4", Some(&query));
+    let pool = details.dynamic.unwrap();
+    assert_eq!(pool.cards.len(), 1);
+    assert_eq!(pool.cards[0].card_id, "DR_PICK");
+    assert_eq!(pool.cards[0].generation_discount, Some(3));
+
+    t.cs.heroes.insert(2, "HERO_08".into());
+    let preview = t
+        .dynamic_related_for("TLC_452t4", MatchSide::Opp, None)
+        .unwrap();
+    assert!(preview.cards.iter().any(|card| card.card_id == "DR_MAGE"));
+    let history = t
+        .opponent_row_details("TLC_452t4", Some(&query))
+        .dynamic
+        .unwrap();
+    assert_eq!(history.cards.len(), 1);
+    assert_eq!(history.cards[0].card_id, "DR_PICK");
+}
+
+#[test]
+fn relics_count_each_resolved_cast_and_keep_xymoxs_direct_results() {
+    use hm_contract::types::MatchSide;
+
+    let mut t = tracker_with([
+        card("REV_937t", 84_549, 8, "MINION", "DEMONHUNTER"),
+        card("REV_943", 77_616, 3, "SPELL", "DEMONHUNTER"),
+        card("REV_834", 78_469, 1, "SPELL", "DEMONHUNTER"),
+        card("REV_508", 78_122, 5, "SPELL", "DEMONHUNTER"),
+    ]);
+    let mut p = scenario::game(&mut t, "");
+    t.on_power(&PowerEvent::GameMeta {
+        build_number: Some(258_741),
+        game_type: Some("GT_RANKED".into()),
+        format_type: Some("FT_WILD".into()),
+        scenario_id: None,
+    });
+    let count = |t: &Tracker| t.counters_vm().unwrap().opp_relic;
+    assert_eq!(count(&t), 0);
+    scenario::power(
+        &mut p, &mut t,
+        "@1 TURN=4\n@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n\
+        +80 REV_937t\n:t=M\n:p=2\n:z=HAND\n+81 GEN_SRC\n:t=M\n:p=2\n:z=PLAY\n\
+        >PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n\
+        +90 REV_943\n:t=S\n:p=2\n:z=SETASIDE\n@90 z=PLAY\n>POWER 90 0\n.\n>POWER 90 0\n.\n@90 z=GRAVEYARD\n\
+        +91 REV_834\n:t=S\n:p=2\n:z=SETASIDE\n@91 z=PLAY\n>POWER 91 0\n.\n@91 z=GRAVEYARD\n\
+        +92 REV_508\n:t=S\n:p=2\n:z=SETASIDE\n@92 z=PLAY\n>POWER 92 0\n\
+        >TRIGGER 81 0\n+93 REV_943\n:t=S\n:p=2\n:z=SETASIDE\n@93 z=PLAY\n>POWER 93 0\n.\n@93 z=GRAVEYARD\n.\n\
+        .\n@92 z=GRAVEYARD\n.\n.\n",
+        1,
+    );
+    assert_eq!(count(&t), 4);
+    let query = scenario::ctx(MatchSide::Opp, None);
+    let played = t.opponent_row_details("REV_937t", Some(&query));
+    let revealed: Vec<_> = played
+        .played_reveals
+        .iter()
+        .map(|c| c.card_id.as_str())
+        .collect();
+    assert_eq!(revealed, ["REV_943", "REV_834", "REV_508"]);
+
+    scenario::power(
+        &mut p, &mut t,
+        "+94 REV_943\n:t=S\n:p=2\n:z=HAND\n>PLAY 94 0\n@94 z=PLAY\n>POWER 94 0\n.\n@94 z=GRAVEYARD\n.\n\
+        +95 REV_834\n:t=S\n:p=2\n:z=HAND\n>PLAY 95 0\n@95 z=PLAY\n>POWER 95 0\n.\n@95 COUNTER=1\n@95 z=GRAVEYARD\n.\n",
+        1,
+    );
+    assert_eq!(count(&t), 5);
+}
+
+#[test]
+fn relics_use_reported_progress_and_count_a_confirmed_repeat() {
+    let mut t = tracker_with([card("REV_943", 77_616, 3, "SPELL", "DEMONHUNTER")]);
+    let mut p = scenario::game(&mut t, "");
+    let events = scenario::power(
+        &mut p, &mut t,
+        "@1 TURN=4\n@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n@3 2363=5\n\
+        +96 REV_943\n:t=S\n:p=2\n:z=HAND\n>PLAY 96 0\n@96 z=PLAY\n\
+        >POWER 96 0\n@3 2363=6\n.\n\
+        >POWER 96 0\n\
+        SUB_SPELL_START - SpellPrefabGUID=REVFX_Relics_RestOfGameAE_Super:9ea28ddf8f971ca4f9249a36fa3a68bf Source=0 TargetCount=0\n\
+        SUB_SPELL_END\n.\n@96 z=GRAVEYARD\n.\n",
+        1,
+    );
+    let casts: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            PowerEvent::RelicCast {
+                entity_id: 96,
+                total_observed,
+                ..
+            } => Some(*total_observed),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(casts, [true, false]);
+    let counters = t.counters_vm().unwrap();
+    assert_eq!((counters.my_relic, counters.opp_relic), (0, 7));
+    scenario::power(&mut p, &mut t, "@3 2363=7\n@3 2363=-1\n", 1);
+    assert_eq!(t.counters_vm().unwrap().opp_relic, 7);
+}
+
+#[test]
+fn symphony_records_the_movement_and_six_observed_deck_entries() {
+    use hm_contract::types::MatchSide;
+
+    let movements = [
+        "ETC_085t",
+        "ETC_085t2",
+        "ETC_085t3",
+        "ETC_085t4",
+        "ETC_085t6",
+        "ETC_085t7",
+        "ETC_085t8",
+    ];
+    let mut t = tracker_with(
+        movements
+            .iter()
+            .enumerate()
+            .map(|(i, id)| token(id, 81_000 + i as i64, 3, "SPELL", "WARLOCK"))
+            .chain([card("ETC_085", 91_001, 5, "SPELL", "WARLOCK")]),
+    );
+    let mut p = scenario::game(&mut t, "");
+    let mut script = "@1 TURN=4\n@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n\
+        +80 ETC_085\n:t=S\n:p=2\n:z=HAND\n>PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n\
+        +90 ETC_085t\n:t=S\n:p=2\n:z=SETASIDE\n:CREATOR=80\n@90 z=PLAY\n>POWER 90 0\n.\n@90 z=GRAVEYARD\n".to_owned();
+    for (index, id) in movements.iter().enumerate().skip(1) {
+        let entity = 90 + index;
+        script +=
+            &format!("+{entity} {id}\n:t=S\n:p=2\n:z=SETASIDE\n:CREATOR=80\n@{entity} z=DECK\n");
+    }
+    script += ".\n@80 z=GRAVEYARD\n.\n";
+    scenario::power(&mut p, &mut t, &script, 1);
+    let query = scenario::ctx(MatchSide::Opp, None);
+    let row = t.opponent_row_details("ETC_085", Some(&query));
+    let ids = |cards: Vec<hm_contract::types::CardLiteVM>| {
+        let mut ids: Vec<_> = cards.into_iter().map(|card| card.card_id).collect();
+        ids.sort_unstable();
+        ids
+    };
+    assert_eq!(ids(row.discover_selected), ["ETC_085t"]);
+    assert_eq!(ids(row.discover_shuffled), &movements[1..]);
+    assert_eq!(ids(row.dynamic.unwrap().cards), movements);
+}
+
+#[test]
+fn explorer_rafaam_binds_the_deck_entity_and_freezes_the_offered_pool() {
+    use hm_contract::types::{MatchSide, PoolSource};
+
+    let source = "TIME_005t3";
+    let mut t = tracker_with([
+        token(source, 119_441, 4, "MINION", "WARLOCK"),
+        token("TIME_005t4", 119_443, 5, "MINION", "WARLOCK"),
+        token("TIME_005t9t", 119_562, 1, "MINION", "WARLOCK"),
+        card("DAL_422", 52_119, 7, "MINION", "WARLOCK"),
+    ]);
+    let mut p = scenario::game(
+        &mut t,
+        "20::2:DECK 21:TIME_005t4:2:HAND 22:TIME_005t9t:2:HAND 23:DAL_422:2:HAND 24:TIME_005t3:2:HAND 80:TIME_005t3:2:HAND",
+    );
+    scenario::power(
+        &mut p,
+        &mut t,
+        "@1 TURN=4\n@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n@21 z=DECK\n@22 z=DECK\n@23 z=DECK\n@24 z=DECK\n",
+        1,
+    );
+    let ids = |pool: &hm_contract::types::DynamicRelatedVM| {
+        let mut ids: Vec<_> = pool.cards.iter().map(|card| card.card_id.clone()).collect();
+        ids.sort_unstable();
+        ids
+    };
+    let held = scenario::ctx(MatchSide::Opp, Some(80));
+    let pool = t.card_related_context(source, Some(&held)).dynamic.unwrap();
+    assert_eq!(pool.pool_source, Some(PoolSource::Deck));
+    assert_eq!(ids(&pool), [source, "TIME_005t4", "TIME_005t9t"]);
+
+    scenario::power(
+        &mut p,
+        &mut t,
+        ">PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n+91\n:p=2\n:z=SETASIDE\n+92\n:p=2\n:z=SETASIDE\n",
+        1,
+    );
+    let mut menu = Vec::new();
+    for (kind, row) in [
+        ("EntityChoices", "id=3 Player=Bob#222 TaskList=1 ChoiceType=GENERAL CountMin=1 CountMax=1"),
+        ("EntityChoices", "Source=[entityName=Explorer id=80 zone=PLAY zonePos=1 cardId=TIME_005t3 player=2]"),
+        ("EntityChoices", "Entities[0]=[entityName=UNKNOWN ENTITY id=91 zone=SETASIDE zonePos=0 cardId= player=2]"),
+        ("EntityChoices", "Entities[1]=[entityName=UNKNOWN ENTITY id=92 zone=SETASIDE zonePos=0 cardId= player=2]"),
+        ("EntitiesChosen", "id=3 Player=Bob#222 EntitiesCount=1"),
+        ("EntitiesChosen", "Entities[0]=[entityName=UNKNOWN ENTITY id=91 zone=SETASIDE zonePos=0 cardId= player=2]"),
+    ] {
+        scenario::parse(&mut p, &mut menu, kind, row);
+    }
+    t.feed_power_events(&menu, false, true);
+    let events = scenario::power(
+        &mut p,
+        &mut t,
+        "~91 TIME_005t4\n:p=2\n:t=M\n:z=GRAVEYARD\n:CREATOR=80\n:262=21\n:1565=21\n@21 z=HAND\n.\n.\n",
+        1,
+    );
+    let cards = events
+        .iter()
+        .find_map(|event| match event {
+            PowerEvent::HandDiscoveryResult {
+                source: 80, cards, ..
+            } => Some(cards),
+            _ => None,
+        })
+        .expect("selected proxy resolved through the physical deck exit");
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].entity_id, 21);
+    assert_eq!(cards[0].card_id.as_deref(), Some("TIME_005t4"));
+
+    scenario::power(&mut p, &mut t, "@22 z=HAND\n@24 z=HAND\n", 1);
+    let row = t.opponent_row_details(source, Some(&scenario::ctx(MatchSide::Opp, None)));
+    assert_eq!(
+        ids(&row.dynamic.unwrap()),
+        [source, "TIME_005t4", "TIME_005t9t"]
+    );
+    assert_eq!(row.discover_selected.len(), 1);
+    assert_eq!(row.discover_selected[0].card_id, "TIME_005t4");
+    assert!(row.given_to_us.is_empty());
+}
+
+#[test]
+fn tracking_can_select_a_second_tracking_and_preserves_both_play_results() {
+    use hm_contract::types::{MatchSide, OppHandOrigin, PoolSource};
+
+    let source = "CORE_DS1_184";
+    let mut t = tracker_with([
+        card(source, 69_545, 1, "SPELL", "HUNTER"),
+        card("CORE_BAR_801", 117_039, 1, "SPELL", "HUNTER"),
+    ]);
+    let mut p = scenario::game(
+        &mut t,
+        "19::2:DECK 22:CORE_DS1_184:2:HAND 23:CORE_BAR_801:2:HAND 80:CORE_DS1_184:2:HAND",
+    );
+    scenario::power(
+        &mut p,
+        &mut t,
+        "@1 TURN=4\n@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n@22 z=DECK\n@23 z=DECK\n",
+        1,
+    );
+    let query = scenario::ctx(MatchSide::Opp, None);
+    for (choice, caster, selected, original, face) in [
+        (4, 80, 91, 22, "CORE_DS1_184"),
+        (5, 22, 92, 23, "CORE_BAR_801"),
+    ] {
+        let start = format!(
+            ">PLAY {caster} 0\n@{caster} z=PLAY\n>POWER {caster} 0\n+{selected}\n:p=2\n:z=SETASIDE\n"
+        );
+        scenario::power(&mut p, &mut t, &start, 1);
+        let chooser = format!(
+            "id={choice} Player=Bob#222 TaskList=1 ChoiceType=GENERAL CountMin=1 CountMax=1"
+        );
+        let from = format!(
+            "Source=[entityName=Tracking id={caster} zone=PLAY zonePos=0 cardId={source} player=2]"
+        );
+        let option = format!(
+            "Entities[0]=[entityName=UNKNOWN ENTITY id={selected} zone=SETASIDE zonePos=0 cardId= player=2]"
+        );
+        let picked = format!("id={choice} Player=Bob#222 EntitiesCount=1");
+        let mut menu = Vec::new();
+        for (kind, row) in [
+            ("EntityChoices", &chooser),
+            ("EntityChoices", &from),
+            ("EntityChoices", &option),
+            ("EntitiesChosen", &picked),
+            ("EntitiesChosen", &option),
+        ] {
+            scenario::parse(&mut p, &mut menu, kind, row);
+        }
+        t.feed_power_events(&menu, false, true);
+        let end = format!(
+            "~{selected} {face}\n:p=2\n:t=S\n:z=GRAVEYARD\n:CREATOR={caster}\n:262={original}\n:1565={original}\n\
+             @{original} z=HAND\n.\n@{caster} z=GRAVEYARD\n.\n",
+        );
+        scenario::power(&mut p, &mut t, &end, 1);
+        let record = t.opponent_row_details(source, Some(&query));
+        assert_eq!(record.discover_selected.len(), 1);
+        assert_eq!(record.discover_selected[0].card_id, face);
+        let pool = record.dynamic.unwrap();
+        assert_eq!(pool.pool_source, Some(PoolSource::Deck));
+        assert!(pool.cards.iter().any(|card| card.card_id == face));
+        let vm = t.opp_vm();
+        let drawn = vm
+            .hand
+            .iter()
+            .find(|card| card.entity_id == original)
+            .unwrap();
+        assert_eq!(drawn.origin, OppHandOrigin::Drawn);
+        assert!(drawn.creator_card_id.is_none() && drawn.temporary.is_none());
+    }
+    let result = t.opponent_row_details(source, Some(&query));
+    assert_eq!(result.earlier_discover_selected.len(), 1);
+    assert_eq!(result.earlier_discover_selected[0].card_id, source);
+    assert!(result.given_to_us.is_empty());
+}
+
+#[test]
+fn naielle_tracking_power_records_each_completed_use() {
+    use hm_contract::types::{MatchSide, PoolSource};
+
+    let power = "GDB_846hp";
+    let mut t = tracker_with([token(power, 114_016, 1, "HERO_POWER", "HUNTER")]);
+    let mut p = scenario::game(
+        &mut t,
+        "19::2:DECK 21:S_PRIEST_5:2:HAND 22:S_PRIEST_7:2:HAND 23:S_MAGE_3:1:HAND",
+    );
+    scenario::power(
+        &mut p,
+        &mut t,
+        "@1 TURN=4\n@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n@21 z=DECK\n@22 z=DECK\n@23 z=DECK\n\
+         +80 GDB_846hp\n:p=2\n:t=P\n:COST=1\n:z=PLAY\n@1 STEP=MAIN_ACTION\n",
+        1,
+    );
+    let query = scenario::ctx(MatchSide::Opp, Some(80));
+    let detail = t.card_related_context(power, Some(&query));
+    let pool = detail.dynamic.unwrap();
+    assert_eq!(pool.pool_source, Some(PoolSource::Deck));
+    assert_eq!(
+        pool.cards
+            .iter()
+            .map(|c| c.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["S_PRIEST_5", "S_PRIEST_7"]
+    );
+
+    scenario::power(
+        &mut p,
+        &mut t,
+        ">PLAY 80 0\n>POWER 80 0\n+91\n:p=2\n:z=SETASIDE\n",
+        1,
+    );
+    let mut menu = Vec::new();
+    for (kind, line) in [
+        ("EntityChoices", "id=3 Player=Bob#222 TaskList=1 ChoiceType=GENERAL CountMin=1 CountMax=1"),
+        ("EntityChoices", "Source=[entityName=Tracking id=80 zone=PLAY zonePos=0 cardId=GDB_846hp player=2]"),
+        ("EntityChoices", "Entities[0]=[entityName=UNKNOWN ENTITY id=91 zone=SETASIDE zonePos=0 cardId= player=2]"),
+        ("EntitiesChosen", "id=3 Player=Bob#222 EntitiesCount=1"),
+        ("EntitiesChosen", "Entities[0]=[entityName=UNKNOWN ENTITY id=91 zone=SETASIDE zonePos=0 cardId= player=2]"),
+    ] {
+        scenario::parse(&mut p, &mut menu, kind, line);
+    }
+    t.feed_power_events(&menu, false, true);
+    scenario::power(
+        &mut p,
+        &mut t,
+        "~91 S_PRIEST_5\n:p=2\n:t=S\n:z=GRAVEYARD\n:CREATOR=80\n:262=21\n:1565=21\n\
+         @21 z=HAND\n.\n.\n",
+        1,
+    );
+    let first = t.card_related_context(power, Some(&query));
+    assert_eq!(first.discover_selected.len(), 1);
+    assert_eq!(first.discover_selected[0].card_id, "S_PRIEST_5");
+    assert_eq!(first.dynamic.unwrap().cards[0].card_id, "S_PRIEST_7");
+
+    scenario::power(
+        &mut p,
+        &mut t,
+        "@1 TURN=6\n>PLAY 80 0\n>POWER 80 0\n.\n.\n",
+        1,
+    );
+    let next = t.card_related_context(power, Some(&query));
+    assert!(next.discover_selected.is_empty());
+    assert_eq!(next.earlier_discover_selected.len(), 1);
+    assert_eq!(next.earlier_discover_selected[0].card_id, "S_PRIEST_5");
+    assert!(!t.opp_vm().played.iter().any(|card| card.card_id == power));
+
+    scenario::power(
+        &mut p,
+        &mut t,
+        "+81 GDB_846hp\n:p=2\n:t=P\n:COST=1\n:z=PLAY\n@80 z=REMOVEDFROMGAME\n",
+        1,
+    );
+    assert!(t
+        .card_related_context(power, Some(&query))
+        .dynamic
+        .is_none());
+    let replacement = scenario::ctx(MatchSide::Opp, Some(81));
+    let active = t.card_related_context(power, Some(&replacement));
+    assert_eq!(active.dynamic.unwrap().cards[0].card_id, "S_PRIEST_7");
+    assert!(active.discover_selected.is_empty() && active.earlier_discover_selected.is_empty());
+}
+
+#[test]
+fn benevolent_banker_preserves_the_deck_used_by_each_play() {
+    use hm_contract::types::{MatchSide, PoolSource};
+
+    let source = "WW_384";
+    let mut t = tracker_with([card(source, 101_955, 3, "MINION", "PRIEST")]);
+    let mut p = scenario::game(
+        &mut t,
+        "19::1:DECK 20::2:DECK 21:S_MAGE_3:1:HAND 22:M_MAGE_2:1:HAND \
+         31:S_PRIEST_5:2:HAND 32:M_PRIEST_2:2:HAND 70:WW_384:2:HAND 80:WW_384:2:DECK",
+    );
+    scenario::power(
+        &mut p,
+        &mut t,
+        "@21 z=DECK\n@22 z=DECK\n@31 z=DECK\n@32 z=DECK\n\
+         @1 TURN=4\n@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n@80 z=HAND\n",
+        1,
+    );
+    let query = scenario::ctx(MatchSide::Opp, None);
+    for (choice, caster, option, original, face, pool_source) in [
+        (4, 80, 91, 21, "S_MAGE_3", PoolSource::OppDeck),
+        (5, 70, 92, 31, "S_PRIEST_5", PoolSource::Deck),
+    ] {
+        let held = scenario::ctx(MatchSide::Opp, Some(caster));
+        let before = t.card_related_context(source, Some(&held)).dynamic.unwrap();
+        assert_eq!(before.pool_source, Some(pool_source));
+        assert_eq!(before.cards.len(), 1);
+        assert_eq!(before.cards[0].card_id, face);
+
+        let start = format!(
+            ">PLAY {caster} 0\n@{caster} z=PLAY\n>POWER {caster} 0\n\
+             +{option} {face}\n:p=2\n:t=S\n:z=SETASIDE\n:CREATOR={caster}\n\
+             :262={original}\n:1565={original}\n",
+        );
+        scenario::power(&mut p, &mut t, &start, 1);
+        let chooser = format!(
+            "id={choice} Player=Bob#222 TaskList=1 ChoiceType=GENERAL CountMin=1 CountMax=1"
+        );
+        let from = format!(
+            "Source=[entityName=Banker id={caster} zone=PLAY zonePos=0 cardId={source} player=2]"
+        );
+        let offered = format!(
+            "Entities[0]=[entityName=Spell id={option} zone=SETASIDE zonePos=0 cardId={face} player=2]"
+        );
+        let picked = format!("id={choice} Player=Bob#222 EntitiesCount=1");
+        let mut menu = Vec::new();
+        for (kind, row) in [
+            ("EntityChoices", &chooser),
+            ("EntityChoices", &from),
+            ("EntityChoices", &offered),
+            ("EntitiesChosen", &picked),
+            ("EntitiesChosen", &offered),
+        ] {
+            scenario::parse(&mut p, &mut menu, kind, row);
+        }
+        assert!(menu.iter().any(|event| matches!(
+            event,
+            PowerEvent::DeckDiscoverOffered { source: id, enemy_deck_controller, .. }
+                if *id == caster
+                    && *enemy_deck_controller == (pool_source == PoolSource::OppDeck).then_some(1)
+        )));
+        t.feed_power_events(&menu, false, true);
+
+        let end = format!("@{option} z=GRAVEYARD\n@{original} p=2\n@{original} z=HAND\n.\n.\n");
+        scenario::power(&mut p, &mut t, &end, 1);
+        let played = t.opponent_row_details(source, Some(&query));
+        assert_eq!(played.discover_selected.len(), 1);
+        assert_eq!(played.discover_selected[0].card_id, face);
+        let pool = played.dynamic.unwrap();
+        assert_eq!(pool.pool_source, Some(pool_source));
+        assert_eq!(pool.cards.len(), 1);
+        assert_eq!(pool.cards[0].card_id, face);
+    }
+    let played = t.opponent_row_details(source, Some(&query));
+    assert_eq!(played.earlier_discover_selected.len(), 1);
+    assert_eq!(played.earlier_discover_selected[0].card_id, "S_MAGE_3");
+}
+
+#[test]
+fn forged_creation_protocol_keeps_two_copies_and_the_deck_original_separate() {
+    use hm_contract::types::{DynamicRelatedKind, MatchSide, OppHandOrigin};
+
+    let source = "TTN_430t";
+    let face = "M_PRIEST_2";
+    let mut t = tracker_with([token(source, 97_264, 2, "SPELL", "PRIEST")]);
+    let mut p = scenario::game(&mut t, "21:M_PRIEST_2:2:HAND 80:TTN_430t:2:HAND");
+    scenario::power(
+        &mut p,
+        &mut t,
+        "@1 TURN=4\n@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n@21 z=DECK\n\
+         >PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n\
+         +91 M_PRIEST_2\n:p=2\n:t=M\n:z=SETASIDE\n:CREATOR=80\n:1565=21\n",
+        1,
+    );
+    let option =
+        "Entities[0]=[entityName=Minion id=91 zone=SETASIDE zonePos=0 cardId=M_PRIEST_2 player=2]";
+    let mut menu = Vec::new();
+    for (kind, line) in [
+        ("EntityChoices", "id=3 Player=Bob#222 TaskList=1 ChoiceType=GENERAL CountMin=1 CountMax=1"),
+        ("EntityChoices", "Source=[entityName=Creation Protocol id=80 zone=PLAY zonePos=0 cardId=TTN_430t player=2]"),
+        ("EntityChoices", option),
+        ("EntitiesChosen", "id=3 Player=Bob#222 EntitiesCount=1"),
+        ("EntitiesChosen", option),
+    ] {
+        scenario::parse(&mut p, &mut menu, kind, line);
+    }
+    t.feed_power_events(&menu, false, true);
+
+    let resolved = scenario::power(
+        &mut p,
+        &mut t,
+        "@91 z=HAND\n+92\n:p=2\n:z=HAND\n@92 385=80\n.\n@80 z=GRAVEYARD\n.\n",
+        1,
+    );
+    let copies = resolved
+        .iter()
+        .find_map(|event| match event {
+            PowerEvent::HandDiscoveryResult {
+                source: 80, cards, ..
+            } => Some(cards),
+            _ => None,
+        })
+        .expect("forged menu produced two independently attributed hand entities");
+    assert_eq!(
+        copies
+            .iter()
+            .map(|card| (card.entity_id, card.card_id.as_deref()))
+            .collect::<Vec<_>>(),
+        [(91, Some(face)), (92, None)]
+    );
+    let query = scenario::ctx(MatchSide::Opp, None);
+    let selected = |t: &Tracker| {
+        t.opponent_row_details(source, Some(&query))
+            .discover_selected
+            .iter()
+            .map(|card| card.card_id.to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(&t), [face]);
+    assert!(!t.opp_vm().hand.iter().any(|card| card.entity_id == 21));
+    scenario::power(
+        &mut p,
+        &mut t,
+        "~92 M_PRIEST_2\n:p=2\n:t=M\n:z=HAND\n:385=80\n@21 z=HAND\n",
+        1,
+    );
+    assert_eq!(selected(&t), [face, face]);
+    let original = t
+        .opp_vm()
+        .hand
+        .into_iter()
+        .find(|card| card.entity_id == 21)
+        .expect("the actual deck card can still be drawn");
+    assert_eq!(original.origin, OppHandOrigin::Drawn);
+    assert!(original.creator_card_id.is_none());
+    let snapshot = t
+        .opponent_row_details(source, Some(&query))
+        .dynamic
+        .expect("the played row keeps the deck snapshot from the offer");
+    assert_eq!(snapshot.kind, DynamicRelatedKind::Drawpool);
+    assert_eq!(
+        snapshot
+            .cards
+            .iter()
+            .map(|card| card.card_id.as_str())
+            .collect::<Vec<_>>(),
+        [face]
+    );
+}
+
+#[test]
+fn cursed_catacombs_marks_the_linked_deck_card_temporary_while_held() {
+    use hm_contract::types::{MatchSide, OppHandOrigin, PoolSource};
+
+    let source = "TLC_451";
+    let mut t = tracker_with([
+        card(source, 117_892, 0, "SPELL", "WARLOCK"),
+        token("TIME_005t7", 119_446, 8, "MINION", "WARLOCK"),
+    ]);
+    let mut p = scenario::game(
+        &mut t,
+        "19::2:DECK 21:TIME_005t7:2:HAND 22:TIME_005t7:2:HAND 23:TLC_451:2:HAND 80:TLC_451:2:HAND",
+    );
+    scenario::power(
+        &mut p,
+        &mut t,
+        "@1 TURN=4\n@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n@21 z=DECK\n@23 z=DECK\n@22 z=DECK\n@22 z=HAND\n\
+         >PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n+91\n:p=2\n:z=SETASIDE\n",
+        1,
+    );
+    let mut menu = Vec::new();
+    for (kind, row) in [
+        ("EntityChoices", "id=3 Player=Bob#222 TaskList=1 ChoiceType=GENERAL CountMin=1 CountMax=1"),
+        ("EntityChoices", "Source=[entityName=Catacombs id=80 zone=PLAY zonePos=0 cardId=TLC_451 player=2]"),
+        ("EntityChoices", "Entities[0]=[entityName=UNKNOWN ENTITY id=91 zone=SETASIDE zonePos=0 cardId= player=2]"),
+        ("EntitiesChosen", "id=3 Player=Bob#222 EntitiesCount=1"),
+        ("EntitiesChosen", "Entities[0]=[entityName=UNKNOWN ENTITY id=91 zone=SETASIDE zonePos=0 cardId= player=2]"),
+    ] {
+        scenario::parse(&mut p, &mut menu, kind, row);
+    }
+    t.feed_power_events(&menu, false, true);
+    scenario::power(
+        &mut p,
+        &mut t,
+        "~91 TIME_005t7\n:p=2\n:t=M\n:z=GRAVEYARD\n:CREATOR=80\n:262=21\n:1565=21\n\
+         @21 z=HAND\n.\n@80 z=GRAVEYARD\n.\n",
+        1,
+    );
+    let hand = |t: &Tracker, entity| {
+        t.opp_vm()
+            .hand
+            .into_iter()
+            .find(|card| card.entity_id == entity)
+            .unwrap_or_else(|| panic!("entity {entity} is missing from hand"))
+    };
+    let drawn = hand(&t, 21);
+    assert_eq!(drawn.temporary, Some(true));
+    assert_eq!(drawn.origin, OppHandOrigin::Drawn);
+    assert!(drawn.creator_card_id.is_none());
+    assert_eq!(hand(&t, 22).temporary, None);
+    let query = scenario::ctx(MatchSide::Opp, None);
+    let row = t.opponent_row_details(source, Some(&query));
+    assert_eq!(row.discover_selected.len(), 1);
+    assert_eq!(row.discover_selected[0].card_id, "TIME_005t7");
+    let pool = row.dynamic.unwrap();
+    assert_eq!(pool.pool_source, Some(PoolSource::Deck));
+    assert_eq!(pool.cards.len(), 1);
+    assert_eq!(pool.cards[0].card_id, "TIME_005t7");
+
+    scenario::power(&mut p, &mut t, "@21 3630=0\n", 1);
+    assert_eq!(hand(&t, 21).temporary, None);
+    scenario::power(&mut p, &mut t, "@21 z=DECK\n@21 z=HAND\n", 1);
+    assert_eq!(hand(&t, 21).temporary, None);
+    assert_eq!(
+        t.opponent_row_details(source, Some(&query))
+            .discover_selected[0]
+            .card_id,
+        "TIME_005t7"
+    );
+}
+
+#[test]
+fn griftah_keeps_the_real_amulet_and_the_received_counterfeit_in_one_play() {
+    use hm_contract::types::MatchSide;
+
+    let mut t = tracker_with([
+        card("VAC_959", 108_967, 4, "MINION", "NEUTRAL"),
+        token("VAC_959t01t", 108_978, 1, "SPELL", "NEUTRAL"),
+        token("VAC_959t01", 108_974, 1, "SPELL", "NEUTRAL"),
+        token("VAC_959t05t", 109_035, 1, "SPELL", "NEUTRAL"),
+        token("VAC_959t05", 109_034, 1, "SPELL", "NEUTRAL"),
+    ]);
+    let mut p = scenario::game(&mut t, "");
+    let q = scenario::ctx(MatchSide::Opp, None);
+    let row = |t: &Tracker| t.opponent_row_details("VAC_959", Some(&q));
+    scenario::power(
+        &mut p,
+        &mut t,
+        "@1 TURN=4\n@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n\
+        +80 VAC_959\n:t=M\n:p=2\n:z=HAND\n>PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n\
+        +91 VAC_959t01t\n:t=S\n:p=2\n:z=SETASIDE\n:CREATOR=80\n@91 z=HAND\n\
+        +92\n:p=1\n:z=HAND\n@92 DISPLAYED_CREATOR=80\n\
+        +93 VAC_959t05t\n:t=S\n:p=1\n:z=HAND\n:CREATOR=80\n.\n.\n",
+        1,
+    );
+    let first = row(&t);
+    assert_eq!(first.discover_selected.len(), 1);
+    assert_eq!(first.discover_selected[0].card_id, "VAC_959t01t");
+    assert!(first.given_to_us.is_empty());
+    scenario::power(
+        &mut p,
+        &mut t,
+        "~92 VAC_959t01\n:t=S\n:p=1\n:z=HAND\n:CREATOR=80\n@1 STEP=MAIN_ACTION\n",
+        1,
+    );
+    let revealed = row(&t);
+    assert_eq!(revealed.given_to_us.len(), 1);
+    assert_eq!(revealed.given_to_us[0].card_id, "VAC_959t01");
+    assert_eq!(
+        t.cs.my_hand.get(&92).map(String::as_str),
+        Some("VAC_959t01")
+    );
+    scenario::power(
+        &mut p,
+        &mut t,
+        "+81 VAC_959\n:t=M\n:p=2\n:z=HAND\n>PLAY 81 0\n@81 z=PLAY\n>POWER 81 0\n\
+        +95 VAC_959t05t\n:t=S\n:p=2\n:z=SETASIDE\n:CREATOR=81\n@95 z=HAND\n\
+        +96 VAC_959t05\n:t=S\n:p=1\n:z=HAND\n:CREATOR=81\n.\n.\n",
+        1,
+    );
+    let second = row(&t);
+    assert_eq!(second.given_to_us.len(), 1);
+    assert_eq!(second.given_to_us[0].card_id, "VAC_959t05");
+    assert_eq!(second.earlier_given_to_us[0].card_id, "VAC_959t01");
+}
+
+#[test]
+fn potion_belt_keeps_two_identical_picks_and_links_the_late_mixture() {
+    use hm_contract::types::MatchSide;
+
+    let mut t = tracker_with(
+        [
+            "RLK_570t1",
+            "RLK_570t2",
+            "RLK_570t3",
+            "RLK_570t4",
+            "RLK_570t5",
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, id)| token(id, 90_000 + i as i64, 3, "SPELL", "ROGUE"))
+        .chain([
+            card("RLK_569", 86_111, 2, "SPELL", "ROGUE"),
+            token("RLK_570t3t", 88_177, 3, "SPELL", "ROGUE"),
+        ]),
+    );
+    let mut p = scenario::game(&mut t, "");
+    let q = scenario::ctx(MatchSide::Opp, None);
+    let row = |t: &Tracker| t.opponent_row_details("RLK_569", Some(&q));
+    scenario::power(
+        &mut p, &mut t,
+        "@1 TURN=4\n@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n\
+        +80 RLK_569\n:t=S\n:p=2\n:z=HAND\n>PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n\
+        +91 RLK_570t3\n:t=S\n:p=2\n:z=SETASIDE\n:CREATOR=80\n@91 z=HAND\n\
+        +92 RLK_570t3\n:t=S\n:p=2\n:z=SETASIDE\n@92 z=HAND\n>TRIGGER 91 0\n@91 435=86156\n\
+        SUB_SPELL_START - SpellPrefabGUID=BARFX_RankedSpell_Upgrade_Impact_Sneaky_Rogue:82287664ac59b8c4c901a02b2ff91ead Source=91 TargetCount=1\n\
+        Targets[0] = 91\nSUB_SPELL_END\n@92 z=SETASIDE\n@91 z=SETASIDE\n\
+        +94\n:p=2\n:z=HAND\n.\n@92 DISPLAYED_CREATOR=80\n.\n@80 z=GRAVEYARD\n.\n",
+        1,
+    );
+    let first = row(&t);
+    assert_eq!(first.discover_selected.len(), 2);
+    assert!(first
+        .discover_selected
+        .iter()
+        .all(|c| c.card_id == "RLK_570t3"));
+    assert!(first.played_reveals.is_empty());
+    assert_eq!(first.dynamic.unwrap().cards.len(), 5);
+    scenario::power(
+        &mut p,
+        &mut t,
+        "~94 RLK_570t3t\n:t=S\n:p=2\n:z=HAND\n:CREATOR=91\n@1 STEP=MAIN_ACTION\n",
+        1,
+    );
+    let mixed = row(&t).played_reveals;
+    assert_eq!(mixed.len(), 1);
+    assert_eq!(mixed[0].card_id, "RLK_570t3t");
+}
+
 /// 打出记录池：戈隆巨人 / 符文剑列本方上一张打出的牌（任意类型）；埃博克列对手上回合打出的随从。
 #[test]
 fn play_history_rules_follow_the_timeline() {
@@ -1365,6 +3418,355 @@ fn play_history_rules_follow_the_timeline() {
     assert_eq!(ids(&t, "TIME_714"), want(&["M_PRIEST_2"]));
     // 我方的「上一张」仍是第 3 回合的法术（对手的打出不算）
     assert_eq!(ids(&t, "CATA_616"), want(&["S_MAGE_3"]));
+}
+
+#[test]
+fn unexpected_results_resolves_only_the_casters_current_spell_damage() {
+    let mut t = tracker_with([
+        card("BOT_254", 48_803, 3, "SPELL", "MAGE"),
+        with_mechanic(
+            card("M_COLOSSAL_4", 30_310, 4, "MINION", "NEUTRAL"),
+            "COLOSSAL",
+        ),
+        card("S_OTHER_4", 30_311, 4, "SPELL", "PALADIN"),
+    ]);
+    let mut p = scenario::game(&mut t, "");
+    t.cs.meta.build_number = Some(258_741);
+    let at_four = want(&["ETC_111", "M_DRAGON_4_NEU", "M_DRUID_4"]);
+    run!(p, t, 1; "+100 BOT_254\n:t=S\n:p=1\n:z=HAND\n\
+        @2 291=1\n@2 2258=1\n@3 CURRENT_SPELLPOWER_BASE=5\n\
+        @2 CURRENT_TEMP_SPELLPOWER_FIRE=3\n@100 CURRENT_TEMP_SPELLPOWER_BASE=4\n\
+        @2 SPELLPOWER_DOUBLE=1\n@1 STEP=MAIN_ACTION");
+    assert_eq!(ids(&t, "BOT_254#100"), at_four);
+    assert!(ids(&t, "BOT_254#999").is_none());
+
+    t.cs.meta.build_number = Some(127_581);
+    assert!(ids(&t, "BOT_254#100").is_none());
+    t.cs.meta.build_number = None;
+    assert!(ids(&t, "BOT_254#100").is_none());
+    t.cs.meta.build_number = Some(133_923);
+    assert_eq!(ids(&t, "BOT_254#100"), at_four);
+
+    run!(p, t, 1; "@2 CURRENT_TEMP_SPELLPOWER_BASE=0");
+    let at_three = pool_cards(&t, "BOT_254#100").expect("base Spell Damage is still 1");
+    assert!(at_three
+        .iter()
+        .any(|card| card.card_id == "M_STEALTH_ROGUE"));
+    assert!(at_three.iter().all(|card| card.cost == 3));
+
+    // A reconnect invalidates both amounts. A single fresh tag cannot restore the pool.
+    t.on_power(&PowerEvent::GameStart {
+        synthesized: None,
+        reconnect: Some(true),
+        log_time: None,
+    });
+    assert!(ids(&t, "BOT_254").is_none());
+    run!(p, t, 1; "@2 CURRENT_SPELLPOWER=1");
+    assert!(ids(&t, "BOT_254").is_none());
+    run!(p, t, 1; "@2 CURRENT_TEMP_SPELLPOWER=1");
+    assert_eq!(ids(&t, "BOT_254"), at_four);
+}
+
+#[test]
+fn scullery_uses_this_sides_hero_attacks_and_this_copys_script() {
+    use hm_contract::types::MatchSide;
+
+    let mut t = tracker_with([
+        card("JAIL_200", 127_815, 5, "SPELL", "DRUID"),
+        card("M_NEU_8", 30_312, 8, "MINION", "NEUTRAL"),
+        card("M_NEU_10", 30_313, 10, "MINION", "NEUTRAL"),
+    ]);
+    let mut p = scenario::game(&mut t, "");
+    t.cs.meta.build_number = Some(258_741);
+    run!(p, t, 1; "+4 HERO_08\n:p=1\n:t=H\n:z=PLAY\n+5 HERO_09\n:p=2\n:t=H\n:z=PLAY\n\
+        @2 HERO_ENTITY=4\n@3 HERO_ENTITY=5\n+100 JAIL_200\n:t=S\n:p=1\n:z=HAND\n\
+        +101 JAIL_200\n:t=S\n:p=2\n:z=HAND\n@1 STEP=MAIN_ACTION");
+    let costs = |t: &Tracker, side, entity| {
+        let query = scenario::ctx(side, Some(entity));
+        t.card_related_context("JAIL_200", Some(&query))
+            .dynamic
+            .map(|pool| {
+                pool.cards
+                    .into_iter()
+                    .map(|card| card.cost)
+                    .collect::<Vec<_>>()
+            })
+    };
+    assert!(costs(&t, MatchSide::Me, 100)
+        .unwrap()
+        .into_iter()
+        .all(|cost| cost == 2));
+    for _ in 0..3 {
+        run!(p, t, 1; ">ATTACK 4 5\n.\n@1 STEP=MAIN_ACTION");
+    }
+    run!(p, t, 1; "@100 TAG_SCRIPT_DATA_NUM_1=2\n@101 2=8");
+    assert!(costs(&t, MatchSide::Me, 100)
+        .unwrap()
+        .into_iter()
+        .all(|cost| cost == 5));
+    let eight = costs(&t, MatchSide::Opp, 101).unwrap();
+    assert!(!eight.is_empty() && eight.into_iter().all(|cost| cost == 8));
+    for _ in 0..8 {
+        run!(p, t, 1; ">ATTACK 4 5\n.\n@1 STEP=MAIN_ACTION");
+    }
+    let ten = costs(&t, MatchSide::Me, 100).unwrap();
+    assert!(!ten.is_empty() && ten.into_iter().all(|cost| cost == 10));
+    t.cs.meta.build_number = Some(253_931);
+    run!(p, t, 1; "@100 TAG_SCRIPT_DATA_NUM_1=3");
+    assert!(costs(&t, MatchSide::Me, 100)
+        .unwrap()
+        .into_iter()
+        .all(|cost| cost == 3));
+}
+
+#[test]
+fn conditional_discover_discounts_follow_the_powered_hand_entity() {
+    use hm_core::log::power::PowerLogParser;
+
+    for (id, kind, card_type, dbf, cost, discount) in [
+        ("WW_404", "S", "SPELL", 100_361, 1, 1),
+        ("RLK_834", "M", "MINION", 85_154, 3, 2),
+    ] {
+        let mut t = tracker_with([
+            card(id, dbf, cost, card_type, "NEUTRAL"),
+            with_race(card("M_NAGA", 30_322, 3, "MINION", "NEUTRAL"), "NAGA"),
+        ]);
+        let mut p = PowerLogParser::new();
+        t.feed_power_events(&scenario::ranked_header(&mut p), false, true);
+        t.on_power(&PowerEvent::GameMeta {
+            game_type: Some("GT_RANKED".into()),
+            format_type: Some("FT_WILD".into()),
+            build_number: Some(258_741),
+            scenario_id: None,
+        });
+        run!(p, t, 1; "+4 HERO_08\n:p=1\n:t=H\n:z=PLAY\n+5 HERO_09\n:p=2\n:t=H\n:z=PLAY\n\
+            @2 HERO_ENTITY=4\n@3 HERO_ENTITY=5\n@1 TURN=3\n@2 CURRENT_PLAYER=1\n@1 STEP=MAIN_ACTION");
+        let definition = format!(
+            "+80 {id}\n:p=1\n:t={kind}\n:z=HAND\n:POWERED_UP=1\n\
+             +81 {id}\n:p=1\n:t={kind}\n:z=HAND\n+82\n:p=1\n:z=HAND\n\
+             +83 {id}\n:p=2\n:t={kind}\n:z=HAND\n:386=1\n@1 STEP=MAIN_ACTION"
+        );
+        scenario::power(&mut p, &mut t, &definition, 1);
+        let mine = format!("{id}#80");
+        let other = format!("{id}#81");
+        let hidden = format!("{id}#82");
+        let opposing = format!("^{id}#83");
+        let assert_discount = |t: &Tracker, query: &str, want| {
+            let cards = pool_cards(t, query).unwrap_or_else(|| panic!("no pool for {query}"));
+            assert!(!cards.is_empty());
+            assert!(
+                cards.iter().all(|card| card.generation_discount == want),
+                "{query}"
+            );
+        };
+        assert_discount(&t, &mine, Some(discount));
+        assert_discount(&t, &other, None);
+        assert_discount(&t, &opposing, Some(discount));
+        assert!(ids(&t, &format!("^{id}#80")).is_none());
+
+        run!(p, t, 1; "@82 386=1\n@1 STEP=MAIN_ACTION");
+        assert!(ids(&t, &hidden).is_none());
+        let reveal = format!("~82 {id}\n:p=1\n:t={kind}\n:z=HAND\n@1 STEP=MAIN_ACTION");
+        scenario::power(&mut p, &mut t, &reveal, 1);
+        assert_discount(&t, &hidden, Some(discount));
+
+        run!(p, t, 1; "@80 386=0\n@83 z=GRAVEYARD\n@83 z=HAND\n@1 STEP=MAIN_ACTION");
+        assert_discount(&t, &mine, None);
+        assert_discount(&t, &opposing, None);
+    }
+}
+
+#[test]
+fn script_cost_pools_read_both_tag_spellings_per_copy() {
+    let sources = [
+        ("JAIL_732", "SPELL", 126_662),
+        ("MEND_100t", "SPELL", 123_854),
+        ("YOG_514", "MINION", 101_021),
+        ("SW_035", "SPELL", 64_356),
+        ("EDR_445pt3", "SPELL", 114_070),
+    ];
+    for (id, kind, dbf) in sources {
+        let mut t = tracker_with([
+            token(id, dbf, 1, kind, "NEUTRAL"),
+            with_race(card("M_DEMON_4", 30_320, 4, "MINION", "WARLOCK"), "DEMON"),
+            with_race(card("M_DEMON_5", 30_321, 5, "MINION", "WARLOCK"), "DEMON"),
+        ]);
+        let mut p = scenario::game(&mut t, "");
+        run!(p, t, 1; "+4 HERO_08\n:p=1\n:t=H\n:z=PLAY\n+5 HERO_09\n:p=2\n:t=H\n:z=PLAY\n\
+            @2 HERO_ENTITY=4\n@3 HERO_ENTITY=5\n@1 STEP=MAIN_ACTION");
+        let definition = format!(
+            "+80 {id}\n:p=1\n:t={kind}\n:z=HAND\n:2=4\n\
+             +81 {id}\n:p=2\n:t={kind}\n:z=HAND\n:TAG_SCRIPT_DATA_NUM_1=5\n\
+             +82 {id}\n:p=1\n:t={kind}\n:z=HAND\n@1 STEP=MAIN_ACTION"
+        );
+        scenario::power(&mut p, &mut t, &definition, 1);
+        let mine = format!("{id}#80");
+        let opp = format!("^{id}#81");
+        let check_cost = |t: &Tracker, query: &str, cost| {
+            let cards = pool_cards(t, query).unwrap_or_else(|| panic!("no pool for {query}"));
+            assert!(
+                !cards.is_empty() && cards.iter().all(|c| c.cost == cost),
+                "{query}"
+            );
+        };
+        check_cost(&t, &mine, 4);
+        check_cost(&t, &opp, 5);
+        assert!(ids(&t, &format!("{id}#82")).is_none());
+        assert!(ids(&t, &format!("^{id}#80")).is_none());
+
+        run!(p, t, 1; "@80 TAG_SCRIPT_DATA_NUM_1=5\n@81 2=4");
+        check_cost(&t, &mine, 5);
+        check_cost(&t, &opp, 4);
+        run!(p, t, 1; "@80 2=0\n@81 2=invalid");
+        assert!(ids(&t, &mine).is_none() && ids(&t, &opp).is_none());
+    }
+}
+
+#[test]
+fn charged_call_includes_colossal_minions_at_the_observed_cost() {
+    let mut t = tracker_with([
+        card("SW_035", 64_356, 3, "SPELL", "SHAMAN"),
+        card("M_CHARGED_CALL_8", 30_814, 8, "MINION", "NEUTRAL"),
+        card("M_CHARGED_CALL_10", 30_815, 10, "MINION", "NEUTRAL"),
+        with_mechanic(card("TID_711", 75_580, 8, "MINION", "NEUTRAL"), "COLOSSAL"),
+        with_mechanic(card("TID_712", 75_583, 10, "MINION", "NEUTRAL"), "COLOSSAL"),
+    ]);
+    let mut p = scenario::game(&mut t, "");
+    run!(p, t, 1; "+4 HERO_08\n:p=1\n:t=H\n:z=PLAY\n+5 HERO_09\n:p=2\n:t=H\n:z=PLAY\n\
+        @2 HERO_ENTITY=4\n@3 HERO_ENTITY=5\n@1 STEP=MAIN_ACTION\n\
+        +80 SW_035\n:p=1\n:t=SPELL\n:z=HAND\n:2=8\n\
+        +81 SW_035\n:p=2\n:t=SPELL\n:z=HAND\n:TAG_SCRIPT_DATA_NUM_1=10\n@1 STEP=MAIN_ACTION");
+
+    for (query, expected, other_rank) in [
+        ("SW_035#80", "TID_711", "TID_712"),
+        ("^SW_035#81", "TID_712", "TID_711"),
+    ] {
+        let candidates = ids(&t, query).expect("charged call candidates");
+        assert!(
+            candidates.iter().any(|id| id == expected),
+            "{query}: {candidates:?}"
+        );
+        assert!(
+            !candidates.iter().any(|id| id == other_rank),
+            "{query}: {candidates:?}"
+        );
+    }
+}
+
+#[test]
+fn emerald_portal_uses_the_public_deck_copys_script_rank() {
+    let mut t = tracker_with([token("EDR_445pt3", 114_070, 1, "SPELL", "MAGE")]);
+    let mut p = scenario::game(&mut t, "");
+    run!(p, t, 1; "+90\n:p=1\n:z=DECK\n+91\n:p=2\n:z=DECK\n\
+        +92\n:p=2\n:z=DECK\n\
+        ~90 EDR_445pt3\n:p=1\n:t=S\n:z=DECK\n:TAG_SCRIPT_DATA_NUM_1=4\n\
+        ~91 EDR_445pt3\n:p=2\n:t=S\n:z=DECK\n:2=5\n@1 STEP=MAIN_ACTION");
+
+    let owned = t.deck_vm().unwrap().other_known.unwrap();
+    assert!(owned
+        .iter()
+        .any(|c| c.card_id == "EDR_445pt3" && c.entity_id == Some(90)));
+    let opp = t.opp_vm().deck_known;
+    assert!(opp
+        .iter()
+        .any(|c| c.card_id == "EDR_445pt3" && c.entity_id == Some(91)));
+    assert_eq!(ids(&t, "EDR_445pt3#90"), want(&["M_DRAGON_4_NEU"]));
+    assert_eq!(ids(&t, "^EDR_445pt3#91"), want(&["M_DRAGON_5_NEU"]));
+    assert!(ids(&t, "^EDR_445pt3#92").is_none());
+    assert!(ids(&t, "EDR_445pt3#91").is_none());
+
+    run!(p, t, 1; "@90 2=5\n@1 STEP=MAIN_ACTION");
+    assert_eq!(ids(&t, "EDR_445pt3#90"), want(&["M_DRAGON_5_NEU"]));
+    run!(p, t, 1; "@90 z=SETASIDE\n@90 2=4\n@1 STEP=MAIN_ACTION");
+    assert!(ids(&t, "EDR_445pt3#90").is_none());
+    assert_eq!(ids(&t, "^EDR_445pt3#91"), want(&["M_DRAGON_5_NEU"]));
+}
+
+#[test]
+fn moment_of_discovery_preserves_the_affordable_druid_pool_at_resolution() {
+    use hm_contract::types::MatchSide;
+    use hm_core::log::power::PowerLogParser;
+
+    let mut t = tracker_with([
+        token("TOY_700t", 105_092, 0, "SPELL", "DRUID"),
+        card("S_DRUID_FREE", 30_314, 0, "SPELL", "DRUID"),
+        card("S_ROGUE_FREE", 30_315, 0, "SPELL", "ROGUE"),
+    ]);
+    let mut p = PowerLogParser::new();
+    t.feed_power_events(&scenario::ranked_header(&mut p), false, true);
+    t.on_power(&PowerEvent::GameMeta {
+        game_type: Some("GT_RANKED".into()),
+        format_type: Some("FT_WILD".into()),
+        build_number: Some(258_741),
+        scenario_id: None,
+    });
+    run!(p, t, 1; "+4 HERO_08\n:p=1\n:t=H\n:z=PLAY\n:HEALTH=30\n+5 HERO_09\n:p=2\n:t=H\n:z=PLAY\n:HEALTH=30\n\
+        @2 HERO_ENTITY=4\n@3 HERO_ENTITY=5\n@1 TURN=3\n@2 CURRENT_PLAYER=1\n@1 STEP=MAIN_ACTION");
+    run!(p, t, 1; "@2 RESOURCES=5\n@2 TEMP_RESOURCES=1\n@2 RESOURCES_USED=3\n\
+        @3 RESOURCES=6\n@3 TEMP_RESOURCES=0\n@3 RESOURCES_USED=2\n\
+        +100 TOY_700t\n:t=S\n:p=1\n:z=HAND\n:COST=1\n\
+        +101 TOY_700t\n:t=S\n:p=2\n:z=HAND\n:COST=0\n@1 STEP=MAIN_ACTION");
+    let own = ids(&t, "TOY_700t#100").unwrap();
+    for card in ["S_DRUID_FREE", "S_NATURE_DRUID", "M_NEU_2"] {
+        assert!(own.iter().any(|id| id == card));
+    }
+    for card in ["S_NEU_1", "M_DRUID_4", "M_MAGE_2", "S_ROGUE_FREE"] {
+        assert!(own.iter().all(|id| id != card));
+    }
+    run!(p, t, 1; "@100 COST=3");
+    assert_eq!(ids(&t, "TOY_700t#100"), want(&["S_DRUID_FREE"]));
+    run!(p, t, 1; "@100 COST=4");
+    assert!(ids(&t, "TOY_700t#100").is_none());
+
+    run!(p, t, 1; "@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n\
+        >PLAY 101 0\n@101 z=PLAY\n>POWER 101 0\n\
+        +102\n:p=2\n:z=HAND\n:ZONE_POSITION=1\n@102 DISPLAYED_CREATOR=101\n.\n@101 z=GRAVEYARD\n.\n@1 STEP=MAIN_ACTION");
+    let query = scenario::ctx(MatchSide::Opp, Some(102));
+    let details = |t: &Tracker| {
+        t.card_related_context("TOY_700t", Some(&query))
+            .dynamic
+            .unwrap()
+            .cards
+    };
+    let before = details(&t);
+    assert!(before.iter().any(|card| card.card_id == "M_DRUID_4"));
+    assert!(before.iter().all(|card| card.cost <= 4));
+    let hand = |t: &Tracker| {
+        t.opp_vm()
+            .hand
+            .into_iter()
+            .find(|card| card.entity_id == 102)
+            .unwrap()
+    };
+    assert!(
+        hand(&t).cost.is_none(),
+        "the upper bound is not the card's price"
+    );
+    run!(p, t, 1; "@3 RESOURCES=10\n@3 RESOURCES_USED=0");
+    assert_eq!(details(&t), before);
+    run!(p, t, 1; "~102 S_NATURE_DRUID\n:p=2\n:t=S\n:z=HAND\n:COST=2\n:CREATOR=101\n@1 STEP=MAIN_ACTION");
+    assert_eq!(hand(&t).card_id.as_deref(), Some("S_NATURE_DRUID"));
+    assert_eq!(hand(&t).cost, Some(2));
+
+    run!(p, t, 1; "@3 RESOURCES=7\n@3 RESOURCES_USED=0\n@3 NUM_RESOURCES_SPENT_THIS_GAME=0\n\
+        +103 TOY_700t\n:t=S\n:p=2\n:z=HAND\n:COST=2\n\
+        >PLAY 103 0\n@3 RESOURCES_USED=2\n@3 NUM_RESOURCES_SPENT_THIS_GAME=2\n@103 z=PLAY\n>POWER 103 0\n\
+        +104\n:p=2\n:z=HAND\n:ZONE_POSITION=2\n@104 DISPLAYED_CREATOR=103\n.\n@103 z=GRAVEYARD\n.\n@1 STEP=MAIN_ACTION");
+    let paid = t
+        .card_related_context("TOY_700t", Some(&scenario::ctx(MatchSide::Opp, Some(104))))
+        .dynamic
+        .unwrap()
+        .cards;
+    assert!(paid.iter().any(|card| card.cost == 5));
+    assert!(paid.iter().all(|card| card.cost <= 5));
+
+    run!(p, t, 1; "+105 TOY_700t\n:t=S\n:p=2\n:z=HAND\n:COST=2\n\
+        >PLAY 105 0\n@105 z=PLAY\n>POWER 105 0\n\
+        +106\n:p=2\n:z=HAND\n:ZONE_POSITION=3\n@106 DISPLAYED_CREATOR=105\n.\n@105 z=GRAVEYARD\n.\n@1 STEP=MAIN_ACTION");
+    assert!(t
+        .card_related_context("TOY_700t", Some(&scenario::ctx(MatchSide::Opp, Some(106))))
+        .dynamic
+        .is_none());
 }
 
 /// 「可用的」费用上限：造假者 = 剩余法力 − 造假者当前费用；月亮的祝福 = 剩余法力 − 在场英雄技能实体的当前

@@ -312,6 +312,7 @@ pub(super) fn arena_view_builder<'a>(
         cards,
         normal: arena_stat_bundle(cloud, enabled, false),
         underground: arena_stat_bundle(cloud, enabled, true),
+        hero_guides: cloud.arena_hero_guides.as_deref().filter(|_| enabled),
         classes_normal: cloud.arena_class_normal.as_deref().filter(|_| enabled),
         classes_underground: cloud.arena_class_ug.as_deref().filter(|_| enabled),
     }

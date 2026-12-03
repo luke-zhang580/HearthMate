@@ -31,25 +31,11 @@ use hm_core::rules::gen_pool::{card_matches_gen_pool, gen_pool_card_of, GenPoolF
 use hm_core::rules::RuleSet;
 // 标准 / 竞技场白名单、不可生成系列与普通生成限制都直接引用 `hm_data` 的常量，不另抄一份。
 use hm_data::cards::db::{
-    generation_restriction_waived, ARENA_GENERATION_RESTRICTED_IDS, ARENA_SETS_37_0,
-    GENERATION_RESTRICTED_IDS, GENERATION_RESTRICTED_MECHANICS, PAST_SETS_256589, PAST_SETS_BUILD,
-    RELATED_PARENTS_MAX, STANDARD_SETS, UNGENERATABLE_SETS,
+    generatable_printing, generation_restriction_waived, ARENA_GENERATION_RESTRICTED_IDS,
+    ARENA_SETS_37_0, GENERATION_RESTRICTED_IDS, GENERATION_RESTRICTED_MECHANICS, PAST_SETS_258741,
+    PAST_SETS_BUILD, RELATED_PARENTS_MAX, STANDARD_SETS,
 };
 use indexmap::IndexMap;
-
-/// 系列裁剪：先排除不可生成系列（[`UNGENERATABLE_SETS`]），再按生产同一份格式准入
-/// [`format_allows`]：标准按 [`STANDARD_SETS`]，竞技场按 `hm_data` 的赛季白名单回落值
-/// [`ARENA_SETS_37_0`]（夹具库没有派生来源）。
-fn fixture_format_allows(
-    format: CardPoolFormat,
-    set: Option<&str>,
-    is_standard_set: impl Fn(&str) -> bool,
-) -> bool {
-    !set.is_some_and(|s| UNGENERATABLE_SETS.contains(&s))
-        && format_allows(format, set, is_standard_set, |s| {
-            ARENA_SETS_37_0.contains(&s)
-        })
-}
 
 use hm_core::rules::hand_pools::SPECIAL_HAND_POOLS;
 
@@ -81,6 +67,16 @@ pub struct FixtureCardsDb {
 }
 
 impl FixtureCardsDb {
+    fn printing_allowed(&self, card: &CardData, format: CardPoolFormat) -> bool {
+        generatable_printing(card, |id| self.by_id.get(id))
+            && format_allows(
+                format,
+                card.set.as_deref(),
+                |s| self.is_standard_set(s),
+                |s| ARENA_SETS_37_0.contains(&s),
+            )
+    }
+
     /// 注入规则表（见 [`FixtureCardsDb::rules`] 的注释：只影响 `secrets_of_class`
     /// 的同名去重取舍，对应 `hm_data` 的 `secrets_of_class_ruled`）。
     #[must_use]
@@ -521,9 +517,9 @@ impl FixtureCardsDb {
                     && (!c
                         .set
                         .as_deref()
-                        .is_some_and(|s| PAST_SETS_256589.contains(&s))
+                        .is_some_and(|s| PAST_SETS_258741.contains(&s))
                         || standard_names.contains(c.name.as_str())))
-                || !fixture_format_allows(format, c.set.as_deref(), |s| self.is_standard_set(s))
+                || !self.printing_allowed(c, format)
             {
                 continue;
             }
@@ -692,7 +688,7 @@ impl CardsDb for FixtureCardsDb {
             {
                 continue;
             }
-            if !fixture_format_allows(format, c.set.as_deref(), |s| self.is_standard_set(s)) {
+            if !self.printing_allowed(c, format) {
                 continue;
             }
             // 同名多版本：按奥秘触发表决定保留哪版（新的一张在表里、已留的不在表里才换）。

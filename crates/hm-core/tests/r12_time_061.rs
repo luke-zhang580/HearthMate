@@ -14,8 +14,7 @@ use hm_contract::types::{
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::test_support::scenario::{self, card, game, started};
-use hm_core::test_support::MapCardsDb;
-use hm_core::tracker::model::{deck_known_vms, known_at_deck_edge};
+use hm_core::tracker::model::known_at_deck_edge;
 use hm_core::tracker::Tracker;
 
 const IMP_GRANNY: &str = "JAIL_399t1";
@@ -137,18 +136,35 @@ fn assert_my_marks_cleared(t: &Tracker) {
 }
 
 fn edge(t: &Tracker, mine: bool, edge: DeckPositionNamed) -> Vec<String> {
+    use hm_contract::types::DeckKnownCardVM;
     let (known, count) = if mine {
         (&t.cs.history.deck_known.mine, t.cs.counts.deck.mine)
     } else {
         (&t.cs.history.deck_known.opp, t.cs.counts.deck.opp)
     };
-    known_at_deck_edge(
-        &deck_known_vms(known, &MapCardsDb::from_cards([]), count),
-        edge,
-    )
-    .into_iter()
-    .map(|c| c.card_id)
-    .collect()
+    let vms: Vec<DeckKnownCardVM> = known
+        .iter()
+        .filter(|(_, entry)| !entry.card_id.is_empty())
+        .map(|(&entity, entry)| DeckKnownCardVM {
+            entity_id: Some(entity),
+            card_id: entry.card_id.clone(),
+            name: entry.card_id.clone(),
+            cost: entry.observed_cost.unwrap_or(0),
+            source: entry.source,
+            position: match entry.position {
+                Some(DeckPosition::Index(1)) => Some(DeckPosition::Named(DeckPositionNamed::Top)),
+                Some(DeckPosition::Index(n)) if count > 0 && n == count => {
+                    Some(DeckPosition::Named(DeckPositionNamed::Bottom))
+                }
+                other => other,
+            },
+            ..DeckKnownCardVM::default()
+        })
+        .collect();
+    known_at_deck_edge(&vms, edge)
+        .into_iter()
+        .map(|c| c.card_id)
+        .collect()
 }
 
 fn position(t: &Tracker, mine: bool, eid: i64) -> Option<DeckPosition> {

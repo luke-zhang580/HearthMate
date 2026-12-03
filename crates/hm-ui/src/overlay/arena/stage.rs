@@ -32,6 +32,7 @@ const STAGE_GRAB_MARGIN: f64 = 60.0;
 /// 一格评分（`.arena-draft-stat`）。
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct StatCell {
+    pub guide: bool,
     /// `.label`
     pub label: String,
     /// `.value` 的文字（宿主已格式化）
@@ -109,6 +110,7 @@ fn stat_cell(tr: Tr, lang: &str, s: &ArenaDraftStatVM) -> StatCell {
         None => "value".to_owned(),
     };
     StatCell {
+        guide: s.label.key.as_deref() == Some("arena.classGuide"),
         label: text(tr, lang, &s.label),
         value: s.value.clone(),
         class,
@@ -216,6 +218,7 @@ fn stage_layout(
 
 fn stat_view(c: StatCell) -> impl IntoView {
     let StatCell {
+        guide,
         label,
         value,
         class: value_class,
@@ -224,7 +227,7 @@ fn stat_view(c: StatCell) -> impl IntoView {
     let shape = shape.map(|cls| view! { <span class=cls aria-hidden="true"></span> });
     view! {
         <div class="arena-draft-stat">
-            <span class="label">{label}</span>
+            <span class="label" class:arena-guide-label=guide tabindex=guide.then_some("0")>{label}</span>
             <span class=value_class>{value}{shape}</span>
         </div>
     }
@@ -446,7 +449,7 @@ mod tests {
         ("arena.offerDrawnImpactLabel", "抽到影响"),
         ("arena.offerDeckImpactLabel", "对套牌影响"),
         ("arena.offerPickRateLabel", "选取率"),
-        ("arena.offerPickRateHighLabel", "6+胜选取率"),
+        ("arena.pickRateAtWins", "{n}+胜选取率"),
         ("meta.sampleN", "样本 {n}"),
         ("arena.redraftHint", "可考虑替换：{names}"),
         ("arena.missNoCandidates", "读不到候选"),
@@ -471,7 +474,11 @@ mod tests {
                 Some(ArenaStatTone::ImpactNeg),
             ),
             stat("arena.offerPickRateLabel", "40.0%", None),
-            stat("arena.offerPickRateHighLabel", "12.5%", None),
+            ArenaDraftStatVM {
+                label: UiText::with_vars("arena.pickRateAtWins", [("n", UiText::raw("6"))]),
+                value: "12.5%".to_owned(),
+                tone: None,
+            },
         ]
     }
 

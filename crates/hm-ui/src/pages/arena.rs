@@ -21,9 +21,9 @@ use hm_contract::ipc::{
     ArenaModeSetResult, ArenaRecordTone, ArenaRefCard, ArenaRunSideboardRow, IpcReply, IpcResult,
 };
 use hm_contract::types::{
-    ArenaMode, ArenaOfferCard, ArenaOfferVM, ArenaRedraftCardVM, ArenaRedraftVM, ArenaSeasonModeVM,
-    ArenaSeasonVM, ArenaStatContext, ArenaStatsMode, ArenaWrKind, CloudArenaClassRow,
-    CloudArenaClassesVM, WrTone,
+    ArenaChoiceKind, ArenaMode, ArenaOfferCard, ArenaOfferVM, ArenaRedraftCardVM, ArenaRedraftVM,
+    ArenaSeasonModeVM, ArenaSeasonVM, ArenaStatContext, ArenaStatsMode, ArenaWrKind,
+    CloudArenaClassRow, CloudArenaClassesVM, WrTone,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -440,7 +440,7 @@ fn package_score_text(tr: Tr, p: &ArenaOfferCard) -> String {
 }
 
 /// 三选一候选行。
-fn offer_row(tr: Tr, p: &ArenaOfferCard) -> TwoLineRow {
+fn offer_row(tr: Tr, p: &ArenaOfferCard, kind: ArenaChoiceKind) -> TwoLineRow {
     let recommended = p.recommended.unwrap_or(false);
     let package_card = p.is_package_card.unwrap_or(false);
     let name = display_name(&p.name, &p.card_id);
@@ -487,14 +487,18 @@ fn offer_row(tr: Tr, p: &ArenaOfferCard) -> TwoLineRow {
     }
 
     // 下行四格：入组 / 抽到胜率（带样本尾注）· 选取率 · 对套牌影响 · 6+ 胜选取率
+    let wr_label = match kind {
+        ArenaChoiceKind::Hero => tr.t("arena.heroWinRate")(),
+        ArenaChoiceKind::HeroPower => tr.t("arena.powerClassRate")(),
+        ArenaChoiceKind::Card => offer_wr_label(tr, p.wr_kind),
+    };
     let mut stats = Vec::new();
+    if let Some(tier) = &p.class_tier {
+        stats.push(OfferStat::plain(tr.t("arena.classTier")(), tier.clone()));
+    }
     if let Some(wr) = p.wr.filter(|v| v.is_finite()) {
         stats.push(OfferStat {
-            label: if p.hero_power_global.is_some() {
-                tr.t("arena.powerClassRate")()
-            } else {
-                offer_wr_label(tr, p.wr_kind)
-            },
+            label: wr_label.clone(),
             value: pct_fixed1(tr, wr),
             tone: "",
             // 形状通道取宿主色阶（WrTone），不在前端比阈值
@@ -522,7 +526,11 @@ fn offer_row(tr: Tr, p: &ArenaOfferCard) -> TwoLineRow {
     }
     if let Some(v) = p.pick_rate_high_wins.filter(|v| v.is_finite()) {
         stats.push(OfferStat::plain(
-            tr.t("arena.offerPickRateHighLabel")(),
+            crate::ui_text::render(
+                tr,
+                &hm_contract::arena_draft::high_pick_rate_label(p.high_win_threshold),
+                "",
+            ),
             pct_round(tr, v),
         ));
     }
@@ -540,21 +548,19 @@ fn offer_row(tr: Tr, p: &ArenaOfferCard) -> TwoLineRow {
         redraft: false,
         line1,
         stats,
-        kv: offer_kv(tr, p),
+        kv: offer_kv(tr, p, wr_label),
         name,
     }
 }
 
 /// 候选行悬停键值表，集中呈现统计说明。
-fn offer_kv(tr: Tr, p: &ArenaOfferCard) -> Vec<(String, String)> {
+fn offer_kv(tr: Tr, p: &ArenaOfferCard, wr_label: String) -> Vec<(String, String)> {
     let mut kv = Vec::new();
     if let Some(wr) = p.wr {
-        let label = if p.hero_power_global.is_some() {
-            tr.t("arena.powerClassRate")()
-        } else {
-            offer_wr_label(tr, p.wr_kind)
-        };
-        kv.push((label, pct_fixed1(tr, wr)));
+        kv.push((wr_label, pct_fixed1(tr, wr)));
+    }
+    if let Some(tier) = &p.class_tier {
+        kv.push((tr.t("arena.classTier")(), tier.clone()));
     }
     if let Some(n) = p.n {
         kv.push((tr.t("arena.sampleLabel")(), n.to_string()));
@@ -576,13 +582,23 @@ fn offer_kv(tr: Tr, p: &ArenaOfferCard) -> Vec<(String, String)> {
         kv.push((tr.t("arena.refPickRate")(), pct_round(tr, v)));
     }
     if let Some(v) = p.pick_rate_high_wins {
-        kv.push((tr.t("arena.refPickRateHigh")(), pct_round(tr, v)));
+        kv.push((
+            crate::ui_text::render(
+                tr,
+                &hm_contract::arena_draft::high_pick_rate_label(p.high_win_threshold),
+                "",
+            ),
+            pct_round(tr, v),
+        ));
     }
     if let Some(v) = p.pick_rate_impact {
         kv.push((tr.t("arena.pickRateImpactLabel")(), to_fixed(v, 1)));
     }
     if let Some(v) = p.deck_impact {
-        kv.push((tr.t("arena.offerDeckImpactLabel")(), to_fixed(v, 1)));
+        kv.push((
+            tr.t("arena.offerDeckImpactLabel")(),
+            impact_stat(tr, v).value,
+        ));
     }
     if let Some(v) = p.projected_deck_score {
         kv.push((tr.t("arena.projectedLabel")(), to_fixed(v, 1)));
@@ -614,6 +630,12 @@ fn offer_kv(tr: Tr, p: &ArenaOfferCard) -> Vec<(String, String)> {
             ));
         }
     }
+    if let Some(guide) = &p.class_guide {
+        kv.push((
+            tr.get("arena.classGuide"),
+            crate::ui_text::render(tr, guide, ""),
+        ));
+    }
     kv
 }
 
@@ -641,11 +663,17 @@ fn offer_empty(frame: &ArenaFrame) -> OfferEmpty {
 /// 三选一标题右侧的统计口径 chip：职业表写职业，全职业表且有候选写「全职业」，否则不挂。
 fn offer_context_label(tr: Tr, offer: Option<&ArenaOfferVM>) -> Option<String> {
     let offer = offer?;
+    if offer.choice_kind() == ArenaChoiceKind::Hero {
+        return Some(tr.t("arena.heroWinRate")());
+    }
     stats_class_label(tr, offer.stats_context.as_ref())
         .or_else(|| (!offer.cards.is_empty()).then(|| tr.t("arena.statsGlobal")()))
 }
 
 fn offer_context_tip(tr: Tr, offer: &ArenaOfferVM) -> String {
+    if let Some(baseline) = offer.power_baseline.as_ref() {
+        return crate::ui_text::render(tr, baseline, "");
+    }
     offer.class_wr.map_or_else(String::new, |wr| {
         tr.fmt("arena.classBaseline", &[("wr", &pct_fixed1(tr, wr))])
     })
@@ -1615,10 +1643,11 @@ fn offer_panel(env: Env, frame: &ArenaFrame, run: &ArenaRunVM) -> impl IntoView 
             }
         },
         Some(o) => {
+            let kind = o.choice_kind();
             let rows = o
                 .cards
                 .iter()
-                .map(|p| two_line_row_view(offer_row(tr, p)))
+                .map(|p| two_line_row_view(offer_row(tr, p, kind)))
                 .collect_view();
             let need_cloud = (!o.cards.iter().any(|c| c.wr.is_some())
                 && !frame.cloud_stats_enabled)
@@ -2360,7 +2389,7 @@ mod tests {
     #[test]
     fn offer_row_puts_sample_tail_and_synergy_chip_inline() {
         let tr = tr_with(&[]);
-        let row = offer_row(tr, &offer_card());
+        let row = offer_row(tr, &offer_card(), ArenaChoiceKind::Card);
         let stats = texts(&row.stats);
         assert_eq!(stats[0], "arena.refDeckWr 56.4%");
         assert_eq!(
@@ -2370,7 +2399,7 @@ mod tests {
         );
         assert_eq!(row.stats[0].class(), "arena-offer-stat shape good");
         assert!(stats.contains(&"arena.offerPickRateLabel 62%".to_owned()));
-        assert!(stats.contains(&"arena.offerPickRateHighLabel 71%".to_owned()));
+        assert!(stats.contains(&"arena.refPickRateHigh 71%".to_owned()));
         let impact = row
             .stats
             .iter()
@@ -2396,7 +2425,7 @@ mod tests {
             rank_score: Some(55.25),
             ..offer_card()
         };
-        let row = offer_row(tr, &card);
+        let row = offer_row(tr, &card, ArenaChoiceKind::Card);
         assert_eq!(row.stats[0].sample, None);
         assert!(!row.line1.iter().any(|l| matches!(
             l,
@@ -2424,7 +2453,7 @@ mod tests {
             package_scored: Some(2),
             ..offer_card()
         };
-        let row = offer_row(tr, &parent);
+        let row = offer_row(tr, &parent, ArenaChoiceKind::Card);
         assert!(row.line1.contains(&Line1::Chip {
             text: "arena.packageScore · 2/3".to_owned(),
             class: "chip arena-offer-group",
@@ -2441,7 +2470,7 @@ mod tests {
             synergies: None,
             ..offer_card()
         };
-        let row = offer_row(tr, &child);
+        let row = offer_row(tr, &child, ArenaChoiceKind::Card);
         assert!(row.classes.contains(&"arena-offer-package"));
         assert!(row
             .line1
@@ -2466,7 +2495,7 @@ mod tests {
             low_data: Some(true),
             ..offer_card()
         };
-        let row = offer_row(tr, &card);
+        let row = offer_row(tr, &card, ArenaChoiceKind::Card);
         assert_eq!(row.classes, vec!["arena-offer-best"], "低样本不挂修饰类");
         assert_eq!(
             row.line1[0],

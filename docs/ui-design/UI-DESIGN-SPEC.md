@@ -22,7 +22,7 @@
 2. **一色制 + 六态 + 五形。**
    全产品每个主题只有一个主强调色 `--hm-accent`（代表可交互 / 当前 / 关联）；四个语义状态（`ok / warn / err / info`）各有固定的「图标 + 色彩 token + 文案模式」，首页「系统状态」的“未知”档沿用 `info` 图标、配 `--hm-unknown` 色；数据语义携带无障碍几何形状 **`▲ ▼ ●`**（形状是第一通道，颜色是第二通道）。按 ROADMAP §4 D15（U-7）与 D18 第 6 项（R4），拿不准的内容不显示、不再用 `?` 标注，样本少照常显示数值、不再加 `○`。职业色只出现在面板顶部色带、职业点 `.klass-dot`、职业方块 `.klass-tile` 三处。
 3. **源码契约零破坏（不改 ID、不破锁、皮肤可变）。**
-   所有 DOM `id`、`data-setting`、`data-i18n`、`.row` / `.ohm-chip` / `.mulligan-card-widget` / `.arena-draft-card-widget` 结构、穿透白名单选择器（`crates/hm-contract/src/overlay.rs` 的 `OVERLAY_IGNORE_CLOSEST_SEL`，共 8 项：`.panel`、`.arena-draft-handle`、`.mulligan-handle`、`.secret-cands-list`、`.ohm-chips .ohm-chip`、`.mulligan-card-stats`、`#hm-pool-tooltip[data-scroll='1']`、`#hm-played-pool`；xtask `locks/shell_fixes.rs` 读它断言）以及单元测试锁定的字面 CSS 声明原样保留。当前界面通常将翻译文字与图标分为兄弟节点；`data-i18n` 只标识文案键，不另设「不得有子元素」的源码锁。文案键由现有字典审计检查，修改节点时仍须保持实际消费者与交互契约。
+   所有 DOM `id`、`data-setting`、`data-i18n`、`.row` / `.ohm-chip` / `.mulligan-card-widget` / `.arena-draft-card-widget` 结构、穿透白名单选择器（`crates/hm-contract/src/overlay.rs` 的 `OVERLAY_IGNORE_CLOSEST_SEL`，共 9 项：`.panel`、`.arena-draft-handle`、`.mulligan-handle`、`.secret-cands-list`、`.ohm-chips .ohm-chip`、`.mulligan-card-stats`、`.arena-guide-label`、`#hm-pool-tooltip[data-scroll='1']`、`#hm-played-pool`；xtask `locks/shell_fixes.rs` 读它断言）以及单元测试锁定的字面 CSS 声明原样保留。当前界面通常将翻译文字与图标分为兄弟节点；`data-i18n` 只标识文案键，不另设「不得有子元素」的源码锁。文案键由现有字典审计检查，修改节点时仍须保持实际消费者与交互契约。
 4. **可见面先有最短表达，Tooltip / 弹层只承接「更多」。**
    在鼠标穿透锁定态（`clickThroughLocked`）、全屏贴牌舞台或 0.5 秒快速扫视场景下，核心结论必须直接呈现在可见面上（图标 / 数值 / ≤4 字胶囊）；悬浮层的 `#hm-pool-tooltip` / `#hm-played-pool` / `#legend-pop` 与双窗 `#hm-tip` 仅用于补充解释、候选池卡图与键值明细（旧 `#card-pop` 全卡大图弹层已退役）。
 5. **素雅克制禁止清单（设计审阅准则）。**
@@ -195,7 +195,7 @@
        1. `抽到影响`（`arena.offerDrawnImpactLabel`）：如 `+2.15 ▲`
        2. `对套牌影响`（`arena.offerDeckImpactLabel`）：如 `+1.40 ▲` / `-0.20 ▼`
        3. `选取率`（`arena.offerPickRateLabel`）：如 `64.2%`
-       4. `6+胜选取率`（`arena.offerPickRateHighLabel`）：如 `71.8%`
+       4. 高胜选取率（`arena.pickRateAtWins`）显示实际胜场档和百分比，例如 `4+胜选取率 51.9%`
      - **第 5 项：地下竞技场传说礼包指标 `.arena-draft-stat.arena-draft-package`**（候选是传说组父卡、宿主给了整组均分时渲染）：
        - `label`：`整组 均 / 低`，`value`：`58.6 / 56.2`（整组均分 / 最低单卡分）；只有部分组员有数据时补「 · 2/3」（有数据的张数 / 组员数）。
      - **舞台底部胶囊**：
@@ -237,12 +237,12 @@
 
 1. **外壳与侧边栏 `#sidebar` (`196px`)**：
    - 顶部 `#logo` + 6 个扁平导航项 `.nav-btn[data-tab]`（`首页 / 卡组 / 卡组库 / 战绩 / 竞技场 / 设置`），无左侧粗色条，选中态采用 `--hm-accent-soft` 底、`--hm-accent-text` 字与 `--hm-accent` 图标（`components-main.css` 的 `.nav-btn.active`）。专家模式六项全露；普通模式（出厂档）只露首页 / 卡组 / 战绩 / 设置，竞技场在宿主报告有竞技场上下文或被深链点名后露出，卡组库被深链点名后露出，露出后本次会话不再收起（`app/mod.rs` 的 `nav_tab_visible`、`app/shell.rs`）。
-   - 中部健康胶囊 `#health-pill` 只在异常时出现（`n 项待处理` / `n 项错误`）；底部常驻悬浮层小卡（跟随状态 + 预览 / 锁定），侧栏收成 56px 图标栏时收起。
+   - 中部健康胶囊 `#health-pill` 只在异常时出现（`n 项待处理` / `n 项错误`）。
    - 底部 `#sidebar-footer`：版本号 `#version`（点击打开「关于与数据授权说明」弹窗 `#hm-info`）+ 中英切换 `#btn-lang-quick`。
 2. **首页 `#tab-status`（导航「首页」，页标题同名；`pages/status_page.rs`、`pages/status_page/home.rs`）**：
-   - 页头：标题旁写当天日期，右侧是「预览悬浮层」。
-   - 首启五步就绪旅程 `#onboard-card`（找炉石目录 → 写 `log.config` 并检测进程重启 → 缓存卡牌库 → 预览悬浮层 → 选择「普通 / 专家」界面模式（`uiMode`；`f0c2b884` 起替掉原 `helpLevel` 的「精简 / 推荐 / 全部」三档）并自动保存 `prevSettingsSnapshot` 供一键回滚），完成前置顶。
-   - 其下从上到下：结论条 `.status-hero`（只在警告 / 出错时出现，只放修复动作；首启未完成时写“就绪 n / 5”）；当前卡组 + 今日会话（`#status-session-strip` 改成卡片）；上一局（不带筛选的第一页，可点「复盘」跳到战绩页展开那一局）+ 快捷操作（刷新卡牌、打开日志目录、导出诊断包、悬浮层设置；预览在页头，预览 / 锁定在侧栏小卡；原型的「最近 5 局」为腾体积没做，见项目外归档的 PROTOTYPE-v3 §5.2）；今日会话回顾（从战绩页搬来）；「系统状态」抬头复述健康汇总那句，四组 `.st-group`（游戏 / 数据 / 集成 / 系统，未启用项自动隐藏）正常时收起、异常时自动展开，异常项右侧提供 `.kv-act` 一键修复按钮。原今日会话指标条 `.metric-strip` 已删。
+   - 页头标题旁显示当天日期。
+   - 首启四步就绪旅程 `#onboard-card`（找炉石目录 → 写 `log.config` 并检测进程重启 → 缓存卡牌库 → 选择「普通 / 专家」界面模式（`uiMode`；`f0c2b884` 起替掉原 `helpLevel` 的「精简 / 推荐 / 全部」三档）并自动保存 `prevSettingsSnapshot` 供一键回滚），完成前置顶。
+   - 其下从上到下：结论条 `.status-hero`（只在警告 / 出错时出现，只放修复动作；首启未完成时写“就绪 n / 4”）；当前卡组 + 今日会话（`#status-session-strip` 改成卡片）；上一局（不带筛选的第一页，可点「复盘」跳到战绩页展开那一局）+ 快捷操作（刷新卡牌、打开日志目录和导出诊断包）；今日会话回顾（从战绩页搬来）；「系统状态」抬头复述健康汇总那句，四组 `.st-group`（游戏 / 数据 / 集成 / 系统，未启用项自动隐藏）正常时收起、异常时自动展开，异常项右侧提供 `.kv-act` 一键修复按钮。原今日会话指标条 `.metric-strip` 已删。
 3. **卡组页 `#tab-deck` 与卡组库 `#tab-decklib` (`pages/deck.rs`, `decklib.rs`, `builder.rs`)**：
    - 7:5 双栏布局：左侧 34px `.hm-cardrow` 卡牌列表（与悬浮层共享五通道语义），右侧本套对阵胜率条 `#deck-matchup` 与我方 / 对手卡组码导入。
    - 两张导入卡是按需展开的抽屉 `details.import-drawer`，卡片标题即开关；开合记在页外，切页回来照旧；还有没提交的文字时进页就展开；空态主动作「粘贴卡组码」先展开再聚焦（v3 §5.3，`e3721376`）。
@@ -259,4 +259,4 @@
 6. **设置页 `#tab-settings` (`pages/settings/`)**：
    - 左侧 sticky 分组导航 `.settings-nav`（**外观置顶** / 悬浮层 / 模块 / 计数器 / 系统 / 主播工具 / 数据）；分组导航只在专家模式出现，普通模式不出分组导航，外观以外的折叠组也收起，不属于专家专用（`expertOnly`）的设置行按 `normalOrder` 平铺进 `#settings-normal`；每组旁的「已改 n」数当前值偏离出厂值的行，为 0 不出，英文只写数字、悬停给全称（v3 §5.7，`3e0c111a`）。
    - 每行说明 `.setting-row > .hnt` 只占一行，悬停、键盘聚焦或搜索命中时展开全文（纯样式，读屏仍读全文；`679c3b13`）。「悬浮层缩放」0.7×–1.4×，旧值读入钳到 1.4×（ROADMAP §4 D12，`e8449604`）。
-   - **外观组 (`settings.group.appearance`)**：顶部为「推荐主题」块 `.skin-featured-block`：标题行右侧是「恢复上一个」文字按钮 `.skin-restore`（没有皮肤快照时禁用），下面只给 **C+E 双态联动**（横跨两列）、**风格 C 素雅宣纸**、**风格 E 暮云水墨** 三张推荐卡，标题行与三张卡同属一个搜索单元；色盲 / 高对比等其余内置预设与自定义预设折叠在 `details.skin-more-presets`「更多主题与自定义预设」里（v3 §5.7，`a3c7c3e8`）。其下为深浅基底切换 + 纯色/背景图设置 + 强调色 6 预置色点（带色相冲突守卫）+ **不透明度 / 缩放 / 字号三滑杆** + 职业色与色盲方案 + 高级 JSON 折叠编辑器；右侧配 sticky 实时迷你预览窗 `.skin-preview`。
+   - **外观组 (`settings.group.appearance`)**：顶部为「推荐主题」块 `.skin-featured-block`：标题行右侧是「恢复上一个」文字按钮 `.skin-restore`（没有皮肤快照时禁用），下面只给 **C+E 双态联动**（横跨两列）、**风格 C 素雅宣纸**、**风格 E 暮云水墨** 三张推荐卡，标题行与三张卡同属一个搜索单元；色盲 / 高对比等其余内置预设与自定义预设折叠在 `details.skin-more-presets`「更多主题与自定义预设」里（v3 §5.7，`a3c7c3e8`）。其下为深浅基底切换 + 纯色/背景图设置 + 强调色 6 预置色点（带色相冲突守卫）+ **不透明度 / 缩放 / 字号三滑杆** + 职业色与色盲方案 + 高级 JSON 折叠编辑器。

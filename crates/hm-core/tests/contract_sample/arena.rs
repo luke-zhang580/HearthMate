@@ -59,6 +59,7 @@ pub(super) fn arena_draft() -> ArenaDraftVM {
             count: 1,
             rarity: Some("FREE".into()),
             pick_rate: Some(42.5),
+            pick_rate_tip: Some(ui_text("arena.pickRateAllRuns")),
             deck_impact: Some(1.2),
             deck_impact_tip: Some(ui_text("status.health.errors")),
             linked_options: vec!["EX1_409".into()],

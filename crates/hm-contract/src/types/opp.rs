@@ -115,12 +115,18 @@ contract! {
         /// Printed mana cost required by the Discover effect, before it reprices the result.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub discovered_printed_cost: Option<i64>,
+        /// Printed mana cost of a hidden hand product, independent of later cost changes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub generated_printed_cost: Option<i64>,
         /// Minimum discovery cost inferred when Ivory Knight healed its hero to full health.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub minimum_discovered_cost: Option<i64>,
         /// Printed cost of the spell before Ascent replaced it, independent of its actual hand cost.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub previous_printed_cost: Option<i64>,
+        /// Printed cost of the current hidden form of a confirmed hand transformation.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub transformed_printed_cost: Option<i64>,
         /// Attack and health set by the confirmed creation effect, before later modifiers.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub generation_stats: Option<[i64; 2]>,
@@ -255,6 +261,8 @@ pub enum DeckKnownSource {
     ShuffledByMe,
     #[serde(rename = "dredge")]
     Dredge,
+    #[serde(rename = "placedByEffect")]
+    PlacedByEffect,
 }
 
 /// `DeckKnownCardVM.position`：线上取 `top` / `bottom` 字符串或数值，用 untagged 枚举表达。
@@ -303,6 +311,9 @@ contract! {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pos: Option<i64>,
         // ── DeckKnownCardVM 自己的字段 ──
+        /// Localized description when the effect reveals only the type of the copy.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub name_text: Option<UiText>,
         pub source: DeckKnownSource,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub position: Option<DeckPosition>,

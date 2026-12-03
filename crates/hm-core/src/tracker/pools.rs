@@ -43,13 +43,6 @@ struct GenPoolContext<'a> {
 }
 
 impl Tracker {
-    /// Patch 27.2 changed OG_311's Discover restriction and its enchantment.
-    /// The Caverns of Time reprint (WON_333) only has the new text.
-    pub(super) fn original_darkness_buff(&self) -> Option<i64> {
-        let build = self.cs.meta.build_number.filter(|&n| n > 0)?;
-        Some(if build < 183_876 { 1 } else { 2 })
-    }
-
     pub(super) fn last_completed_turn(&self, side: MatchSide) -> Option<i64> {
         let observed = match side {
             MatchSide::Me => self.turn_history.my_completed,
@@ -301,6 +294,39 @@ impl Tracker {
         self.dynamic_related_inner(card_id, side, entity_id, false)
     }
 
+    pub(super) fn arena_sideboard_cards(&self, card_id: &str) -> Option<&[String]> {
+        if hm_contract::game_type::is_arena_type(self.cs.meta.game_type.as_deref()) {
+            self.rules.arena_sideboard(card_id)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn arena_sideboard_related(&self, card_id: &str) -> Option<DynamicRelatedVM> {
+        let cards = self
+            .arena_sideboard_cards(card_id)?
+            .iter()
+            .map(|id| self.cards.get_by_alias(id).cloned())
+            .collect::<Option<Vec<_>>>()?;
+        Some(self.sideboard_related(card_id, cards))
+    }
+
+    fn sideboard_related(&self, owner: &str, cards: Vec<CardData>) -> DynamicRelatedVM {
+        let discount = self.permanent_generation_discount(owner);
+        DynamicRelatedVM {
+            kind: DynamicRelatedKind::Sideboard,
+            cards: sort_gen_pool(cards)
+                .iter()
+                .map(|card| {
+                    let mut face = card.to_lite();
+                    face.generation_discount = discount;
+                    face
+                })
+                .collect(),
+            ..DynamicRelatedVM::default()
+        }
+    }
+
     pub(super) fn dynamic_related_inner(
         &self,
         card_id: &str,
@@ -311,6 +337,21 @@ impl Tracker {
         // 每局一次的牌这一方确定用掉之后，后来的同名牌不再触发：候选与关联不出
         if self.once_per_game_used(side, card_id) {
             return None;
+        }
+        if card_id == crate::card_id::BEFUDDLED_SUMMONER {
+            return self.befuddled_summoner_targets(side, entity_id);
+        }
+        if let Some(entity) =
+            entity_id.filter(|_| strip_set_prefix(card_id) == crate::card_id::BENEVOLENT_BANKER)
+        {
+            if !self
+                .identified_hand_cards(side)
+                .into_iter()
+                .any(|(held, face)| held == entity && face == card_id)
+            {
+                return None;
+            }
+            return self.banker_deck_related(side, self.held_card_quickdraw(side, entity)?);
         }
         if let Some(effect) = crate::events::HandMirror::from_card(card_id) {
             let entity = entity_id?;
@@ -328,6 +369,11 @@ impl Tracker {
         }
         if card_id == crate::card_id::MUG_ZEE {
             return self.mugzee_details(side, entity_id);
+        }
+        match card_id {
+            crate::card_id::REPACKAGED_BOX => return self.repackaged_box_details(side, entity_id?),
+            crate::card_id::SPECIMEN_JAR => return self.specimen_jar_details(side, entity_id?),
+            _ => {}
         }
         if strip_set_prefix(card_id) == crate::card_id::CHAINBREAKER_HOGGER {
             let owner = self.related_player_id(side);
@@ -397,12 +443,17 @@ impl Tracker {
         if let Some(vm) = self.q8_history_related(card_id, side, entity_id) {
             return vm;
         }
-        if matches!(strip_set_prefix(card_id), "JAIL_327" | "JAIL_516") {
+        let deck_cost_title = match strip_set_prefix(card_id) {
+            "JAIL_327" | "JAIL_516" => Some("pop.pool_summonMinion"),
+            crate::card_id::VIOLET_TREASUREGILL => Some("pop.pool_deck"),
+            _ => None,
+        };
+        if let Some(title) = deck_cost_title {
             let rule = self.rules.highlight_of(card_id)?;
             let pool = self.deck_cost_candidates(rule, side);
             return Some(DynamicRelatedVM {
                 kind: DynamicRelatedKind::Drawpool,
-                title_key: Some("pop.pool_summonMinion".into()),
+                title_key: Some(title.into()),
                 cards: pool.cards.iter().map(CardData::to_lite).collect(),
                 unknown_count: pool.unknown_count,
                 ..Default::default()
@@ -411,12 +462,15 @@ impl Tracker {
         if let Some(vm) = self.r12_enchant_link_related(card_id, entity_id) {
             return vm;
         }
-        if let Some(vm) = self.entity_link_related(card_id, entity_id) {
+        if let Some(vm) = self.entity_link_related(card_id, side, entity_id) {
             return vm;
         }
         // 黑角烧掉的牌 / 囤积者弃掉的牌 / 挖掘工的同稀有度发现池（`block_source.rs`）
         if let Some(vm) = self.r12_block_source_related(card_id, side, entity_id) {
             return vm;
+        }
+        if self.arena_sideboard_cards(card_id).is_some() {
+            return self.arena_sideboard_related(card_id);
         }
         let card = self.cards.get_by_alias(card_id);
         if let Some(card) = card {
@@ -451,7 +505,7 @@ impl Tracker {
                 }
                 // 主人类型未登记时不知道备牌区怎么取用，与卡组面板一样不列出。
                 let kind = self.sideboard_kind_of(owner_dbf)?;
-                let mut cards: Vec<crate::cards_db::CardData> = self
+                let cards = self
                     .sideboards
                     .get(&owner_dbf)
                     .map(|m| {
@@ -464,12 +518,7 @@ impl Tracker {
                             .collect()
                     })
                     .unwrap_or_default();
-                cards = sort_gen_pool(cards);
-                return Some(DynamicRelatedVM {
-                    kind: DynamicRelatedKind::Sideboard,
-                    cards: cards.iter().map(|c| c.to_lite()).collect(),
-                    ..DynamicRelatedVM::default()
-                });
+                return Some(self.sideboard_related(card_id, cards));
             }
         }
         if card_id == crate::card_id::FLAMESPITTER {
@@ -587,6 +636,11 @@ impl Tracker {
                     .collect(),
                 ..DynamicRelatedVM::default()
             });
+        }
+        // 两张活动牌引用同一组克苏恩技能。目录预览与是否触发由各自的证据决定。
+        if matches!(card_id, "BE_EVENT_106" | "BE_EVENT_107") {
+            self.cards.get(card_id)?;
+            return self.gen_pool_related("BE_013", side, None);
         }
         // 生成 / 发现池（同上，命中即 return）
         if card_id == crate::card_id::ALAKIR_LORD_OF_STORMS

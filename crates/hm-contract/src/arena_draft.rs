@@ -26,6 +26,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::presentation::UiText;
 
+/// Label the actual draft sample. Older frames may only identify it as high-win.
+pub fn high_pick_rate_label(threshold: Option<i64>) -> UiText {
+    threshold.map_or_else(
+        || UiText::key("arena.refPickRateHigh"),
+        |wins| {
+            UiText::with_vars(
+                "arena.pickRateAtWins",
+                [("n", UiText::raw(wins.to_string()))],
+            )
+        },
+    )
+}
+
 /// 本模块结构体共用的 derive 组合，与 `macros.rs` 中的 `contract!` 一致。
 macro_rules! arena_draft_contract {
     ($(#[$meta:meta])* pub struct $name:ident { $($body:tt)* }) => {
@@ -214,6 +227,8 @@ arena_draft_contract! {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pick_rate: Option<f64>,
         #[serde(skip_serializing_if = "Option::is_none")]
+        pub pick_rate_tip: Option<UiText>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         pub deck_impact: Option<f64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub deck_impact_tip: Option<UiText>,
@@ -240,6 +255,8 @@ pub enum ArenaDraftCondition {
     GenerateOutcast,
     DrawOutcast,
     ProvideTreant,
+    ControlMech,
+    ControlMurloc,
     ObtainEnemyTargetSpell,
     TargetEnemyWithQuickdraw,
     TargetEnemyWithoutQuickdraw,

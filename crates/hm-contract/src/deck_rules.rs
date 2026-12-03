@@ -38,17 +38,49 @@ pub const ENCODE_MAX_KINDS: usize = 120;
 /// 卡组码单种张数上限：同上。
 pub const ENCODE_MAX_COPIES: i64 = 40;
 
+/// 组卡器格式下拉：0 = 不限格式（兼容默认查询，不套标准过滤也不套狂野禁牌）。
+pub const BUILDER_FORMAT_ANY: i64 = 0;
+
 /// 组卡器格式下拉：1 = 狂野。
 pub const BUILDER_FORMAT_WILD: i64 = 1;
 
 /// 组卡器格式下拉：2 = 标准（默认）；与 `search-cards` 入参 `format` 同口径。
 pub const BUILDER_FORMAT_STANDARD: i64 = 2;
 
+/// `JAIL_509`（36.0.3 起狂野构筑禁用；林地塑型者于 37.0 重制解禁）。
+const WILD_BANNED_JAIL_509_DBF: i64 = 126_125;
+
+/// 37.2 狂野构筑禁牌。仅用于组卡器的赛制判定。
+#[must_use]
+pub fn is_wild_deck_banned(dbf_id: i64) -> bool {
+    dbf_id == WILD_BANNED_JAIL_509_DBF
+}
+
 /// 中立职业名（卡牌 `cardClass`）：不与任何英雄职业冲突，也不是可选的组卡职业。
 pub const NEUTRAL_CLASS: &str = "NEUTRAL";
 
 /// 传说稀有度（卡库原值；比较前先转大写）。
 const LEGENDARY: &str = "LEGENDARY";
+
+/// Collectible cards with `OLD_GOD=1` in CardDefs 258741.
+fn is_black_empire_old_god(dbf_id: i64) -> bool {
+    matches!(dbf_id, 132_547 | 132_339 | 128_389 | 131_851)
+}
+
+fn known_rarity(dbf_id: i64, rarity: Option<&str>) -> Option<&str> {
+    if is_black_empire_old_god(dbf_id) {
+        Some(LEGENDARY)
+    } else {
+        rarity
+    }
+}
+
+fn main_old_gods(cards: &[DraftCard]) -> impl Iterator<Item = i64> + '_ {
+    cards
+        .iter()
+        .filter(|card| card.count > 0 && is_black_empire_old_god(card.dbf_id))
+        .map(|card| card.dbf_id)
+}
 
 /// 组卡器职业下拉的全部选项，顺序即下拉顺序。
 ///
@@ -130,6 +162,14 @@ pub struct DraftCard {
 }
 
 impl DraftCard {
+    fn has_format_conflict(&self, format: i64) -> bool {
+        match format {
+            BUILDER_FORMAT_WILD => is_wild_deck_banned(self.dbf_id),
+            BUILDER_FORMAT_STANDARD => self.standard_legal == Some(false),
+            _ => false,
+        }
+    }
+
     /// `search-cards` 的一行 → 候选牌（份数记 1）。没有 dbfId（缺省或 0）的行不能进草稿，回 `None`
     #[must_use]
     pub fn from_search_row(row: &SearchCardRow) -> Option<Self> {
@@ -204,6 +244,8 @@ pub enum DraftProblem {
     Incomplete,
     /// 同一 dbfId 聚合后超过已知稀有度的副本上限。
     CopiesExceeded,
+    /// 两种不同的黑暗帝国上古之神出现在同一个构筑草稿中。
+    OldGodLimit,
     /// 已知不属于所选格式的卡牌。
     FormatConflict,
     /// 三种符文分别取全副牌最高需求后，总数超过三个符文槽。
@@ -229,6 +271,7 @@ impl DraftProblem {
             Self::ClassConflict => "classConflict",
             Self::Incomplete => "incomplete",
             Self::CopiesExceeded => "copiesExceeded",
+            Self::OldGodLimit => "oldGodLimit",
             Self::FormatConflict => "formatConflict",
             Self::RuneConflict => "runeConflict",
             Self::NotCollectible => "notCollectible",
@@ -278,6 +321,8 @@ pub enum AddVerdict {
     Ok,
     /// 这张已达份数上限（传说 1、其余 2）
     Copies,
+    /// 草稿已有另一张黑暗帝国上古之神。
+    OldGodLimit,
     /// 总量已满 [`DECK_MAX_SIZE`]
     Full,
 }
@@ -290,6 +335,7 @@ impl AddVerdict {
         match self {
             Self::Ok => None,
             Self::Copies => Some("builder.copiesCap"),
+            Self::OldGodLimit => Some("builder.oldGodLimit"),
             Self::Full => Some("builder.full"),
         }
     }
@@ -367,9 +413,17 @@ pub fn draft_runes(cards: &[DraftCard]) -> DeckRunes {
     runes
 }
 
+fn matches_dbf_or_reprint(existing: &DraftCard, dbf_id: i64) -> bool {
+    existing.dbf_id == dbf_id
+        || existing
+            .construction
+            .as_ref()
+            .is_some_and(|c| c.copy_of_card_ids.contains(&dbf_id))
+}
+
 /// 再加一张 `dbf_id` 能否放进草稿。
 ///
-/// 总量满 → `Full`；草稿里全部同 dbfId 行的合计已达 `max_copies(rarity)` → `Copies`。
+/// 依次检查总量、同卡（含已知重印）份数，再检查是否已有另一张黑暗帝国上古之神。
 /// `rarity` 取候选牌（搜索结果行）的稀有度。
 #[must_use]
 pub fn can_add(cards: &[DraftCard], dbf_id: i64, rarity: Option<&str>) -> AddVerdict {
@@ -378,11 +432,13 @@ pub fn can_add(cards: &[DraftCard], dbf_id: i64, rarity: Option<&str>) -> AddVer
     }
     let at_cap = cards
         .iter()
-        .filter(|c| c.dbf_id == dbf_id)
+        .filter(|c| c.count > 0 && matches_dbf_or_reprint(c, dbf_id))
         .fold(0_i64, |total, c| total.saturating_add(c.count))
-        >= max_copies(rarity);
+        >= max_copies(known_rarity(dbf_id, rarity));
     if at_cap {
         AddVerdict::Copies
+    } else if is_black_empire_old_god(dbf_id) && main_old_gods(cards).any(|id| id != dbf_id) {
+        AddVerdict::OldGodLimit
     } else {
         AddVerdict::Ok
     }
@@ -470,7 +526,7 @@ pub fn draft_problems(cards: &[DraftCard], klass: &str) -> Vec<DraftProblem> {
     }
     // 草稿至多几十张，直接合计同卡各行；不为 UI 的小表引入另一种有序树实例。
     if cards.iter().any(|c| {
-        c.rarity.as_deref().is_some_and(|r| {
+        known_rarity(c.dbf_id, c.rarity.as_deref()).is_some_and(|r| {
             ["FREE", "COMMON", "RARE", "EPIC", "LEGENDARY"]
                 .contains(&r.to_ascii_uppercase().as_str())
                 && cards
@@ -511,8 +567,13 @@ pub fn draft_problems_for_format(
     format: i64,
 ) -> Vec<DraftProblem> {
     let mut problems = draft_problems(cards, klass);
-    if format == BUILDER_FORMAT_STANDARD && cards.iter().any(|c| c.standard_legal == Some(false)) {
+    if cards.iter().any(|card| card.has_format_conflict(format)) {
         problems.push(DraftProblem::FormatConflict);
+    }
+    if matches!(format, BUILDER_FORMAT_STANDARD | BUILDER_FORMAT_WILD)
+        && old_god_limit_exceeded(cards, &[])
+    {
+        problems.push(DraftProblem::OldGodLimit);
     }
     problems
 }
@@ -584,16 +645,15 @@ pub fn sort_draft(cards: &mut [DraftCard], mut name_cmp: impl FnMut(&str, &str) 
 /// 草稿里已有同 dbfId 的行就份数加一（不超过 [`max_copies`]），否则**追加到末尾**、份数记 1。加牌不重排，
 /// 只有载入卡组码时才排序。
 pub fn add_one(cards: &mut Vec<DraftCard>, card: &DraftCard) -> AddVerdict {
-    let rarity = card.rarity.as_deref();
+    let rarity = known_rarity(card.dbf_id, card.rarity.as_deref());
     let verdict = can_add(cards, card.dbf_id, rarity);
     if verdict != AddVerdict::Ok {
         return verdict;
     }
     if cards
         .iter()
-        .filter(|c| same_deck_card(c, card))
-        .map(|c| c.count)
-        .sum::<i64>()
+        .filter(|c| c.count > 0 && same_deck_card(c, card))
+        .fold(0_i64, |total, c| total.saturating_add(c.count))
         >= max_copies(rarity)
     {
         return AddVerdict::Copies;
@@ -1238,6 +1298,7 @@ mod tests {
         let keys = [
             AddVerdict::Copies.i18n_key(),
             AddVerdict::Full.i18n_key(),
+            AddVerdict::OldGodLimit.i18n_key(),
             Some(EncodeGate::NeedClass.i18n_key()),
             Some(EncodeGate::NeedCards.i18n_key()),
             Some(EncodeGate::TooMany.i18n_key()),
@@ -1369,6 +1430,26 @@ mod tests {
                     .contains(&DraftProblem::FormatConflict)
             );
         }
+        for (id, class, banned) in [(115_809, "DRUID", false), (126_125, "WARLOCK", true)] {
+            let draft = [DraftCard {
+                card_class: Some(class.into()),
+                standard_legal: Some(true),
+                ..card(id, 1)
+            }];
+            assert_eq!(
+                draft_problems_for_format(&draft, class, BUILDER_FORMAT_WILD)
+                    .contains(&DraftProblem::FormatConflict),
+                banned
+            );
+            assert!(
+                !draft_problems_for_format(&draft, class, BUILDER_FORMAT_STANDARD)
+                    .contains(&DraftProblem::FormatConflict)
+            );
+        }
+        assert!(
+            !draft_problems_for_format(&[card(92_237, 1)], "ROGUE", BUILDER_FORMAT_WILD)
+                .contains(&DraftProblem::FormatConflict)
+        );
         let unknown = vec![DraftCard {
             dbf_id: 7,
             count: 30,
@@ -1379,6 +1460,33 @@ mod tests {
         )));
 
         assert_sideboard_configurations();
+    }
+
+    #[test]
+    fn black_empire_old_gods_are_mutually_exclusive_in_constructed() {
+        let gods = [132_547, 132_339, 128_389, 131_851];
+        for format in [BUILDER_FORMAT_STANDARD, BUILDER_FORMAT_WILD] {
+            for first in gods {
+                for second in gods {
+                    let mut draft = vec![card(first, 1)];
+                    let next = card(second, 1);
+                    let (verdict, problem) = if first == second {
+                        (AddVerdict::Copies, DraftProblem::CopiesExceeded)
+                    } else {
+                        (AddVerdict::OldGodLimit, DraftProblem::OldGodLimit)
+                    };
+                    assert_eq!(add_one(&mut draft, &next), verdict);
+                    assert_eq!(draft, [card(first, 1)]);
+                    draft.push(next);
+                    let problems = draft_problems_for_format(&draft, "MAGE", format);
+                    assert!(problems.contains(&problem));
+                    assert!(can_encode(&problems));
+                    assert_eq!(add_one(&mut draft, &card(38_505, 1)), AddVerdict::Ok);
+                }
+            }
+        }
+        let gods = gods.map(|id| card(id, 1));
+        assert!(!draft_problems_for_format(&gods, "MAGE", 4).contains(&DraftProblem::OldGodLimit));
     }
 
     fn assert_sideboard_configurations() {
@@ -1459,6 +1567,28 @@ mod tests {
         for owner in [&etc, &beatrix, &king] {
             assert_eq!(sideboard_candidate(owner, &candidate, "PALADIN", 2), Ok(()));
         }
+        let wild_banned = DraftCard {
+            dbf_id: 126_125,
+            card_class: Some("WARLOCK".into()),
+            ..candidate.clone()
+        };
+        assert_eq!(
+            sideboard_candidate(&etc, &wild_banned, "WARLOCK", BUILDER_FORMAT_WILD),
+            Err(SideboardIssue::Format)
+        );
+        assert_eq!(
+            sideboard_candidate(&etc, &wild_banned, "WARLOCK", BUILDER_FORMAT_STANDARD),
+            Ok(())
+        );
+        let grove_shaper = DraftCard {
+            dbf_id: 115_809,
+            card_class: Some("DRUID".into()),
+            ..candidate.clone()
+        };
+        assert_eq!(
+            sideboard_candidate(&etc, &grove_shaper, "DRUID", BUILDER_FORMAT_WILD),
+            Ok(())
+        );
         candidate.card_class = Some("HUNTER".into());
         assert_eq!(
             sideboard_candidate(&king, &candidate, "HUNTER", 2),
@@ -1522,6 +1652,125 @@ mod tests {
         assert_eq!(
             sideboard_candidate(&etc, &candidate, "PALADIN", 2),
             Err(SideboardIssue::Unknown)
+        );
+    }
+
+    #[test]
+    fn sideboard_normalizes_hero_guards_counts_and_rune_overflow() {
+        let etc = DraftCard {
+            dbf_id: ETC_DBF,
+            count: 1,
+            deck_eligible: Some(true),
+            construction: Some(crate::ipc::DeckConstructionCard {
+                sideboard: Some(crate::ipc::SideboardRule {
+                    max_sideboard_cards: 3,
+                    ..crate::ipc::SideboardRule::default()
+                }),
+                ..crate::ipc::DeckConstructionCard::default()
+            }),
+            ..DraftCard::default()
+        };
+        let mut mage_card = DraftCard {
+            dbf_id: 9001,
+            count: 1,
+            card_class: Some("MAGE".to_owned()),
+            deck_eligible: Some(true),
+            standard_legal: Some(true),
+            construction: Some(crate::ipc::DeckConstructionCard::default()),
+            ..DraftCard::default()
+        };
+        // 小写与空白 hero 正常匹配；空 hero 不误拒职业牌
+        assert_eq!(sideboard_candidate(&etc, &mage_card, " mage ", 2), Ok(()));
+        assert_eq!(sideboard_candidate(&etc, &mage_card, "", 2), Ok(()));
+        assert_eq!(
+            sideboard_candidate(&etc, &mage_card, "warrior", 2),
+            Err(SideboardIssue::Class)
+        );
+
+        // 非正 count 报错；超过 cap 报 Full 而非 Incomplete
+        let details = [
+            mage_card.clone(),
+            DraftCard {
+                dbf_id: 9002,
+                ..mage_card.clone()
+            },
+            DraftCard {
+                dbf_id: 9003,
+                ..mage_card.clone()
+            },
+            DraftCard {
+                dbf_id: 9004,
+                ..mage_card.clone()
+            },
+        ];
+        assert_eq!(
+            sideboard_group_issue(
+                std::slice::from_ref(&etc),
+                &[crate::ipc::DeckSideboardCard {
+                    card: 9001,
+                    owner: ETC_DBF,
+                    count: 0,
+                }],
+                &details,
+                ETC_DBF,
+                "MAGE",
+                2
+            ),
+            Some(SideboardIssue::Copies)
+        );
+        let four_rows: Vec<_> = (9001..=9004)
+            .map(|id| crate::ipc::DeckSideboardCard {
+                card: id,
+                owner: ETC_DBF,
+                count: 1,
+            })
+            .collect();
+        assert_eq!(
+            sideboard_group_issue(
+                std::slice::from_ref(&etc),
+                &four_rows,
+                &details,
+                ETC_DBF,
+                "MAGE",
+                2
+            ),
+            Some(SideboardIssue::Full)
+        );
+
+        // 符文求和饱和不溢出；小写 deathknight 照样生效
+        mage_card.card_class = Some("DEATHKNIGHT".to_owned());
+        mage_card.rune_cost = Some(DeckRunes {
+            blood: 200,
+            frost: 200,
+            unholy: 0,
+        });
+        assert_eq!(
+            sideboard_can_add(
+                std::slice::from_ref(&etc),
+                &[],
+                &[],
+                ETC_DBF,
+                &mage_card,
+                " deathknight ",
+                2
+            ),
+            Err(SideboardIssue::Runes)
+        );
+
+        // can_add 识别现有卡记录里的重印 dbfId
+        let reprint_in_deck = DraftCard {
+            dbf_id: 8001,
+            count: 2,
+            rarity: Some("COMMON".to_owned()),
+            construction: Some(crate::ipc::DeckConstructionCard {
+                copy_of_card_ids: vec![8002],
+                ..crate::ipc::DeckConstructionCard::default()
+            }),
+            ..DraftCard::default()
+        };
+        assert_eq!(
+            can_add(&[reprint_in_deck], 8002, Some("COMMON")),
+            AddVerdict::Copies
         );
     }
 }

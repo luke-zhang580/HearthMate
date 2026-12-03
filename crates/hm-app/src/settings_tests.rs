@@ -121,19 +121,19 @@ fn patched_integer_settings_survive_typed() {
         0,
     );
     let patch = super::sanitize_settings_patch(&serde_json::json!({
-        "onboardingStep": 4,
+        "overlayHintsSeen": 4,
         "httpOverlayPort": 9700,
         "overlayOpacity": 0.8,
     }));
-    assert_eq!(patch["onboardingStep"], serde_json::json!(4));
+    assert_eq!(patch["overlayHintsSeen"], serde_json::json!(4));
     store.set(&patch).expect("写盘");
     let typed = store.typed();
-    assert_eq!(typed.onboarding_step, 4);
+    assert_eq!(typed.overlay_hints_seen, 4);
     assert_eq!(typed.http_overlay_port, 9700);
     assert!((typed.overlay_opacity - 0.8).abs() < 1e-9);
     // 落盘字节也不能出现 `4.0`
     let text = std::fs::read_to_string(dir.path().join("settings.json")).expect("读回");
-    assert!(text.contains("\"onboardingStep\": 4"), "{text}");
+    assert!(text.contains("\"overlayHintsSeen\": 4"), "{text}");
 }
 
 /// settings.json 没有置顶三键 → 补默认（空表 / 不记住）；写进去再重开原样读回。
@@ -343,118 +343,18 @@ fn click_through_is_locked_by_default_but_existing_files_keep_their_value() {
     assert!(s.flag("clickThroughLocked"), "缺键回落出厂值");
 }
 
-/// 首启引导预览期间临时解锁——只改读侧（生效值 / 下发分片），盘上始终是锁定；预览关掉 / 引导完成 /
-/// 总开关关掉即恢复；重启（含崩溃 / 强退）后盘上仍是锁定；临时解锁期间显式写锁定键后以落盘值为准。
 #[test]
-fn onboarding_preview_unlocks_temporarily_without_touching_disk() {
+fn explicit_mouse_lock_is_shared_by_the_store_and_settings_frame() {
     let dir = tempfile::tempdir().expect("临时目录");
-    let mut s = store_in(dir.path());
-    let disk = |d: &std::path::Path| -> Value {
-        serde_json::from_str(&std::fs::read_to_string(d.join("settings.json")).expect("已落盘"))
-            .expect("合法 JSON")
-    };
-    let shard_locked = |s: &mut SettingsStore| s.redacted_shard().1["clickThroughLocked"].clone();
-    assert!(s.click_through_locked(), "新装锁定（D-6）");
-    assert!(!s.flag("onboardingDone"));
-    s.set(&patch(
-        json!({"overlayEnabled": true, "overlayPreview": true}),
-    ))
-    .expect("写盘");
-    assert!(s.onboarding_preview_unlocked());
-    assert!(!s.click_through_locked(), "预览期间临时解锁");
-    assert_eq!(shard_locked(&mut s), json!(false), "下发分片给生效值");
-    assert!(s.flag("clickThroughLocked"), "落盘值不动");
-    assert_eq!(disk(dir.path())["clickThroughLocked"], json!(true));
-    // 强退 / 崩溃：不经任何收尾直接重读，盘上仍锁定；预览位还开着，但不是这次运行里打开的，不再临时解锁
-    let reopened = store_in(dir.path());
-    assert!(reopened.flag("clickThroughLocked"));
-    assert!(reopened.flag("overlayPreview"), "预览位照常落盘");
-    assert!(reopened.click_through_locked(), "重启收回临时解锁");
-    // 关掉预览：恢复锁定
-    s.set(&patch(json!({"overlayPreview": false})))
+    let mut store = store_in(dir.path());
+    assert!(store.click_through_locked());
+    assert_eq!(store.redacted_shard().1["clickThroughLocked"], json!(true));
+    store
+        .set(&patch(json!({"clickThroughLocked": false})))
         .expect("写盘");
-    assert!(s.click_through_locked());
-    assert_eq!(shard_locked(&mut s), json!(true));
-    // 引导完成 / 不再显示：即使预览还开着也恢复锁定
-    s.set(&patch(json!({"overlayPreview": true})))
-        .expect("写盘");
-    assert!(!s.click_through_locked());
-    s.set(&patch(json!({"onboardingDone": true})))
-        .expect("写盘");
-    assert!(s.click_through_locked());
-    // 总开关关掉同样恢复
-    s.set(&patch(json!({"onboardingDone": false})))
-        .expect("写盘");
-    assert!(!s.click_through_locked());
-    s.set(&patch(json!({"overlayEnabled": false})))
-        .expect("写盘");
-    assert!(s.click_through_locked());
-    // 临时解锁期间显式锁定（值与落盘相同也算）：此后以落盘值为准，不再临时解锁
-    s.set(&patch(json!({"overlayEnabled": true})))
-        .expect("写盘");
-    assert!(!s.click_through_locked());
-    s.set(&patch(json!({"clickThroughLocked": true})))
-        .expect("写盘");
-    assert!(s.click_through_locked(), "用户显式锁定生效");
-    assert_eq!(shard_locked(&mut s), json!(true));
-    // 老用户自己解过锁：不受影响
-    s.set(&patch(json!({"clickThroughLocked": false})))
-        .expect("写盘");
-    assert!(!s.click_through_locked());
-    assert!(!s.onboarding_preview_unlocked());
-}
-
-/// 临时解锁只在预览真的在进行时生效——重启后盘上遗留的预览位不算，要重新打开预览；真实对局开局即收回，
-/// 对局中开预览也不解锁，散局后要再打开一次预览。原意不变：引导第 4 步打开预览就能拖。
-#[test]
-fn preview_unlock_ends_at_restart_and_real_game() {
-    let dir = tempfile::tempdir().expect("临时目录");
-    let mut s = store_in(dir.path());
-    let shard_locked = |s: &mut SettingsStore| s.redacted_shard().1["clickThroughLocked"].clone();
-    s.set(&patch(
-        json!({"overlayEnabled": true, "overlayPreview": true}),
-    ))
-    .expect("写盘");
-    assert!(!s.click_through_locked(), "引导第 4 步打开预览：临时解锁");
-    assert!(!s.note_real_game(false), "电平没变是空操作");
-    // 1. 应用重启：盘上预览位还开着，但不是本次运行打开的
-    let mut reopened = store_in(dir.path());
-    assert!(reopened.flag("overlayPreview"));
-    assert!(reopened.click_through_locked(), "重启收回");
-    assert_eq!(shard_locked(&mut reopened), json!(true));
-    reopened
-        .set(&patch(json!({"overlayPreview": false})))
-        .expect("写盘");
-    reopened
-        .set(&patch(json!({"overlayPreview": true})))
-        .expect("写盘");
-    assert!(
-        !reopened.click_through_locked(),
-        "重新打开预览即恢复临时解锁"
-    );
-    // 2. 真实对局开局：收回，分片跟着变
-    assert_eq!(shard_locked(&mut s), json!(false));
-    assert!(s.note_real_game(true), "开局收回，生效值变了");
-    assert!(s.click_through_locked());
-    assert_eq!(shard_locked(&mut s), json!(true), "修订号已递增，分片重算");
-    assert!(!s.note_real_game(true), "对局中重复报不再算变化");
-    // 对局中再开预览也不解锁
-    s.set(&patch(json!({"overlayPreview": true})))
-        .expect("写盘");
-    assert!(s.click_through_locked(), "对局中不临时解锁");
-    // 3. 散局：开局前的那次预览已作废；对局中重新打开的那次在散局后生效
-    assert!(s.note_real_game(false), "对局中开过预览：散局后生效");
-    assert!(!s.click_through_locked());
-    assert!(s.note_real_game(true));
-    assert!(!s.note_real_game(false), "开局作废了预览，散局不恢复");
-    assert!(s.click_through_locked());
-    // 再打开一次预览才恢复；盘上始终锁定
-    s.set(&patch(json!({"overlayPreview": false})))
-        .expect("写盘");
-    s.set(&patch(json!({"overlayPreview": true})))
-        .expect("写盘");
-    assert!(!s.click_through_locked());
-    assert!(s.flag("clickThroughLocked"), "落盘值不动");
+    assert!(!store.click_through_locked());
+    assert_eq!(store.redacted_shard().1["clickThroughLocked"], json!(false));
+    assert!(!store_in(dir.path()).click_through_locked());
 }
 
 /// 出厂不设任何全局热键：全新安装七个热键全空并随首次回写落盘；已有文件里的热键原样保留，缺这一键时

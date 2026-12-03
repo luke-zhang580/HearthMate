@@ -174,8 +174,9 @@ fn place_anchor(
             (8.0, height - 16.0)
         };
         return Some(AnchorPlacement {
-            left: px((width - panel_width) / 2.0),
-            right: "auto".to_owned(),
+            // Auto inline margins center the final width, including compact card groups.
+            left: px(0.0),
+            right: px(0.0),
             top: px(top),
             width: px(panel_width),
             height: px(available.clamp(0.0, 800.0)),

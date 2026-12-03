@@ -4,7 +4,7 @@ use indexmap::IndexMap;
 
 use crate::card_id::strip_set_prefix;
 use crate::events::PowerEvent;
-use hm_contract::types::DeckKnownSource;
+use hm_contract::types::{DeckKnownSource, EffectKind};
 
 use crate::rules::secrets::{SecretTrigger, SecretTriggerCtx};
 use crate::tracker::session::{DiscoverSession, HandGained, MinionInPlay, PlayedPoolEvidence};
@@ -35,6 +35,16 @@ impl Tracker {
             if let Some(source) = source_entity_id {
                 self.cs.aya_choices.shift_remove(&source);
             }
+        }
+        if self
+            .local_player_id()
+            .is_some_and(|id| Some(id) == player_id)
+            && source_card_id
+                .is_some_and(|id| self.rules.card_families().is_some_and(|f| f.is_discover_map(id)))
+        {
+            self.cs
+                .map_offers
+                .insert(session.choice_id, session.clone());
         }
         self.note_assemble_offers(&session);
         self.note_sideboard_offers(player_id, source_card_id, &session.cards);
@@ -101,6 +111,7 @@ impl Tracker {
             _ => self.cs.discover.clone(),
         };
         if let Some(d) = &d {
+            self.remember_first_corrupted_offer(d);
             self.note_assemble_offers(d);
             if !self.bg.bg_mode
                 && (d.player_id.is_none() || d.player_id == Some(self.cs.my_player_id))
@@ -124,6 +135,42 @@ impl Tracker {
             }
             self.cs.discover = None;
             self.set_live_assembly(None);
+        }
+    }
+
+    fn remember_first_corrupted_offer(&mut self, choice: &DiscoverSession) {
+        let source = crate::card_id::FIRST_CORRUPTED;
+        let Some(player) = self.local_player_id() else {
+            return;
+        };
+        if self.bg.bg_mode
+            || choice.player_id != Some(player)
+            || choice.source_card_id.as_deref() != Some(source)
+        {
+            return;
+        }
+        let [first, second, third] = choice.cards.as_slice() else {
+            return;
+        };
+        let options = [first.entity_id, second.entity_id, third.entity_id];
+        if options.into_iter().any(|id| id <= 0)
+            || options[0] == options[1]
+            || options[0] == options[2]
+            || options[1] == options[2]
+        {
+            return;
+        }
+        if let Some(entity) = choice.source_entity_id.filter(|&entity| {
+            self.cs
+                .minions_in_play
+                .get(&entity)
+                .is_some_and(|minion| minion.controller == player && minion.card_id == source)
+                || (self.cs.pending_hand_exits.contains(&entity)
+                    && self.cs.my_hand.get(&entity).map(String::as_str) == Some(source))
+        }) {
+            self.cs
+                .first_corrupted_offers
+                .insert(entity, choice.clone());
         }
     }
 
@@ -354,6 +401,20 @@ impl Tracker {
         }
     }
 
+    pub(super) fn note_archaedas_hammer_spell(
+        &mut self,
+        weapon: i64,
+        controller: i64,
+        card_id: &str,
+    ) {
+        if self.cs.game.in_game && !self.bg.bg_mode && weapon > 0 && controller > 0 {
+            self.cs
+                .history
+                .archaedas_hammer_spells
+                .insert(weapon, (controller, card_id.to_owned()));
+        }
+    }
+
     /// 实体关联标签。`DISPLAY_CARD_ON_MOUSEOVER`（1078）=
     /// 关联牌 dbfId，`TAG_SCRIPT_DATA_ENT_1`（4）= 另一实体的 id，`SHATTERED`（4240）= 时间之沙创建的牌碎裂过。
     /// 解析器只转发正值 / `=1`，这里仍按值清掉（JSON 回放与将来放宽口径都对）。不按卡号过滤：标签挂在哪个实体
@@ -412,6 +473,10 @@ impl Tracker {
         }
         self.cs.linked_dbf.shift_remove(&ev.entity_id);
         self.cs.linked_entity.shift_remove(&ev.entity_id);
+        self.cs
+            .history
+            .archaedas_hammer_spells
+            .swap_remove(&ev.entity_id);
         self.cs.shattered.shift_remove(&ev.entity_id);
     }
 
@@ -536,6 +601,10 @@ impl Tracker {
 
     /// 处理身份揭示；raw 原样交给战棋实现。
     pub(super) fn on_reveal(&mut self, raw: &PowerEvent, ev: RevealEv<'_>) {
+        self.note_hand_discovery_reveal(&ev);
+        if ev.identity_changed != Some(true) && !ev.card_id.is_empty() {
+            self.move_repackaged_box(ev.entity_id, ev.controller, ev.card_id);
+        }
         self.on_reveal_opp_and_transient(&ev);
         self.on_reveal_secrets(&ev);
         self.on_reveal_in_play(&ev);
@@ -561,11 +630,22 @@ impl Tracker {
             creator_card_id,
             ..
         } = *ev;
-        if zone == "PLAY" && controller > 0 && crate::card_id::followup_discover(card_id).is_some()
+        if zone == "HAND" && identity_changed != Some(true) && !card_id.is_empty() {
+            self.note_footsteps_reveal(entity_id, card_id);
+        }
+        if identity_changed == Some(true) {
+            self.cs.forget_following_ghosts(Some(entity_id));
+        }
+        if zone == "PLAY"
+            && controller > 0
+            && self
+                .rules
+                .card_families()
+                .is_some_and(|f| f.is_followup_enchant(card_id))
         {
             self.cs
                 .followup_discover_enchants
-                .insert(entity_id, controller);
+                .insert(entity_id, (controller, None));
         } else if identity_changed == Some(true) {
             self.cs.followup_discover_enchants.swap_remove(&entity_id);
         }
@@ -600,16 +680,16 @@ impl Tracker {
             && identity_changed != Some(true)
             && !card_id.is_empty()
         {
+            self.reveal_ordered_draw(entity_id, card_id);
+            self.note_tea_set_face(entity_id, card_id, creator_card_id);
             self.note_pillar_hand_face(entity_id, card_id, creator_card_id);
-            self.note_hand_transform_reveal(entity_id, card_id);
+            self.note_hand_transform_reveal(entity_id, card_id, creator_card_id);
             self.note_aya_coin_reveal(entity_id, card_id);
             if zone == "HAND" {
                 if let Some(creator) = creator_card_id {
                     self.note_created_hand_reveal(entity_id, card_id, creator);
                 }
-                if creator_card_id.is_none_or(|id| id == crate::card_id::ASTROBIOLOGIST_EFFECT) {
-                    self.note_astrobiologist_reveal(entity_id, card_id);
-                }
+                self.note_player_effect_reveal(entity_id, card_id, creator_card_id);
                 if creator_card_id.is_none_or(|id| id == crate::card_id::SCION_OF_INSIGHT) {
                     self.remember_scion_choice(entity_id, Some(card_id));
                 }
@@ -622,6 +702,7 @@ impl Tracker {
         }
         if identity_changed == Some(true) {
             let owner_mine = (controller > 0).then_some(controller == self.cs.my_player_id);
+            self.cs.forget_board_grants(entity_id);
             self.forget_changed_identity(entity_id, owner_mine, zone == "DECK");
             if card_id != crate::card_id::GODFREY_ATLAS {
                 self.cs.godfrey_queues.shift_remove(&entity_id);
@@ -629,6 +710,12 @@ impl Tracker {
         }
         if !card_id.is_empty() && card_id != crate::card_id::ECTOPLASM {
             self.cs.history.ectoplasm_births.swap_remove(&entity_id);
+        }
+        if identity_changed == Some(true) && card_id != crate::card_id::ARCHAEDAS_HAMMER {
+            self.cs
+                .history
+                .archaedas_hammer_spells
+                .swap_remove(&entity_id);
         }
         self.note_entity_link_reveal(entity_id, card_id, zone);
         if zone == "SETASIDE" && (!card_id.is_empty() || identity_changed == Some(true)) {
@@ -652,6 +739,11 @@ impl Tracker {
             zone,
             ..
         } = *ev;
+        if ev.identity_changed == Some(true) {
+            self.cs.hidden_secret_plays.swap_remove(&entity_id);
+        } else if zone == "SECRET" {
+            self.reveal_hidden_secret_play(entity_id, controller, card_id);
+        }
         // 身份揭示与离开奥秘区是两件事；仍在 SECRET 的明牌奥秘继续显示并计数。
         if zone != "SECRET"
             && self.cs.active_secrets.contains_key(&entity_id)
@@ -781,6 +873,9 @@ impl Tracker {
                             .filter(|e| e.card_id == card_id && e.kind == kind)
                         {
                             // 同块的入场事件已登记属性，随后揭示同一身份不应再次清空。
+                            if effect.controller != controller {
+                                effect.uldir_runes = effect.uldir_runes.map(|_| Default::default());
+                            }
                             effect.controller = controller;
                         } else {
                             self.cs.effects.insert(
@@ -790,6 +885,11 @@ impl Tracker {
                                     card_id: card_id.to_string(),
                                     controller,
                                     kind,
+                                    uldir_runes: (kind == EffectKind::Location
+                                        && !self.bg.bg_mode
+                                        && crate::card_id::strip_set_prefix(card_id)
+                                            == crate::card_id::ULDIR_QUARANTINE)
+                                        .then(Default::default),
                                     ..EffectEntry::default()
                                 },
                             );
@@ -893,42 +993,26 @@ impl Tracker {
         // 隐藏离库的挂账实体现在揭示了身份：补记扣减
         let px = self.cs.pending_deck_exit.get(&entity_id).copied();
         if let (Some(px), false) = (px, card_id.is_empty()) {
-            self.cs.pending_deck_exit.shift_remove(&entity_id);
-            let az = self.is_azalina_copy(None, creator_dbf_id);
-            if px.mine {
-                self.cs
-                    .my_deck_origin
-                    .insert(entity_id, card_id.to_string());
-                if az {
-                    self.cs.my_deck_generated.insert(entity_id);
+            let az = px.mine && self.is_azalina_copy(None, creator_dbf_id);
+            if az {
+                self.cs.my_deck_generated.insert(entity_id);
+            }
+            self.settle_deck_exit(entity_id, px.mine, card_id);
+            // 补记「获得」标记
+            if px.mine && zone == "HAND" && controller == self.cs.my_player_id {
+                let foreign = az || self.drawn_face_outside_list(entity_id, card_id);
+                if foreign
+                    || self.cs.my_deck_generated.contains(&entity_id)
+                    || self.is_sideboard_joined_copy(entity_id, card_id)
+                {
+                    self.cs.my_hand_gained.insert(
+                        entity_id,
+                        HandGained {
+                            card_id: card_id.to_string(),
+                            foreign,
+                        },
+                    );
                 }
-                self.debit_my_deck_card(entity_id, card_id);
-                self.cs.my_deck_debited.insert(entity_id);
-                // 补记「获得」标记
-                if zone == "HAND" && controller == self.cs.my_player_id {
-                    let foreign = az || self.drawn_face_outside_list(entity_id, card_id);
-                    if foreign
-                        || self.cs.my_deck_generated.contains(&entity_id)
-                        || self.is_sideboard_joined_copy(entity_id, card_id)
-                    {
-                        self.cs.my_hand_gained.insert(
-                            entity_id,
-                            HandGained {
-                                card_id: card_id.to_string(),
-                                foreign,
-                            },
-                        );
-                    }
-                }
-            } else {
-                self.cs
-                    .history
-                    .opp_deck_origin
-                    .insert(entity_id, card_id.to_string());
-                if !self.cs.history.opp_deck_generated.contains(&entity_id) {
-                    self.opp_dec_remaining(card_id);
-                }
-                self.cs.history.opp_deck_debited.insert(entity_id);
             }
         }
         // 品质学习

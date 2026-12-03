@@ -12,7 +12,7 @@
 //! [`crate::settings_rules::default_settings_map`]。表驱动测试另把期望值逐项写死对拍，任何一边改了都红；
 //! `SETTING_SCHEMA` 的每个键在这里**恰好一行**或登记在 [`HIDDEN_SETTING_KEYS`]。
 //!
-//! 设置页里不是「行」的块（外观组的预览 / 预设画廊 / 高级 JSON 折叠 / 「恢复全部」，悬浮层组的「复位布局」，
+//! 设置页里不是「行」的块（外观组的预设画廊 / 高级 JSON 折叠 / 「恢复全部」，悬浮层组的「复位布局」，
 //! 计数器表，系统组的「重看引导 / 恢复上一个」与 `settings.hint1`，主播组的浏览器源地址与复制 / 轮换，
 //! 数据组的「清空战绩」与备份说明折叠）不进本表，由 hm-ui 照 index.html 手写；其中挂依赖类的
 //! （浏览器源两块挂 `dep-http`）用同一份 `deps_on` 判定。
@@ -1249,7 +1249,7 @@ pub const EXPERT_ACTIVE: [(&str, &str); 15] = [
 pub enum HiddenReason {
     /// 悬浮层 / 独立窗几何：拖动写回，「复位悬浮层布局」整组复位
     Geometry,
-    /// 由通用行以外的界面写：计数器三态表、皮肤预设画廊与高级 JSON、状态页「预览悬浮层」、战棋面板置顶
+    /// 由通用行以外的界面写：计数器三态表、皮肤预设画廊与高级 JSON、战棋面板置顶
     OtherSurface,
     /// 宿主 / 流程内部状态：首启步骤、版本水位、「恢复上一个」快照、提示计数
     Internal,
@@ -1258,8 +1258,7 @@ pub enum HiddenReason {
 }
 
 /// 没有设置行的 `SETTING_SCHEMA` 键（表驱动测试：每个键恰好一行或在这里登记）。
-pub const HIDDEN_SETTING_KEYS: [(&str, HiddenReason); 35] = [
-    ("overlayPreview", HiddenReason::OtherSurface),
+pub const HIDDEN_SETTING_KEYS: [(&str, HiddenReason); 34] = [
     ("counterModes", HiddenReason::OtherSurface),
     ("overlayPosDeck", HiddenReason::Geometry),
     ("overlayPosOpp", HiddenReason::Geometry),
@@ -1281,7 +1280,7 @@ pub const HIDDEN_SETTING_KEYS: [(&str, HiddenReason); 35] = [
     ("skinPreset", HiddenReason::OtherSurface),
     ("skinAdvancedJson", HiddenReason::OtherSurface),
     ("onboardingDone", HiddenReason::Internal),
-    ("onboardingStep", HiddenReason::Internal),
+    ("onboardingModeSelected", HiddenReason::Internal),
     ("prevSettingsSnapshot", HiddenReason::Internal),
     ("overlayHintsSeen", HiddenReason::Internal),
     ("lastSeenVersion", HiddenReason::Internal),

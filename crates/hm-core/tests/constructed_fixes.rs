@@ -294,6 +294,73 @@ fn cr49_my_hidden_deck_card_played_by_opp_debits_my_side() {
     assert!(!t.cs.pending_deck_exit.contains_key(&40));
 }
 
+#[test]
+fn hidden_shuffled_copy_leaving_the_deck_preserves_a_known_copy_of_the_same_card() {
+    use hm_core::deckstring::DeckDefinition;
+
+    for destination in ["HAND", "GRAVEYARD"] {
+        for reveal_late in [false, true] {
+            let mut t = tracker(vec![card("A", 11, "MINION"), card("REV_946", 12, "MINION")]);
+            let code = scenario::deck_code(&DeckDefinition {
+                format: 2,
+                heroes: vec![637],
+                cards: vec![(11, 1), (12, 1)],
+                sideboards: Vec::new(),
+            });
+            t.set_active_deck(&code).expect("starting deck");
+            let (mut t, mut p) = begun(t, "10:A:1:DECK 40:REV_946:1:HAND");
+            log(
+                &mut t,
+                &mut p,
+                "+51 A\n:p=1\n:t=MINION\n:z=DECK\n+52\n:p=1\n:z=DECK",
+            );
+            assert_eq!(t.cs.created.get("A"), Some(&1));
+            assert_eq!(t.cs.created.get("?"), Some(&1));
+
+            if reveal_late {
+                log(&mut t, &mut p, &format!("@52 ZONE={destination}"));
+                assert!(t.cs.pending_deck_exit.contains_key(&52));
+            }
+            let reveal = format!("~52 A\n:p=1\n:t=MINION\n:z={destination}");
+            log(&mut t, &mut p, &reveal);
+            log(&mut t, &mut p, &reveal);
+
+            assert_eq!(
+                t.cs.created.get("A"),
+                Some(&1),
+                "{destination}, {reveal_late}"
+            );
+            assert_eq!(t.cs.created.get("?").copied().unwrap_or(0), 0);
+            assert!(t.cs.my_deck_debited.contains(&52));
+            assert!(!t.cs.my_deck_debited.contains(&51));
+            assert!(!t.cs.pending_deck_exit.contains_key(&52));
+            let deck = t.deck_vm().expect("own deck projection");
+            let starting = deck.cards.iter().find(|card| card.card_id == "A").unwrap();
+            assert_eq!(starting.remaining, 1);
+        }
+    }
+}
+
+#[test]
+fn hidden_shuffled_copy_revealed_on_return_updates_its_existing_deck_slot() {
+    let (mut t, mut p) = begun(tracker(vec![card("A", 11, "MINION")]), "");
+    log(
+        &mut t,
+        &mut p,
+        "+51 A\n:p=1\n:t=MINION\n:z=DECK\n+52\n:p=1\n:z=DECK\n@52 ZONE=HAND",
+    );
+    assert!(t.cs.pending_deck_exit.contains_key(&52));
+
+    log(&mut t, &mut p, "~52 A\n:p=1\n:t=MINION\n:z=DECK");
+    assert!(!t.cs.pending_deck_exit.contains_key(&52));
+    assert_eq!(t.cs.created.get("A"), Some(&2));
+    assert_eq!(t.cs.created.get("?").copied().unwrap_or(0), 0);
+
+    log(&mut t, &mut p, "@52 ZONE=GRAVEYARD");
+    assert_eq!(t.cs.created.get("A"), Some(&1));
+    assert_eq!(t.cs.created.get("?").copied().unwrap_or(0), 0);
+}
+
 /* ────────────────────────────── */
 
 fn secret_cards() -> Vec<CardData> {
@@ -314,11 +381,16 @@ fn secret_setup() -> (Tracker, PowerLogParser) {
     (t, p)
 }
 
+fn tracker_with_repo_rules(cards: Vec<CardData>) -> Tracker {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/rules");
+    tracker(cards).with_rules(Box::new(hm_core::rules::RuleSet::load(&dir)))
+}
+
 /// 原始牌库公开 Fabled 成员才推断同组，生成牌不触发；已见成员不重复猜测。
 #[test]
 fn b2_20_fabled_guesses_follow_original_deck_evidence() {
     let (mut t, mut p) = begun(
-        tracker(vec![
+        tracker_with_repo_rules(vec![
             card("TIME_609", 1, "MINION"),
             card("TIME_609t1", 2, "MINION"),
             card("TIME_609t2", 3, "MINION"),
@@ -344,7 +416,7 @@ fn b2_20_fabled_guesses_follow_original_deck_evidence() {
 #[test]
 fn azshara_predicts_the_two_locations_from_the_original_deck() {
     let (mut t, mut p) = begun(
-        tracker(vec![
+        tracker_with_repo_rules(vec![
             card("TIME_211", 1, "MINION"),
             card("TIME_211t1", 2, "LOCATION"),
             card("TIME_211t2", 3, "LOCATION"),

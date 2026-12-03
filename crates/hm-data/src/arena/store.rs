@@ -52,7 +52,7 @@ use std::sync::Arc;
 
 use hm_contract::types::{
     ArenaDeckEntry, ArenaMode, ArenaOfferVM, ArenaPick, ArenaRun, ArenaRunTally,
-    ArenaSideboardEntry, HostErrorVM, StoreIssue, StoreIssueKind, StoreKind,
+    ArenaSideboardEntry, ArenaStatsMode, HostErrorVM, StoreIssue, StoreIssueKind, StoreKind,
     ARENA_RUN_MAX_DECK_CODES, MAX_ARENA_RUNS,
 };
 use indexmap::{IndexMap, IndexSet};
@@ -488,6 +488,7 @@ pub struct ArenaStore {
     draft_mode: Option<String>,
     /// 本进程最近一次内存读到的三选一评分；选秀中途短暂读空时回放，不落盘。
     live_offer: Option<ArenaOfferVM>,
+    live_offer_mode: Option<ArenaMode>,
     live_offer_signature: Option<ArenaOfferSignature>,
     retired_offers: Vec<RetiredArenaOffer>,
     live_offer_consumed: bool,
@@ -532,6 +533,7 @@ impl ArenaStore {
             rarity_blind_run_ids: IndexSet::new(),
             draft_mode: None,
             live_offer: None,
+            live_offer_mode: None,
             live_offer_signature: None,
             retired_offers: Vec::new(),
             live_offer_consumed: false,
@@ -795,6 +797,32 @@ impl ArenaStore {
         self.live_offer_epoch
     }
 
+    /// 赛制变化时，两种模式的候选、选牌回显和短暂漏读回放各自重新开始。
+    pub(super) fn select_live_offer_mode(
+        &mut self,
+        selected: Option<ArenaMode>,
+    ) -> Option<ArenaMode> {
+        if let Some(mode) = selected.filter(|mode| self.live_offer_mode != Some(*mode)) {
+            let previous = self.live_offer_mode.or_else(|| {
+                let cached_mode = self.live_offer.as_ref().and_then(|offer| offer.stats_mode);
+                cached_mode
+                    .map(|mode| match mode {
+                        ArenaStatsMode::Normal => ArenaMode::Normal,
+                        ArenaStatsMode::Underground => ArenaMode::Underground,
+                    })
+                    .or_else(|| self.current().and_then(|run| run.mode))
+            });
+            if previous.is_some_and(|previous| previous != mode) {
+                self.reset_live_offer();
+            } else {
+                // 第一条赛制证据会使并行评分过期，仍保留同一轮已被选掉的候选记录。
+                self.live_offer_epoch = self.live_offer_epoch.wrapping_add(1);
+            }
+            self.live_offer_mode = Some(mode);
+        }
+        self.live_offer_mode
+    }
+
     pub(super) fn is_stale_offer(&self, signature: &ArenaOfferSignature) -> bool {
         if signature.0.is_empty() {
             return self.live_offer_consumed;
@@ -844,6 +872,7 @@ impl ArenaStore {
 
     fn reset_live_offer(&mut self) {
         self.live_offer = None;
+        self.live_offer_mode = None;
         self.live_offer_signature = None;
         self.retired_offers.clear();
         self.live_offer_consumed = false;
@@ -974,6 +1003,9 @@ impl ArenaStore {
         let key = run_key.map(str::trim).filter(|k| !k.is_empty());
         if let Some(key) = key {
             if let Some(found) = self.find_by_key(key) {
+                if reset_picks || self.current_index() != Some(found) {
+                    self.reset_live_offer();
+                }
                 let id = self.runs[found].id.clone();
                 let mut changed = false;
                 for (i, other) in self.runs.iter_mut().enumerate() {

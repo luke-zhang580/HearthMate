@@ -23,10 +23,10 @@ pub const OVERLAY_STYLESHEETS: [&str; 3] = ["tokens.css", "components-overlay.cs
 /// 悬浮层的可交互命中白名单。奥秘候选列表可以滚动。
 /// `.ohm-chips .ohm-chip` 同理——对手手牌标记层的舞台是横跨客户区上缘的透明带，只有胶囊本身要能
 /// 被点到，舞台宿主刻意不挂 `.panel`。冒烟按同一张表量 DOM 矩形、对拍宿主收到的矩形，放在契约里两边共用一份。
-pub const OVERLAY_IGNORE_CLOSEST_SEL: &str = ".panel, .arena-draft-handle, .mulligan-handle, .secret-cands-list, .ohm-chips .ohm-chip, .mulligan-card-stats, #hm-pool-tooltip[data-scroll='1'], #hm-played-pool";
+pub const OVERLAY_IGNORE_CLOSEST_SEL: &str = ".panel, .arena-draft-handle, .mulligan-handle, .secret-cands-list, .ohm-chips .ohm-chip, .mulligan-card-stats, .arena-guide-label, #hm-pool-tooltip[data-scroll='1'], #hm-played-pool";
 
 /// 锁定态的命中矩形选择器：[`OVERLAY_IGNORE_CLOSEST_SEL`] 去掉 [`OVERLAY_DRAG_HANDLE_SELS`]（用例锁住派生关系）。
-pub const OVERLAY_RECT_SEL_LOCKED: &str = ".panel, .secret-cands-list, .ohm-chips .ohm-chip, .mulligan-card-stats, #hm-pool-tooltip[data-scroll='1'], #hm-played-pool";
+pub const OVERLAY_RECT_SEL_LOCKED: &str = ".panel, .secret-cands-list, .ohm-chips .ohm-chip, .mulligan-card-stats, .arena-guide-label, #hm-pool-tooltip[data-scroll='1'], #hm-played-pool";
 
 /// 舞台拖柄在锁定态淡出，且不上报命中矩形。
 pub const OVERLAY_DRAG_HANDLE_SELS: &[&str] = &[".arena-draft-handle", ".mulligan-handle"];
@@ -205,7 +205,7 @@ overlay_contract! {
     /// 独立面板窗（`?panel=`）里的口径。卡组 / 对手两扇窗里本面板恒显；整扇窗显不显示归宿主窗口策略
     /// （`policy::extra_panel_should_show`：选秀期只出竞技场窗、战棋局只出战棋窗）。
     pub struct OverlaySoloVM {
-        /// 独立卡组窗的阶段标记（独立窗恒按可预览算）；对手 / 战棋 / 竞技场窗不挂标记
+        /// 独立卡组窗的等待或未识别卡组阶段。
         #[serde(skip_serializing_if = "Option::is_none")]
         pub deck_phase: Option<OverlayPhase>,
         /// 独立战棋窗里的战棋面板：战棋局且 showBgPanel 未关
@@ -227,7 +227,7 @@ overlay_contract! {
         pub match_key: String,
         /// 结算画面：对局刚结束（胜负已出）、炉石仍停在 GAMEPLAY——保留这一局的牌表与结果行
         pub settling: bool,
-        /// 全屏层卡组面板的阶段标记（只在预览开着时挂）
+        /// 全屏层在实际对局中尚未识别卡组的阶段。
         #[serde(skip_serializing_if = "Option::is_none")]
         pub phase: Option<OverlayPhase>,
         /// 全屏层各面板 / 贴屏部件的显隐

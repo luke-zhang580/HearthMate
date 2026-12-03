@@ -159,16 +159,6 @@ fn plain_patch_only_broadcasts() {
 }
 
 #[test]
-fn overlay_preview_flushes_on_open_and_close() {
-    for preview in [true, false] {
-        assert_eq!(
-            steps(json!({"overlayPreview": preview}), ""),
-            vec![SideEffect::SyncTrayMenu, SideEffect::OverlayPreviewFlush]
-        );
-    }
-}
-
-#[test]
 fn language_patch_runs_apply_language_then_tray_then_broadcast() {
     let s = steps(json!({"lang": "en-US"}), "");
     assert_eq!(

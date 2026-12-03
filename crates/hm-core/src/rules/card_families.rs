@@ -15,6 +15,95 @@ pub(super) const FILE: &str = "cardFamilies.json";
 /// 规则文件的 schema 标识。
 pub const SCHEMA: &str = "hearthmate.rules.cardFamilies/1";
 
+/// 竞技场选牌期共享的静态协同条件分类。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ArenaDraftEffect {
+    Spell,
+    TribalMinion,
+    SchooledSpell,
+    DeathrattleMinion,
+    ShadowSpell,
+    HolySpell,
+    NatureSpell,
+    FelSpell,
+    FireSpell,
+    DragonOrArcaneSpell,
+    DragonMinion,
+    MechMinion,
+    UndeadMinion,
+    RushMinion,
+    Weapon,
+    SecretSpell,
+    Cost1,
+    NagaMinion,
+    Cost2,
+    Excavate,
+    Location,
+    Cost3,
+    ElementalMinion,
+}
+
+impl ArenaDraftEffect {
+    fn parse(raw: &str) -> Option<Self> {
+        Some(match raw {
+            "spell" => Self::Spell,
+            "tribalMinion" => Self::TribalMinion,
+            "schooledSpell" => Self::SchooledSpell,
+            "deathrattleMinion" => Self::DeathrattleMinion,
+            "shadowSpell" => Self::ShadowSpell,
+            "holySpell" => Self::HolySpell,
+            "natureSpell" => Self::NatureSpell,
+            "felSpell" => Self::FelSpell,
+            "fireSpell" => Self::FireSpell,
+            "dragonOrArcaneSpell" => Self::DragonOrArcaneSpell,
+            "dragonMinion" => Self::DragonMinion,
+            "mechMinion" => Self::MechMinion,
+            "undeadMinion" => Self::UndeadMinion,
+            "rushMinion" => Self::RushMinion,
+            "weapon" => Self::Weapon,
+            "secretSpell" => Self::SecretSpell,
+            "cost1" => Self::Cost1,
+            "nagaMinion" => Self::NagaMinion,
+            "cost2" => Self::Cost2,
+            "excavate" => Self::Excavate,
+            "location" => Self::Location,
+            "cost3" => Self::Cost3,
+            "elementalMinion" => Self::ElementalMinion,
+            _ => return None,
+        })
+    }
+}
+
+/// 微缩 / 巨大化打出时进入手牌的对应衍生物。
+#[derive(Debug, Clone, Default)]
+struct SizedPlayCopy {
+    mini: Option<String>,
+    gigantic: Option<String>,
+}
+
+/// 仅向指定目标生成幸运币的来源卡表。
+#[derive(Debug, Clone, Default)]
+struct CoinBirthCreators {
+    both: IndexSet<String>,
+    opponent: IndexSet<String>,
+    self_only: IndexSet<String>,
+}
+
+/// 永久生成减费规则。
+#[derive(Debug, Clone, Copy)]
+struct GenerationDiscountRule {
+    amount: i64,
+    min_build: Option<i64>,
+}
+
+/// 后续发现附魔映射（附魔卡号 → 来源卡号、提示文案键与是否按 SCRIPT_DATA_NUM_1 绑定）。
+#[derive(Debug, Clone)]
+struct FollowupDiscoverRule {
+    source: String,
+    label_key: String,
+    match_script_data_num1: bool,
+}
+
 /// 固定卡牌家族规则表。
 #[derive(Debug, Clone, Default)]
 pub struct CardFamilyTables {
@@ -28,6 +117,26 @@ pub struct CardFamilyTables {
     excavate_random_hero_powers: IndexSet<String>,
     /// 竞技场选牌联动中可向己方手牌提供敌方指向法术的生成来源卡号。
     enemy_target_spell_suppliers: IndexSet<String>,
+    /// 直接生成临时手牌的效果来源卡号。
+    temporary_hand_card_creators: IndexSet<String>,
+    arena_draft_effects: IndexMap<String, ArenaDraftEffect>,
+    arena_draft_attack_trigger_weapons: IndexSet<String>,
+    arena_draft_hero_attack_minions: IndexSet<String>,
+    arena_draft_tide_pools_payoffs: IndexSet<String>,
+    sized_play_copies: IndexMap<String, SizedPlayCopy>,
+    forged_variants: IndexMap<String, String>,
+    fabled_groups: Vec<Vec<String>>,
+    murozond_excluded_fabled: IndexSet<String>,
+    coin_birth_creators: CoinBirthCreators,
+    carress_forms: Vec<[String; 3]>,
+    spell_school_trackers: IndexSet<String>,
+    permanent_generation_discounts: IndexMap<String, GenerationDiscountRule>,
+    uses_recent_friendly_undead_death: IndexSet<String>,
+    uses_discovery_hero_at_play: IndexSet<String>,
+    sets_discovered_card_free: IndexSet<String>,
+    generates_one_mana_cards: IndexSet<String>,
+    followup_discovers: IndexMap<String, FollowupDiscoverRule>,
+    discover_maps: IndexSet<String>,
     #[cfg(any(test, feature = "test-support"))]
     source: Option<TableSource>,
 }
@@ -102,6 +211,280 @@ impl CardFamilyTables {
             "enemyTargetSpellSuppliers",
             raw.and_then(|v| v.get("enemyTargetSpellSuppliers")),
         );
+        let temporary_hand_card_creators = loader.string_set_noted(
+            FILE,
+            "temporaryHandCardCreators",
+            raw.and_then(|v| v.get("temporaryHandCardCreators")),
+        );
+        let mut arena_draft_effects = IndexMap::new();
+        for (id, tag) in loader.string_record_noted(
+            FILE,
+            "arenaDraftEffects",
+            raw.and_then(|v| v.get("arenaDraftEffects")),
+        ) {
+            match ArenaDraftEffect::parse(&tag) {
+                Some(effect) => {
+                    arena_draft_effects.insert(id, effect);
+                }
+                None => loader.note(
+                    FILE,
+                    format!("段 arenaDraftEffects[{id}] 未知条件 {tag:?}，已丢弃"),
+                ),
+            }
+        }
+        let arena_draft_attack_trigger_weapons = loader.string_set_noted(
+            FILE,
+            "arenaDraftAttackTriggerWeapons",
+            raw.and_then(|v| v.get("arenaDraftAttackTriggerWeapons")),
+        );
+        let arena_draft_hero_attack_minions = loader.string_set_noted(
+            FILE,
+            "arenaDraftHeroAttackMinions",
+            raw.and_then(|v| v.get("arenaDraftHeroAttackMinions")),
+        );
+        let arena_draft_tide_pools_payoffs = loader.string_set_noted(
+            FILE,
+            "arenaDraftTidePoolsPayoffs",
+            raw.and_then(|v| v.get("arenaDraftTidePoolsPayoffs")),
+        );
+        let mut sized_play_copies = IndexMap::new();
+        if let Some(obj) = loader.object_section(
+            FILE,
+            "sizedPlayCopies",
+            raw.and_then(|v| v.get("sizedPlayCopies")),
+        ) {
+            for (id, item) in obj {
+                let Some(map) = item.as_object() else {
+                    loader.note(FILE, format!("段 sizedPlayCopies[{id}] 应为对象，已丢弃"));
+                    continue;
+                };
+                let mini = map
+                    .get("mini")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                let gigantic = map
+                    .get("gigantic")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                if mini.is_none() && gigantic.is_none() {
+                    loader.note(
+                        FILE,
+                        format!("段 sizedPlayCopies[{id}] 须提供 mini 或 gigantic，已丢弃"),
+                    );
+                    continue;
+                }
+                sized_play_copies.insert(id.clone(), SizedPlayCopy { mini, gigantic });
+            }
+        }
+        let forged_variants = loader.string_record_noted(
+            FILE,
+            "forgedVariants",
+            raw.and_then(|v| v.get("forgedVariants")),
+        );
+        let mut fabled_groups = Vec::new();
+        if let Some(list) = loader.array_section(
+            FILE,
+            "fabledGroups",
+            raw.and_then(|v| v.get("fabledGroups")),
+        ) {
+            for (idx, group) in list.iter().enumerate() {
+                let parsed = group.as_array().and_then(|arr| {
+                    let mut ids = Vec::with_capacity(arr.len());
+                    for elem in arr {
+                        let s = elem.as_str().filter(|s| !s.is_empty())?;
+                        ids.push(s.to_owned());
+                    }
+                    (!ids.is_empty()).then_some(ids)
+                });
+                match parsed {
+                    Some(ids) => fabled_groups.push(ids),
+                    None => loader.note(
+                        FILE,
+                        format!("段 fabledGroups[{idx}] 应为非空字符串数组，已丢弃"),
+                    ),
+                }
+            }
+        }
+        let murozond_excluded_fabled = loader.string_set_noted(
+            FILE,
+            "murozondExcludedFabled",
+            raw.and_then(|v| v.get("murozondExcludedFabled")),
+        );
+        let coin_obj = loader.object_section(
+            FILE,
+            "coinBirthCreators",
+            raw.and_then(|v| v.get("coinBirthCreators")),
+        );
+        let coin_birth_creators = CoinBirthCreators {
+            both: loader.string_set_noted(
+                FILE,
+                "coinBirthCreators.both",
+                coin_obj.and_then(|m| m.get("both")),
+            ),
+            opponent: loader.string_set_noted(
+                FILE,
+                "coinBirthCreators.opponent",
+                coin_obj.and_then(|m| m.get("opponent")),
+            ),
+            self_only: loader.string_set_noted(
+                FILE,
+                "coinBirthCreators.self",
+                coin_obj.and_then(|m| m.get("self")),
+            ),
+        };
+        let mut carress_forms = Vec::new();
+        if let Some(list) = loader.array_section(
+            FILE,
+            "carressForms",
+            raw.and_then(|v| v.get("carressForms")),
+        ) {
+            for (idx, item) in list.iter().enumerate() {
+                let parsed = item.as_array().and_then(|arr| {
+                    if arr.len() != 3 {
+                        return None;
+                    }
+                    let mut out = Vec::with_capacity(3);
+                    for elem in arr {
+                        let s = elem.as_str().filter(|s| !s.is_empty())?;
+                        out.push(s.to_owned());
+                    }
+                    <[String; 3]>::try_from(out).ok()
+                });
+                match parsed {
+                    Some(triple) => carress_forms.push(triple),
+                    None => loader.note(
+                        FILE,
+                        format!("段 carressForms[{idx}] 应为 3 元非空字符串数组，已丢弃"),
+                    ),
+                }
+            }
+        }
+        let spell_school_trackers = loader.string_set_noted(
+            FILE,
+            "spellSchoolTrackers",
+            raw.and_then(|v| v.get("spellSchoolTrackers")),
+        );
+        let mut permanent_generation_discounts = IndexMap::new();
+        if let Some(obj) = loader.object_section(
+            FILE,
+            "permanentGenerationDiscounts",
+            raw.and_then(|v| v.get("permanentGenerationDiscounts")),
+        ) {
+            for (id, item) in obj {
+                let Some(map) = item.as_object() else {
+                    loader.note(
+                        FILE,
+                        format!("段 permanentGenerationDiscounts[{id}] 应为对象，已丢弃"),
+                    );
+                    continue;
+                };
+                let Some(amount) = map
+                    .get("amount")
+                    .and_then(|v| v.as_i64())
+                    .filter(|&n| n > 0)
+                else {
+                    loader.note(
+                        FILE,
+                        format!("段 permanentGenerationDiscounts[{id}].amount 应为正整数，已丢弃"),
+                    );
+                    continue;
+                };
+                let min_build = match map.get("minBuild") {
+                    None => None,
+                    Some(v) => match v.as_i64().filter(|&n| n > 0) {
+                        Some(n) => Some(n),
+                        None => {
+                            loader.note(
+                                FILE,
+                                format!("段 permanentGenerationDiscounts[{id}].minBuild 应为正整数，已丢弃"),
+                            );
+                            continue;
+                        }
+                    },
+                };
+                permanent_generation_discounts
+                    .insert(id.clone(), GenerationDiscountRule { amount, min_build });
+            }
+        }
+        let uses_recent_friendly_undead_death = loader.string_set_noted(
+            FILE,
+            "usesRecentFriendlyUndeadDeath",
+            raw.and_then(|v| v.get("usesRecentFriendlyUndeadDeath")),
+        );
+        let uses_discovery_hero_at_play = loader.string_set_noted(
+            FILE,
+            "usesDiscoveryHeroAtPlay",
+            raw.and_then(|v| v.get("usesDiscoveryHeroAtPlay")),
+        );
+        let sets_discovered_card_free = loader.string_set_noted(
+            FILE,
+            "setsDiscoveredCardFree",
+            raw.and_then(|v| v.get("setsDiscoveredCardFree")),
+        );
+        let generates_one_mana_cards = loader.string_set_noted(
+            FILE,
+            "generatesOneManaCards",
+            raw.and_then(|v| v.get("generatesOneManaCards")),
+        );
+        let mut followup_discovers = IndexMap::new();
+        if let Some(obj) = loader.object_section(
+            FILE,
+            "followupDiscovers",
+            raw.and_then(|v| v.get("followupDiscovers")),
+        ) {
+            for (enchant, item) in obj {
+                let Some(map) = item.as_object() else {
+                    loader.note(
+                        FILE,
+                        format!("段 followupDiscovers[{enchant}] 应为对象，已丢弃"),
+                    );
+                    continue;
+                };
+                let Some(source) = map
+                    .get("source")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                else {
+                    loader.note(
+                        FILE,
+                        format!("段 followupDiscovers[{enchant}].source 须为非空字符串，已丢弃"),
+                    );
+                    continue;
+                };
+                let Some(label_key) = map
+                    .get("labelKey")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                else {
+                    loader.note(
+                        FILE,
+                        format!(
+                            "段 followupDiscovers[{enchant}].labelKey 须为非空字符串，已丢弃"
+                        ),
+                    );
+                    continue;
+                };
+                let match_script_data_num1 = map
+                    .get("matchScriptDataNum1")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                followup_discovers.insert(
+                    enchant.clone(),
+                    FollowupDiscoverRule {
+                        source: source.to_owned(),
+                        label_key: label_key.to_owned(),
+                        match_script_data_num1,
+                    },
+                );
+            }
+        }
+        let discover_maps = loader.string_set_noted(
+            FILE,
+            "discoverMaps",
+            raw.and_then(|v| v.get("discoverMaps")),
+        );
         if let Some(doc) = raw {
             loader.verified_noted(FILE, None, Some(doc));
         }
@@ -111,6 +494,25 @@ impl CardFamilyTables {
             excavate_legendaries,
             excavate_random_hero_powers,
             enemy_target_spell_suppliers,
+            temporary_hand_card_creators,
+            arena_draft_effects,
+            arena_draft_attack_trigger_weapons,
+            arena_draft_hero_attack_minions,
+            arena_draft_tide_pools_payoffs,
+            sized_play_copies,
+            forged_variants,
+            fabled_groups,
+            murozond_excluded_fabled,
+            coin_birth_creators,
+            carress_forms,
+            spell_school_trackers,
+            permanent_generation_discounts,
+            uses_recent_friendly_undead_death,
+            uses_discovery_hero_at_play,
+            sets_discovered_card_free,
+            generates_one_mana_cards,
+            followup_discovers,
+            discover_maps,
             #[cfg(any(test, feature = "test-support"))]
             source: raw.map(|doc| TableSource::of(doc, Some(doc))),
         }
@@ -151,6 +553,131 @@ impl CardFamilyTables {
     pub fn is_enemy_target_spell_supplier(&self, card_id: &str) -> bool {
         self.enemy_target_spell_suppliers
             .contains(strip_set_prefix(card_id))
+    }
+
+    /// 每次直接给出的手牌均为临时牌的生成来源。
+    #[must_use]
+    pub fn is_temporary_hand_card_creator(&self, card_id: &str) -> bool {
+        self.temporary_hand_card_creators
+            .contains(strip_set_prefix(card_id))
+    }
+
+    pub(crate) fn arena_draft_effect(&self, card_id: &str) -> Option<ArenaDraftEffect> {
+        self.arena_draft_effects
+            .get(strip_set_prefix(card_id))
+            .copied()
+    }
+
+    pub(crate) fn is_arena_attack_trigger_weapon(&self, card_id: &str) -> bool {
+        self.arena_draft_attack_trigger_weapons
+            .contains(strip_set_prefix(card_id))
+    }
+
+    pub(crate) fn is_arena_hero_attack_minion(&self, card_id: &str) -> bool {
+        self.arena_draft_hero_attack_minions
+            .contains(strip_set_prefix(card_id))
+    }
+
+    pub(crate) fn is_arena_tide_pools_payoff(&self, card_id: &str) -> bool {
+        self.arena_draft_tide_pools_payoffs
+            .contains(strip_set_prefix(card_id))
+    }
+
+    pub(crate) fn sized_play_copy(&self, source: &str, gigantic: bool) -> Option<&str> {
+        let entry = self.sized_play_copies.get(source)?;
+        if gigantic {
+            entry.gigantic.as_deref()
+        } else {
+            entry.mini.as_deref()
+        }
+    }
+
+    pub(crate) fn forged_variant(&self, card_id: &str) -> Option<&str> {
+        self.forged_variants
+            .get(strip_set_prefix(card_id))
+            .map(String::as_str)
+    }
+
+    pub(crate) fn fabled_groups(&self) -> &[Vec<String>] {
+        &self.fabled_groups
+    }
+
+    pub(crate) fn murozond_bundles(&self) -> impl Iterator<Item = &[String]> {
+        self.fabled_groups.iter().map(Vec::as_slice).filter(|group| {
+            group
+                .first()
+                .is_some_and(|lead| !self.murozond_excluded_fabled.contains(lead.as_str()))
+        })
+    }
+
+    pub(crate) fn creates_coin_for(&self, id: &str, same_controller: bool) -> bool {
+        let base = strip_set_prefix(id);
+        self.coin_birth_creators.both.contains(base)
+            || (!same_controller && self.coin_birth_creators.opponent.contains(base))
+            || (same_controller && self.coin_birth_creators.self_only.contains(base))
+    }
+
+    pub(crate) fn carress_forms(&self) -> &[[String; 3]] {
+        &self.carress_forms
+    }
+
+    pub(crate) fn tracks_spell_schools(&self, face: &str) -> bool {
+        self.spell_school_trackers.contains(face)
+    }
+
+    pub(crate) fn permanent_generation_discount(
+        &self,
+        source: &str,
+        build: Option<i64>,
+    ) -> Option<i64> {
+        let rule = self
+            .permanent_generation_discounts
+            .get(strip_set_prefix(source))?;
+        if let Some(min_build) = rule.min_build {
+            if build? < min_build {
+                return None;
+            }
+        }
+        Some(rule.amount)
+    }
+
+    pub(crate) fn uses_recent_friendly_undead_death(&self, id: &str) -> bool {
+        self.uses_recent_friendly_undead_death
+            .contains(strip_set_prefix(id))
+    }
+
+    pub(crate) fn uses_discovery_hero_at_play(&self, id: &str) -> bool {
+        self.uses_discovery_hero_at_play
+            .contains(strip_set_prefix(id))
+    }
+
+    pub(crate) fn sets_discovered_card_free(&self, id: &str) -> bool {
+        self.sets_discovered_card_free.contains(id)
+    }
+
+    pub(crate) fn generates_one_mana_cards(&self, id: &str) -> bool {
+        self.generates_one_mana_cards.contains(strip_set_prefix(id))
+    }
+
+    pub(crate) fn followup_discover(&self, enchant: &str) -> Option<(&str, &str, bool)> {
+        let rule = self.followup_discovers.get(enchant)?;
+        Some((
+            rule.source.as_str(),
+            rule.label_key.as_str(),
+            rule.match_script_data_num1,
+        ))
+    }
+
+    pub(crate) fn is_discover_map(&self, id: &str) -> bool {
+        self.discover_maps.contains(id)
+    }
+
+    pub(crate) fn is_followup_enchant(&self, id: &str) -> bool {
+        id == crate::card_id::FOLLOWING_THE_GHOSTS
+            || self.followup_discovers.contains_key(id)
+            || id
+                .strip_suffix('e')
+                .is_some_and(|base| self.is_discover_map(base))
     }
 
     /// 返回全部发掘宝藏与传说奖励卡号（供前端静态衍生物去重）。
@@ -216,6 +743,181 @@ impl CardFamilyTables {
                 &source.src,
                 &source.verified,
                 self.enemy_target_spell_suppliers.iter().cloned(),
+                None,
+                &source.game_build,
+            ));
+        }
+        if !self.temporary_hand_card_creators.is_empty() {
+            tables.push(rule_table(
+                "TEMPORARY_HAND_CARD_CREATORS",
+                &source.src,
+                &source.verified,
+                self.temporary_hand_card_creators.iter().cloned(),
+                None,
+                &source.game_build,
+            ));
+        }
+        let arena_draft_ids: IndexSet<String> = self
+            .arena_draft_effects
+            .keys()
+            .chain(&self.arena_draft_attack_trigger_weapons)
+            .chain(&self.arena_draft_hero_attack_minions)
+            .chain(&self.arena_draft_tide_pools_payoffs)
+            .cloned()
+            .collect();
+        if !arena_draft_ids.is_empty() {
+            tables.push(rule_table(
+                "ARENA_DRAFT_EFFECTS",
+                &source.src,
+                &source.verified,
+                arena_draft_ids,
+                None,
+                &source.game_build,
+            ));
+        }
+        let sized_ids: IndexSet<String> = self
+            .sized_play_copies
+            .iter()
+            .flat_map(|(k, v)| {
+                std::iter::once(k.clone())
+                    .chain(v.mini.iter().cloned())
+                    .chain(v.gigantic.iter().cloned())
+            })
+            .collect();
+        if !sized_ids.is_empty() {
+            tables.push(rule_table(
+                "SIZED_PLAY_COPIES",
+                &source.src,
+                &source.verified,
+                sized_ids,
+                None,
+                &source.game_build,
+            ));
+        }
+        let forged_ids: IndexSet<String> = self
+            .forged_variants
+            .iter()
+            .flat_map(|(k, v)| [k.clone(), v.clone()])
+            .collect();
+        if !forged_ids.is_empty() {
+            tables.push(rule_table(
+                "FORGED_VARIANTS",
+                &source.src,
+                &source.verified,
+                forged_ids,
+                None,
+                &source.game_build,
+            ));
+        }
+        let fabled_ids: IndexSet<String> = self
+            .fabled_groups
+            .iter()
+            .flatten()
+            .chain(&self.murozond_excluded_fabled)
+            .cloned()
+            .collect();
+        if !fabled_ids.is_empty() {
+            tables.push(rule_table(
+                "FABLED_GROUPS",
+                &source.src,
+                &source.verified,
+                fabled_ids,
+                None,
+                &source.game_build,
+            ));
+        }
+        let coin_ids: IndexSet<String> = self
+            .coin_birth_creators
+            .both
+            .iter()
+            .chain(&self.coin_birth_creators.opponent)
+            .chain(&self.coin_birth_creators.self_only)
+            .cloned()
+            .collect();
+        if !coin_ids.is_empty() {
+            tables.push(rule_table(
+                "COIN_BIRTH_CREATORS",
+                &source.src,
+                &source.verified,
+                coin_ids,
+                None,
+                &source.game_build,
+            ));
+        }
+        let carress_ids: IndexSet<String> = self
+            .carress_forms
+            .iter()
+            .map(|[id, _, _]| id.clone())
+            .chain(self.spell_school_trackers.iter().cloned())
+            .collect();
+        if !carress_ids.is_empty() {
+            tables.push(rule_table(
+                "CARRESS_AND_SCHOOL_TRACKERS",
+                &source.src,
+                &source.verified,
+                carress_ids,
+                None,
+                &source.game_build,
+            ));
+        }
+        if !self.permanent_generation_discounts.is_empty() {
+            tables.push(rule_table(
+                "PERMANENT_GENERATION_DISCOUNTS",
+                &source.src,
+                &source.verified,
+                self.permanent_generation_discounts.keys().cloned(),
+                None,
+                &source.game_build,
+            ));
+        }
+        if !self.uses_recent_friendly_undead_death.is_empty() {
+            tables.push(rule_table(
+                "RECENT_UNDEAD_DEATH_PAYOFFS",
+                &source.src,
+                &source.verified,
+                self.uses_recent_friendly_undead_death.iter().cloned(),
+                None,
+                &source.game_build,
+            ));
+        }
+        if !self.uses_discovery_hero_at_play.is_empty() {
+            tables.push(rule_table(
+                "DISCOVERY_HERO_AT_PLAY",
+                &source.src,
+                &source.verified,
+                self.uses_discovery_hero_at_play.iter().cloned(),
+                None,
+                &source.game_build,
+            ));
+        }
+        let fixed_cost_gen_ids: IndexSet<String> = self
+            .sets_discovered_card_free
+            .iter()
+            .chain(&self.generates_one_mana_cards)
+            .cloned()
+            .collect();
+        if !fixed_cost_gen_ids.is_empty() {
+            tables.push(rule_table(
+                "GENERATION_FIXED_COSTS",
+                &source.src,
+                &source.verified,
+                fixed_cost_gen_ids,
+                None,
+                &source.game_build,
+            ));
+        }
+        let followup_ids: IndexSet<String> = self
+            .followup_discovers
+            .iter()
+            .flat_map(|(enchant, rule)| [enchant.clone(), rule.source.clone()])
+            .chain(self.discover_maps.iter().cloned())
+            .collect();
+        if !followup_ids.is_empty() {
+            tables.push(rule_table(
+                "FOLLOWUP_DISCOVERS_AND_MAPS",
+                &source.src,
+                &source.verified,
+                followup_ids,
                 None,
                 &source.game_build,
             ));

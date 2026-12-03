@@ -724,7 +724,7 @@
     "metadata_note": "Original historical entity inventory retained only as source audit; actual current entities are exclusively defined by phase Power.log input."
   },
   "deckCode": "AAEBAf0EBeYE/cQFjtkHht0Hm90HAawIC+UEA/UEA6IJA/cMA9wVA46iBAPRgwYDqZYHA4S9BwObxAcDssUHAwEBogn9xAUAAA==",
-  "cardsBuild": 256589,
+  "cardsBuild": 258741,
   "phases": [
     {
       "phase": "mulligan",
@@ -1913,7 +1913,7 @@
                 "key": "status.hero.journey",
                 "vars": {
                   "n": {
-                    "raw": "2"
+                    "raw": "1"
                   }
                 }
               },
@@ -1928,10 +1928,6 @@
                 "plural": 0
               },
               "metrics": []
-            },
-            "preview": {
-              "labelKey": "btn.overlayPreview.off",
-              "on": false
             },
             "footerTip": false
           },
@@ -1967,14 +1963,6 @@
                 }
               },
               {
-                "done": true,
-                "err": false,
-                "loading": false,
-                "text": {
-                  "key": "onboard.hint.preview"
-                }
-              },
-              {
                 "done": false,
                 "err": false,
                 "loading": false,
@@ -1983,10 +1971,8 @@
                 }
               }
             ],
-            "ready": 2,
+            "ready": 1,
             "allDone": false,
-            "previewMarkDue": true,
-            "previewStepValue": 4,
             "toggles": [
               {
                 "key": "memoryReaderEnabled",
@@ -2132,7 +2118,6 @@
         "settings": {
           "lang": "zh-CN",
           "overlayEnabled": true,
-          "overlayPreview": false,
           "overlayScale": 1.0,
           "overlayOpacity": 0.94,
           "overlayFontScale": 1.0,
@@ -2637,7 +2622,7 @@
           "skinSemanticScheme": "default",
           "skinAdvancedJson": "{}",
           "onboardingDone": false,
-          "onboardingStep": 0,
+          "onboardingModeSelected": false,
           "uiMode": "expert",
           "prevSettingsSnapshot": "{}",
           "overlayHintsSeen": 0,
@@ -4497,7 +4482,7 @@
                 "key": "status.hero.journey",
                 "vars": {
                   "n": {
-                    "raw": "2"
+                    "raw": "1"
                   }
                 }
               },
@@ -4512,10 +4497,6 @@
                 "plural": 0
               },
               "metrics": []
-            },
-            "preview": {
-              "labelKey": "btn.overlayPreview.off",
-              "on": false
             },
             "footerTip": false
           },
@@ -4551,14 +4532,6 @@
                 }
               },
               {
-                "done": true,
-                "err": false,
-                "loading": false,
-                "text": {
-                  "key": "onboard.hint.preview"
-                }
-              },
-              {
                 "done": false,
                 "err": false,
                 "loading": false,
@@ -4567,10 +4540,8 @@
                 }
               }
             ],
-            "ready": 2,
+            "ready": 1,
             "allDone": false,
-            "previewMarkDue": true,
-            "previewStepValue": 4,
             "toggles": [
               {
                 "key": "memoryReaderEnabled",
@@ -4684,7 +4655,6 @@
         "settings": {
           "lang": "zh-CN",
           "overlayEnabled": true,
-          "overlayPreview": false,
           "overlayScale": 1.0,
           "overlayOpacity": 0.94,
           "overlayFontScale": 1.0,
@@ -5189,7 +5159,7 @@
           "skinSemanticScheme": "default",
           "skinAdvancedJson": "{}",
           "onboardingDone": false,
-          "onboardingStep": 0,
+          "onboardingModeSelected": false,
           "uiMode": "expert",
           "prevSettingsSnapshot": "{}",
           "overlayHintsSeen": 0,
@@ -7499,7 +7469,7 @@
                 "key": "status.hero.journey",
                 "vars": {
                   "n": {
-                    "raw": "2"
+                    "raw": "1"
                   }
                 }
               },
@@ -7514,10 +7484,6 @@
                 "plural": 0
               },
               "metrics": []
-            },
-            "preview": {
-              "labelKey": "btn.overlayPreview.off",
-              "on": false
             },
             "footerTip": false
           },
@@ -7553,14 +7519,6 @@
                 }
               },
               {
-                "done": true,
-                "err": false,
-                "loading": false,
-                "text": {
-                  "key": "onboard.hint.preview"
-                }
-              },
-              {
                 "done": false,
                 "err": false,
                 "loading": false,
@@ -7569,10 +7527,8 @@
                 }
               }
             ],
-            "ready": 2,
+            "ready": 1,
             "allDone": false,
-            "previewMarkDue": true,
-            "previewStepValue": 4,
             "toggles": [
               {
                 "key": "memoryReaderEnabled",
@@ -7686,7 +7642,6 @@
         "settings": {
           "lang": "zh-CN",
           "overlayEnabled": true,
-          "overlayPreview": false,
           "overlayScale": 1.0,
           "overlayOpacity": 0.94,
           "overlayFontScale": 1.0,
@@ -8191,7 +8146,7 @@
           "skinSemanticScheme": "default",
           "skinAdvancedJson": "{}",
           "onboardingDone": false,
-          "onboardingStep": 0,
+          "onboardingModeSelected": false,
           "uiMode": "expert",
           "prevSettingsSnapshot": "{}",
           "overlayHintsSeen": 0,
@@ -10031,7 +9986,7 @@
                 "key": "status.hero.journey",
                 "vars": {
                   "n": {
-                    "raw": "2"
+                    "raw": "1"
                   }
                 }
               },
@@ -10046,10 +10001,6 @@
                 "plural": 0
               },
               "metrics": []
-            },
-            "preview": {
-              "labelKey": "btn.overlayPreview.off",
-              "on": false
             },
             "footerTip": false
           },
@@ -10085,14 +10036,6 @@
                 }
               },
               {
-                "done": true,
-                "err": false,
-                "loading": false,
-                "text": {
-                  "key": "onboard.hint.preview"
-                }
-              },
-              {
                 "done": false,
                 "err": false,
                 "loading": false,
@@ -10101,10 +10044,8 @@
                 }
               }
             ],
-            "ready": 2,
+            "ready": 1,
             "allDone": false,
-            "previewMarkDue": true,
-            "previewStepValue": 4,
             "toggles": [
               {
                 "key": "memoryReaderEnabled",
@@ -10218,7 +10159,6 @@
         "settings": {
           "lang": "zh-CN",
           "overlayEnabled": true,
-          "overlayPreview": false,
           "overlayScale": 1.0,
           "overlayOpacity": 0.94,
           "overlayFontScale": 1.0,
@@ -10723,7 +10663,7 @@
           "skinSemanticScheme": "default",
           "skinAdvancedJson": "{}",
           "onboardingDone": false,
-          "onboardingStep": 0,
+          "onboardingModeSelected": false,
           "uiMode": "expert",
           "prevSettingsSnapshot": "{}",
           "overlayHintsSeen": 0,
@@ -12361,7 +12301,7 @@
                 "key": "status.hero.journey",
                 "vars": {
                   "n": {
-                    "raw": "2"
+                    "raw": "1"
                   }
                 }
               },
@@ -12376,10 +12316,6 @@
                 "plural": 0
               },
               "metrics": []
-            },
-            "preview": {
-              "labelKey": "btn.overlayPreview.off",
-              "on": false
             },
             "footerTip": false
           },
@@ -12415,14 +12351,6 @@
                 }
               },
               {
-                "done": true,
-                "err": false,
-                "loading": false,
-                "text": {
-                  "key": "onboard.hint.preview"
-                }
-              },
-              {
                 "done": false,
                 "err": false,
                 "loading": false,
@@ -12431,10 +12359,8 @@
                 }
               }
             ],
-            "ready": 2,
+            "ready": 1,
             "allDone": false,
-            "previewMarkDue": true,
-            "previewStepValue": 4,
             "toggles": [
               {
                 "key": "memoryReaderEnabled",
@@ -12548,7 +12474,6 @@
         "settings": {
           "lang": "zh-CN",
           "overlayEnabled": true,
-          "overlayPreview": false,
           "overlayScale": 1.0,
           "overlayOpacity": 0.94,
           "overlayFontScale": 1.0,
@@ -13053,7 +12978,7 @@
           "skinSemanticScheme": "default",
           "skinAdvancedJson": "{}",
           "onboardingDone": false,
-          "onboardingStep": 0,
+          "onboardingModeSelected": false,
           "uiMode": "expert",
           "prevSettingsSnapshot": "{}",
           "overlayHintsSeen": 0,
@@ -15758,19 +15683,6 @@
                       "attack": 2,
                       "health": 1,
                       "mechanics": [
-                        "DEATHRATTLE"
-                      ]
-                    },
-                    {
-                      "cardId": "DINO_434",
-                      "name": "Raptor-Nest Nurse",
-                      "cost": 1,
-                      "type": "MINION",
-                      "rarity": "COMMON",
-                      "attack": 1,
-                      "health": 1,
-                      "mechanics": [
-                        "BATTLECRY",
                         "DEATHRATTLE"
                       ]
                     },

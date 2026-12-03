@@ -76,6 +76,9 @@ struct_readers! {
         opt retained_cost,
         opt generation_cost,
         opt generation_discount,
+        opt generation_stat_bonus,
+        opt unconfirmed_self_candidate,
+        opt finale_bonus,
         opt card_type as "type",
         opt rarity,
         opt attack,
@@ -147,6 +150,7 @@ pub(super) fn deck_known_card(v: &Value) -> Result<DeckKnownCardVM, Error> {
         health: lite.health,
         mechanics: lite.mechanics,
         pos: lite.pos,
+        name_text: f.opt_with("nameText", super::overlay_frame::ui_text)?,
         source: f.req("source")?,
         position: f.opt_with("position", deck_position)?,
         source_text: f.opt_with("sourceText", super::overlay_frame::ui_text)?,
@@ -172,7 +176,7 @@ fn fill_card_detail(f: &Fields<'_>, out: &mut CardDetailVM) -> Result<(), Error>
     out.query_side = f.opt_with("querySide", enums::match_side)?;
     out.assemble = f.opt_with("assemble", assemble_component)?;
     out.dynamic_parts = f.opt_with("dynamicParts", |v| seq_with(v, dynamic_part))?;
-    let mut slots: [(&'static str, &mut Vec<CardLiteVM>); 20] = [
+    let mut slots = [
         ("discoverSelected", &mut out.discover_selected),
         ("discoverShuffled", &mut out.discover_shuffled),
         (
@@ -187,18 +191,23 @@ fn fill_card_detail(f: &Fields<'_>, out: &mut CardDetailVM) -> Result<(), Error>
         ("earlierPlaySummons", &mut out.earlier_play_summons),
         ("playedEquips", &mut out.played_equips),
         ("earlierPlayEquips", &mut out.earlier_play_equips),
+        ("summonedForUs", &mut out.summoned_for_us),
         ("equippedForUs", &mut out.equipped_for_us),
+        ("earlierSummonedForUs", &mut out.earlier_summoned_for_us),
         ("earlierEquippedForUs", &mut out.earlier_equipped_for_us),
         ("givenToUs", &mut out.given_to_us),
         ("earlierGivenToUs", &mut out.earlier_given_to_us),
         ("laterSummons", &mut out.later_summons),
         ("deckCasts", &mut out.deck_casts),
         ("earlierDeckCasts", &mut out.earlier_deck_casts),
+        ("deckCastSummons", &mut out.deck_cast_summons),
+        ("earlierDeckCastSummons", &mut out.earlier_deck_cast_summons),
         ("triggeredDeckCasts", &mut out.triggered_deck_casts),
         ("playedReveals", &mut out.played_reveals),
         ("earlierPlayReveals", &mut out.earlier_play_reveals),
         ("locationReveals", &mut out.location_reveals),
         ("triggerReveals", &mut out.trigger_reveals),
+        ("triggerGifts", &mut out.trigger_gifts),
     ];
     for (key, dst) in &mut slots {
         **dst = opt_card_lites(f, key)?;
@@ -308,11 +317,14 @@ struct_readers! {
         req cost,
         opt wr,
         opt hero_power_global: arena_power_sample,
+        opt class_tier,
+        opt class_guide: super::overlay_frame::ui_text,
         opt wr_kind: enums::arena_wr_kind,
         opt wr_tone: enums::wr_tone,
         opt n,
         opt pick_rate,
         opt pick_rate_high_wins,
+        opt high_win_threshold,
         opt pick_rate_impact,
         opt offered_n,
         opt wr_lower_bound,
@@ -345,6 +357,7 @@ struct_readers! {
         req cards: arena_offer_cards,
         req source: enums::arena_offer_source,
         opt hero_power_choice,
+        opt power_baseline: super::overlay_frame::ui_text,
         opt stats_mode: enums::arena_stats_mode,
         opt stats_context: enums::arena_stat_context,
         opt class_wr,
@@ -411,8 +424,10 @@ fn fill_opp_hand(f: &Fields<'_>, out: &mut OppHandCardVM) -> Result<(), Error> {
     out.cost = f.opt("cost")?;
     out.generation_cost = f.opt("generationCost")?;
     out.discovered_printed_cost = f.opt("discoveredPrintedCost")?;
+    out.generated_printed_cost = f.opt("generatedPrintedCost")?;
     out.minimum_discovered_cost = f.opt("minimumDiscoveredCost")?;
     out.previous_printed_cost = f.opt("previousPrintedCost")?;
+    out.transformed_printed_cost = f.opt("transformedPrintedCost")?;
     out.generation_stats = f.opt("generationStats")?;
     out.generation_stat_bonus = f.opt("generationStatBonus")?;
     out.creator_card_id = f.opt("creatorCardId")?;
@@ -560,6 +575,7 @@ mod tests {
                 targets: [
                     HighlightTargetZone::Hand,
                     HighlightTargetZone::Deck,
+                    HighlightTargetZone::AddedDeck,
                     HighlightTargetZone::Board,
                 ]
                 .into_iter()
@@ -675,17 +691,22 @@ mod tests {
             earlier_play_summons: _,
             played_equips: _,
             earlier_play_equips: _,
+            summoned_for_us: _,
             equipped_for_us: _,
+            earlier_summoned_for_us: _,
             earlier_equipped_for_us: _,
             given_to_us: _,
             earlier_given_to_us: _,
             later_summons: _,
             deck_casts: _,
             earlier_deck_casts: _,
+            deck_cast_summons: _,
+            earlier_deck_cast_summons: _,
             triggered_deck_casts: _,
             played_reveals: _,
             earlier_play_reveals: _,
             location_reveals: _,
+            trigger_gifts: _,
             trigger_reveals: _,
             observed_choices: _,
             played_choice: _,
@@ -725,8 +746,10 @@ mod tests {
             cost: _,
             generation_cost: _,
             discovered_printed_cost: _,
+            generated_printed_cost: _,
             minimum_discovered_cost: _,
             previous_printed_cost: _,
+            transformed_printed_cost: _,
             generation_stats: _,
             generation_stat_bonus: _,
             creator_card_id: _,
@@ -754,7 +777,7 @@ mod tests {
         } = OppHandCardVM::default();
     }
 
-    /// RV-13：`card_detail` 21 个 Vec 字段对 null 与 serde 一样拒收，且 `deck_known_card` / `guess` 不误检无关费用键。
+    /// RV-13：`card_detail` 26 个 Vec 字段对 null 与 serde 一样拒收，且 `deck_known_card` / `guess` 不误检无关费用键。
     #[test]
     fn card_detail_and_sub_readers_match_serde_parity() {
         let lite = json!({"cardId":"CS2_029","name":"火球术","cost":4});
@@ -775,17 +798,22 @@ mod tests {
             "earlierPlaySummons",
             "playedEquips",
             "earlierPlayEquips",
+            "summonedForUs",
             "equippedForUs",
+            "earlierSummonedForUs",
             "earlierEquippedForUs",
             "givenToUs",
             "earlierGivenToUs",
             "laterSummons",
             "deckCasts",
             "earlierDeckCasts",
+            "deckCastSummons",
+            "earlierDeckCastSummons",
             "triggeredDeckCasts",
             "playedReveals",
             "earlierPlayReveals",
             "locationReveals",
+            "triggerGifts",
             "triggerReveals",
             "followupDiscovers",
         ] {

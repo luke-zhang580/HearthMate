@@ -1,7 +1,7 @@
 //! 计数器表「待确认写入层」的窗口级存储。
 //!
 //! 待确认层整窗口一份：设置页计数器下拉 change 先记进这一层再 `set-setting { counterModes }`，表上的当前值与小节
-//! 「已改动 n 项」= 落盘 ⊕ 这一层；界面模式切换（设置页开关、首启第 5 步）的计数器补丁也以「落盘 ⊕ 这一层」为底，
+//! 「已改动 n 项」= 落盘 ⊕ 这一层；界面模式切换（设置页开关、首启第 4 步）的计数器补丁也以「落盘 ⊕ 这一层」为底，
 //! 由宿主 `set-ui-mode` 在设置串行闸下拼，这一层随请求的 `pendingCounterModes` 带过去——否则「改一格计数器、紧接着切
 //! 模式」而两条命令体执行顺序颠倒时，切模式读到旧表、按更晚的到达序整表写下，刚改的那一格被冲回旧值。
 //!
@@ -37,28 +37,24 @@ pub(crate) fn with_pending<R>(f: impl FnOnce(&mut PendingCounterModes) -> R) -> 
 fn request_of(
     mode: UiMode,
     source: UiModeSource,
-    preview_done: Option<bool>,
     pending: &PendingCounterModes,
 ) -> SetUiModeRequest {
     SetUiModeRequest {
         mode,
         source,
-        preview_done,
         pending_counter_modes: pending.overrides().to_vec(),
     }
 }
 
 /// 本窗口此刻的 `set-ui-mode` 入参：先按 `saved`（帧里的落盘计数器表）撤掉已追平的格，再带上剩下的。
-/// `preview_done` 只有首启第 5 步带（本会话已发出、未回流的第 4 步落盘），设置页传 `None`。
 pub(crate) fn ui_mode_request(
     mode: UiMode,
     source: UiModeSource,
-    preview_done: Option<bool>,
     saved: &CounterModes,
 ) -> SetUiModeRequest {
     with_pending(|p| {
         p.reconcile(saved);
-        request_of(mode, source, preview_done, p)
+        request_of(mode, source, p)
     })
 }
 
@@ -70,32 +66,8 @@ mod tests {
 
     use super::*;
 
-    /// 首启第 5 步：没开过预览时 `previewDone: false`、待确认层为空——宿主据此只点亮第 5 步；
-    /// 本会话已发出第 4 步落盘时 `previewDone: true`。线上形状与宿主 `parse_set_ui_mode` 同口径。
-    #[test]
-    fn onboarding_request_carries_the_preview_mark() {
-        let empty = PendingCounterModes::default();
-        let req = request_of(
-            UiMode::Normal,
-            UiModeSource::Onboarding,
-            Some(false),
-            &empty,
-        );
-        assert_eq!(
-            serde_json::to_value(&req).unwrap(),
-            json!({
-                "mode": "normal",
-                "source": "onboarding",
-                "previewDone": false,
-                "pendingCounterModes": []
-            })
-        );
-        let req = request_of(UiMode::Expert, UiModeSource::Onboarding, Some(true), &empty);
-        assert_eq!(req.preview_done, Some(true));
-    }
-
     /// 模式切换时连续改的两格不互相冲掉：设置页改了两格、`set-setting` 还没回流时切模式，
-    /// 请求带上这两格（插入序，同一格再改原位覆盖）；落盘追平的格撤掉后不再带；设置页不带 `previewDone`。
+    /// 请求带上这两格（插入序，同一格再改原位覆盖）；落盘追平的格撤掉后不再带。
     #[test]
     fn settings_request_carries_unconfirmed_counter_cells() {
         let mut pending = PendingCounterModes::default();
@@ -110,7 +82,7 @@ mod tests {
             CounterSide::Mine,
             CounterVis::Never,
         );
-        let req = request_of(UiMode::Expert, UiModeSource::Settings, None, &pending);
+        let req = request_of(UiMode::Expert, UiModeSource::Settings, &pending);
         assert_eq!(
             serde_json::to_value(&req).unwrap(),
             json!({
@@ -133,7 +105,7 @@ mod tests {
         .into_iter()
         .collect();
         pending.reconcile(&saved);
-        let req = request_of(UiMode::Normal, UiModeSource::Settings, None, &pending);
+        let req = request_of(UiMode::Normal, UiModeSource::Settings, &pending);
         assert_eq!(req.pending_counter_modes.len(), 1);
         assert_eq!(req.pending_counter_modes[0].id, SpecialCounterId::Drawn);
     }
@@ -151,7 +123,6 @@ mod tests {
         let req = ui_mode_request(
             UiMode::Expert,
             UiModeSource::Onboarding,
-            Some(false),
             &CounterModes::default(),
         );
         assert_eq!(req.pending_counter_modes.len(), 1, "落盘还没追平：带上");
@@ -164,7 +135,7 @@ mod tests {
         )]
         .into_iter()
         .collect();
-        let req = ui_mode_request(UiMode::Normal, UiModeSource::Settings, None, &caught_up);
+        let req = ui_mode_request(UiMode::Normal, UiModeSource::Settings, &caught_up);
         assert!(req.pending_counter_modes.is_empty(), "追平后撤层");
         assert!(with_pending(|p| p.overrides().is_empty()));
     }

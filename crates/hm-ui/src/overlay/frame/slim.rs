@@ -55,7 +55,6 @@ impl Default for OvlSettings {
             overlay_pos_opp_hand_markers: d.overlay_pos_opp_hand_markers,
             overlay_pos_streamer_mask: d.overlay_pos_streamer_mask,
             overlay_pos_streamer_mask_bg: d.overlay_pos_streamer_mask_bg,
-            overlay_preview: d.overlay_preview,
             overlay_scale: d.overlay_scale,
             overlay_size_deck: d.overlay_size_deck,
             overlay_size_opp: d.overlay_size_opp,

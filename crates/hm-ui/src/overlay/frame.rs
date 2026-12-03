@@ -201,7 +201,6 @@ mod tests {
             overlay_pos_opp_hand_markers,
             overlay_pos_streamer_mask,
             overlay_pos_streamer_mask_bg,
-            overlay_preview,
             overlay_scale,
             overlay_size_deck,
             overlay_size_opp,
@@ -217,7 +216,7 @@ mod tests {
     }
 
     fn mem_reader_of(m: MemReaderVM) -> OvlMemReader {
-        same_name!(m => OvlMemReader { hover_card_id, hover_context, hover_anchor })
+        same_name!(m => OvlMemReader { hover_card_id, arena_choices, arena_package_popup, hover_context, hover_anchor })
     }
 
     fn hs_window_of(_: HsWindowVM) -> OvlHsWindow {

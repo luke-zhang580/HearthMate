@@ -349,13 +349,14 @@ mod tests {
     /// Facts apply only to exact (id, dbfId) matches of a covered build.
     #[test]
     fn facts_need_the_exact_build_and_identity() {
+        let reviewed_build = bundled_snapshot_build("enUS");
         let pristine = vec![
             card("TIME_211", 119_928, None),
             card("TIME_005", 1, None),
             card("CS2_029", 315, Some(&["SPELLPOWER"])),
         ];
         let mut cards = pristine.clone();
-        supplement(&mut cards, Some(256_589));
+        supplement(&mut cards, Some(reviewed_build));
         assert_eq!(
             mechanics_of(&cards),
             [
@@ -379,19 +380,20 @@ mod tests {
     /// generators baked facts in) ends up identical to a pure HearthstoneJSON one.
     #[test]
     fn supplement_is_idempotent_over_already_supplemented_cards() {
+        let reviewed_build = bundled_snapshot_build("enUS");
         let mut pure = vec![
             card("TIME_211", 119_928, None),
             card("BE_013", 132_339, Some(&["BATTLECRY"])),
         ];
-        supplement(&mut pure, Some(256_589));
+        supplement(&mut pure, Some(reviewed_build));
         let once = mechanics_of(&pure);
-        supplement(&mut pure, Some(256_589));
+        supplement(&mut pure, Some(reviewed_build));
         assert_eq!(mechanics_of(&pure), once);
         let mut baked = vec![
             card("TIME_211", 119_928, Some(&["FABLED"])),
             card("BE_013", 132_339, Some(&["BATTLECRY", "OLD_GOD"])),
         ];
-        supplement(&mut baked, Some(256_589));
+        supplement(&mut baked, Some(reviewed_build));
         assert_eq!(mechanics_of(&baked), once);
         assert_eq!(
             once[1],
@@ -468,6 +470,7 @@ mod tests {
     /// unchanged cards only; an uncovered table without a comparison knows nothing.
     #[test]
     fn facts_sources_mark_each_card() {
+        let reviewed_build = bundled_snapshot_build("enUS");
         let pristine = vec![
             card("BE_013", 132_339, Some(&["BATTLECRY"])),
             card("TIME_211", 119_928, None),
@@ -475,8 +478,8 @@ mod tests {
         ];
         let mut cards = pristine.clone();
         assert_eq!(
-            apply(&mut cards, &FactsSource::exact(Some(256_589))),
-            (Some(256_589), vec![MechanicFacts::Reviewed; 3])
+            apply(&mut cards, &FactsSource::exact(Some(reviewed_build))),
+            (Some(reviewed_build), vec![MechanicFacts::Reviewed; 3])
         );
         assert_eq!(
             cards[0].mechanics,
@@ -489,13 +492,13 @@ mod tests {
 
         let mut cards = pristine.clone();
         let inherit = FactsSource::Inherit {
-            from: 256_589,
+            from: reviewed_build,
             changed: BTreeSet::from(["TIME_211".to_owned(), "NEW_1".to_owned()]),
         };
         assert_eq!(
             apply(&mut cards, &inherit),
             (
-                Some(256_589),
+                Some(reviewed_build),
                 vec![
                     MechanicFacts::Inherited,
                     MechanicFacts::Unknown,
