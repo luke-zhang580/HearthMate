@@ -111,6 +111,35 @@ HearthMate 另复跑包含 375 个来源的双语生产矩阵，每种语言各 
 
 12 月 8 日的公开发现合表中，奈利有构筑 4,406 局、竞技场 29,450 局。按现版候选名字核对，两个合表唯一表外条目均为海盗船自身，它是不可收藏的野兽衍生物。其余实选卡号均能在对应赛制组的候选中按牌名找到。合表标记为 `256589`。两份更早的原始日志仅见奈利本体成为另一张牌的发现选项。37.2 仍待同艘船的三次实选、亡语入手和固定 1 费实证。 [构筑汇总](https://static.zerotoheroes.com/hearthstone/data/discover-card-pools-constructed.json?v=5) · [竞技场汇总](https://static.zerotoheroes.com/hearthstone/data/discover-card-pools-arena.json?v=5)
 
+#### 12 月 27 日的船员费用与卧底变形
+
+**奈利的海盗船。** [暴雪当前卡面](https://hearthstone.blizzard.com/en-us/cards/74895-nellies-pirate-ship/)与[版本记录](https://hearthstone.wiki.gg/wiki/Nellie%27s_Pirate_Ship)对应四段费用。构建号取自对局日志。缺失或早于上线时不推算生成费用，已公开牌保留印刷值。
+
+| 构建号 | 亡语生成时的费用 |
+| --- | --- |
+| 135540–141642 | 固定 1 费 |
+| 141643–163975 | [减 1 费](https://hearthstone.blizzard.com/en-us/news/23817872) |
+| 163976–195634 | [减 2 费](https://hearthstone.blizzard.com/en-gb/news/23892228/2522-patch-notes) |
+| 195635 起 | 固定 1 费 |
+
+[解析器](../crates/hm-core/src/log/power/blocks_zone.rs)要求 `TSC_660t` 本次直接触发亡语（`DEATHRATTLE` 或 `217`），并按手牌实体核对创建来源。奈利本体、同名的另一艘船、无来源的同块入手和其他触发均不能据此计费。[对手手牌、候选和公开结果](../crates/hm-core/src/tracker/opp/creator_pools.rs)共用费用规则。后续明确的 `COST` 优先用于当前手牌，历史结果保留生成时的费用。[版本边界与冲突用例](../crates/hm-core/tests/d64_creator_parent.rs)和[双语四模式回归](../crates/hm-golden/tests/card_support.rs)使用合成日志。后者取生产候选中的三张牌模拟入手，尚缺同船三次实选、亡语与费用同局可见的记录。
+
+**三张卧底。** 同一手牌的变形触发已明确时，[对手手牌](../crates/hm-core/src/tracker/opp.rs)沿用本次变形来源，即使尚未看到持续附魔。敦霍尔德、黑色沼泽、海加尔山卧底分别显示 3 费剧毒、2 费法术伤害、4 费潜行候选，隐藏实际牌名。单独的关键词附魔 `e2` 不触发推断，来源冲突时撤下提示，正式揭示后使用公开卡号。生产库模拟核对恐鳞、上古看守者与冰风雪人，恐鳞的候选代表为 `AT_063t`，揭示保留 `WON_025`。这三项没有验证变回自身，狂野 33 组仍在[待证清单](firestone-pending-pools.md)内。
+
+#### 12 月 27 日的公开入手减费与机械战吼
+
+**安插证据。** [卡面](https://hearthstone.blizzard.com/en-us/cards/77654/)限定发现当回合减 2 费。地下竞技场 [dryscale 第 2926 行起](https://github.com/Zero-to-Heroes/hs-game-converter-csharp-port/blob/6586ae1bb07443ecc47d2683d114a65bdfed1b00/HearthstoneReplayTests/TestData/dryscale.txt#L2926)的构建号为 `237510`。第 4 回合原版 `REV_313` 实体 9 生成荒林怪圈 `CATA_134` 实体 96。第 2930、2938 行可见初始费用 3 和创建者 9，第 3138 行费用变为 1，第 3276 行入手，第 3284–3287 行附魔 `REV_313e` 挂在 96，第 3302 行费用仍为 1。现版荒林怪圈印刷费用为 4，不能拿现版数值倒推旧局。
+
+[入手时已公开的牌](../crates/hm-core/src/tracker/opp/creator_pools.rs)此前缺少暗牌预测记录，导致减费漏算。现可按创建者实体、动作序号、产物实体与已公开卡号核实来源。实际 `COST` 优先，换回合后停止推断安插证据的临时减费。对手视角分别模拟原版和预留核心版的明牌、暗牌、冲突来源和跨回合处理。`CORE_REV_313` 仍缺精确印次原局。
+
+**双方赠牌。** [嗜法者](https://hearthstone.blizzard.com/en-us/cards/105688-spellslinger)和[巨型剧斗](firestone-parity-checklist.md#巨型剧斗给施法者的耐普图隆)沿用同一来源核对。分别从双方打出，核对公开入手的火球术和猎潮者耐普图隆。仅施放方那份减 2 费，换回合后保留。原版嗜法者 `AT_007` 在 `183433` 不减费，自 [27.2](https://hearthstone.blizzard.com/en-gb/news/23987537) 的 `183876` 起减费。时光之穴版 `WON_344` 按新版处理。
+
+**煤烟喷吐装置。** [战吼](https://hearthstone.blizzard.com/en-us/cards/102558-soot-spewer/)需要另一台友方机械。解析器可能先送达生成牌的入手事件，随后才送达装置的入场事件。[两处共用本次打出前的场面](../crates/hm-core/src/tracker/constructed/created_results.rs)，排除自身、对方机械、濒死及休眠的随从。原版 `GVG_123` 在版本缺失或早于 `183876` 时不按火焰战吼推断。另验重印 `WON_033`、同名不同实体、场面后变及非火焰法术。原版改动后的具名实战仍按[原标准](firestone-parity-checklist.md#地精大战侏儒版煤烟喷吐装置的战吼分界)取证。
+
+以上条件可用 `./scripts/cargo-shared.ps1 test --offline --locked -p hm-golden --test card_support` 复跑[生产卡库回归](../crates/hm-golden/tests/card_support.rs)。合成场景不计入原局数量。
+
+两轮修复合并验证使用仓库根目录的 `./scripts/cargo-shared.ps1`。根工作区 `test --offline --locked --workspace --all-features --no-fail-fast` 通过 4,893 项、跳过 17 项，包含回放比对。独立界面 `test --offline --locked --manifest-path crates/hm-ui/Cargo.toml` 通过 978 项。`hm-core` 与 `hm-golden` 的全部目标及特性通过 Clippy，未更新金标。
+
 #### 12 月 27 日的待证场景复核
 
 [按来源、赛制和职业核对 64 组](firestone-pending-pools.md)。150 份压缩回放与 7 份游戏日志中，阿莱纳希有 4 次不同的新建记录，研习有 3 次作为标准萨满的操控时间选项。另查 [40 份公开原局](firestone-pending-pools.md#12-月-27-日追加的公开原局)，新增一次传送门创建阿莱纳希。均缺目标结算。Firestone 合表中的研习构筑 41 个卡号、竞技场 6 个卡号及锁匠构筑 36 个奥秘已加入[逐卡回归](../crates/hm-golden/tests/rule_tables.rs)。合表另有 4 个非奥秘选项，已单列。标准 13、狂野 45、普通及地下竞技场各 3 组仍待原局。
