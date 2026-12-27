@@ -142,6 +142,30 @@ fn with_rustflags(encoded: Option<&str>, rustflags: Option<&str>, extra: &[Strin
     all.join("\x1f")
 }
 
+/// 追加更具体的第三方依赖源码目录映射到单字符前缀，进一步压短正式包内残留的 panic 路径串。
+fn extra_registry_remaps(prefixes: &[(String, &'static str)]) -> Vec<String> {
+    let mut out = Vec::new();
+    for (from, to) in prefixes {
+        if *to != REMAP_CARGO_HOME {
+            continue;
+        }
+        let reg_src = Path::new(from).join("registry").join("src");
+        out.push(format!("--remap-path-prefix={}=c", reg_src.display()));
+        if let Ok(entries) = std::fs::read_dir(&reg_src) {
+            let mut dirs: Vec<PathBuf> = entries
+                .filter_map(Result::ok)
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect();
+            dirs.sort();
+            for dir in dirs {
+                out.push(format!("--remap-path-prefix={}=c", dir.display()));
+            }
+        }
+    }
+    out
+}
+
 /// trunk 子进程环境相对当前环境的改动（`Some` 设、`None` 删）：`HM_UI_TARGET_DIR` → `CARGO_TARGET_DIR`；release 档
 /// 再改写 `CARGO_ENCODED_RUSTFLAGS`、删 `RUSTFLAGS`。`get` 读当前环境，`prefixes` 是 release 档的映射表。
 fn trunk_env_changes(
@@ -154,10 +178,12 @@ fn trunk_env_changes(
         out.push(("CARGO_TARGET_DIR", Some(dir)));
     }
     if !dev {
+        let mut flags = remap_flags(prefixes);
+        flags.extend(extra_registry_remaps(prefixes));
         let encoded = with_rustflags(
             get("CARGO_ENCODED_RUSTFLAGS").as_deref(),
             get("RUSTFLAGS").as_deref(),
-            &remap_flags(prefixes),
+            &flags,
         );
         out.push(("CARGO_ENCODED_RUSTFLAGS", Some(encoded)));
         out.push(("RUSTFLAGS", None));

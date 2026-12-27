@@ -56,7 +56,9 @@ const DEAD_PUB_FN_MAX: usize = 0;
 const STRING_ERROR_RESULT_MAX: usize = 14;
 
 /// 生产源码中硬编码卡牌 ID 唯一值棘轮上限（AR-01），只降不升；新逐卡规则一律进 `data/rules/`。
-const HARDCODED_CARD_ID_MAX: usize = 587;
+const HARDCODED_CARD_ID_MAX: usize = 584;
+/// `hm-ui` 生产源码硬编码卡牌 ID 上限：纯渲染层严禁写死具体卡号，必须为 0。
+const UI_HARDCODED_CARD_ID_MAX: usize = 0;
 
 /// 扫描自检：定义方 crate 里扫到的 `pub fn` 不超过这个数就说明扫描坏了（路径 / 正则失灵时棘轮会空转变绿）。
 const MIN_DEFS: usize = 500;
@@ -99,10 +101,10 @@ static DEF_RE: LazyLock<Regex> = LazyLock::new(|| {
 /// 任意可见性的 `fn 名字`（掩码后的整份源码上找，用来定函数体范围与「本文件自己定义了同名 fn」）。
 static FN_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"(?-u:\b)fn<ws>+([a-z_][a-z_0-9]*)"));
 static RESULT_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"(?-u:\b)Result<"));
-/// 生产源码中的卡牌 ID 字符串字面量（如 `EX1_001`、`CORE_CS2_029`、`BG28_100_G`、`WORK_001e2`）。
+/// 生产源码中的卡牌 ID 字符串字面量（含 `EX1_001`、`CORE_CS2_029`、`BG28_100_G`、`WORK_001e2`、`BE_EVENT_105`、`LEG_CS3_028` 等多段前缀）。
 static CARD_ID_LITERAL_RE: LazyLock<Regex> = LazyLock::new(|| {
     util::js_re(
-        r"^(?:CORE_|VAN_|BG[0-9]*_|TB_|TUT_|HERO_|PROLOGUE_)?[A-Z]{2,8}[0-9]?_[0-9]{2,4}[a-z0-9_]*$",
+        r"^(?:CORE_|VAN_|LEG_|BG[0-9]*_|TB_|TUT_|HERO_|PROLOGUE_)?[A-Z]{2,8}[0-9]?(?:_[A-Z]{2,8}[0-9]?)?_[0-9]{2,4}[A-Za-z0-9_]*$",
     )
 });
 
@@ -773,18 +775,24 @@ fn hardcoded_card_ids_in(src: &str) -> BTreeSet<String> {
     ids
 }
 
-/// 扫五个生产 crate 非测试源码里的硬编码卡牌 ID 唯一值集合（AR-01 棘轮）。
-fn scan_hardcoded_card_ids(root: &Path) -> crate::Result<BTreeSet<String>> {
+/// 扫生产 crate 非测试源码里的硬编码卡牌 ID 唯一值集合（AR-01 棘轮，含 `hm-contract`）与 `hm-ui` 独立零容忍集合。
+fn scan_hardcoded_card_ids(root: &Path) -> crate::Result<(BTreeSet<String>, BTreeSet<String>)> {
     let mut ids = BTreeSet::new();
+    let mut ui_ids = BTreeSet::new();
     for rel in list_rust_files(root)? {
-        let crate_name = rel.split('/').nth(1).unwrap_or("");
-        if !is_def_crate(crate_name) || is_test_file(&rel) {
+        if is_test_file(&rel) {
             continue;
         }
-        let src = util::read_text(&root.join(&rel))?;
-        ids.extend(hardcoded_card_ids_in(&src));
+        let crate_name = rel.split('/').nth(1).unwrap_or("");
+        if crate_name == "hm-ui" {
+            let src = util::read_text(&root.join(&rel))?;
+            ui_ids.extend(hardcoded_card_ids_in(&src));
+        } else if is_def_crate(crate_name) || crate_name == "hm-contract" {
+            let src = util::read_text(&root.join(&rel))?;
+            ids.extend(hardcoded_card_ids_in(&src));
+        }
     }
-    Ok(ids)
+    Ok((ids, ui_ids))
 }
 
 pub fn run(_args: &[String]) -> crate::Result<ExitCode> {
@@ -845,14 +853,21 @@ pub fn run(_args: &[String]) -> crate::Result<ExitCode> {
         eprintln!("string-error-results：超过上限——新代码请用错误枚举");
         failed = true;
     }
-    let card_ids = scan_hardcoded_card_ids(&root)?;
+    let (card_ids, ui_card_ids) = scan_hardcoded_card_ids(&root)?;
     println!(
-        "hardcoded-card-ids：{} 个唯一卡号，上限 {HARDCODED_CARD_ID_MAX}（AR-01）",
-        card_ids.len()
+        "hardcoded-card-ids：{} 个唯一卡号，上限 {HARDCODED_CARD_ID_MAX}；hm-ui {} 个，上限 {UI_HARDCODED_CARD_ID_MAX}（AR-01）",
+        card_ids.len(),
+        ui_card_ids.len(),
     );
     if card_ids.len() > HARDCODED_CARD_ID_MAX {
         eprintln!(
             "hardcoded-card-ids：超过上限——新增逐卡规则请迁入 data/rules/，勿硬编码到生产 Rust"
+        );
+        failed = true;
+    }
+    if ui_card_ids.len() > UI_HARDCODED_CARD_ID_MAX {
+        eprintln!(
+            "hm-ui hardcoded-card-ids：纯渲染层检出硬编码卡号 {ui_card_ids:?}，请下沉至宿主规则契约"
         );
         failed = true;
     }
@@ -1379,6 +1394,8 @@ mod tests {
             "// \"EX1_001\" 注释里的不算",
             "const A: &str = \"CORE_CS2_029\";",
             "const B: &str = \"WORK_001e2\";",
+            "const C: &str = \"BE_EVENT_105\";",
+            "const D: &str = \"LEG_CS3_028\";",
             "const NOT_ID: &str = \"UTF_8\";",
             "#[cfg(test)]",
             "mod tests {",
@@ -1387,6 +1404,9 @@ mod tests {
         ]
         .join("\n");
         let got: Vec<String> = hardcoded_card_ids_in(&src).into_iter().collect();
-        assert_eq!(got, ["CORE_CS2_029", "WORK_001e2"]);
+        assert_eq!(
+            got,
+            ["BE_EVENT_105", "CORE_CS2_029", "LEG_CS3_028", "WORK_001e2"]
+        );
     }
 }

@@ -50,6 +50,10 @@ const fn fam(prefix: &'static str, sources: &'static [&'static str]) -> Family {
 }
 
 const FAMILIES: &[Family] = &[
+    fam(
+        "arena.heroTip.",
+        &["crates/hm-data/src/arena/draft_view.rs"],
+    ),
     fam("arena.synergy.", &["crates/hm-ui/src/pages/arena.rs"]),
     fam("class.", &["crates/hm-ui/src/pages/builder.rs"]),
     fam(

@@ -8,7 +8,7 @@ build/
 # hm-core 解析器用例读的脱敏 Power.log 片段（出处与脱敏规则见该目录的 README）
 !crates/hm-core/tests/fixtures/**/*.log
 .DS_Store
-# Rust 工作区构建产物。开发机把 CARGO_TARGET_DIR 指到仓库外共用，默认构建仍落仓库根 target/。
+# Rust 工作区构建产物。Windows 开发用 scripts/cargo-shared.ps1 复用仓库外的 CARGO_TARGET_DIR。
 /target
 crates/*/target/
 # tauri-build 生成的 capability JSON Schema（每次构建重算）
