@@ -627,10 +627,12 @@ pub(super) fn deck_item(env: Env, row: DeckRow) -> impl IntoView {
     };
     let toggle_from_row = toggle.clone();
     let form = move || editing.get().then(|| edit_form(env, row.clone()));
+    let row_klass = klass_data.clone();
     view! {
         // 展开态（分析面板 / 编辑表单）行要长高：CSS 靠 is-expanded 把 align-items 改成 flex-start
         <div
             class="decklib-item"
+            data-klass=row_klass
             class:is-expanded=move || expanded.get() || editing.get()
             on:click=move |ev| {
                 if is_row_click(&ev) {

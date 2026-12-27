@@ -287,13 +287,7 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
     ChannelPolicy {
         channel: "get-card-details",
         roles: ALL_WINDOWS,
-        args: &[
-            "cardId",
-            "premium",
-            "context",
-            "opponentRow",
-            "excavateCounter",
-        ],
+        args: &["cardId", "premium", "context", "opponentRow", "counterId"],
     },
     ChannelPolicy {
         channel: "toggle-secret",
@@ -560,6 +554,11 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         roles: MAIN_ONLY,
         args: &["names"],
     },
+    ChannelPolicy {
+        channel: "copy-overlay-deck",
+        roles: OVERLAY_WINDOWS,
+        args: &["side"],
+    },
 ];
 
 // `IPC_COMMANDS`：与 `build.rs` 共用同一份清单文件。
@@ -723,6 +722,7 @@ ipc_handler![
     stream::state_stream_ack,
     data::get_backup_usage,
     data::delete_backups,
+    deck::copy_overlay_deck,
 ];
 
 #[cfg(test)]
@@ -840,8 +840,9 @@ mod tests {
             ("state-stream-ack", true, true, true),
             ("get-backup-usage", true, false, false),
             ("delete-backups", true, false, false),
+            ("copy-overlay-deck", false, true, true),
         ];
-        assert_eq!(MATRIX.len(), 75);
+        assert_eq!(MATRIX.len(), 76);
         for (channel, main, overlay, extra) in MATRIX {
             assert_eq!(
                 channel_allows(channel, role_of("main")),
@@ -868,9 +869,9 @@ mod tests {
 
     #[test]
     fn policy_has_the_expected_number_of_unique_channels() {
-        assert_eq!(IPC_CHANNEL_POLICY.len(), 75);
+        assert_eq!(IPC_CHANNEL_POLICY.len(), 76);
         let unique: BTreeSet<_> = IPC_CHANNEL_POLICY.iter().map(|p| p.channel).collect();
-        assert_eq!(unique.len(), 75, "通道名重复");
+        assert_eq!(unique.len(), 76, "通道名重复");
     }
 
     /// 通道名 → 命令名的映射必须是单射（模块头注释的前提）。
@@ -880,7 +881,7 @@ mod tests {
             .iter()
             .map(ChannelPolicyExt::cmd)
             .collect();
-        assert_eq!(commands.len(), 75, "`-`→`_` 之后出现重名命令");
+        assert_eq!(commands.len(), 76, "`-`→`_` 之后出现重名命令");
         for p in IPC_CHANNEL_POLICY {
             assert!(
                 p.channel
@@ -1187,13 +1188,7 @@ mod tests {
         let p = policy_of("get-card-details").expect("已登记");
         assert_eq!(
             p.args,
-            &[
-                "cardId",
-                "premium",
-                "context",
-                "opponentRow",
-                "excavateCounter"
-            ]
+            &["cardId", "premium", "context", "opponentRow", "counterId"]
         );
         assert_eq!(p.command(), "get_card_details");
         assert!(policy_of("nope").is_none());

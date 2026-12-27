@@ -10,7 +10,7 @@
 
 /// 全部应用命令名（snake_case），顺序与内容同 `IPC_CHANNEL_POLICY`
 /// （`ipc::tests::command_list_matches_policy` 核对）。
-pub const IPC_COMMANDS: [&str; 75] = [
+pub const IPC_COMMANDS: [&str; 76] = [
     "get_state",
     "renderer_ready",
     "set_lang",
@@ -96,4 +96,6 @@ pub const IPC_COMMANDS: [&str; 75] = [
     // 用户 2026-10-11 裁定：备份占用上限——查占用与包清单、删用户勾选的备份包（超限弹窗用），只限主窗
     "get_backup_usage",
     "delete_backups",
+    // 悬浮层 / 独立面板一键复制我方或对手已知卡组码（宿主写剪贴板并同步防自激）
+    "copy_overlay_deck",
 ];

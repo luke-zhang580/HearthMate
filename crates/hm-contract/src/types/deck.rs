@@ -38,6 +38,9 @@ contract! {
         /// `cond.*` 文案；不满足、拿不准或不是条件牌时缺省。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub condition_met: Option<UiText>,
+        /// 该牌已被探底（Dredge）置于牌库顶；仅存在匹配探底顶牌且仍有剩余时为 `Some(true)`。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub dredged: Option<bool>,
     }
 }
 
@@ -48,6 +51,9 @@ contract! {
         pub name: String,
         pub cost: i64,
         pub count: i64,
+        /// 抽到时施放（如疫病 / 炸弹 / 灵魂残片等 `CASTS_WHEN_DRAWN` 机制牌）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub casts_when_drawn: Option<bool>,
     }
 }
 
@@ -72,15 +78,7 @@ pub enum DeckSource {
     None,
 }
 
-contract! {
-    /// 死亡骑士符文槽（`DeckVM.runes` / `DeckAnalysis.runes` 的内联对象）。
-    #[derive(Eq)]
-    pub struct DeckRunes {
-        pub blood: i64,
-        pub frost: i64,
-        pub unholy: i64,
-    }
-}
+pub use crate::presentation::DeckRunes;
 
 contract! {
     /// 本机同牌表战绩（`DeckVM.record` 的内联对象）。
@@ -118,6 +116,12 @@ contract! {
         pub forged: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub temporary: Option<bool>,
+        /// 献祭（Immolate）燃烧剩余回合数（1..=3），无该附魔时缺省。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub immolate_turns: Option<i64>,
+        /// 手牌相对印刷身材的攻/血变化量 `[Δatk, Δhp]`（全 0 或无法判定时缺省）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub stat_change: Option<[i64; 2]>,
     }
 }
 
@@ -156,9 +160,6 @@ contract! {
         pub top_known: Vec<DeckKnownCardVM>,
         /// 我方牌库底已知牌（挖掘置底等）
         pub bottom_known: Vec<DeckKnownCardVM>,
-        /// Publicly identified deck copies outside the two named edge groups.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub other_known: Option<Vec<DeckKnownCardVM>>,
         /// 我方牌库整体变形 / 送进虚空：逐张剩余与抽牌概率不再可信，张数格留空、不给概率。
         /// 只写 `Some(true)`，本局粘性。
         #[serde(skip_serializing_if = "Option::is_none")]

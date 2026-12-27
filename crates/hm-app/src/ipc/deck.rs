@@ -655,6 +655,324 @@ fn attached_owner_costs(
         .collect()
 }
 
+/// 通道 `copy-overlay-deck`：悬浮层 / 独立面板一键复制我方或对手当前卡组码，
+/// 并更新剪贴板轮询去重账本，防止刚复制出的卡组码触发外部导入提示。
+#[tauri::command]
+pub async fn copy_overlay_deck(
+    app: AppHandle,
+    window: Window,
+    side: Option<Value>,
+) -> Result<IpcResult, ()> {
+    crate::ipc::blocking(app, move |app| {
+        copy_overlay_deck_blocking(app, window, side)
+    })
+    .await
+}
+
+fn copy_overlay_deck_blocking(app: AppHandle, window: Window, side: Option<Value>) -> IpcResult {
+    use tauri_plugin_clipboard_manager::ClipboardExt as _;
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "copy-overlay-deck") {
+        return denied;
+    }
+    let Some(side_str) = side.as_ref().and_then(Value::as_str) else {
+        return IpcResult::failure(IpcErrorCode::Invalid);
+    };
+    let ctx = app.state::<AppContext>();
+    let stores = ctx.stores();
+    let frame = crate::engine_host::EngineFrameInput::collect(ctx.engine());
+    let format = match frame.snapshot.game.format_type.as_deref() {
+        Some("FT_WILD") => 1,
+        Some("FT_CLASSIC") => 3,
+        Some("FT_TWIST") => 4,
+        _ => 2,
+    };
+    let is_arena = hm_contract::game_type::is_arena_type(frame.snapshot.game.game_type.as_deref());
+    let code = match side_str {
+        "mine" => {
+            if let Some(existing) = ctx.engine().deck_code().filter(|s| !s.is_empty()) {
+                Some(existing)
+            } else if let Some(d) = frame.snapshot.deck.as_ref() {
+                if let Some(existing) = d.code.clone().filter(|s| !s.is_empty()) {
+                    Some(existing)
+                } else {
+                    encode_side_deck_full(
+                        &stores,
+                        format,
+                        frame.snapshot.game.my_class.as_deref(),
+                        is_arena,
+                        false,
+                        d.cards
+                            .iter()
+                            .map(|c| (c.card_id.as_str(), c.initial.max(c.remaining).max(1))),
+                        &d.sideboards,
+                    )
+                }
+            } else {
+                None
+            }
+        }
+        "opp" => {
+            let opp = &frame.snapshot.opp;
+            if opp.deck_imported && !opp.deck.is_empty() {
+                encode_side_deck_full(
+                    &stores,
+                    format,
+                    opp.klass.as_deref(),
+                    is_arena,
+                    false,
+                    opp.deck
+                        .iter()
+                        .map(|c| (c.card_id.as_str(), c.initial.max(c.remaining).max(1))),
+                    &[],
+                )
+            } else {
+                let mut merged: indexmap::IndexMap<&str, i64> = indexmap::IndexMap::new();
+                for c in &opp.deck {
+                    let entry = merged.entry(c.card_id.as_str()).or_insert(0);
+                    *entry = (*entry).max(c.initial.max(c.remaining).max(1));
+                }
+                let mut known_counts: indexmap::IndexMap<&str, i64> = indexmap::IndexMap::new();
+                for c in &opp.deck_known {
+                    if !c.card_id.is_empty() {
+                        *known_counts.entry(c.card_id.as_str()).or_insert(0) += 1;
+                    }
+                }
+                for (cid, cnt) in known_counts {
+                    let entry = merged.entry(cid).or_insert(0);
+                    *entry = (*entry).max(cnt);
+                }
+                for c in &opp.played {
+                    let entry = merged.entry(c.card_id.as_str()).or_insert(0);
+                    *entry = (*entry).max(c.count);
+                }
+                encode_side_deck_full(
+                    &stores,
+                    format,
+                    opp.klass.as_deref(),
+                    is_arena,
+                    true,
+                    merged.into_iter(),
+                    &[],
+                )
+            }
+        }
+        _ => return IpcResult::failure(IpcErrorCode::Invalid),
+    };
+    let Some(code) = code.filter(|c| !c.is_empty()) else {
+        return IpcResult::failure(IpcErrorCode::NoDeck);
+    };
+    if let Err(err) = app.clipboard().write_text(&code) {
+        tracing::warn!("[ipc] copy-overlay-deck 写入剪贴板失败：{err}");
+        return IpcResult::failure(IpcErrorCode::Write);
+    }
+    ctx.with(|c| {
+        c.last_clipboard_text.clone_from(&code);
+        c.last_announced_deck = code;
+    });
+    IpcResult::success()
+}
+
+#[cfg(test)]
+pub(crate) fn encode_side_deck<'a>(
+    stores: &crate::stores::Stores,
+    format: i64,
+    hero_class: Option<&str>,
+    entries: impl Iterator<Item = (&'a str, i64)>,
+) -> Option<String> {
+    encode_side_deck_full(stores, format, hero_class, false, true, entries, &[])
+}
+
+fn card_matches_class_or_tourist(
+    card: &hm_core::cards_db::CardData,
+    want_class: &str,
+    tourist_classes: &[String],
+) -> bool {
+    if want_class.is_empty() {
+        return true;
+    }
+    let classes: Vec<&str> = card
+        .classes
+        .iter()
+        .flatten()
+        .map(String::as_str)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let have: Vec<&str> = if classes.is_empty() {
+        card.card_class
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .into_iter()
+            .collect()
+    } else {
+        classes
+    };
+    if have.is_empty() {
+        return true;
+    }
+    have.iter().any(|k| {
+        let up = k.to_ascii_uppercase();
+        up == want_class
+            || up == hm_contract::deck_rules::NEUTRAL_CLASS
+            || (card.set.as_deref() == Some("ISLAND_VACATION") && tourist_classes.contains(&up))
+    })
+}
+
+pub(crate) fn encode_side_deck_full<'a>(
+    stores: &crate::stores::Stores,
+    format: i64,
+    hero_class: Option<&str>,
+    is_arena: bool,
+    sanitize_opp: bool,
+    entries: impl Iterator<Item = (&'a str, i64)>,
+    sideboards: &[hm_contract::types::SideboardGroupVM],
+) -> Option<String> {
+    let raw_entries: Vec<(&str, i64)> = entries.collect();
+    if raw_entries.is_empty() {
+        return None;
+    }
+    let want_class = hero_class
+        .map(|s| s.trim().to_ascii_uppercase())
+        .unwrap_or_default();
+    let (hero, cards, sb_cards) = stores.with_cards(|db| {
+        let hero =
+            hm_core::deckstring::hero_dbf_for_class(hero_class, |id| db.get(id).map(|c| c.dbf_id));
+        let lookup_card = |id: &str| {
+            db.get(id)
+                .filter(|c| c.is_constructed_card())
+                .or_else(|| db.get_by_alias(id))
+        };
+        let mut tourist_classes: Vec<String> = Vec::new();
+        if sanitize_opp && !is_arena && !want_class.is_empty() {
+            for &(cid, count) in &raw_entries {
+                if count <= 0 || hm_core::card_id::is_the_coin(cid) {
+                    continue;
+                }
+                if let Some(card) = lookup_card(cid).filter(|c| c.is_constructed_card()) {
+                    if card_matches_class_or_tourist(card, &want_class, &[]) {
+                        for m in card.mechanics.iter().flatten() {
+                            if let Some(tc) = m.strip_suffix("_TOURIST") {
+                                let up = tc.to_ascii_uppercase();
+                                if !tourist_classes.contains(&up) {
+                                    tourist_classes.push(up);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut merged_dbf: indexmap::IndexMap<i64, (i64, bool)> = indexmap::IndexMap::new();
+        let mut has_renathal = false;
+        for &(cid, raw_count) in &raw_entries {
+            if raw_count <= 0 || hm_core::card_id::is_the_coin(cid) {
+                continue;
+            }
+            let Some(card) = lookup_card(cid) else {
+                continue;
+            };
+            if card.dbf_id <= 0 || !card.is_constructed_card() {
+                continue;
+            }
+            if sanitize_opp
+                && sideboards.is_empty()
+                && card.dbf_id == hm_contract::deck_rules::ZILLIAX_DBF
+            {
+                continue;
+            }
+            if sanitize_opp
+                && !is_arena
+                && !card_matches_class_or_tourist(card, &want_class, &tourist_classes)
+            {
+                continue;
+            }
+            if hm_core::card_id::strip_set_prefix(&card.id) == "REV_018" {
+                has_renathal = true;
+            }
+            let is_legendary = card
+                .rule_rarity()
+                .is_some_and(|r| r.eq_ignore_ascii_case("LEGENDARY"));
+            let entry = merged_dbf.entry(card.dbf_id).or_insert((0, is_legendary));
+            entry.0 = entry.0.max(raw_count);
+            entry.1 |= is_legendary;
+        }
+
+        let max_total = if sanitize_opp {
+            if is_arena {
+                30
+            } else if has_renathal {
+                hm_contract::deck_rules::DECK_MAX_SIZE
+            } else {
+                hm_contract::deck_rules::DECK_STANDARD_SIZE
+            }
+        } else {
+            60
+        };
+        let mut cards = Vec::new();
+        let mut total = 0_i64;
+        for (dbf, (raw_count, is_legendary)) in merged_dbf {
+            let cap = if is_arena || (!sanitize_opp && raw_count > 2) {
+                hm_contract::deck_rules::ENCODE_MAX_COPIES
+            } else if is_legendary {
+                1
+            } else {
+                2
+            };
+            let allowed = raw_count.clamp(1, cap).min(max_total.saturating_sub(total));
+            if allowed <= 0 {
+                break;
+            }
+            cards.push((dbf, allowed));
+            total += allowed;
+            if total >= max_total {
+                break;
+            }
+        }
+
+        let mut sb_cards = Vec::new();
+        for g in sideboards {
+            let Some(owner_dbf) = lookup_card(&g.owner_card_id)
+                .or_else(|| db.get_by_alias(&g.owner_card_id))
+                .map(|c| c.dbf_id)
+                .filter(|&d| d > 0 && cards.iter().any(|&(cid, _)| cid == d))
+            else {
+                continue;
+            };
+            for sc in &g.cards {
+                let Some(sc_card) = db.get(&sc.card_id).or_else(|| db.get_by_alias(&sc.card_id))
+                else {
+                    continue;
+                };
+                if sc_card.dbf_id <= 0 {
+                    continue;
+                }
+                if owner_dbf == hm_contract::deck_rules::ZILLIAX_DBF
+                    || sc_card.is_constructed_card()
+                {
+                    sb_cards.push(hm_core::deckstring::SideboardCard {
+                        card: sc_card.dbf_id,
+                        owner: owner_dbf,
+                        count: sc.initial.max(sc.remaining).clamp(1, 2),
+                    });
+                }
+            }
+        }
+
+        (hero, cards, sb_cards)
+    });
+    let hero = hero?;
+    if cards.is_empty() {
+        return None;
+    }
+    hm_core::deckstring::encode_deckstring(&hm_core::deckstring::DeckDefinition {
+        format,
+        heroes: vec![hero],
+        cards,
+        sideboards: sb_cards,
+    })
+    .ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::decklib_error_code;
@@ -1188,5 +1506,116 @@ mod tests {
             super::attached_owner_costs(&bare, stores.arena_deck_model(), &db).is_empty(),
             "没带模块的 Zilliax 回落卡库费用（与卡组 VM 同：和为 0 不覆盖）"
         );
+    }
+
+    #[test]
+    fn encode_side_deck_builds_valid_deckstring_from_overlay_cards() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = test_stores(dir.path());
+        test_load_cards(&stores, &cards_fixture());
+        let code = super::encode_side_deck(&stores, 2, Some("MAGE"), [("CS2_029", 2)].into_iter())
+            .expect("编码成功");
+        let decoded = hm_core::deckstring::decode_deckstring(&code).expect("可解码");
+        assert_eq!(decoded.heroes, vec![637]);
+        assert_eq!(decoded.cards, vec![(315, 2)]);
+    }
+
+    #[test]
+    fn encode_side_deck_full_sanitizes_opponent_and_preserves_arena_and_sideboards() {
+        use hm_contract::types::{CardVM, SideboardGroupVM};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = test_stores(dir.path());
+        test_load_cards(
+            &stores,
+            &json!([
+                { "id": "HERO_08", "dbfId": 637, "name": "吉安娜", "cost": 0, "type": "HERO", "cardClass": "MAGE", "set": "HERO_SKINS", "collectible": true },
+                { "id": "CS2_029", "dbfId": 315, "name": "火球术", "cost": 4, "type": "SPELL", "rarity": "FREE", "cardClass": "MAGE", "set": "CORE", "collectible": true },
+                { "id": "GAME_005", "dbfId": 1746, "name": "幸运币", "cost": 0, "type": "SPELL", "set": "CORE", "collectible": false },
+                { "id": "TOK_001t", "dbfId": 99001, "name": "衍生镜像", "cost": 1, "type": "MINION", "cardClass": "MAGE", "set": "CORE", "collectible": false },
+                { "id": "CS2_004", "dbfId": 613, "name": "真言术：盾", "cost": 1, "type": "SPELL", "rarity": "FREE", "cardClass": "PRIEST", "set": "CORE", "collectible": true },
+                { "id": "LEG_MAGE", "dbfId": 88001, "name": "西芙", "cost": 6, "type": "MINION", "rarity": "LEGENDARY", "cardClass": "MAGE", "set": "TITANS", "collectible": true },
+                { "id": "VAC_TOUR", "dbfId": 88002, "name": "圣骑游客", "cost": 4, "type": "MINION", "rarity": "LEGENDARY", "cardClass": "MAGE", "mechanics": ["PALADIN_TOURIST"], "set": "ISLAND_VACATION", "collectible": true },
+                { "id": "VAC_PAL", "dbfId": 88003, "name": "沙滩圣契", "cost": 2, "type": "SPELL", "rarity": "COMMON", "cardClass": "PALADIN", "set": "ISLAND_VACATION", "collectible": true },
+                { "id": "TOY_330", "dbfId": 102983, "name": "奇利亚斯", "cost": 0, "type": "MINION", "rarity": "LEGENDARY", "cardClass": "NEUTRAL", "set": "WHIZBANGS_WORKSHOP", "collectible": true },
+                { "id": "ETC_080", "dbfId": 90749, "name": "乐队经理精英牛头人酋长", "cost": 4, "type": "MINION", "rarity": "LEGENDARY", "cardClass": "NEUTRAL", "set": "ETC", "collectible": true },
+                { "id": "SB_CARD", "dbfId": 90750, "name": "蒸汽清洁器", "cost": 5, "type": "MINION", "rarity": "RARE", "cardClass": "NEUTRAL", "set": "ETC", "collectible": true }
+            ]),
+        );
+
+        // 1. 构筑对手侧：剔除幸运币、衍生牌、无模块奇利亚斯与跨职业生成牌，保留游客合法牌，传说牌严格钳为 1 张
+        let opp_code = super::encode_side_deck_full(
+            &stores,
+            2,
+            Some("MAGE"),
+            false,
+            true,
+            [
+                ("GAME_005", 1),
+                ("TOK_001t", 2),
+                ("CS2_004", 2),
+                ("TOY_330", 1),
+                ("CS2_029", 3),
+                ("LEG_MAGE", 2),
+                ("VAC_TOUR", 1),
+                ("VAC_PAL", 2),
+            ]
+            .into_iter(),
+            &[],
+        )
+        .expect("对手卡组编码成功");
+        let opp_dec = hm_core::deckstring::decode_deckstring(&opp_code).expect("解码");
+        let opp_map: std::collections::BTreeMap<i64, i64> = opp_dec.cards.into_iter().collect();
+        assert_eq!(opp_map.get(&315), Some(&2), "构筑普通牌最多 2 张");
+        assert_eq!(opp_map.get(&88001), Some(&1), "构筑传说牌最多 1 张");
+        assert_eq!(opp_map.get(&88002), Some(&1), "游客本体保留");
+        assert_eq!(opp_map.get(&88003), Some(&2), "胜地历险记游客跨职业牌保留");
+        assert!(!opp_map.contains_key(&1746), "幸运币必须剔除");
+        assert!(!opp_map.contains_key(&99001), "不可收藏衍生牌必须剔除");
+        assert!(!opp_map.contains_key(&613), "非游客跨职业生成牌必须剔除");
+        assert!(!opp_map.contains_key(&102983), "无模块奇利亚斯必须剔除");
+
+        // 2. 竞技场模式：保留 3 张及以上同名牌与多张传说
+        let arena_code = super::encode_side_deck_full(
+            &stores,
+            2,
+            Some("MAGE"),
+            true,
+            false,
+            [("CS2_029", 4), ("LEG_MAGE", 2)].into_iter(),
+            &[],
+        )
+        .expect("竞技场卡组编码成功");
+        let arena_dec = hm_core::deckstring::decode_deckstring(&arena_code).expect("解码");
+        let arena_map: std::collections::BTreeMap<i64, i64> = arena_dec.cards.into_iter().collect();
+        assert_eq!(arena_map.get(&315), Some(&4), "竞技场保留 4 张火球术");
+        assert_eq!(arena_map.get(&88001), Some(&2), "竞技场保留 2 张同名传说");
+
+        // 3. 我方无码回退：完整保留 E.T.C. 备牌区
+        let sb = vec![SideboardGroupVM {
+            owner_card_id: "ETC_080".into(),
+            owner_name: "乐队经理".into(),
+            cards: vec![CardVM {
+                card_id: "SB_CARD".into(),
+                name: "蒸汽清洁器".into(),
+                cost: 5,
+                initial: 1,
+                remaining: 1,
+                ..CardVM::default()
+            }],
+        }];
+        let mine_code = super::encode_side_deck_full(
+            &stores,
+            2,
+            Some("MAGE"),
+            false,
+            false,
+            [("CS2_029", 2), ("ETC_080", 1)].into_iter(),
+            &sb,
+        )
+        .expect("我方回退编码成功");
+        let mine_dec = hm_core::deckstring::decode_deckstring(&mine_code).expect("解码");
+        assert_eq!(mine_dec.sideboards.len(), 1);
+        assert_eq!(mine_dec.sideboards[0].owner, 90749);
+        assert_eq!(mine_dec.sideboards[0].card, 90750);
     }
 }

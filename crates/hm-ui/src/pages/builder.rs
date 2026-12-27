@@ -17,6 +17,7 @@
 //!
 //! 来源：旧版 `src/renderer/src/appBuilder.ts`。
 
+mod drafts;
 mod model;
 mod sideboard;
 
@@ -347,6 +348,10 @@ async fn load_code() {
         bump(&[Tick::Msg]);
         return;
     };
+    decode_into_builder(text, op, epoch, source).await;
+}
+
+async fn decode_into_builder(text: String, op: Operation, epoch: u64, source: String) {
     let res: Result<DecodeDeckReply, _> =
         bridge::call("decode-deck", serde_json::json!({"text": text}))
             .await
@@ -1345,6 +1350,7 @@ pub(crate) fn BuilderSection() -> impl IntoView {
                     {draft_list(tr, ticks)}
                     {sideboard::section(tr, ctx, ticks)}
                     {actions(tr, ticks)}
+                    {drafts::row(tr, ticks)}
                     {load_row(tr, ticks)}
                     {code_row(tr, ticks)}
                 </div>

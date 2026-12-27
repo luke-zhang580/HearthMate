@@ -62,7 +62,7 @@ pub const NEUTRAL_CLASS: &str = "NEUTRAL";
 /// 传说稀有度（卡库原值；比较前先转大写）。
 const LEGENDARY: &str = "LEGENDARY";
 
-/// Collectible cards with `OLD_GOD=1` in CardDefs 258741.
+/// CardDefs 260747 中带 `OLD_GOD=1` 标签的可收藏卡牌。
 fn is_black_empire_old_god(dbf_id: i64) -> bool {
     matches!(dbf_id, 132_547 | 132_339 | 128_389 | 131_851)
 }
@@ -421,6 +421,29 @@ fn matches_dbf_or_reprint(existing: &DraftCard, dbf_id: i64) -> bool {
             .is_some_and(|c| c.copy_of_card_ids.contains(&dbf_id))
 }
 
+/// 按完整候选卡（含其 `copyOfCardIds` 对称重印集）判定再加一张能否放进草稿。
+#[must_use]
+pub fn can_add_card(cards: &[DraftCard], candidate: &DraftCard) -> AddVerdict {
+    if draft_total(cards) >= DECK_MAX_SIZE {
+        return AddVerdict::Full;
+    }
+    let rarity = known_rarity(candidate.dbf_id, candidate.rarity.as_deref());
+    let at_cap = cards
+        .iter()
+        .filter(|c| c.count > 0 && same_deck_card(c, candidate))
+        .fold(0_i64, |total, c| total.saturating_add(c.count))
+        >= max_copies(rarity);
+    if at_cap {
+        AddVerdict::Copies
+    } else if is_black_empire_old_god(candidate.dbf_id)
+        && main_old_gods(cards).any(|id| id != candidate.dbf_id)
+    {
+        AddVerdict::OldGodLimit
+    } else {
+        AddVerdict::Ok
+    }
+}
+
 /// 再加一张 `dbf_id` 能否放进草稿。
 ///
 /// 依次检查总量、同卡（含已知重印）份数，再检查是否已有另一张黑暗帝国上古之神。
@@ -566,12 +589,48 @@ pub fn draft_problems_for_format(
     klass: &str,
     format: i64,
 ) -> Vec<DraftProblem> {
+    draft_problems_with_sideboards(cards, &[], &[], klass, format)
+}
+
+/// 带备牌区与格式事实的组卡器校验。
+#[must_use]
+pub fn draft_problems_with_sideboards(
+    cards: &[DraftCard],
+    sideboards: &[crate::ipc::DeckSideboardCard],
+    details: &[DraftCard],
+    klass: &str,
+    format: i64,
+) -> Vec<DraftProblem> {
     let mut problems = draft_problems(cards, klass);
     if cards.iter().any(|card| card.has_format_conflict(format)) {
         problems.push(DraftProblem::FormatConflict);
     }
-    if matches!(format, BUILDER_FORMAT_STANDARD | BUILDER_FORMAT_WILD)
-        && old_god_limit_exceeded(cards, &[])
+    if !problems.contains(&DraftProblem::CopiesExceeded)
+        && cards.iter().any(|c| {
+            c.count > 0
+                && sideboards::sideboard_copy_issue(cards, sideboards, details, c, None)
+                    .is_some_and(|issue| {
+                        matches!(
+                            issue,
+                            SideboardIssue::Copies
+                                | SideboardIssue::Exclusive
+                                | SideboardIssue::MoveMain
+                        )
+                    })
+        })
+    {
+        // 主牌+备牌合计超上限（例如每边各放 1 张同名传说）
+        let mut idx = problems
+            .iter()
+            .position(|&p| p == DraftProblem::UncheckedRules)
+            .unwrap_or(problems.len());
+        idx = idx.min(problems.len());
+        problems.insert(idx, DraftProblem::CopiesExceeded);
+    }
+    if matches!(
+        format,
+        BUILDER_FORMAT_STANDARD | BUILDER_FORMAT_WILD | BUILDER_FORMAT_ANY
+    ) && old_god_limit_exceeded(cards, sideboards)
     {
         problems.push(DraftProblem::OldGodLimit);
     }
@@ -645,19 +704,11 @@ pub fn sort_draft(cards: &mut [DraftCard], mut name_cmp: impl FnMut(&str, &str) 
 /// 草稿里已有同 dbfId 的行就份数加一（不超过 [`max_copies`]），否则**追加到末尾**、份数记 1。加牌不重排，
 /// 只有载入卡组码时才排序。
 pub fn add_one(cards: &mut Vec<DraftCard>, card: &DraftCard) -> AddVerdict {
-    let rarity = known_rarity(card.dbf_id, card.rarity.as_deref());
-    let verdict = can_add(cards, card.dbf_id, rarity);
+    let verdict = can_add_card(cards, card);
     if verdict != AddVerdict::Ok {
         return verdict;
     }
-    if cards
-        .iter()
-        .filter(|c| c.count > 0 && same_deck_card(c, card))
-        .fold(0_i64, |total, c| total.saturating_add(c.count))
-        >= max_copies(rarity)
-    {
-        return AddVerdict::Copies;
-    }
+    let rarity = known_rarity(card.dbf_id, card.rarity.as_deref());
     let cap = max_copies(rarity);
     if let Some(exist) = cards.iter_mut().find(|c| c.dbf_id == card.dbf_id) {
         exist.count = cap.min(exist.count.saturating_add(1));

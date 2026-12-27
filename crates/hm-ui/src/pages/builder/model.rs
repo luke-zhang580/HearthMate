@@ -12,12 +12,12 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use hm_contract::deck_rules::{
-    add_one, cap_for, draft_from_decoded, draft_problems_for_format, draft_total, encode_gate,
-    is_builder_class, old_god_limit_exceeded, remove_one, same_deck_card, search_query_ready,
-    sideboard_can_add, sideboard_copy_issue, sideboard_group_issue, sideboard_kind,
-    zilliax_complete, zilliax_module, AddVerdict, DraftCard, DraftProblem, SideboardIssue,
-    BEATRIX_DBF, BUILDER_CLASSES, BUILDER_FORMAT_STANDARD, BUILDER_FORMAT_WILD, DECK_MAX_SIZE,
-    ETC_DBF, KING_DBF, ZILLIAX_DBF, ZILLIAX_MODULES,
+    add_one, cap_for, draft_from_decoded, draft_problems_with_sideboards, draft_total, encode_gate,
+    is_builder_class, remove_one, same_deck_card, search_query_ready, sideboard_can_add,
+    sideboard_copy_issue, sideboard_group_issue, sideboard_kind, zilliax_complete, zilliax_module,
+    AddVerdict, DraftCard, DraftProblem, SideboardIssue, BEATRIX_DBF, BUILDER_CLASSES,
+    BUILDER_FORMAT_STANDARD, BUILDER_FORMAT_WILD, DECK_MAX_SIZE, ETC_DBF, KING_DBF, ZILLIAX_DBF,
+    ZILLIAX_MODULES,
 };
 use hm_contract::ipc::{DeckSideboardCard, DecodeDeckReply, IpcErrorCode, SearchCardsReply};
 use hm_contract::types::{CardDetailVM, CardLiteVM};
@@ -461,14 +461,15 @@ impl BuilderMemory {
 
     /// 草稿问题（职业取 `#builder-hero`）。
     pub(super) fn problems(&self) -> Vec<DraftProblem> {
-        let mut problems = draft_problems_for_format(&self.draft, &self.hero, self.format);
+        let mut problems = draft_problems_with_sideboards(
+            &self.draft,
+            &self.sideboards,
+            &self.sideboard_details,
+            &self.hero,
+            self.format,
+        );
         if self.read_only {
             problems.retain(|&problem| problem != DraftProblem::OldGodLimit);
-        } else if matches!(self.format, BUILDER_FORMAT_STANDARD | BUILDER_FORMAT_WILD)
-            && !problems.contains(&DraftProblem::OldGodLimit)
-            && old_god_limit_exceeded(&self.draft, &self.sideboards)
-        {
-            problems.push(DraftProblem::OldGodLimit);
         }
         if self.has_zilliax() && !zilliax_complete(&self.sideboards) {
             problems.push(DraftProblem::SideboardIncomplete);
@@ -1118,7 +1119,7 @@ impl BuilderMemory {
             "builder.uncheckedRules"
         };
         let hint = i18n.format(key, &[("cap", &cap_for(&self.draft).to_string())]);
-        if problems.contains(&DraftProblem::OldGodLimit) {
+        if key != "builder.oldGodLimit" && problems.contains(&DraftProblem::OldGodLimit) {
             format!("{hint} {}", i18n.text("builder.oldGodLimit"))
         } else {
             hint

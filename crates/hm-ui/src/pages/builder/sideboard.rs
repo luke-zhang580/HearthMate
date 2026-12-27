@@ -138,7 +138,15 @@ fn load_modules(ctx: AppCtx, retry: bool) {
     };
     bump(&[Tick::Draft]);
     spawn_local(async move {
-        let detail = card_details::fetch_details("TOY_330".into(), 0, None, false).await;
+        let detail = card_details::fetch_details(
+            (None, 0),
+            hm_contract::deck_rules::ZILLIAX_CARD_ID.into(),
+            0,
+            None,
+            false,
+        )
+        .await
+        .and_then(|d| std::rc::Rc::try_unwrap(d).ok());
         if with_mem_mut(|m| m.complete_modules(seq, detail)) {
             bump(&[Tick::Draft]);
         }

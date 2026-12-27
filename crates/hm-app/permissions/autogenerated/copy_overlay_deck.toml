@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-copy-overlay-deck"
+description = "Enables the copy_overlay_deck command without any pre-configured scope."
+commands.allow = ["copy_overlay_deck"]
+
+[[permission]]
+identifier = "deny-copy-overlay-deck"
+description = "Denies the copy_overlay_deck command without any pre-configured scope."
+commands.deny = ["copy_overlay_deck"]

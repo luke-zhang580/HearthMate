@@ -84,28 +84,21 @@ pub(super) fn DeckFooter(env: DeckEnv) -> impl IntoView {
 
     // 胶囊出没（「今日」首次出现、局中切换 showTimer、有无主列表）改变底栏高度、即正文可用高度：排一次正文 zoom
     // 适配；底栏形状不属于 `DeckShape`，需要单独触发。
-    let pills = Memo::new(move |_| {
+    let pills = crate::state::memo(move |_| {
         (
             deck.with(Option::is_some),
             today.with(Option::is_some),
             think.with(Option::is_some),
         )
     });
-    Effect::new(move |_| {
+    crate::state::fx(move |_| {
         crate::state::track_value(&pills);
         request_refit(PanelName::Deck);
     });
 
     let deck_pill = move || {
         deck.get().map(|text| {
-            view! {
-                <span class="foot-pill deck">
-                    <svg class="ic" aria-hidden="true">
-                        <use href="#i-deck"></use>
-                    </svg>
-                    <span>{text}</span>
-                </span>
-            }
+            super::super::ctx::footer_deck_recap(text, Some(("mine", tr.get("decklib.copy"))))
         })
     };
     let today_view = move || {

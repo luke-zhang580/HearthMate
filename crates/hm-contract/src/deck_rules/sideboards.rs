@@ -128,8 +128,7 @@ fn band_old_gods<'a>(
         .map(|row| row.card)
 }
 
-/// The deckbuilding limit applies to the main deck and E.T.C.'s band together.
-/// Per-card copies are checked separately.
+/// 构筑张数上限对主牌库与乐队经理精英牛头人酋长的备牌区合并生效；单卡同名份数另行校验。
 #[must_use]
 pub fn old_god_limit_exceeded(main: &[DraftCard], rows: &[DeckSideboardCard]) -> bool {
     let mut gods = main_old_gods(main).chain(band_old_gods(main, rows));
@@ -199,20 +198,21 @@ pub fn sideboard_copy_issue(
         .iter()
         .filter(|c| c.count > 0 && same_deck_card(c, card))
         .fold(0_i64, |total, c| total.saturating_add(c.count));
+    let matches_row = |r: &DeckSideboardCard| {
+        r.card == card.dbf_id
+            || card
+                .construction
+                .as_ref()
+                .is_some_and(|c| c.copy_of_card_ids.contains(&r.card))
+            || side_card(r, details).is_some_and(|c| same_deck_card(c, card))
+    };
     let side_count: i64 = rows
         .iter()
-        .filter(|r| {
-            r.count > 0
-                && (r.card == card.dbf_id
-                    || side_card(r, details).is_some_and(|c| same_deck_card(c, card)))
-        })
+        .filter(|r| r.count > 0 && matches_row(r))
         .fold(0_i64, |total, r| total.saturating_add(r.count));
-    let exclusive = rows.iter().any(|r| {
-        r.count > 0
-            && r.owner == BEATRIX_DBF
-            && (r.card == card.dbf_id
-                || side_card(r, details).is_some_and(|c| same_deck_card(c, card)))
-    });
+    let exclusive = rows
+        .iter()
+        .any(|r| r.count > 0 && r.owner == BEATRIX_DBF && matches_row(r));
     if exclusive {
         return Some(SideboardIssue::Exclusive);
     }
@@ -366,6 +366,7 @@ pub fn sideboard_group_issue(
 
 /// 奇利亚斯豪华版 3000 型的主牌 dbfId。
 pub const ZILLIAX_DBF: i64 = 102983;
+pub const ZILLIAX_CARD_ID: &str = "TOY_330";
 
 /// 官方 `zilliaxMod=true` 卡牌响应中的功能或外观模块。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

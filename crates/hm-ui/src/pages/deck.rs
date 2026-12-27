@@ -413,11 +413,19 @@ fn list_branch(last: &mut (String, bool), items: &[ListItem]) -> bool {
     last.1
 }
 
+fn deck_count_label(n: i64) -> String {
+    if n == 1 {
+        String::new()
+    } else {
+        format!("×{n}")
+    }
+}
+
 fn main_row(c: &CardVM) -> CardRowData {
     CardRowData {
         cost: c.cost,
         name: c.name.clone(),
-        right: format!("×{}", c.remaining),
+        right: deck_count_label(c.remaining),
         card_id: card_id_opt(&c.card_id),
         rarity: c.rarity.clone(),
         depleted: c.remaining == 0,
@@ -430,7 +438,7 @@ fn sideboard_row(c: &CardVM) -> CardRowData {
     CardRowData {
         cost: c.cost,
         name: c.name.clone(),
-        right: format!("×{}", c.remaining),
+        right: deck_count_label(c.remaining),
         card_id: card_id_opt(&c.card_id),
         rarity: c.rarity.clone(),
         ..CardRowData::default()
@@ -441,7 +449,7 @@ fn created_row(c: &CreatedCardVM) -> CardRowData {
     CardRowData {
         cost: c.cost,
         name: c.name.clone(),
-        right: format!("×{}", c.count),
+        right: deck_count_label(c.count),
         card_id: card_id_opt(&c.card_id),
         ..CardRowData::default()
     }
@@ -966,6 +974,14 @@ pub fn DeckPage() -> impl IntoView {
     start_stats(frame);
 
     let empty = move || frame.with(DeckFrame::empty);
+    let deck_klass = move || {
+        frame.with(|f| {
+            f.my_class
+                .as_deref()
+                .filter(|k| !k.is_empty())
+                .map(str::to_ascii_uppercase)
+        })
+    };
 
     // 卡组信息行：`<b>` 卡组名 + `.deck-meta-rest` chip 序列；无卡组写「deck.none」；首帧前留空
     let meta = move || {
@@ -1076,7 +1092,7 @@ pub fn DeckPage() -> impl IntoView {
                 <div class="page-tools"></div>
             </div>
             <div class="card-grid col-7">
-                <div class="card" id="deck-info" class:hidden=empty>
+                <div class="card" id="deck-info" data-klass=deck_klass class:hidden=empty>
                     <div id="deck-meta" class:is-empty=empty>{meta}</div>
                 </div>
                 <div id="deck-empty" class="empty-state" class:hidden=move || !empty()>
@@ -1405,6 +1421,7 @@ mod tests {
                 name: "幸运币".to_owned(),
                 cost: 0,
                 count: 2,
+                casts_when_drawn: None,
             }],
             unknown_count: 3,
             ..DeckVM::default()
