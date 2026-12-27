@@ -54,9 +54,30 @@ fn halves(text: &str, id: &str, locale: &str) -> crate::Result<[String; 2]> {
 #[derive(Default)]
 struct Component {
     id: String,
+    dbf: Option<String>,
     eligible: bool,
     en: String,
     zh: String,
+}
+
+// 核心版死亡侍僧是已手工核对的补录。CardDefs 没有拼装标志或分隔符，
+// 只能按确切印次和两种原文拆分，不能把同名的 RLK_121 一起加入。
+fn component_text(card: &Component) -> crate::Result<Option<Value>> {
+    if card.eligible {
+        return Ok(Some(json!({
+            "en": halves(&card.en, &card.id, "enUS")?,
+            "zh": halves(&card.zh, &card.id, "zhCN")?,
+        })));
+    }
+    if card.id != "CORE_RLK_121" {
+        return Ok(None);
+    }
+    let en = ["After a friendly Undead dies,", "draw a card."];
+    let zh = ["在一个友方亡灵死亡后，", "抽一张牌。"];
+    if card.dbf.as_deref() != Some("111318") || card.en != en.join(" ") || card.zh != zh.concat() {
+        return Err("CORE_RLK_121 身份或卡文已变化，请复核手工拼装拆分".into());
+    }
+    Ok(Some(json!({ "en": en, "zh": zh })))
 }
 
 fn components(xml: &str) -> crate::Result<(String, BTreeMap<String, Value>)> {
@@ -72,6 +93,7 @@ fn components(xml: &str) -> crate::Result<(String, BTreeMap<String, Value>)> {
                 "Entity" => {
                     card = Component {
                         id: attr(&event, "CardID")?.ok_or("Entity 缺少 CardID")?,
+                        dbf: attr(&event, "ID")?,
                         ..Component::default()
                     };
                 }
@@ -94,11 +116,10 @@ fn components(xml: &str) -> crate::Result<(String, BTreeMap<String, Value>)> {
             }
             Event::End(event) => match event.name().as_ref() {
                 "Tag" => in_card_text = false,
-                "Entity" if card.eligible => {
-                    let value = json!({
-                        "en": halves(&card.en, &card.id, "enUS")?,
-                        "zh": halves(&card.zh, &card.id, "zhCN")?,
-                    });
+                "Entity" => {
+                    let Some(value) = component_text(&card)? else {
+                        continue;
+                    };
                     if out.insert(std::mem::take(&mut card.id), value).is_some() {
                         return Err("CardDefs 有重复的组件 CardID".into());
                     }
@@ -167,8 +188,25 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
 
 #[cfg(test)]
 mod tests {
-    use super::stale_relations_review;
+    use super::{components, stale_relations_review};
     use serde_json::json;
+
+    #[test]
+    fn only_the_reviewed_core_acolyte_gets_manual_halves() {
+        let xml = r#"<CardDefs build="260747">
+            <Entity CardID="RLK_121" ID="80089"></Entity>
+            <Entity CardID="CORE_RLK_121" ID="111318">
+                <Tag name="CARDTEXT"><enUS>After a friendly Undead dies, draw a card.</enUS>
+                <zhCN>在一个友方亡灵死亡后，抽一张牌。</zhCN></Tag>
+            </Entity></CardDefs>"#;
+        let (_, cards) = components(xml).unwrap();
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards["CORE_RLK_121"]["en"][1], "draw a card.");
+        assert_eq!(cards["CORE_RLK_121"]["zh"][0], "在一个友方亡灵死亡后，");
+        for old in ["111318", "Undead", "抽一张牌"] {
+            assert!(components(&xml.replace(old, "changed")).is_err());
+        }
+    }
 
     #[test]
     fn a_new_component_source_asks_for_a_relations_review() {

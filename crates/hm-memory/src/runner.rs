@@ -314,6 +314,7 @@ fn frame_has_critical(frame: &Frame) -> bool {
         || frame.bg_rating.is_some()
         || frame.arena_draft.is_some()
         || frame.hover_card.is_some()
+        || frame.hover_entity.is_some()
 }
 
 /// 选秀 / 悬停 / 拼装界面需要 200 ms 周期的热态（v1 LastHot）。对局中拼装界面读失败同样算热：
@@ -323,6 +324,7 @@ fn frame_is_hot(frame: &Frame) -> bool {
     frame.scene == Some(hs::SCENE_DRAFT)
         || frame.arena_draft.is_some()
         || frame.hover_card.is_some()
+        || frame.hover_entity.is_some()
         || frame.assemble.is_some()
         || (frame.scene == Some(hs::SCENE_GAMEPLAY)
             && frame
@@ -363,6 +365,15 @@ impl fmt::Display for Diagnostic {
     }
 }
 
+/// 对局前台高频悬停快采结果：仅读取当前场景、悬停实体与拼装界面，不扫 NetCache 与竞技场。
+pub struct GameplayHoverSample {
+    pub hover_card: Option<String>,
+    pub hover_entity: Option<protocol::HoverEntity>,
+    pub hover_miss: Option<String>,
+    pub assemble: Option<protocol::AssembleState>,
+    pub assemble_miss: Option<String>,
+}
+
 /// 侧车与宿主共用的运行时：附着状态机 + 诊断。
 ///
 /// 不派生 `Debug`：内部持有进程句柄与整张 Mono 类表，打印它没有意义也很贵。
@@ -382,6 +393,38 @@ impl App {
             diag: DiagState::default(),
             diagnostics: Vec::new(),
         }
+    }
+
+    /// 对局前台轻量级悬停与拼装快采：复用已附着句柄与已建好的类表，不枚举进程、不重扫类表、不读段位与选秀。
+    /// 未附着、处于偏移疑点、类表未就绪或当前不在对局场景时返回 `None`，交由常规完整帧处理。
+    pub fn capture_gameplay_hover(&mut self) -> Option<GameplayHoverSample> {
+        if self.diag.suspect() {
+            return None;
+        }
+        let s = self.session.as_ref()?;
+        if !s.rt.found_asm || s.rt.image == 0 || !proc::process_alive(&s.rt.attached.mem) {
+            return None;
+        }
+        let classes = s.cache.classes.as_ref()?;
+        let reader = hs::Reader::new(&s.rt.attached.mem, classes, s.rt.used);
+        if reader.read_scene() != Some(hs::SCENE_GAMEPLAY) {
+            return None;
+        }
+        let hover = reader.read_hover_full();
+        let assemble = reader.read_assemble_full();
+        let (hover_card, hover_entity, hover_miss) =
+            if hover.card.is_some() || hover.entity.is_some() {
+                (hover.card, hover.entity, None)
+            } else {
+                (None, None, hover.miss)
+            };
+        Some(GameplayHoverSample {
+            hover_card,
+            hover_entity,
+            hover_miss,
+            assemble: assemble.state,
+            assemble_miss: assemble.miss.map(str::to_owned),
+        })
     }
 
     pub fn attached_pid(&self) -> Option<u32> {
@@ -532,8 +575,8 @@ fn finish_game_data<M: mem::Mem>(
     }
     frame.arena_draft = hs::build_arena_draft(choices, decks);
     let hover = reader.read_hover_full();
-    if let Some(card) = hover.card {
-        frame.hover_card = Some(card);
+    if hover.card.is_some() || hover.entity.is_some() {
+        frame.hover_card = hover.card;
         frame.hover_entity = hover.entity;
     } else if frame.scene == Some(hs::SCENE_GAMEPLAY) {
         // 只在对局中报：别的场景没有输入单例是常态（真机缺陷 #10）

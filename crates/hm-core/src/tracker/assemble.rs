@@ -250,4 +250,92 @@ impl Tracker {
         }
         (!parts.is_empty()).then(|| format!("{base} · {}", parts.join(" + ")))
     }
+
+    /// 拼装随从实际拥有「协同高亮」能力的活跃半段卡号（非拼装返回 `None`，拼装但零半段允许高亮返回 `Some([])`）。
+    pub(super) fn assembled_highlight_card_ids<'a>(
+        &'a self,
+        entity: i64,
+        base: &'a str,
+    ) -> Option<Vec<&'a str>> {
+        let halves = self.detail_assembled_halves(entity)?;
+        if halves.map(Half::of) == [Half::Own, Half::Own] {
+            return None;
+        }
+        let table = self.rules.assemble()?;
+        let mut out = Vec::new();
+        for (half, sentinel) in halves.into_iter().enumerate() {
+            let Some(source) = self.assemble_effect_card(sentinel, base) else {
+                continue;
+            };
+            if !table.relations_reviewed(source) {
+                continue;
+            }
+            let allowed_hl: &[u8] = table
+                .relation_override(source)
+                .and_then(|r| r.highlight_halves.as_deref())
+                .unwrap_or(&[2]);
+            if allowed_hl.contains(&((half + 1) as u8)) && !out.contains(&source) {
+                out.push(source);
+            }
+        }
+        Some(out)
+    }
+
+    /// 拼装随从实际拥有「生成手牌」能力的活跃半段卡号（未拼装返回 `None`）。
+    /// 遵循 `assemble.json::relationOverrides`（默认下半段归属效果，覆写表中显式指定的半段按表路由）。
+    pub(super) fn assembled_creator_card_ids<'a>(
+        &'a self,
+        entity: i64,
+        base: &'a str,
+    ) -> Option<Vec<&'a str>> {
+        use crate::rules::assemble::AssembleRelation;
+        use hm_contract::types::DynamicRelatedKind;
+        let halves = self.assembled_halves(entity)?;
+        let table = self.rules.assemble()?;
+        let mut out = Vec::new();
+        for (half, sentinel) in halves.into_iter().enumerate() {
+            let Some(source) = self.assemble_effect_card(sentinel, base) else {
+                continue;
+            };
+            if !table.relations_reviewed(source) {
+                continue;
+            }
+            let active = match table.relation_override(source) {
+                Some(rule) => rule.halves[half].iter().any(|rel| {
+                    matches!(
+                        rel,
+                        AssembleRelation::Printed
+                            | AssembleRelation::GenPoolBranch { .. }
+                            | AssembleRelation::Pool {
+                                presentation: DynamicRelatedKind::Genpool,
+                                ..
+                            }
+                    )
+                }),
+                None => half == 1,
+            };
+            if active && !out.contains(&source) {
+                out.push(source);
+            }
+        }
+        Some(out)
+    }
+
+    /// 拼装随从作为对手手牌创建者时，挑出实际匹配规则或候选池的活跃半段卡号；
+    /// 两个半段都不具备生成能力时返回 `None`，避免把已被替换掉的本体原效果误归因。
+    pub(super) fn assembled_creator_card_id<'a>(
+        &'a self,
+        source_entity: i64,
+        base: &'a str,
+        hand_entity: i64,
+    ) -> Option<&'a str> {
+        let ids = self.assembled_creator_card_ids(source_entity, base)?;
+        ids.iter()
+            .copied()
+            .find(|&id| {
+                self.shared_creator_rule(id, hand_entity).is_some()
+                    || !self.creator_candidates(id).is_empty()
+            })
+            .or_else(|| (ids.len() == 1).then(|| ids[0]))
+    }
 }

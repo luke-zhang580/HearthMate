@@ -211,7 +211,10 @@ pub fn is_counted_through(s: &str) -> bool {
 }
 
 fn has_data(pool: &AssembleCardPool) -> bool {
-    !pool.bases.is_empty() || !pool.donors.is_empty()
+    !pool.bases.is_empty()
+        || !pool.donors.is_empty()
+        || !pool.picked_first.is_empty()
+        || !pool.picked_second.is_empty()
 }
 
 /// Firestone `readAssembleCardPoolsFile`：`cards` 下每张牌的 `bases` / `donors` / `byClass`。
@@ -245,6 +248,8 @@ fn pool_of(entry: &Value) -> AssembleCardPool {
     AssembleCardPool {
         bases: counts_of(entry.get("bases")),
         donors: counts_of(entry.get("donors")),
+        picked_first: counts_of(entry.get("pickedFirst")),
+        picked_second: counts_of(entry.get("pickedSecond")),
     }
 }
 

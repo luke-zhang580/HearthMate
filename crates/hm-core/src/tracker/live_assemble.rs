@@ -226,6 +226,16 @@ impl Tracker {
             .find(|c| c.entity_id == entity)
     }
 
+    pub(super) fn live_assemble_preview_carrier(&self, entity: i64) -> Option<&str> {
+        let state = self.active_live_assembly()?;
+        state
+            .choices
+            .iter()
+            .any(|c| c.entity_id == entity)
+            .then_some(state.target.card_id.as_str())
+            .filter(|cid| !cid.is_empty())
+    }
+
     /// Actual halves of the result preview for one offered choice, including
     /// the retained target half. A missing source never borrows printed text.
     pub(super) fn live_assemble_preview(&self, entity: i64) -> Option<[i64; 2]> {

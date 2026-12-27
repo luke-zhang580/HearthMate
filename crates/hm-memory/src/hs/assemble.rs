@@ -20,7 +20,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 const MAX_CHOICES: i32 = 32;
-const TAGS: [i32; 5] = [53, 50, 4572, 4573, 4694];
+const TAGS: [i32; 6] = [53, 50, 4572, 4573, 4694, 49];
 
 /// Raised before the visibility gate: they describe the reader, not a shown UI.
 const MISS_CLASS: &str = "assemble:class";
@@ -299,18 +299,49 @@ impl<M: Mem> Reader<'_, M> {
         Some((ci, array, count, version))
     }
 
-    pub(super) fn hover_entity(&self, obj: u64) -> Option<(String, crate::protocol::HoverEntity)> {
+    pub(super) fn hover_entity(
+        &self,
+        obj: u64,
+    ) -> Option<(Option<String>, crate::protocol::HoverEntity)> {
         let ci = self.classes.class_of(self.mem, obj, &self.off)?;
         let entity = mono::read_instance_ptr_nz(self.mem, obj, &ci, "m_entity");
-        let current = self.assemble_entity(entity.unwrap_or(obj)).ok()?;
-        if mono::read_instance_ptr_nz(self.mem, obj, &ci, "m_entity") != entity {
+        let entity_obj = entity.unwrap_or(obj);
+        let ent_ci = self.classes.class_of(self.mem, entity_obj, &self.off)?;
+        let card_ptr =
+            mono::read_instance_ptr_nz(self.mem, entity_obj, &ent_ci, "m_cardIdInternal");
+        let card_id = match card_ptr {
+            Some(ptr) if self.mem.read_i32(ptr.wrapping_add(0x10)) == Some(0) => None,
+            Some(ptr) => {
+                let raw = mono::read_mono_string(self.mem, ptr)?;
+                if looks_like_card_id(&raw) {
+                    Some(raw)
+                } else {
+                    return None;
+                }
+            }
+            None => None,
+        };
+        let tags = mono::read_instance_ptr_nz(self.mem, entity_obj, &ent_ci, "m_tags")?;
+        let tags_ci = self.classes.class_of(self.mem, tags, &self.off)?;
+        let dict = mono::read_instance_ptr_nz(self.mem, tags, &tags_ci, "m_values")?;
+        let values = self.assemble_tags(dict).ok()?;
+        let zone = (values[5] > 0).then_some(values[5]);
+        if values[0] <= 0
+            || values[1] <= 0
+            || (card_id.is_none() && zone.is_none())
+            || mono::read_instance_ptr_nz(self.mem, obj, &ci, "m_entity") != entity
+            || mono::read_instance_ptr_nz(self.mem, entity_obj, &ent_ci, "m_tags") != Some(tags)
+            || mono::read_instance_ptr_nz(self.mem, entity_obj, &ent_ci, "m_cardIdInternal")
+                != card_ptr
+        {
             return None;
         }
         Some((
-            current.card_id,
+            card_id,
             crate::protocol::HoverEntity {
-                id: current.entity_id,
-                controller: current.controller,
+                id: values[0],
+                controller: values[1],
+                zone,
             },
         ))
     }
@@ -837,5 +868,28 @@ mod tests {
         ] {
             assert_eq!(assemble_miss_kind(miss), miss);
         }
+    }
+
+    #[test]
+    fn hover_entity_reads_concealed_secret_orb_without_card_id() {
+        let mut h = Heap::new();
+        let empty = h.mono_string("");
+        let (dict, _) = h.int_dictionary(&[(53, 88), (50, 2), (49, crate::protocol::ZONE_SECRET)]);
+        let map = node(&mut h, "TagMap m_values", &[dict]);
+        let ent = node(&mut h, "Entity m_cardIdInternal m_tags", &[empty, map]);
+        let card = node(&mut h, "Card m_entity", &[ent]);
+        let classes = h.classes(&[]);
+        let reader = Reader::new(&h.mem, &classes, OFF);
+        assert_eq!(
+            reader.hover_entity(card),
+            Some((
+                None,
+                crate::protocol::HoverEntity {
+                    id: 88,
+                    controller: 2,
+                    zone: Some(crate::protocol::ZONE_SECRET),
+                }
+            ))
+        );
     }
 }

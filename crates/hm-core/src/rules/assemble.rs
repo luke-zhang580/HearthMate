@@ -44,6 +44,9 @@ pub enum AssembleRelation {
 pub struct AssembleRelations {
     pub halves: [Vec<AssembleRelation>; 2],
     pub static_half: Option<u8>,
+    /// 允许为拼装随从贡献协同高亮的半段列表（`1` / `2`）；缺省默认 `[2]`（对齐 Firestone `DEFAULT_ASSEMBLE_HALVES.highlight`）。
+    #[serde(default)]
+    pub highlight_halves: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -96,9 +99,12 @@ impl AssembleTables {
             && relation_overrides
                 .keys()
                 .all(|id| components.contains_key(id))
-            && relation_overrides
-                .values()
-                .all(|r| r.static_half.is_none_or(|n| matches!(n, 1 | 2)));
+            && relation_overrides.values().all(|r| {
+                r.static_half.is_none_or(|n| matches!(n, 1 | 2))
+                    && r.highlight_halves
+                        .as_ref()
+                        .is_none_or(|hs| hs.iter().all(|n| matches!(n, 1 | 2)))
+            });
         if !relations_valid {
             loader.note(FILE, "拼装关联映射无效，已停用半段关联查询".to_owned());
         }

@@ -286,6 +286,8 @@ fn memory_reader_loop(app: &AppHandle) {
         was_enabled: true,
         log: MemLog::default(),
         hover_anchor: None,
+        last_gameplay_frame: None,
+        last_hover: None,
     };
     loop {
         let Some(ctx) = app.try_state::<AppContext>() else {
@@ -307,6 +309,9 @@ fn memory_reader_loop(app: &AppHandle) {
                 reader = hm_memory::runner::App::new(hm_memory::offsets::embedded_table());
                 cadence = ReaderCadence::new();
                 st.log = MemLog::default();
+                st.hover_anchor = None;
+                st.last_gameplay_frame = None;
+                st.last_hover = None;
                 // 读取线程出错不等于游戏关了拼装界面：撤掉内存那一份拼装快照，但不标「隐藏」，
                 // 日志侧的发现选择照常显示
                 ctx.engine().clear_assembly();
@@ -362,6 +367,8 @@ pub(crate) fn mem_reader_inputs(
 
 /// 睡眠切片的下限（同侧车 `Scheduler::sleep_ms` 的 10 ms）：不空转。
 const MIN_SLEEP_SLICE_MS: u64 = 10;
+/// 对局前台轻量级悬停快采间隔（45 ms ≈ 22 Hz）：仅读当前悬停卡与拼装界面，不扫段位与选秀。
+const GAMEPLAY_HOVER_POLL_MS: u64 = 45;
 
 /// 内存读取线程的采样节拍。
 ///
@@ -407,16 +414,18 @@ impl ReaderCadence {
     }
 }
 
-/// 读取线程跨拍的本地状态：开关上一拍的值 + 诊断日志的去重状态。
+/// 读取线程跨拍的本地状态：开关上一拍的值 + 诊断日志的去重状态 + 对局轻量快采基线。
 struct TickState {
     was_enabled: bool,
     log: MemLog,
     hover_anchor: Option<HoverAnchorSample>,
+    last_gameplay_frame: Option<hm_memory::Frame>,
+    last_hover: Option<(Option<String>, Option<hm_contract::types::CardQueryContext>)>,
 }
 
 struct HoverAnchorSample {
     card_id: String,
-    context: hm_contract::types::CardQueryContext,
+    context: Option<hm_contract::types::CardQueryContext>,
     geometry: policy::OverlayGeom,
     point: [f64; 2],
 }
@@ -426,9 +435,19 @@ fn sample_hover_anchor(
     previous: &mut Option<HoverAnchorSample>,
     geometry: Option<policy::OverlayGeom>,
 ) {
-    let (Some(card_id), Some(context), Some(geometry)) = (
-        vm.hover_card_id.as_ref(),
-        vm.hover_context.as_ref(),
+    let hover_key = vm
+        .hover_card_id
+        .as_ref()
+        .filter(|id| !id.is_empty())
+        .cloned()
+        .or_else(|| {
+            vm.hover_context
+                .as_ref()
+                .and_then(|c| c.entity_id)
+                .map(|eid| format!("eid:{eid}"))
+        });
+    let (Some(card_id), Some(geometry)) = (
+        hover_key,
         geometry.filter(|g| g.visible && g.width > 0 && g.height > 0),
     ) else {
         *previous = None;
@@ -436,24 +455,23 @@ fn sample_hover_anchor(
     };
     if let Some(sample) = previous
         .as_ref()
-        .filter(|s| s.card_id == *card_id && s.context == *context && s.geometry == geometry)
+        .filter(|s| s.card_id == card_id && s.context == vm.hover_context && s.geometry == geometry)
     {
         vm.hover_anchor = Some(sample.point);
         return;
     }
     *previous = crate::overlay::cursor_position().and_then(|(x, y)| {
-        let point = [
+        let raw = [
             (x - f64::from(geometry.x)) / f64::from(geometry.width),
             (y - f64::from(geometry.y)) / f64::from(geometry.height),
         ];
-        point
-            .iter()
-            .all(|n| (0.0..=1.0).contains(n))
+        raw.iter()
+            .all(|n| (-0.08..=1.08).contains(n))
             .then(|| HoverAnchorSample {
-                card_id: card_id.clone(),
-                context: context.clone(),
+                card_id,
+                context: vm.hover_context.clone(),
                 geometry,
-                point,
+                point: [raw[0].clamp(0.0, 1.0), raw[1].clamp(0.0, 1.0)],
             })
     });
     vm.hover_anchor = previous.as_ref().map(|sample| sample.point);
@@ -598,57 +616,45 @@ impl MemLog {
     }
 }
 
-/// 内存读取的一拍；返回距下一拍该睡多久。
-fn memory_reader_tick(
-    app: &AppHandle,
-    reader: &mut hm_memory::runner::App,
-    cadence: &mut ReaderCadence,
-    st: &mut TickState,
-    start: std::time::Instant,
-) -> u64 {
-    let Some(ctx) = app.try_state::<AppContext>() else {
-        return DISABLED_IDLE_MS;
-    };
-    if !ctx.read_settings(|c| c.settings.flag("memoryReaderEnabled")) {
-        // 关掉时把上一帧整体丢弃（回到未附着）
-        if st.was_enabled {
-            st.was_enabled = false;
-            st.log = MemLog::default();
-            st.hover_anchor = None;
-            // 同时放掉附着（关闭对炉石进程的 VM_READ 句柄）——关掉就是真的不碰游戏进程了；
-            // 重新打开时从头附着，并立刻采样
-            *reader = hm_memory::runner::App::new(hm_memory::offsets::embedded_table());
-            *cadence = ReaderCadence::new();
-            // 只给引擎线程排一条命令，不进 `Ctx`
-            let changed = ctx.engine().set_memory(None, None);
-            if changed {
-                crate::bus::broadcast(app);
-            }
-        }
-        return DISABLED_IDLE_MS;
+/// 对局处于前台时将睡眠切片压到 [`GAMEPLAY_HOVER_POLL_MS`]，确保手牌与场面悬停即时检出；切到后台时回落常规切片。
+fn gameplay_fast_sleep_ms(ctx: &AppContext, st: &TickState, base_wait: u64) -> u64 {
+    if st.last_gameplay_frame.is_none() {
+        return base_wait;
     }
-    st.was_enabled = true;
+    let active = ctx.with(|c| {
+        c.hs_window.as_ref().and_then(|w| w.foreground) != Some(false) || c.own_overlay_foreground
+    });
+    if active {
+        base_wait.clamp(MIN_SLEEP_SLICE_MS, GAMEPLAY_HOVER_POLL_MS)
+    } else {
+        base_wait
+    }
+}
 
-    let now = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-    if !cadence.due(now) {
-        return cadence.sleep_ms(now);
-    }
-    // 采样在锁外做（`ReadProcessMemory` 是阻塞系统调用，锁内不做 IO）
-    let assembly_identity = ctx.engine().facts();
-    let frame = reader.capture(now);
-    // 附着那条由下面的内存日志经 `attach_info` 记，这里只补扫表一类当拍才知道的诊断
-    for d in reader.diagnostics() {
-        if !matches!(d, hm_memory::runner::Diagnostic::Attached { .. }) {
-            tracing::warn!("[memory] {d}");
-        }
-    }
-    // 疑点取锁存值——提示与 5 s 退避都要撑到关键数据恢复或脱离进程（侧车同口径）
+/// 将一帧（完整帧或对局悬停快采合成帧）送入引擎并在悬停变化时立刻投递热帧。
+fn publish_memory_frame(
+    app: &AppHandle,
+    ctx: &AppContext,
+    reader: &hm_memory::runner::App,
+    st: &mut TickState,
+    frame: &hm_memory::Frame,
+    include_arena_deck: bool,
+) {
     let suspect = reader.offsets_suspect();
-    // 疑点期的侧车牌集不交给引擎（不写 ArenaStore）
-    let (mut vm, arena_deck) = mem_reader_inputs(&frame, suspect);
-    // Use the match identity from before the sample. The detail resolver checks
-    // the entity and its side against the log tracker before using live rules.
-    if vm.hover_card_id.is_some() && frame.scene == Some(hm_memory::hs::SCENE_GAMEPLAY) {
+    let assembly_identity = ctx.engine().facts();
+    let (mut vm, arena_deck) = if include_arena_deck {
+        mem_reader_inputs(frame, suspect)
+    } else {
+        (mem_reader_vm(frame, suspect), None)
+    };
+    let tracks_hover_entity = vm.hover_card_id.is_some()
+        || frame.hover_entity.is_some_and(|e| {
+            matches!(
+                e.zone,
+                Some(hm_memory::protocol::ZONE_SECRET | hm_memory::protocol::ZONE_HAND)
+            )
+        });
+    if tracks_hover_entity && frame.scene == Some(hm_memory::hs::SCENE_GAMEPLAY) {
         if let (Some(entity), Some(local), Some(started)) = (
             frame.hover_entity,
             assembly_identity.local_player_id,
@@ -667,14 +673,16 @@ fn memory_reader_tick(
         }
     }
     sample_hover_anchor(&mut vm, &mut st.hover_anchor, ctx.overlay_geom());
-    let facts = reader.sample_facts(&frame);
-    for line in st.log.note(&frame, &vm, reader.attach_info(), suspect) {
+    for line in st.log.note(frame, &vm, reader.attach_info(), suspect) {
         tracing::info!("{line}");
     }
 
-    // 只给引擎线程排命令，不在 `Ctx` 里等喂行
+    let current_hover = (vm.hover_card_id.clone(), vm.hover_context.clone());
+    let hover_changed = st.last_hover.as_ref() != Some(&current_hover);
+    st.last_hover = Some(current_hover);
+
     let assembly = assembly_update(
-        &frame,
+        frame,
         vm.offsets_suspect != Some(true),
         assembly_identity.assembly_match_started_at,
         assembly_identity.assembly_generation,
@@ -686,11 +694,98 @@ fn memory_reader_tick(
     };
     let changed = assembly_changed | ctx.engine().set_memory(Some(vm), arena_deck);
     if changed {
-        crate::bus::broadcast(app);
+        if hover_changed || assembly_changed {
+            crate::bus::flush_now(app);
+        } else {
+            crate::bus::broadcast(app);
+        }
     }
+}
+
+/// 内存读取的一拍；返回距下一拍该睡多久。
+fn memory_reader_tick(
+    app: &AppHandle,
+    reader: &mut hm_memory::runner::App,
+    cadence: &mut ReaderCadence,
+    st: &mut TickState,
+    start: std::time::Instant,
+) -> u64 {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return DISABLED_IDLE_MS;
+    };
+    if !ctx.read_settings(|c| c.settings.flag("memoryReaderEnabled")) {
+        // 关掉时把上一帧整体丢弃（回到未附着）
+        if st.was_enabled {
+            st.was_enabled = false;
+            st.log = MemLog::default();
+            st.hover_anchor = None;
+            st.last_gameplay_frame = None;
+            st.last_hover = None;
+            // 同时放掉附着（关闭对炉石进程的 VM_READ 句柄）——关掉就是真的不碰游戏进程了；
+            // 重新打开时从头附着，并立刻采样
+            *reader = hm_memory::runner::App::new(hm_memory::offsets::embedded_table());
+            *cadence = ReaderCadence::new();
+            // 只给引擎线程排一条命令，不进 `Ctx`
+            let changed = ctx.engine().set_memory(None, None);
+            if changed {
+                crate::bus::broadcast(app);
+            }
+        }
+        return DISABLED_IDLE_MS;
+    }
+    st.was_enabled = true;
+
+    let now = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+    if !cadence.due(now) {
+        if st.last_gameplay_frame.is_some() {
+            let active = ctx.with(|c| {
+                c.hs_window.as_ref().and_then(|w| w.foreground) != Some(false)
+                    || c.own_overlay_foreground
+            });
+            if active {
+                if let Some(sample) = reader.capture_gameplay_hover() {
+                    let unchanged = st.last_gameplay_frame.as_ref().is_some_and(|prev| {
+                        prev.hover_card == sample.hover_card
+                            && prev.hover_entity == sample.hover_entity
+                            && prev.assemble == sample.assemble
+                            && prev.assemble_miss == sample.assemble_miss
+                    });
+                    if !unchanged {
+                        if let Some(mut synth) = st.last_gameplay_frame.clone() {
+                            synth.hover_card = sample.hover_card;
+                            synth.hover_entity = sample.hover_entity;
+                            synth.hover_miss = sample.hover_miss;
+                            synth.assemble = sample.assemble;
+                            synth.assemble_miss = sample.assemble_miss;
+                            publish_memory_frame(app, &ctx, reader, st, &synth, false);
+                            st.last_gameplay_frame = Some(synth);
+                        }
+                    }
+                } else {
+                    st.last_gameplay_frame = None;
+                }
+            }
+        }
+        return gameplay_fast_sleep_ms(&ctx, st, cadence.sleep_ms(now));
+    }
+    // 采样在锁外做（`ReadProcessMemory` 是阻塞系统调用，锁内不做 IO）
+    let frame = reader.capture(now);
+    // 附着那条由下面的内存日志经 `attach_info` 记，这里只补扫表一类当拍才知道的诊断
+    for d in reader.diagnostics() {
+        if !matches!(d, hm_memory::runner::Diagnostic::Attached { .. }) {
+            tracing::warn!("[memory] {d}");
+        }
+    }
+    // 疑点取锁存值——提示与 5 s 退避都要撑到关键数据恢复或脱离进程（侧车同口径）
+    let suspect = reader.offsets_suspect();
+    st.last_gameplay_frame =
+        (frame.attached && !suspect && frame.scene == Some(hm_memory::hs::SCENE_GAMEPLAY))
+            .then(|| frame.clone());
+    let facts = reader.sample_facts(&frame);
+    publish_memory_frame(app, &ctx, reader, st, &frame, true);
 
     cadence.note_sample(now, facts);
-    cadence.sleep_ms(now)
+    gameplay_fast_sleep_ms(&ctx, st, cadence.sleep_ms(now))
 }
 
 /// 一帧对拼装界面说了什么。

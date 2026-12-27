@@ -96,13 +96,44 @@ pub fn looks_like_card_id(s: &str) -> bool {
     chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// HERO_…bp is a hero power, including variants ending in a number.
+/// 竞技场基础 / 异画 / 经典英雄技能 ID 判定（与 `hm_contract::types::is_arena_hero_power_id` 完全一致）：
+/// - `^HERO_.*(?:bp|hp)[0-9]*(?:_[A-Za-z0-9]+)?$`（兼容 `_gold`/`_Copy`/`_bigglesworth`/`_necro` 等单段变体，排除 `bpe`/`bpt`/`hpe`/`hpt`）
+/// - 经典基础英雄技能及其皮肤变体：`CS2_017`/`CS2_034`/`CS2_049`/`CS2_056`/`CS2_083b`/`CS2_101`/`CS2_102`/`CS1h_001`/`DS1h_292` 及 `_H*`。
 fn is_hero_power_id(id: &str) -> bool {
-    let lower = id.to_ascii_lowercase();
-    lower.starts_with("hero_")
-        && lower
-            .rsplit_once("bp")
-            .is_some_and(|(_, suffix)| suffix.bytes().all(|b| b.is_ascii_digit()))
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let upper = trimmed.to_ascii_uppercase();
+    const CLASSIC_BASE: &[&str] = &[
+        "CS2_017", "CS2_034", "CS2_049", "CS2_056", "CS2_083B", "CS2_101", "CS2_102", "CS1H_001",
+        "DS1H_292",
+    ];
+    for base in CLASSIC_BASE {
+        if upper == *base {
+            return true;
+        }
+        if let Some(rest) = upper.strip_prefix(base) {
+            if rest.starts_with("_H") {
+                return true;
+            }
+        }
+    }
+    let Some(rest) = upper.strip_prefix("HERO_") else {
+        return false;
+    };
+    let Some(idx) = rest.rfind("BP").into_iter().chain(rest.rfind("HP")).max() else {
+        return false;
+    };
+    let tail = &rest[idx + 2..];
+    match tail.split_once('_') {
+        None => tail.bytes().all(|b| b.is_ascii_digit()),
+        Some((digits, variant)) => {
+            digits.bytes().all(|b| b.is_ascii_digit())
+                && !variant.is_empty()
+                && variant.bytes().all(|b| b.is_ascii_alphanumeric())
+        }
+    }
 }
 
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
@@ -1037,12 +1068,12 @@ impl<'a, M: Mem> Reader<'a, M> {
                 let Some(obj) = mono::read_instance_ptr_nz(self.mem, inst, &ci, field) else {
                     continue;
                 };
-                if let Some((id, entity)) = self
+                if let Some((card, entity)) = self
                     .hover_entity(obj)
                     .filter(|_| mono::read_instance_ptr_nz(self.mem, inst, &ci, field) == Some(obj))
                 {
                     return HoverRead {
-                        card: Some(id),
+                        card,
                         entity: Some(entity),
                         miss: None,
                     };

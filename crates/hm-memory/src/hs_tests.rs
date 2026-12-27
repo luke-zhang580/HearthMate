@@ -443,6 +443,174 @@ fn arena_hero_powers_require_three_powers_in_a_named_choices_field() {
 }
 
 #[test]
+fn arena_hero_power_skins_and_draft_deck_hero_power_card_id_are_recognized() {
+    for hp in [
+        "HERO_01bp",
+        "HERO_01aabp2",
+        "HERO_01bkhp_gold",
+        "HERO_02ajbp_Copy",
+        "HERO_08cshp_bigglesworth",
+        "HERO_08cshp_necro",
+        "HERO_11behp_necro",
+        "HERO_09ce_metahp2",
+        "CS2_034",
+        "CS2_034_H2",
+        "CS2_017_HS1",
+        "CS2_102_H1_AT_132",
+        "CS1h_001_H1",
+        "DS1h_292_H3_AT_132",
+    ] {
+        assert!(
+            is_hero_power_id(hp),
+            "{hp} should be recognized as hero power"
+        );
+    }
+    for non_hp in [
+        "HERO_01",
+        "HERO_08a",
+        "HERO_10bpe",
+        "HERO_11bpt",
+        "HERO_07amhpe",
+        "HERO_07amhpt",
+        "HERO_08bpt_gold",
+        "HERO_08bp_a_b",
+        "CS2_029",
+        "CS2_017o",
+        "CS2_101t",
+    ] {
+        assert!(
+            !is_hero_power_id(non_hp),
+            "{non_hp} must NOT be recognized as hero power"
+        );
+    }
+
+    // 1. 混合皮肤三选一（异画 _necro / _gold + 经典皮肤 _H2）在命名 m_choices 字段可读出；
+    //    在非命名候选字段（allow_hero_powers = false）或混入普通卡时一律拦截！
+    let mut g = Game::new();
+    let (_, choice_vt) = g.plain_class(
+        "DraftChoice",
+        vec![FieldSpec {
+            name: "m_cardId",
+            offset: 0x10,
+            is_static: false,
+        }],
+    );
+    let skin_ids = ["HERO_08cshp_necro", "HERO_01bkhp_gold", "CS2_034_H2"];
+    let a = card_object(&mut g, choice_vt, skin_ids[0]);
+    let b = card_object(&mut g, choice_vt, skin_ids[1]);
+    let c = card_object(&mut g, choice_vt, skin_ids[2]);
+    let spell = card_object(&mut g, choice_vt, "CS2_029");
+    let skin_powers = g.heap.list(&[a, b, c]);
+    let mixed_skin = g.heap.list(&[a, b, spell]);
+
+    let (display, _) = g.singleton_class(
+        "DraftDisplay",
+        vec![
+            FieldSpec {
+                name: "m_choices",
+                offset: 0x20,
+                is_static: false,
+            },
+            FieldSpec {
+                name: "m_unrelated",
+                offset: 0x28,
+                is_static: false,
+            },
+        ],
+    );
+    g.heap.mem.put_u64(display + 0x20, skin_powers);
+    {
+        let classes = g.classes();
+        let reader = Reader::new(&g.heap.mem, &classes, OFF);
+        assert_eq!(
+            reader.read_arena_choices().choices,
+            Some(skin_ids.map(str::to_owned).to_vec()),
+            "mixed skin hero power 3-offer must be read cleanly"
+        );
+    }
+    // allow_hero_powers = false（非命名字段 m_unrelated）与混杂普通卡均拦截
+    g.heap.mem.put_u64(display + 0x20, mixed_skin);
+    g.heap.mem.put_u64(display + 0x28, skin_powers);
+    {
+        let classes = g.classes();
+        let reader = Reader::new(&g.heap.mem, &classes, OFF);
+        assert!(
+            reader.read_arena_choices().choices.is_none(),
+            "mixed card+skin-HP offer and unnamed allow_hero_powers=false field must reject skin hero powers"
+        );
+    }
+
+    // 2. DraftDeck.HeroPowerCardID 保留异画与经典皮肤英雄技能（且 m_slots 中的皮肤技能被过滤掉，不混入卡表）
+    let mut g2 = Game::new();
+    let (_, slot_vt) = g2.plain_class(
+        "DeckSlot",
+        vec![
+            FieldSpec {
+                name: "m_cardId",
+                offset: 0x10,
+                is_static: false,
+            },
+            FieldSpec {
+                name: "m_count",
+                offset: 0x18,
+                is_static: false,
+            },
+        ],
+    );
+    let make_slot = |g: &mut Game, cid: &str, n: i32| {
+        let obj = card_object(g, slot_vt, cid);
+        g.heap.mem.put_i32(obj + 0x18, n);
+        obj
+    };
+    let s_card = make_slot(&mut g2, "CS2_029", 1);
+    let s_hp_skin = make_slot(&mut g2, "HERO_08cshp_necro", 1);
+    let slots = g2.heap.list(&[s_card, s_hp_skin]);
+    let (_, deck_vt) = g2.plain_class(
+        "DraftDeck",
+        vec![
+            FieldSpec {
+                name: "m_slots",
+                offset: 0x10,
+                is_static: false,
+            },
+            FieldSpec {
+                name: "HeroPowerCardID",
+                offset: 0x18,
+                is_static: false,
+            },
+        ],
+    );
+    let deck = g2.heap.object(deck_vt, 0x40);
+    g2.heap.mem.put_u64(deck + 0x10, slots);
+    let hp_str = g2.heap.mono_string("HERO_08cshp_necro");
+    g2.heap.mem.put_u64(deck + 0x18, hp_str);
+    let (mgr, _) = g2.singleton_class(
+        "DraftManager",
+        vec![FieldSpec {
+            name: "m_draftDeck",
+            offset: 0x28,
+            is_static: false,
+        }],
+    );
+    g2.heap.mem.put_u64(mgr + 0x28, deck);
+    let classes = g2.classes();
+    let reader = Reader::new(&g2.heap.mem, &classes, OFF);
+    let decks = reader.read_draft_decks();
+    let draft = decks.draft.expect("draft deck");
+    assert_eq!(
+        draft.hero_power_card_id.as_deref(),
+        Some("HERO_08cshp_necro"),
+        "DraftDeck.HeroPowerCardID must retain skin hero power IDs"
+    );
+    assert_eq!(
+        draft.slots.len(),
+        1,
+        "skin hero power inside m_slots must be filtered out of card slots"
+    );
+    assert_eq!(draft.slots[0].card_id, "CS2_029");
+}
+
+#[test]
 fn reads_hover_shop_and_races() {
     let mut g = Game::new();
     let (_, card_vt) = g.plain_class(

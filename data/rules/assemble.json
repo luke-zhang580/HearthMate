@@ -1,9 +1,9 @@
 {
   "schema": "hearthmate.rules.assemble/1",
-  "gameBuild": "258741",
-  "verified": "2026-12-02",
-  "src": "https://github.com/HearthSim/hsdata/blob/79371753e30aaeddf9d8bc33303813144bfc49ef/CardDefs.xml",
-  "sourceSha256": "7e56a85af8e80036c445f37aa01733a64b71c5665c7cd0430e344e1d1c2efd04",
+  "gameBuild": "260747",
+  "verified": "2026-12-26",
+  "src": "https://github.com/HearthSim/hsdata/blob/e9389836730b60d586118d05b5081493187ea1e3/CardDefs.xml",
+  "sourceSha256": "587e9753fae5902ef21dc85f587a6a86cd2db4f8e8ef2bae3d22edff66127254",
   "rulesSource": "https://www.reddit.com/r/hearthstone/comments/1whw4cv/reign_of_the_black_empire_how_does_this_work/",
   "components": {
     "AV_337": {
@@ -169,11 +169,11 @@
     "BE_349": {
       "en": [
         "After your hero attacks,",
-        "summon two 2/2 Elementals with Rush."
+        "summon two 2/1 Elementals with Rush."
       ],
       "zh": [
         "在你的英雄攻击后，",
-        "召唤两个2/2并具有突袭的元素。"
+        "召唤两个2/1并具有突袭的元素。"
       ]
     },
     "BE_550": {
@@ -472,7 +472,7 @@
         "attack a random enemy minion."
       ],
       "zh": [
-        "巨型+3。在你为一个角色恢复生命值后，",
+        "巨型+3 在你为一个角色恢复生命值后，",
         "随机攻击一个敌方随从。"
       ]
     },
@@ -1184,6 +1184,16 @@
       "zh": [
         "在你施放一个法术后，",
         "随机对两个敌人造成1点伤害。"
+      ]
+    },
+    "CORE_RLK_121": {
+      "en": [
+        "After a friendly Undead dies,",
+        "draw a card."
+      ],
+      "zh": [
+        "在一个友方亡灵死亡后，",
+        "抽一张牌。"
       ]
     },
     "CORE_RLK_657": {
@@ -3238,8 +3248,8 @@
       "secondary": {}
     }
   },
-  "relationsGameBuild": "258741",
-  "relationsSourceSha256": "7e56a85af8e80036c445f37aa01733a64b71c5665c7cd0430e344e1d1c2efd04",
+  "relationsGameBuild": "260747",
+  "relationsSourceSha256": "587e9753fae5902ef21dc85f587a6a86cd2db4f8e8ef2bae3d22edff66127254",
   "relationOverrides": {
     "FIR_927": {
       "halves": [
@@ -3273,7 +3283,11 @@
           }
         ]
       ],
-      "staticHalf": null
+      "staticHalf": null,
+      "highlightHalves": [
+        1,
+        2
+      ]
     },
     "BE_749": {
       "halves": [
@@ -3306,7 +3320,11 @@
           }
         ]
       ],
-      "staticHalf": null
+      "staticHalf": null,
+      "highlightHalves": [
+        1,
+        2
+      ]
     },
     "DINO_434": {
       "halves": [
@@ -3336,7 +3354,10 @@
         ],
         []
       ],
-      "staticHalf": null
+      "staticHalf": null,
+      "highlightHalves": [
+        1
+      ]
     },
     "BE_270": {
       "halves": [
@@ -3347,7 +3368,10 @@
         ],
         []
       ],
-      "staticHalf": 2
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
     },
     "JAIL_462": {
       "halves": [
@@ -3358,7 +3382,10 @@
         ],
         []
       ],
-      "staticHalf": null
+      "staticHalf": null,
+      "highlightHalves": [
+        1
+      ]
     },
     "JAIL_379": {
       "halves": [
@@ -3369,7 +3396,10 @@
         ],
         []
       ],
-      "staticHalf": null
+      "staticHalf": null,
+      "highlightHalves": [
+        1
+      ]
     },
     "BE_550": {
       "halves": [
@@ -3383,7 +3413,10 @@
         [],
         []
       ],
-      "staticHalf": null
+      "staticHalf": null,
+      "highlightHalves": [
+        1
+      ]
     },
     "CATA_488": {
       "halves": [
@@ -3391,6 +3424,555 @@
         []
       ],
       "staticHalf": null
+    },
+    "CORE_EX1_559": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "CORE_NEW1_020": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "CORE_RLK_083": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "CORE_BAR_878": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "CORE_NX2_028": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "CORE_RLK_121": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "CORE_RLK_814": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "EDR_853": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "EDR_540": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "EDR_457": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "FIR_904": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "FIR_913": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "FIR_955": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "FIR_901": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "FIR_956": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "FIR_961": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "TIME_013": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "END_026": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "TIME_062": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "TIME_019": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "TIME_213": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "TLC_256": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "CATA_487": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "JAIL_718": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "JAIL_328": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "CAP_005": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "BE_349": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "BE_552": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "BE_701": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "BE_723": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "CORE_LOE_039": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1,
+        2
+      ]
+    },
+    "DINO_404": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1,
+        2
+      ]
+    },
+    "BAR_878": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "EX1_559": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "NEW1_020": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "NX2_028": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "RLK_083": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "RLK_814": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1
+      ]
+    },
+    "LOE_039": {
+      "halves": [
+        [],
+        [
+          {
+            "kind": "printed"
+          }
+        ]
+      ],
+      "staticHalf": 2,
+      "highlightHalves": [
+        1,
+        2
+      ]
     }
   }
 }
