@@ -122,9 +122,14 @@ pub(crate) use hm_contract::jsfmt::js_to_fixed as to_fixed;
 /// 按 `.0` 升序的稳定排序（同 `sort_by_key(|p| p.0)`：只在前一项**严格**更大时后移，同键保持原序）。手写插入排序，
 /// 只供竞技场高胜场次等小表使用，避免为该元素类型引入通用排序实现。
 pub(crate) fn sort_pairs_by_key<T>(v: &mut [(i64, T)]) {
+    sort_by(v, |a, b| a.0.cmp(&b.0));
+}
+
+/// 小表稳定插入排序：与标准库 `slice::sort_by` 同序，避免在小元素表上单态化 `driftsort`。
+pub(crate) fn sort_by<T>(v: &mut [T], mut cmp: impl FnMut(&T, &T) -> std::cmp::Ordering) {
     for i in 1..v.len() {
         let mut j = i;
-        while j > 0 && v[j - 1].0 > v[j].0 {
+        while j > 0 && cmp(&v[j - 1], &v[j]).is_gt() {
             v.swap(j - 1, j);
             j -= 1;
         }
@@ -258,7 +263,21 @@ pub(crate) fn active_focus_key() -> Option<String> {
     doc.active_element()?.get_attribute("data-focus-key")
 }
 
-/// 下一帧（重建已落到 DOM 之后）把焦点送回带同一 `data-focus-key` 的新节点。
+/// `el.focus({ preventScroll: true })`（`FocusOptions` 不在 web-sys 已开特性里，经 Reflect 调；回退到普通 `focus()`）。
+pub(crate) fn focus_no_scroll(el: &web_sys::HtmlElement) {
+    let opts = js_sys::Object::new();
+    let _ = js_sys::Reflect::set(&opts, &JsValue::from_str("preventScroll"), &JsValue::TRUE);
+    let func = js_sys::Reflect::get(el, &JsValue::from_str("focus"))
+        .ok()
+        .and_then(|f| f.dyn_into::<js_sys::Function>().ok());
+    if let Some(func) = func {
+        let _focused = func.call1(el, &opts);
+    } else {
+        let _focused = el.focus();
+    }
+}
+
+/// 下一帧（重建已落到 DOM 之后）把焦点送回带同一 `data-focus-key` 的新节点（不强拉滚动条）。
 pub(crate) fn refocus_later(key: String) {
     request_animation_frame(move || {
         let found = web_sys::window()
@@ -271,7 +290,7 @@ pub(crate) fn refocus_later(key: String) {
             .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok());
         if let Some(el) = found {
             // 节点已隐藏等情形可能无法聚焦，保持当前焦点。
-            let _focused = el.focus();
+            focus_no_scroll(&el);
         }
     });
 }
@@ -510,18 +529,53 @@ pub(crate) fn curve_chart(
     }
 }
 
+#[inline(never)]
+pub(crate) fn push_json_str(out: &mut String, s: &str) {
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\x08' => out.push_str("\\b"),
+            '\x0c' => out.push_str("\\f"),
+            c if (c as u32) < 0x20 => {
+                use std::fmt::Write;
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
 /// `setTipKv` 的两个属性值：`data-tip-kv` 的 JSON（`JSON.stringify([[k, v], …])`）与降级 `title`
-/// 逐行 k v 组成降级标题；空表不生成属性。
+/// 逐行 k v 组成降级标题；空表不生成属性。手写 JSON 序列化避免悬浮层链入 `serde_json::to_string` 泛型实例。
+#[inline(never)]
 pub(crate) fn tip_kv_attrs(rows: &[(String, String)]) -> Option<(String, String)> {
     if rows.is_empty() {
         return None;
     }
-    let json = serde_json::to_string(rows).unwrap_or_default();
-    let title = rows
-        .iter()
-        .map(|(k, v)| format!("{k} {v}"))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let mut json = String::with_capacity(rows.len() * 24 + 2);
+    let mut title = String::with_capacity(rows.len() * 16);
+    json.push('[');
+    for (idx, (k, v)) in rows.iter().enumerate() {
+        if idx > 0 {
+            json.push(',');
+            title.push('\n');
+        }
+        json.push('[');
+        push_json_str(&mut json, k);
+        json.push(',');
+        push_json_str(&mut json, v);
+        json.push(']');
+        title.push_str(k);
+        title.push(' ');
+        title.push_str(v);
+    }
+    json.push(']');
     Some((json, title))
 }
 

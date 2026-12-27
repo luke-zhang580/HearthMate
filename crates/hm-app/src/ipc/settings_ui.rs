@@ -32,8 +32,90 @@ pub async fn get_settings_ui_schema(
         schema.replays_bytes = Some(hm_data::fs::backup::replays_dir_bytes(
             &ctx.paths().user_data,
         ));
+        schema.counter_keywords = cached_counter_keywords(&ctx).clone();
     }
     Ok(reply)
+}
+
+fn cached_counter_keywords(ctx: &AppContext) -> &'static std::collections::HashMap<String, String> {
+    static KEYWORDS: std::sync::OnceLock<std::collections::HashMap<String, String>> =
+        std::sync::OnceLock::new();
+    KEYWORDS.get_or_init(|| build_counter_keywords(ctx))
+}
+
+fn build_counter_keywords(ctx: &AppContext) -> std::collections::HashMap<String, String> {
+    let bundled = ctx.stores().paths().bundled_data.clone();
+    let snap = ctx.engine().snapshot();
+    counter_keywords_from_bundled(&bundled, snap.rules.as_deref(), snap.cards.as_deref())
+}
+
+/// 从内置规则表与双语卡库快照（及可选实时卡库）聚合各计数器的关联卡名检索词表。
+#[must_use]
+pub fn counter_keywords_from_bundled(
+    bundled: &std::path::Path,
+    rules: Option<&hm_core::rules::RuleSet>,
+    live_cards: Option<&hm_data::cards::CardsDb>,
+) -> std::collections::HashMap<String, String> {
+    use hm_contract::counters::SPECIAL_COUNTER_IDS;
+
+    let owned_rules;
+    let rules = if let Some(r) = rules {
+        r
+    } else {
+        owned_rules = hm_core::rules::RuleSet::load(&bundled.join("rules"));
+        &owned_rules
+    };
+
+    let mut names_by_id: indexmap::IndexMap<String, Vec<String>> = indexmap::IndexMap::new();
+    for locale in ["zhCN", "enUS"] {
+        let gz_path = bundled.join(hm_data::cards::snapshot::cards_snapshot_file_name(locale));
+        let Ok(raw) = std::fs::read(gz_path) else {
+            continue;
+        };
+        let Ok(bytes) = hm_data::net::http_client::gunzip_limited(&raw, 64 * 1024 * 1024) else {
+            continue;
+        };
+        let Ok(text) = String::from_utf8(bytes) else {
+            continue;
+        };
+        let Some(decoded) = hm_data::cards::snapshot::decode_cards_snapshot(&text) else {
+            continue;
+        };
+        for c in decoded.cards {
+            if !c.name.is_empty() {
+                let low = c.name.to_lowercase();
+                let entry = names_by_id.entry(c.id).or_default();
+                if !entry.contains(&low) {
+                    entry.push(low);
+                }
+            }
+        }
+    }
+
+    let mut out = std::collections::HashMap::new();
+    for id in SPECIAL_COUNTER_IDS {
+        let mut terms: indexmap::IndexSet<String> = indexmap::IndexSet::new();
+        for cid in hm_core::tracker::counters::counter_related_card_ids(rules, id) {
+            let base = hm_core::card_id::strip_set_prefix(&cid);
+            for key in [cid.as_str(), base] {
+                if let Some(list) = names_by_id.get(key) {
+                    for n in list {
+                        terms.insert(n.clone());
+                    }
+                }
+                if let Some(live) = live_cards.and_then(|db| db.get_by_alias(key)) {
+                    if !live.name.is_empty() {
+                        terms.insert(live.name.to_lowercase());
+                    }
+                }
+            }
+        }
+        if !terms.is_empty() {
+            let joined: Vec<&str> = terms.iter().map(String::as_str).collect();
+            out.insert(id.as_str().to_owned(), joined.join(" "));
+        }
+    }
+    out
 }
 
 /// 命令体：ACL 自查 + 构建回包（纯函数，单测直接调）。

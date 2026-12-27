@@ -25,6 +25,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 
+pub type ArenaLegendaryBucketsRef = Arc<hm_core::tracker::ArenaBucketReference>;
+
 use indexmap::IndexMap;
 use serde_json::Value;
 
@@ -107,7 +109,9 @@ mod shards;
 
 mod arena;
 pub(crate) use arena::ArenaDraftedCardsInput;
-pub use arena::{arena_package_members, current_arena_hero_class};
+pub use arena::{
+    arena_package_members, current_arena_hero_class, current_arena_hero_power_context,
+};
 
 mod flush;
 #[cfg(test)]
@@ -240,6 +244,8 @@ pub struct ArenaMetaInput {
     pub mode: hm_contract::types::ArenaMode,
     /// 我方职业（`MAGE` 等）；职业分表优先，缺表回退全职业表
     pub hero_class: Option<String>,
+    /// 归一化后的「职业-英雄技能」分表键（如 `mage-hero_08bp`）；命中时优先于职业分表
+    pub power_context: Option<String>,
     /// `cloudStatsEnabled`：关着就不叠（竞技场表来自云端）
     pub cloud_enabled: bool,
 }
@@ -813,6 +819,19 @@ impl Stores {
         &self,
     ) -> Option<Arc<hm_data::cloud::service::ArenaDiscoverSamples>> {
         self.cloud.snapshot().state.arena_discover_samples.clone()
+    }
+
+    pub fn arena_legendary_buckets(
+        &self,
+    ) -> (
+        Option<ArenaLegendaryBucketsRef>,
+        Option<ArenaLegendaryBucketsRef>,
+    ) {
+        let snap = self.cloud.snapshot();
+        (
+            snap.state.arena_legendary_buckets_normal.clone(),
+            snap.state.arena_legendary_buckets_ug.clone(),
+        )
     }
 
     #[cfg(test)]

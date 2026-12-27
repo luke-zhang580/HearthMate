@@ -2,7 +2,8 @@
 
 use hm_contract::types::{
     OnboardStepVM, OnboardToggleVM, OnboardingVM, StatusActionVM, StatusHeroVM, StatusPageGroupVM,
-    StatusPageRowVM, StatusPageVM, StatusSessionMetricVM, StatusSessionVM, StatusToastVM,
+    StatusPageRowVM, StatusPageVM, StatusPreviewVM, StatusSessionMetricVM, StatusSessionVM,
+    StatusToastVM,
 };
 use serde_json::{Error, Value};
 
@@ -16,6 +17,7 @@ struct_readers! {
         req groups: |v| seq_with(v, status_group),
         req hero: status_hero,
         req session: status_session,
+        req preview: status_preview,
         req footer_tip,
         opt restore_toast: status_toast,
     }
@@ -66,6 +68,11 @@ struct_readers! {
         opt value,
     }
 
+    fn status_preview -> StatusPreviewVM {
+        req label_key,
+        req on,
+    }
+
     fn status_toast -> StatusToastVM {
         req id,
         req tone: enums::status_tone,
@@ -79,6 +86,8 @@ struct_readers! {
         req ready,
         req all_done,
         opt ui_mode_pick: enums::ui_mode,
+        req preview_mark_due,
+        req preview_step_value,
         req toggles: |v| seq_with(v, onboard_toggle),
     }
 
@@ -130,6 +139,7 @@ mod tests {
                 OpenAbout,
                 OpenArchetypes,
                 RetryMemoryReader,
+                TogglePreview,
             ]
             .into_iter()
             .map(|kind| StatusActionVM {
@@ -155,8 +165,9 @@ mod tests {
             "metrics":[{"metric":"bgAvg","labelKey":"avg","value":"3.7"},
                 {"metric":"bgTop4","labelKey":"top4","value":null}]});
         page["restoreToast"] = json!({"id":i64::MAX,"tone":"warn","text":text(),"sticky":true});
+        page["preview"] = json!({"labelKey":"btn.overlayPreview.on","on":true});
         let decoded = status_page(&page).unwrap();
-        assert_eq!(decoded.rows[0].actions.len(), 14);
+        assert_eq!(decoded.rows[0].actions.len(), 15);
         assert_eq!(decoded.hero.fixes, decoded.rows[0].actions);
         assert_eq!(decoded.session.metrics[0].value.as_deref(), Some("3.7"));
         assert_eq!(decoded.restore_toast.unwrap().id, i64::MAX);
@@ -168,6 +179,7 @@ mod tests {
         let all_actions = actions();
         for mode in [None, Some(UiMode::default())] {
             let wire = json!({"active":true,"ready":3,"allDone":false,"uiModePick":mode,
+                "previewMarkDue":true,"previewStepValue":i64::MAX,
                 "steps":[
                     {"done":false,"err":true,"loading":false,"text":text(),"action":all_actions[0]},
                     {"done":true,"err":false,"loading":true,"text":text(),"action":null}],

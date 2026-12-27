@@ -1007,6 +1007,7 @@ fn arena_package_hints_attach_only_in_arena_games() {
                 count: 1,
                 premium: None,
                 rarity: None,
+                ..hm_contract::types::OppCardVM::default()
             }],
             ..hm_contract::types::OppVM::default()
         },
@@ -1047,6 +1048,7 @@ fn lookups() -> StoreLookups {
         deck_fingerprint: hm_core::deckstring::deck_list_fingerprint(deck),
         deck_code: deck.map(str::to_owned),
         opp_name: opp.map(str::to_owned),
+        opp_class: None,
         result: result.to_string(),
         game_type: None,
     };
@@ -1184,6 +1186,7 @@ fn deck_record_and_opp_history_skip_deckless_game_types() {
         deck_fingerprint: hm_core::deckstring::deck_list_fingerprint(deck),
         deck_code: deck.map(str::to_owned),
         opp_name: opp.map(str::to_owned),
+        opp_class: None,
         result: result.to_string(),
         game_type: gt.map(str::to_owned),
     };
@@ -1354,7 +1357,8 @@ fn arena_discover_uses_drawn_stats_for_the_match_mode_and_scope() {
         engine.snapshot.game.my_class = Some("PRIEST".into());
         engine.snapshot.game.match_started_at = cloud.arena_patch_start_ms;
         engine.snapshot.discover = Some(discover.clone());
-        let input = super::frame::arena_match_meta(&engine.snapshot.game, &cloud, true).unwrap();
+        let input =
+            super::frame::arena_match_meta(&engine.snapshot.game, &cloud, true, None).unwrap();
         let data = DataPlane {
             arena_discover: super::frame::arena_discover_stats(&cloud, &input, &discover),
             lookups: Arc::clone(&lookups),
@@ -1412,7 +1416,7 @@ fn arena_discover_uses_drawn_stats_for_the_match_mode_and_scope() {
         card.assemble_half = None;
     }
     engine.snapshot.discover = Some(historical_offer.clone());
-    let input = super::frame::arena_match_meta(&engine.snapshot.game, &cloud, true).unwrap();
+    let input = super::frame::arena_match_meta(&engine.snapshot.game, &cloud, true, None).unwrap();
     assert_eq!(input.mode, ArenaMode::Underground);
     let data = DataPlane {
         arena_discover: super::frame::arena_discover_stats(&cloud, &input, &historical_offer),
@@ -2259,7 +2263,7 @@ fn frame_main_projection_view_keeps_only_main_projection_keys() {
 }
 
 /// `overlay` 由帧装配叠上、进热帧——场景 / 本局标识读本帧对局态，阶段标记读设置里的
-/// 本帧卡组，自动展开读普通模式的开关，`extraWindows` 开着时全屏层收起列表面板。
+/// 预览开关与本帧卡组，自动展开读普通模式的开关，`extraWindows` 开着时全屏层收起列表面板。
 #[test]
 fn frame_carries_overlay_vm() {
     use serde_json::json;
@@ -2267,6 +2271,7 @@ fn frame_carries_overlay_vm() {
     let mut c = ctx(dir.path());
     let mut patch = serde_json::Map::new();
     for (key, value) in [
+        ("overlayPreview", json!(true)),
         ("clickThroughLocked", json!(false)),
         ("uiMode", json!("normal")),
         ("showEffects", json!(true)),
@@ -2300,12 +2305,12 @@ fn frame_carries_overlay_vm() {
         ..super::EngineFrameInput::default()
     };
 
-    // 局外仅独立卡组窗显示等待态，普通模式等待场景不自动展开
+    // 局外、预览开着：全屏层与独立卡组窗都进等待态，普通模式等待场景不自动展开
     let hot = build_frame_with(&mut c, engine(false, 0, true), 1, &data).hot_map();
     let ov = &hot["overlay"];
     assert_eq!(ov["scene"], json!("wait"), "{ov}");
     assert_eq!(ov["matchKey"], json!("1700000000000|0"), "{ov}");
-    assert!(ov.get("phase").is_none(), "{ov}");
+    assert_eq!(ov["phase"], json!("waiting"), "{ov}");
     assert_eq!(ov["solo"]["deckPhase"], json!("waiting"), "{ov}");
     assert_eq!(ov["panels"]["deck"], json!(true), "{ov}");
     assert_eq!(ov["autoExpand"], json!([]), "{ov}");
@@ -2329,16 +2334,31 @@ fn frame_carries_overlay_vm() {
         "{ov}"
     );
 
-    // 后台时两侧面板都隐藏，回到游戏后恢复。
+    // 炉石切到后台时：预览模式开着仍保持可见；关掉预览且失焦隐藏开启时隐藏，回到前台或关失焦隐藏后恢复。
     c.hs_window_vm = Some(hm_contract::types::HsWindowVM {
         foreground: Some(false),
         ..Default::default()
     });
     let hot = build_frame_with(&mut c, engine(true, 4, true), 3, &data).hot_map();
+    assert_eq!(hot["overlay"]["panels"]["deck"], json!(true));
+    assert_eq!(hot["overlay"]["panels"]["opp"], json!(true));
+    let mut no_preview = serde_json::Map::new();
+    no_preview.insert("overlayPreview".to_string(), json!(false));
+    c.settings.set(&no_preview).expect("写盘");
+    let hot = build_frame_with(&mut c, engine(true, 4, true), 4, &data).hot_map();
     assert_eq!(hot["overlay"]["panels"]["deck"], json!(false));
     assert_eq!(hot["overlay"]["panels"]["opp"], json!(false));
+    let mut keep_unfocused = serde_json::Map::new();
+    keep_unfocused.insert("overlayHideWhenUnfocused".to_string(), json!(false));
+    c.settings.set(&keep_unfocused).expect("写盘");
+    let hot = build_frame_with(&mut c, engine(true, 4, true), 5, &data).hot_map();
+    assert_eq!(hot["overlay"]["panels"]["deck"], json!(true));
+    assert_eq!(hot["overlay"]["panels"]["opp"], json!(true));
+    let mut restore_hide = serde_json::Map::new();
+    restore_hide.insert("overlayHideWhenUnfocused".to_string(), json!(true));
+    c.settings.set(&restore_hide).expect("写盘");
     c.hs_window_vm.as_mut().unwrap().foreground = Some(true);
-    let hot = build_frame_with(&mut c, engine(true, 4, true), 4, &data).hot_map();
+    let hot = build_frame_with(&mut c, engine(true, 4, true), 6, &data).hot_map();
     assert_eq!(hot["overlay"]["panels"]["deck"], json!(true));
     assert_eq!(hot["overlay"]["panels"]["opp"], json!(true));
 
@@ -2437,11 +2457,30 @@ fn frame_carries_mulligan_stage() {
     assert_eq!(c3["keepText"], json!({}), "{c3}");
     assert!(c3.get("tip").is_none(), "{c3}");
 
-    // 已离开换牌（MAIN_*）：门关着，不带舞台
+    // 已离开换牌（MAIN_*）：无驻留起手快照时门关着，不带舞台；带上引擎驻留起手快照则继续产出供驻留期切切片
     let hot = build_frame_with(&mut c, engine(false), 2, &data).hot_map();
     let ov = &hot["overlay"];
     assert_eq!(ov["panels"]["mulliganStage"], json!(false), "{ov}");
     assert!(ov.get("mulligan").is_none(), "{ov}");
+
+    let linger_input = super::EngineFrameInput {
+        mulligan_linger_hand: Some(vec![
+            lite("A1", "甲", 1, Some(1)),
+            lite("B2", "乙", 2, Some(2)),
+            lite("C3", "丙", 3, Some(3)),
+        ]),
+        ..engine(false)
+    };
+    let hot = build_frame_with(&mut c, linger_input, 20, &data).hot_map();
+    let ov = &hot["overlay"];
+    assert_eq!(ov["panels"]["mulliganStage"], json!(false), "{ov}");
+    let linger_ids: Vec<&str> = ov["mulligan"]["cards"]
+        .as_array()
+        .expect("驻留期继续携带留牌舞台评分")
+        .iter()
+        .filter_map(|c| c["cardId"].as_str())
+        .collect();
+    assert_eq!(linger_ids, ["A1", "B2", "C3"]);
 
     // 引擎带出的牌桌状态是门——调度中但牌桌还没淡入，不带舞台
     use hm_core::overlay_vm::ClientTable;
@@ -2654,15 +2693,18 @@ fn arena_mulligan_uses_its_mode_and_opponent_sample() {
             16957,
         ),
     ] {
+        let hand_ids: Vec<String> = hand.iter().map(|c| c.card_id.clone()).collect();
         let arena_mulligan = super::frame::arena_mulligan_stats(
             &cloud,
             &crate::stores::ArenaMetaInput {
                 mode,
                 hero_class: Some("PRIEST".into()),
+                power_context: None,
                 cloud_enabled: true,
             },
             &opp,
-            &hand,
+            &hand_ids,
+            hm_contract::types::MulliganOppFilter::Current,
         );
         let data = DataPlane {
             arena_mulligan,
@@ -2679,7 +2721,7 @@ fn arena_mulligan_uses_its_mode_and_opponent_sample() {
         };
         snapshot.game.game_type = Some(game_type.to_string());
         snapshot.overlay.as_mut().unwrap().panels.mulligan_stage = true;
-        super::frame::attach_mulligan_stage(&mut snapshot, &data);
+        super::frame::attach_mulligan_stage(&mut snapshot, None, &serde_json::Value::Null, &data);
         let stage = snapshot.overlay.unwrap().mulligan.unwrap();
         assert!(stage.miss.is_none());
         assert_eq!(stage.cards[index].keep_text, UiText::raw(keep));
@@ -2707,15 +2749,18 @@ fn arena_mulligan_uses_its_mode_and_opponent_sample() {
         );
     }
     cloud.arena_class_ug_time = "past-3".into();
+    let hand_ids: Vec<String> = hand.iter().map(|c| c.card_id.clone()).collect();
     let stats = super::frame::arena_mulligan_stats(
         &cloud,
         &crate::stores::ArenaMetaInput {
             mode: ArenaMode::Underground,
             hero_class: Some("PRIEST".into()),
+            power_context: None,
             cloud_enabled: true,
         },
         &opp,
-        &hand,
+        &hand_ids,
+        hm_contract::types::MulliganOppFilter::Current,
     )
     .unwrap();
     assert!(stats["BE_327"].baseline.is_none());
@@ -2733,6 +2778,7 @@ fn overlay_flags_follow_factory_settings() {
         super::overlay_flags_of(&c.settings),
         hm_core::overlay_vm::OverlayFlags {
             overlay_enabled: d.overlay_enabled,
+            overlay_preview: d.overlay_preview,
             extra_windows: d.extra_windows,
             expert: d.ui_mode == hm_contract::types::UiMode::Expert,
             click_through_locked: d.click_through_locked,
@@ -4082,6 +4128,189 @@ fn fresh_install_lang_follows_os_locale_existing_file_untouched() {
         existing.text("lang"),
         "en-US",
         "已有设置文件时，系统 locale 再怎么变都不该覆盖用户已保存的语言"
+    );
+}
+
+#[test]
+fn r12_p4_arena_mulligan_omits_personal_pill_and_clamps_to_community() {
+    use hm_contract::types::{AppState, CardLiteVM, DeckVM, MetaStatEntry};
+    use hm_core::overlay_stage::ArenaMulliganStageStat;
+
+    let hand = vec![
+        CardLiteVM {
+            card_id: "CS2_029".into(),
+            name: "火球术".into(),
+            cost: 4,
+            pos: Some(1),
+            ..CardLiteVM::default()
+        },
+        CardLiteVM {
+            card_id: "CS2_023".into(),
+            name: "奥术智慧".into(),
+            cost: 3,
+            pos: Some(2),
+            ..CardLiteVM::default()
+        },
+        CardLiteVM {
+            card_id: "CS2_033".into(),
+            name: "水元素".into(),
+            cost: 4,
+            pos: Some(3),
+            ..CardLiteVM::default()
+        },
+    ];
+    let mut arena_stats = indexmap::IndexMap::new();
+    arena_stats.insert(
+        "CS2_029".into(),
+        ArenaMulliganStageStat {
+            entry: MetaStatEntry {
+                mull_keep: Some(64.0),
+                mull_keep_n: Some(1500),
+                mull_wr: Some(58.0),
+                ..MetaStatEntry::default()
+            },
+            source: hm_contract::presentation::UiText::raw("arena"),
+            baseline: Some((52.0, 20000)),
+        },
+    );
+    let data = DataPlane {
+        arena_mulligan: Some(arena_stats),
+        ..DataPlane::default()
+    };
+    let mut snapshot = AppState {
+        deck: Some(DeckVM {
+            mulligan_hand: Some(hand),
+            ..DeckVM::default()
+        }),
+        overlay: Some(hm_contract::overlay::OverlayVM::default()),
+        ..AppState::default()
+    };
+    snapshot.game.game_type = Some("GT_ARENA".into());
+    snapshot.overlay.as_mut().unwrap().panels.mulligan_stage = true;
+    // 即便构筑遗留了 mulliganDataSource = "personal"，竞技场也必须钳回社区并隐藏来源胶囊
+    let settings = serde_json::json!({ "mulliganDataSource": "personal" });
+    super::frame::attach_mulligan_stage(&mut snapshot, None, &settings, &data);
+    let stage = snapshot.overlay.unwrap().mulligan.expect("arena mulligan");
+    assert!(
+        !stage
+            .filters
+            .iter()
+            .any(|p| p.setting_key == "mulliganDataSource"),
+        "竞技场留牌顶栏不得暴露个人数据来源胶囊：{:?}",
+        stage.filters
+    );
+    assert_eq!(stage.cards[0].keep_pct, Some(64.0));
+}
+
+#[test]
+fn r14_d4_01_arena_mulligan_data_plane_collects_from_linger_hand_and_unbound_deck() {
+    use hm_contract::types::{CardLiteVM, DeckVM, GameVM, HsVM};
+    use hm_data::cloud::parse::{parse_arena_card_stats, parse_arena_class_stats};
+    use serde_json::json;
+    use std::sync::Arc;
+    let dir = tempfile::tempdir().expect("临时目录");
+    let app = crate::context::test_context(dir.path());
+    let mage_cards = Arc::new(parse_arena_card_stats(
+        &json!({"stats": [{
+            "cardId": "CS2_029",
+            "stats": {
+                "drawnBeforeMulligan": 800,
+                "keptInMulligan": 544,
+                "inHandAfterMulligan": 800,
+                "inHandAfterMulliganThenWin": 488
+            }
+        }]}),
+        None,
+    ));
+    let mage_baseline = Arc::new(parse_arena_class_stats(&json!({"stats": [{
+        "playerClass": "mage",
+        "totalGames": 10000,
+        "totalsWins": 5100,
+        "matchups": []
+    }]})));
+    app.stores().with_cloud_state_mut_for_test(|st| {
+        st.arena_by_class_normal.insert("mage".into(), mage_cards);
+        st.arena_class_normal = Some(mage_baseline);
+        st.arena_class_normal_time = "last-patch".into();
+        st.arena_class_time_slice = "last-patch".into();
+    });
+    let hand = vec![
+        CardLiteVM {
+            card_id: "CS2_029".into(),
+            name: "火球术".into(),
+            cost: 4,
+            pos: Some(1),
+            ..CardLiteVM::default()
+        },
+        CardLiteVM {
+            card_id: "CS2_023".into(),
+            name: "奥术智慧".into(),
+            cost: 3,
+            pos: Some(2),
+            ..CardLiteVM::default()
+        },
+        CardLiteVM {
+            card_id: "CS2_033".into(),
+            name: "水元素".into(),
+            cost: 4,
+            pos: Some(3),
+            ..CardLiteVM::default()
+        },
+    ];
+    // 1. 竞技场 Turn 2+ persist 模式：deck.mulligan_hand 已为 None，但 engine.mulligan_linger_hand 存在
+    let engine_t2 = super::EngineFrameInput {
+        snapshot: hm_contract::types::AppState {
+            game: GameVM {
+                in_game: true,
+                turn: 3,
+                during_mulligan: Some(false),
+                game_type: Some("GT_ARENA".into()),
+                my_class: Some("MAGE".into()),
+                ..GameVM::default()
+            },
+            deck: Some(DeckVM {
+                mulligan_hand: None,
+                ..DeckVM::default()
+            }),
+            hs: HsVM::default(),
+            ..hm_contract::types::AppState::default()
+        },
+        mulligan_linger_hand: Some(hand.clone()),
+        ..super::EngineFrameInput::default()
+    };
+    let data_t2 = DataPlane::collect(&app, &engine_t2);
+    assert!(
+        data_t2
+            .arena_mulligan
+            .as_ref()
+            .is_some_and(|m| m.contains_key("CS2_029")),
+        "竞技场 Turn 2+ persist 必须经 mulligan_linger_hand 查到 arena_mulligan，而非落空报 mullMissArenaCloud"
+    );
+
+    // 2. 竞技场未绑卡组（deck == None）但已有起手驻留快照
+    let engine_unbound = super::EngineFrameInput {
+        snapshot: hm_contract::types::AppState {
+            game: GameVM {
+                in_game: true,
+                turn: 1,
+                during_mulligan: Some(false),
+                game_type: Some("GT_ARENA".into()),
+                my_class: Some("MAGE".into()),
+                ..GameVM::default()
+            },
+            deck: None,
+            ..hm_contract::types::AppState::default()
+        },
+        mulligan_linger_hand: Some(hand),
+        ..super::EngineFrameInput::default()
+    };
+    let data_unbound = DataPlane::collect(&app, &engine_unbound);
+    assert!(
+        data_unbound
+            .arena_mulligan
+            .as_ref()
+            .is_some_and(|m| m.contains_key("CS2_029")),
+        "竞技场未绑卡组时也必须能收集 arena_mulligan"
     );
 }
 include!("app/h160_replay_export.rs");

@@ -41,7 +41,7 @@ pub(crate) use self::actions::open_logs_dir;
 pub(crate) use self::model::masked_http_overlay_url;
 pub(crate) use self::sidebar::sidebar_status;
 
-use self::actions::{export_diagnostics, open_logs, refresh_cards};
+use self::actions::{export_diagnostics, open_logs, refresh_cards, toggle_preview};
 use self::model::{HeroSlot, HeroStatic};
 use super::matches::MatchesSessionCard;
 use super::{icon, lang_or_default, onboarding};
@@ -463,6 +463,45 @@ fn group_view(
 
 /* ───────────────────────── 结论条 ───────────────────────── */
 
+/// 页头「预览」按钮（`#btn-preview`）：开关态 / 文案 / 主次样式 / 图标都在按钮内就地更新，点它翻转预览后焦点
+/// 留在按钮上。预览开着是次要样式；首帧前（键为空）不出。
+fn preview_button(env: Env, on: Memo<bool>, label_key: Memo<String>) -> impl IntoView {
+    let tr = env.ctx.tr;
+    let label = move || {
+        label_key.with(|k| {
+            if k.is_empty() {
+                String::new()
+            } else {
+                tr.get(k)
+            }
+        })
+    };
+    let pressed = move || {
+        label_key.with(|k| (!k.is_empty()).then(|| if on.get() { "true" } else { "false" }))
+    };
+    let play_icon = move || if on.get() { "#i-eye-off" } else { "#i-play" };
+    let busy = env.preview_busy;
+    view! {
+        <button
+            type="button"
+            id="btn-preview"
+            class="btn"
+            class:primary=move || !on.get()
+            class:secondary=move || on.get()
+            class:hidden=move || label_key.with(String::is_empty)
+            class:is-loading=move || busy.get()
+            disabled=move || busy.get()
+            aria-pressed=pressed
+            on:click=move |_| toggle_preview(env)
+        >
+            <svg class="ic" aria-hidden="true">
+                <use href=play_icon></use>
+            </svg>
+            <span>{label}</span>
+        </button>
+    }
+}
+
 fn static_button(
     env: Env,
     which: HeroStatic,
@@ -546,11 +585,28 @@ fn close_details(ev: &web_sys::MouseEvent) {
 fn hero(env: Env, page: PageMemo, lang: Memo<String>) -> impl IntoView {
     let tr = env.ctx.tr;
     let tone = Memo::new(move |_| page.with(|p| p.as_ref().map(|p| p.hero.tone)));
+    // 「就绪 n / 5」与侧栏进度条同一口径（含本会话「开过又关掉预览」那一步）
+    let ready = Memo::new(move |_| {
+        env.ctx.state.with(|s| {
+            let s = s.as_deref()?;
+            let ob = &s.status.as_ref()?.onboarding;
+            Some(onboarding::session_ready(
+                ob.ready,
+                onboarding::preview_step_done(ob),
+                s.settings.overlay_preview,
+            ))
+        })
+    });
     let lead = Memo::new(move |_| {
         let lang = lang.get();
         page.with(|p| {
             p.as_ref()
-                .map(|p| ui_text::render(tr, &p.hero.lead, &lang))
+                .map(|p| {
+                    let journey = ready
+                        .get()
+                        .and_then(|n| model::journey_lead(&p.hero.lead, n));
+                    ui_text::render(tr, journey.as_ref().unwrap_or(&p.hero.lead), &lang)
+                })
                 .unwrap_or_default()
         })
     });
@@ -730,6 +786,17 @@ pub fn StatusPage() -> impl IntoView {
                 .unwrap_or_default()
         })
     });
+    // 首帧前键为空（预览按钮不出）
+    let preview = (
+        Memo::new(move |_| page.with(|p| p.as_ref().is_some_and(|p| p.preview.on))),
+        Memo::new(move |_| {
+            page.with(|p| {
+                p.as_ref()
+                    .map(|p| p.preview.label_key.clone())
+                    .unwrap_or_default()
+            })
+        }),
+    );
     let open = home::system_open(kind);
     let last = home::last_match(ctx);
     let http = http_overlay_url(ctx);
@@ -750,6 +817,7 @@ pub fn StatusPage() -> impl IntoView {
                     <h1 data-i18n="status.title">{tr.t("status.title")}</h1>
                     <span class="hint">{move || home::today_text(&lang.get())}</span>
                 </div>
+                <div class="page-tools">{preview_button(env, preview.0, preview.1)}</div>
             </div>
             // 首启引导完成前始终置顶
             {onboarding::onboard_card(env, lang)}

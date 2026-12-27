@@ -808,6 +808,9 @@ impl AppContext {
     pub fn replace_i18n(&self, i18n: I18n) {
         self.settings.replace_i18n(i18n);
     }
+    pub fn note_real_game(&self, in_game: bool) -> bool {
+        self.settings.note_real_game(in_game)
+    }
     #[cfg(test)]
     pub(crate) fn with_settings_mut<R>(
         &self,

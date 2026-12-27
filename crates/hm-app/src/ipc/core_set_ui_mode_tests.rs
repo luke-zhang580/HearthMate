@@ -43,7 +43,7 @@ fn parse_set_ui_mode_rejects_bad_shapes() {
 }
 
 /// 端到端：设置页切专家 → 12 个模块全开、计数器抬成 always、`mode` 快照含旧值；再从首启切回普通（引导未完成）→
-/// 四项模块关、计数器全 auto、`onboardingModeSelected` 记录已选档。
+/// 四项模块关、计数器全 auto、`onboardingStep` 只点亮第 5 步那一位。
 #[test]
 fn write_ui_mode_applies_the_ts_patch_atomically() {
     let dir = tempfile::tempdir().expect("临时目录");
@@ -75,9 +75,9 @@ fn write_ui_mode_applies_the_ts_patch_atomically() {
     .expect("快照是 JSON");
     assert_eq!(snapshot["mode"]["uiMode"], json!("normal"));
     assert_eq!(snapshot["mode"]["showEffects"], json!(false));
-    // 首启第 4 步（引导未完成）切回普通
+    // 首启第 5 步（引导未完成）切回普通
     ctx.write_settings(
-        json!({ "onboardingDone": false, "onboardingModeSelected": false })
+        json!({ "onboardingDone": false, "onboardingStep": 4 })
             .as_object()
             .expect("对象"),
     )
@@ -92,9 +92,9 @@ fn write_ui_mode_applies_the_ts_patch_atomically() {
     drop(w);
     assert_eq!(read("uiMode"), Some(json!("normal")));
     assert_eq!(
-        read("onboardingModeSelected"),
-        Some(json!(true)),
-        "首启保存已选档"
+        read("onboardingStep"),
+        Some(json!(5)),
+        "预览位保留 + 选档位"
     );
     assert_eq!(read("showEffects"), Some(json!(false)));
     assert_eq!(
@@ -190,6 +190,7 @@ fn pending_counter_layer_survives_a_reordered_set_setting() {
             mode: UiMode::Expert,
             source: UiModeSource::Settings,
             pending_counter_modes: pending,
+            ..SetUiModeRequest::default()
         };
         let w = write_ui_mode(&ctx, &expert, seq_mode);
         assert!(matches!(w.saved, Ok(true)), "{:?}", w.saved);

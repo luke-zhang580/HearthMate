@@ -12,7 +12,7 @@
 //! [`crate::settings_rules::default_settings_map`]。表驱动测试另把期望值逐项写死对拍，任何一边改了都红；
 //! `SETTING_SCHEMA` 的每个键在这里**恰好一行**或登记在 [`HIDDEN_SETTING_KEYS`]。
 //!
-//! 设置页里不是「行」的块（外观组的预设画廊 / 高级 JSON 折叠 / 「恢复全部」，悬浮层组的「复位布局」，
+//! 设置页里不是「行」的块（外观组的预览 / 预设画廊 / 高级 JSON 折叠 / 「恢复全部」，悬浮层组的「复位布局」，
 //! 计数器表，系统组的「重看引导 / 恢复上一个」与 `settings.hint1`，主播组的浏览器源地址与复制 / 轮换，
 //! 数据组的「清空战绩」与备份说明折叠）不进本表，由 hm-ui 照 index.html 手写；其中挂依赖类的
 //! （浏览器源两块挂 `dep-http`）用同一份 `deps_on` 判定。
@@ -173,9 +173,10 @@ const D_STREAMER: &str = "dep-streamer";
 const D_PROXY_MANUAL: &str = "dep-proxy-manual";
 const D_SKIN_COLOR: &str = "dep-skin-color";
 const D_SKIN_IMAGE: &str = "dep-skin-image";
+const D_COUNTERS: &str = "dep-counters";
 
 /// 依赖规则：`(id, 键, 等于)`，`等于` 缺省 = 布尔键为真。
-pub const DEP_RULES: [(&str, &str, Option<&str>); 12] = [
+pub const DEP_RULES: [(&str, &str, Option<&str>); 13] = [
     (D_OVERLAY, "overlayEnabled", None),
     (D_OBS, "obsEnabled", None),
     (D_TWITCH, "twitchEnabled", None),
@@ -192,6 +193,7 @@ pub const DEP_RULES: [(&str, &str, Option<&str>); 12] = [
     // 背景两组：纯色 / 底图各自的子项
     (D_SKIN_COLOR, "skinBgMode", Some("color")),
     (D_SKIN_IMAGE, "skinBgMode", Some("image")),
+    (D_COUNTERS, "showCounters", None),
 ];
 
 /* ─────────────────────────────── 选项文案 ─────────────────────────────── */
@@ -200,6 +202,16 @@ const SKIN_BASE: &[(&str, &str)] = &[
     ("dark", "skin.baseDark"),
     ("light", "skin.baseLight"),
     ("auto", "skin.baseAuto"),
+];
+const OPP_ARENA_LEGENDARY_BUCKETS: &[(&str, &str)] = &[
+    ("collapsed", "settings.oppArenaLegendaryBuckets.collapsed"),
+    ("expanded", "settings.oppArenaLegendaryBuckets.expanded"),
+    ("off", "settings.oppArenaLegendaryBuckets.off"),
+];
+const COUNTERS_LAYOUT: &[(&str, &str)] = &[
+    ("panel", "settings.countersLayoutPanel"),
+    ("hub", "settings.countersLayoutHub"),
+    ("both", "settings.countersLayoutBoth"),
 ];
 const SKIN_BG_MODE: &[(&str, &str)] = &[("color", "skin.color"), ("image", "skin.image")];
 const SKIN_BG_FIT: &[(&str, &str)] = &[
@@ -668,6 +680,33 @@ const ROWS: &[RowDef] = &[
         ..BASE
     },
     RowDef {
+        id: "set-overlay-counters-layout",
+        key: Some("overlayCountersLayout"),
+        group: SettingGroup::Modules,
+        label_key: Some("settings.overlayCountersLayout"),
+        hint_key: Some("settings.overlayCountersLayoutHint"),
+        hint_class: Some("hint"),
+        deps: &[D_OVERLAY, D_COUNTERS],
+        tag: SettingRowTag::Div,
+        control: Ctl::Seg(COUNTERS_LAYOUT),
+        ..BASE
+    },
+    RowDef {
+        id: "set-overlay-counters-hub-scale",
+        key: Some("overlayCountersHubScale"),
+        group: SettingGroup::Modules,
+        label_key: Some("settings.overlayCountersHubScale"),
+        hint_key: Some("settings.overlayCountersHubScaleHint"),
+        hint_class: Some("hint"),
+        deps: &[D_OVERLAY, D_COUNTERS],
+        tag: SettingRowTag::Div,
+        control: Ctl::Range {
+            step: 0.05,
+            unit: None,
+        },
+        ..BASE
+    },
+    RowDef {
         id: "set-show-grave",
         key: Some("showGrave"),
         group: SettingGroup::Modules,
@@ -746,6 +785,18 @@ const ROWS: &[RowDef] = &[
         ..BASE
     },
     RowDef {
+        id: "set-opp-show-arena-legendary-buckets",
+        key: Some("oppShowArenaLegendaryBuckets"),
+        group: SettingGroup::Modules,
+        tag: SettingRowTag::Div,
+        label_key: Some("settings.oppShowArenaLegendaryBuckets"),
+        hint_key: Some("settings.oppShowArenaLegendaryBucketsHint"),
+        hint_class: Some("hint"),
+        deps: &[D_OVERLAY],
+        control: Ctl::Seg(OPP_ARENA_LEGENDARY_BUCKETS),
+        ..BASE
+    },
+    RowDef {
         id: "set-overlay-show-drawn",
         key: Some("overlayShowDrawn"),
         group: SettingGroup::Modules,
@@ -761,6 +812,73 @@ const ROWS: &[RowDef] = &[
         group: SettingGroup::Modules,
         label_key: Some("settings.overlayDrawOdds"),
         hint_key: Some("settings.overlayDrawOddsHint"),
+        hint_class: Some("hint"),
+        deps: &[D_OVERLAY],
+        ..BASE
+    },
+    RowDef {
+        id: "set-mulligan-linger",
+        key: Some("mulliganLingerMode"),
+        group: SettingGroup::Modules,
+        tag: SettingRowTag::Div,
+        label_key: Some("settings.mulliganLingerMode"),
+        hint_key: Some("settings.mulliganLingerModeHint"),
+        hint_class: Some("hint"),
+        deps: &[D_OVERLAY],
+        control: Ctl::Seg(&[
+            ("off", "settings.mulliganLinger.off"),
+            ("5", "settings.mulliganLinger.5"),
+            ("10", "settings.mulliganLinger.10"),
+            ("persist", "settings.mulliganLinger.persist"),
+        ]),
+        ..BASE
+    },
+    RowDef {
+        id: "set-arena-show-current-options",
+        key: Some("arenaShowCurrentOptions"),
+        group: SettingGroup::Modules,
+        label_key: Some("settings.arenaShowCurrentOptions"),
+        hint_key: Some("settings.arenaShowCurrentOptionsHint"),
+        hint_class: Some("hint"),
+        deps: &[D_OVERLAY],
+        ..BASE
+    },
+    RowDef {
+        id: "set-show-board-play-order",
+        key: Some("showBoardPlayOrder"),
+        group: SettingGroup::Modules,
+        label_key: Some("settings.showBoardPlayOrder"),
+        hint_key: Some("settings.showBoardPlayOrderHint"),
+        hint_class: Some("hint"),
+        deps: &[D_OVERLAY],
+        ..BASE
+    },
+    RowDef {
+        id: "set-overlay-show-stats-change",
+        key: Some("overlayShowStatsChange"),
+        group: SettingGroup::Modules,
+        label_key: Some("settings.overlayShowStatsChange"),
+        hint_key: Some("settings.overlayShowStatsChangeHint"),
+        hint_class: Some("hint"),
+        deps: &[D_OVERLAY],
+        ..BASE
+    },
+    RowDef {
+        id: "set-overlay-show-plagues-on-top",
+        key: Some("overlayShowPlaguesOnTop"),
+        group: SettingGroup::Modules,
+        label_key: Some("settings.overlayShowPlaguesOnTop"),
+        hint_key: Some("settings.overlayShowPlaguesOnTopHint"),
+        hint_class: Some("hint"),
+        deps: &[D_OVERLAY],
+        ..BASE
+    },
+    RowDef {
+        id: "set-sort-hand-by-zone-order",
+        key: Some("sortHandByZoneOrder"),
+        group: SettingGroup::Modules,
+        label_key: Some("settings.sortHandByZoneOrder"),
+        hint_key: Some("settings.sortHandByZoneOrderHint"),
         hint_class: Some("hint"),
         deps: &[D_OVERLAY],
         ..BASE
@@ -968,7 +1086,7 @@ const ROWS: &[RowDef] = &[
         label_key: Some("settings.memoryReader"),
         hint_key: Some("settings.memoryReaderHint"),
         hint_tip_key: Some("settings.memoryReaderHintMore"),
-        badge_key: None,
+        badge_key: Some("settings.experimental"),
         keywords_key: Some("settings.memoryReader.keywords"),
         mode: SettingRowMode::Both,
         ..BASE
@@ -1220,9 +1338,14 @@ pub const NORMAL_ORDER: [&str; 20] = [
     "set-ui-mode",
 ];
 
-/// 「显示内容」简洁档打开的键（墓地 / 战棋面板 / 对手手牌标记两档都显示）。
+/// 「显示内容」简洁档打开的键（墓地 / 战棋面板 / 对手手牌标记 / 战场登场序两档都显示）。
 /// 「标准」档与档位键全集不在这里：取 `ui_mode::ui_mode_show_patch(normal)`（专家切普通后必然落在「标准」）。
-const DETAIL_LITE_ON: [&str; 3] = ["showGrave", "showBgPanel", "showOppHandMarkers"];
+const DETAIL_LITE_ON: [&str; 4] = [
+    "showGrave",
+    "showBgPanel",
+    "showOppHandMarkers",
+    "showBoardPlayOrder",
+];
 
 /// 只在专家模式露出、却在普通模式照常生效的高影响设置：`(键, 设置行锚点)`。
 /// 出厂值不抄，取 `AppSettings::default()`。
@@ -1249,7 +1372,7 @@ pub const EXPERT_ACTIVE: [(&str, &str); 15] = [
 pub enum HiddenReason {
     /// 悬浮层 / 独立窗几何：拖动写回，「复位悬浮层布局」整组复位
     Geometry,
-    /// 由通用行以外的界面写：计数器三态表、皮肤预设画廊与高级 JSON、战棋面板置顶
+    /// 由通用行以外的界面写：计数器三态表、皮肤预设画廊与高级 JSON、状态页「预览悬浮层」、战棋面板置顶
     OtherSurface,
     /// 宿主 / 流程内部状态：首启步骤、版本水位、「恢复上一个」快照、提示计数
     Internal,
@@ -1258,8 +1381,13 @@ pub enum HiddenReason {
 }
 
 /// 没有设置行的 `SETTING_SCHEMA` 键（表驱动测试：每个键恰好一行或在这里登记）。
-pub const HIDDEN_SETTING_KEYS: [(&str, HiddenReason); 34] = [
+pub const HIDDEN_SETTING_KEYS: [(&str, HiddenReason); 42] = [
+    ("overlayPreview", HiddenReason::OtherSurface),
     ("counterModes", HiddenReason::OtherSurface),
+    ("assemblePoolSort", HiddenReason::OtherSurface),
+    ("mulliganCoinFilter", HiddenReason::OtherSurface),
+    ("mulliganOppFilter", HiddenReason::OtherSurface),
+    ("mulliganDataSource", HiddenReason::OtherSurface),
     ("overlayPosDeck", HiddenReason::Geometry),
     ("overlayPosOpp", HiddenReason::Geometry),
     ("overlayPosBg", HiddenReason::Geometry),
@@ -1267,6 +1395,9 @@ pub const HIDDEN_SETTING_KEYS: [(&str, HiddenReason); 34] = [
     ("overlayPosArenaDeck", HiddenReason::Geometry),
     ("overlayPosMulligan", HiddenReason::Geometry),
     ("overlayPosOppHandMarkers", HiddenReason::Geometry),
+    ("overlayPosCountersHub", HiddenReason::Geometry),
+    ("overlayPosSecretCands", HiddenReason::Geometry),
+    ("overlayPosDiscover", HiddenReason::Geometry),
     ("overlaySizeDeck", HiddenReason::Geometry),
     ("overlaySizeOpp", HiddenReason::Geometry),
     ("extraWinDeckBounds", HiddenReason::Geometry),
@@ -1280,7 +1411,7 @@ pub const HIDDEN_SETTING_KEYS: [(&str, HiddenReason); 34] = [
     ("skinPreset", HiddenReason::OtherSurface),
     ("skinAdvancedJson", HiddenReason::OtherSurface),
     ("onboardingDone", HiddenReason::Internal),
-    ("onboardingModeSelected", HiddenReason::Internal),
+    ("onboardingStep", HiddenReason::Internal),
     ("prevSettingsSnapshot", HiddenReason::Internal),
     ("overlayHintsSeen", HiddenReason::Internal),
     ("lastSeenVersion", HiddenReason::Internal),
@@ -1330,8 +1461,9 @@ pub fn settings_ui_schema() -> SettingsUiSchema {
             })
             .collect(),
         normal_order: NORMAL_ORDER.iter().copied().map(s).collect(),
-        // 回放目录体积不是静态元数据：`get-settings-ui-schema` 命令回包时现场填（hm-app `ipc::settings_ui`）
+        // 回放目录体积与双语关联卡名关键词不是静态元数据：`get-settings-ui-schema` 命令回包时现场填（hm-app `ipc::settings_ui`）
         replays_bytes: None,
+        counter_keywords: Default::default(),
     }
 }
 

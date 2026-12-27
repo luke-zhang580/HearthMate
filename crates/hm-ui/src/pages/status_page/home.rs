@@ -10,15 +10,17 @@ use hm_contract::ipc::MatchPageRow;
 use hm_contract::types::{DeckSource, StatusHealthKind};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use serde_json::{json, Value};
 
-use super::actions::{export_diagnostics, open_logs, refresh_cards, Env};
+use super::actions::{export_diagnostics, open_logs, refresh_cards, write_setting, Env};
 use crate::app::{activate, AppCtx, MainCard, MainState, Tab};
 use crate::bridge;
 use crate::feedback::{toast, ToastKind};
 use crate::i18n::Tr;
 use crate::pages::matches::{latest_rows, match_cells, open_match};
 use crate::pages::{
-    chip, display_deck_name, fmt_time, icon, js_num, js_options, klass_tile, mini_curve, t_enum,
+    chip, display_deck_name, fmt_time, go_settings, icon, js_num, js_options, klass_tile,
+    mini_curve, t_enum,
 };
 
 /// 对局读取失败后的重试间隔。
@@ -30,6 +32,21 @@ pub(super) const EXPORT_DIAGNOSTICS_ID: &str = "home-export-diagnostics";
 pub(super) fn today_text(lang: &str) -> String {
     let opts = js_options(&[("month", "long"), ("day", "numeric"), ("weekday", "short")]);
     String::from(js_sys::Date::new_0().to_locale_date_string(lang, &opts))
+}
+
+/// 悬浮层是否锁定（设置表里的 `clickThroughLocked`；首帧前按未锁定）。
+pub(super) fn overlay_locked(s: &MainState) -> bool {
+    s.settings_json
+        .get("clickThroughLocked")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// 翻转悬浮层锁定；写失败由 [`write_setting`] 报 toast。
+pub(super) fn toggle_lock(tr: Tr, locked: bool) {
+    spawn_local(async move {
+        let _saved = write_setting(tr, json!({ "clickThroughLocked": !locked })).await;
+    });
 }
 
 /// 卡片抬头：标题 + 右侧跳到 `tab`。
@@ -338,26 +355,34 @@ enum Quick {
     Refresh,
     Logs,
     Diag,
+    OverlaySettings,
 }
 
 fn action(env: Env, logs_busy: RwSignal<bool>, which: Quick) -> impl IntoView {
     let tr = env.ctx.tr;
     let (id, href, key, busy) = match which {
-        Quick::Refresh => (None, "#i-refresh", "btn.refreshCards", env.refresh_busy),
-        Quick::Logs => (None, "#i-folder", "btn.openLogs", logs_busy),
+        Quick::Refresh => (
+            None,
+            "#i-refresh",
+            "btn.refreshCards",
+            Some(env.refresh_busy),
+        ),
+        Quick::Logs => (None, "#i-folder", "btn.openLogs", Some(logs_busy)),
         // 「关于」的「反馈」深链到这里：结论条只在异常时出现，这颗在首页常驻
         Quick::Diag => (
             Some(EXPORT_DIAGNOSTICS_ID),
             "#i-download",
             "btn.exportDiagnostics",
-            env.diag_busy,
+            Some(env.diag_busy),
         ),
+        Quick::OverlaySettings => (None, "#i-settings", "home.overlaySettings", None),
     };
-    let busy = move || busy.get();
+    let busy = move || busy.is_some_and(|b| b.get());
     let run = move |_| match which {
         Quick::Refresh => refresh_cards(env),
         Quick::Logs => open_logs(tr, logs_busy),
         Quick::Diag => export_diagnostics(env),
+        Quick::OverlaySettings => go_settings(env.ctx, "set-overlay"),
     };
     view! {
         <button
@@ -376,14 +401,19 @@ fn action(env: Env, logs_busy: RwSignal<bool>, which: Quick) -> impl IntoView {
     }
 }
 
-/// 「快捷操作」卡提供刷新卡牌、打开日志目录与导出诊断包。
+/// 「快捷操作」卡：刷新卡牌、日志目录、诊断包、悬浮层设置（预览在页头，预览 / 锁定也在侧栏小卡）。
 pub(super) fn actions_card(env: Env) -> impl IntoView {
     let tr = env.ctx.tr;
     let logs_busy = RwSignal::new(false);
-    let buttons = [Quick::Refresh, Quick::Logs, Quick::Diag]
-        .into_iter()
-        .map(|which| action(env, logs_busy, which))
-        .collect_view();
+    let buttons = [
+        Quick::Refresh,
+        Quick::Logs,
+        Quick::Diag,
+        Quick::OverlaySettings,
+    ]
+    .into_iter()
+    .map(|which| action(env, logs_busy, which))
+    .collect_view();
     view! {
         <section class="card col-5 home-card" id="home-actions">
             <div class="home-head">
@@ -451,5 +481,15 @@ mod tests {
     fn curve_counts_initial_copies_with_seven_plus_bucket() {
         let cards = [card(0, 1), card(2, 2), card(7, 1), card(10, 2), card(-1, 1)];
         assert_eq!(curve_buckets(&cards), [2, 0, 2, 0, 0, 0, 0, 3]);
+    }
+
+    #[test]
+    fn lock_state_reads_the_settings_map() {
+        let mut s = MainState::default();
+        assert!(!overlay_locked(&s), "首帧前按未锁定");
+        let mut map = serde_json::Map::new();
+        map.insert("clickThroughLocked".into(), json!(true));
+        s.settings_json = std::sync::Arc::new(map);
+        assert!(overlay_locked(&s));
     }
 }

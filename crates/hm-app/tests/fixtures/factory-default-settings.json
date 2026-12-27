@@ -1,15 +1,27 @@
 {
   "lang": "zh-CN",
   "overlayEnabled": true,
+  "overlayPreview": false,
   "overlayScale": 1,
   "overlayOpacity": 0.94,
   "overlayFontScale": 1,
   "clickThroughLocked": true,
   "poolScrollBinding": "Alt",
+  "assemblePoolSort": "appearance",
+  "mulliganLingerMode": "5",
+  "mulliganCoinFilter": "auto",
+  "mulliganOppFilter": "current",
+  "mulliganDataSource": "both",
+  "arenaShowCurrentOptions": true,
+  "overlayShowStatsChange": true,
+  "overlayShowPlaguesOnTop": true,
+  "sortHandByZoneOrder": true,
   "showOpponentPanel": true,
   "showSecrets": true,
   "showOppHandMarkers": true,
   "showCounters": false,
+  "overlayCountersLayout": "panel",
+  "overlayCountersHubScale": 1,
   "counterModes": {
     "fatigue": {
       "mine": "auto",
@@ -366,15 +378,149 @@
     "twoMana": {
       "mine": "auto",
       "opp": "auto"
+    },
+    "darkGifts": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "windrunnerSisters": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "animalCompanionAura": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "bashana": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "starshipsLaunched": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "colossusOfTheCold": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "cthunCost": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "spellweaversBrilliance": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "damageTakenThisTurn": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "tableFlip": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "queensguard": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "heroPowerDamage": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "totemsSummoned": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "outcast": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "chainedGuardian": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "weaponsEquipped": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "frostSpells": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "fleshGiant": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "gardensGrace": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "shirvallah": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "lightray": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "thirstyDrifter": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "overloadCardsPlayed": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "overdraft": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "spellsOnFriendly": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "nonClassCardsAddedToHand": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "damageToOpponentThisTurn": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "bolner": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "bonelordFrostwhisper": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "hodir": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "freebird": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "kaelthasSpellCycle": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "crashOfThunder": {
+      "mine": "auto",
+      "opp": "auto"
     }
   },
   "showGrave": true,
   "showTimer": true,
   "showOppDeckGuess": true,
+  "oppShowArenaLegendaryBuckets": "collapsed",
   "overlayShowDrawn": true,
   "overlayDrawOdds": true,
   "showEffects": false,
   "showPlayOrder": false,
+  "showBoardPlayOrder": true,
   "showBgPanel": true,
   "showDiscover": false,
   "showSession": true,
@@ -405,6 +551,18 @@
     "y": -1
   },
   "overlayPosOppHandMarkers": {
+    "x": -1,
+    "y": -1
+  },
+  "overlayPosCountersHub": {
+    "x": -1,
+    "y": -1
+  },
+  "overlayPosSecretCands": {
+    "x": -1,
+    "y": -1
+  },
+  "overlayPosDiscover": {
     "x": -1,
     "y": -1
   },
@@ -505,7 +663,7 @@
   "skinSemanticScheme": "default",
   "skinAdvancedJson": "{}",
   "onboardingDone": false,
-  "onboardingModeSelected": false,
+  "onboardingStep": 0,
   "uiMode": "normal",
   "prevSettingsSnapshot": "{}",
   "overlayHintsSeen": 0,

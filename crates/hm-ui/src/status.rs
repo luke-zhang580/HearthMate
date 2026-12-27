@@ -1,6 +1,6 @@
 //! 主窗状态页结论条 PoC：复刻主窗壳（侧栏 / 内容区）与
 //! `#tab-status` 页头 + `.status-hero` 在 ok / warn 态下按钮摆好之后
-//! 的 DOM：常驻两颗按钮在行内，其余三颗进「更多」菜单（`.btn.item[role=menuitem]`）。CSS 零改动。
+//! 的 DOM：常驻三颗按钮在行内，其余三颗进「更多」菜单（`.btn.item[role=menuitem]`）。CSS 零改动。
 //!
 //! 结论条文案口径（err → 复述第一条 err 行；
 //! 无 err 有 unknown → 复述 unknown 行；否则 warn 计数；否则「一切正常」）。
@@ -307,6 +307,12 @@ fn status_hero(tr: Tr, health: RwSignal<HealthVM>) -> impl IntoView {
                 {lead}
             </span>
             <div class="btn-row">
+                <button type="button" id="btn-preview" class="btn primary">
+                    <svg class="ic" aria-hidden="true">
+                        <use href="#i-play"></use>
+                    </svg>
+                    <span>{tr.t("btn.overlayPreview.off")}</span>
+                </button>
                 {hero_button(tr, "btn-refresh-cards", "#i-refresh", "btn.refreshCards", false)}
                 {hero_button(tr, "btn-open-logs", "#i-folder", "btn.openLogs", false)}
                 <details class="hero-more" id="status-hero-more">

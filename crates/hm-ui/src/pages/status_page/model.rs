@@ -4,7 +4,7 @@
 
 use hm_contract::jsfmt::{is_js_space, js_round};
 use hm_contract::settings_guard::SECRET_PLACEHOLDER;
-use hm_contract::types::{StatusActionKind, StatusActionVM, StatusHealthKind, StatusTone};
+use hm_contract::types::{StatusActionKind, StatusActionVM, StatusHealthKind, StatusTone, UiText};
 
 use crate::pages::js_num;
 
@@ -162,9 +162,25 @@ pub(crate) fn tip_with_raw(text: &str, raw: Option<&str>) -> String {
     }
 }
 
-/// 就绪条宽度按 Math.round(ready / 4 * 100) 格式化为百分比。
+/// 结论条「就绪 n / 5」的文案键（宿主 `status_page::hero` 在错误全在旅程卡上时给它）。
+const JOURNEY_LEAD: &str = "status.hero.journey";
+
+/// 结论条采用包含本会话预览完成记忆的就绪步数；宿主计数不含该窗口记忆，侧栏
+/// 与结论条统一使用 onboarding::session_ready；其他宿主复述保持原值。
+pub(crate) fn journey_lead(lead: &UiText, ready: i64) -> Option<UiText> {
+    if lead.key.as_deref() != Some(JOURNEY_LEAD) {
+        return None;
+    }
+    let mut lead = lead.clone();
+    lead.vars
+        .get_or_insert_with(Default::default)
+        .insert("n".to_owned(), UiText::raw(ready.to_string()));
+    Some(lead)
+}
+
+/// 就绪条宽度按 Math.round(ready / 5 * 100) 格式化为百分比。
 pub(crate) fn readiness_width(ready: i64) -> String {
-    format!("{}%", js_num(js_round(ready as f64 / 4.0 * 100.0)))
+    format!("{}%", js_num(js_round(ready as f64 / 5.0 * 100.0)))
 }
 
 /// `HTTP_URL_SHAPE = /^https?:\/\/[^\s/?#]+[^\s]*$/i`：http(s) 开头、主机段非空、整串无空白。
@@ -354,11 +370,29 @@ mod tests {
         assert_eq!(tip_with_raw("a", Some("   ")), "a");
     }
 
+    /// 错误都交由引导卡呈现时，结论条只说
+    /// 「就绪 n / 5」——n 换成渲染层口径（含会话里完成的第 4 步）；别的复述不动。
+    #[test]
+    fn journey_lead_takes_the_session_ready_count() {
+        let host = UiText::with_vars(JOURNEY_LEAD, [("n", UiText::raw("3"))]);
+        assert_eq!(
+            journey_lead(&host, 4),
+            Some(UiText::with_vars(JOURNEY_LEAD, [("n", UiText::raw("4"))]))
+        );
+        assert_eq!(journey_lead(&host, 3), Some(host), "同数照旧");
+        let err_row = UiText::with_vars(
+            "status.hero.errRow",
+            [("row", UiText::key("status.hsPath"))],
+        );
+        assert_eq!(journey_lead(&err_row, 4), None);
+        assert_eq!(journey_lead(&UiText::raw("x"), 4), None);
+    }
+
     #[test]
     fn readiness_bar_width() {
         assert_eq!(readiness_width(0), "0%");
-        assert_eq!(readiness_width(3), "75%");
-        assert_eq!(readiness_width(4), "100%");
+        assert_eq!(readiness_width(3), "60%");
+        assert_eq!(readiness_width(5), "100%");
     }
 
     #[test]

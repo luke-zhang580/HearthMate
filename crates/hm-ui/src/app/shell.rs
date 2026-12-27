@@ -337,7 +337,7 @@ fn bind_host_events(ctx: AppCtx, clip: RwSignal<Option<ClipBanner>>) {
     ];
     for res in results {
         if let Err(err) = res {
-            leptos::logging::warn!("[hm-ui] 订阅主窗事件失败：{err}");
+            dev_warn!("[hm-ui] 订阅主窗事件失败：{err}");
         }
     }
 }
@@ -640,6 +640,8 @@ pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
     let state: StateSignal = RwSignal::new(None);
     let tab = RwSignal::new(Tab::Status);
     let ctx = AppCtx { state, tr, tab };
+    provide_context(tr);
+    crate::i18n::register_root_tr(tr);
     provide_context(ctx);
     let flags = NavFlags::new(state);
     let clip = RwSignal::new(None::<ClipBanner>);
@@ -652,10 +654,7 @@ pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
     delegates::install();
     // 致命兜底的文案随字典（panic 路径不读信号，只读这份抄本）
     Effect::new(move |_| crate::fatal::remember_dict(tr.tracked()));
-    state::start_frames(state, tr, has_host, &sample_lang, move |err| {
-        crate::fatal::remember_dict(tr.now());
-        crate::fatal::show_fatal(crate::fatal::FatalKind::Init, &err);
-    });
+    state::start_frames(state, tr, has_host, &sample_lang, crate::fatal::show_fatal);
     if has_host {
         bind_host_events(ctx, clip);
         // 首帧到达后，每个会话自动检查一次备份占用。

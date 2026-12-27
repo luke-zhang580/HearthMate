@@ -383,6 +383,9 @@ settings_ui_contract! {
         /// 复选框旁的体积）。不是静态元数据：命令回包时现场 stat 填写；纯构建（`settings_ui_schema()`）与读不到时缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub replays_bytes: Option<u64>,
+        /// 计数器检索关键词表（`id -> 中英文关联卡名与别名小写拼接`；主窗 `get-settings-ui-schema` 现场装配）
+        #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+        pub counter_keywords: std::collections::HashMap<String, String>,
     }
 }
 
@@ -549,6 +552,7 @@ from_object!(SettingsUiSchema, "struct SettingsUiSchema" {
     dep_rules: req("depRules"),
     normal_order: req("normalOrder"),
     replays_bytes: dflt("replaysBytes"),
+    counter_keywords: dflt("counterKeywords"),
 });
 
 /// 必填字段（缺键报 missing field）。
@@ -1194,6 +1198,8 @@ mod tests {
                 normal_order: Vec<String>,
                 #[serde(default, skip_serializing_if = "Option::is_none")]
                 replays_bytes: Option<u64>,
+                #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+                counter_keywords: std::collections::HashMap<String, String>,
             }
         }
 

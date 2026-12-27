@@ -41,15 +41,14 @@ use std::sync::Arc;
 
 use hm_contract::ipc::commands;
 use leptos::prelude::*;
-use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 use crate::app::MainState;
 use crate::bridge::{self, FrameMsg};
 use crate::i18n::{I18n, Tr};
 
-/// 一个窗口的整帧解码类型：合好的整帧（`&Value`）按它反序列化后进 [`FrameSignal`]。主窗是 [`MainState`]。
-pub trait Frame: DeserializeOwned + Send + Sync + 'static {
+/// 一个窗口的整帧解码类型：合好的整帧（`&Value`）经手写 `tree_de` 解码后进 [`FrameSignal`]。主窗是 [`MainState`]。
+pub trait Frame: Sized + Send + Sync + 'static {
     /// 本窗口解码的顶层键（`AppState` 线上名）：合帧器只拷 / 只留这些（[`FrameMerger::with_keys`]）。缺省 `&[]` = 全部键
     /// （与改造前相同）。要解的键漏在表外，必填字段会整帧解不出、可选字段恒为 `None`——各窗口用样例快照的守卫用例核对。
     const KEYS: &'static [&'static str] = &[];
@@ -65,11 +64,8 @@ pub trait Frame: DeserializeOwned + Send + Sync + 'static {
     /// 窗口在这里取（主窗留 `settings`，见 `app/frame.rs`）。缺省什么也不做。
     fn keep_raw(&mut self, _frame: Value) {}
 
-    /// 合好的整帧 → 本窗口类型（[`decode_frame`] 调它）。缺省经 derive（[`crate::value_de::ObjDe`] 后端）；主窗覆写成在帧树上
-    /// 按字段手写解，只解主窗投影保留的字段，与其 derive 同成败、同值。
-    fn decode(frame: &Value) -> Result<Self, serde_json::Error> {
-        Self::deserialize(crate::value_de::ObjDe(frame))
-    }
+    /// 合好的整帧 → 本窗口类型（[`decode_frame`] 调它）。各窗口覆写成在帧树上按字段手写解，与 derive 同成败、同值。
+    fn decode(frame: &Value) -> Result<Self, serde_json::Error>;
 }
 
 /// 某个窗口的整帧信号：首帧到达前为 `None`。
@@ -358,7 +354,7 @@ fn apply_delivery<F: Frame>(
         }
         Err(err) => {
             // 首帧之前只收到热帧（分片还没到）时会走这里：等 get-state 的完整快照
-            leptos::logging::warn!("[hm-ui] 宿主帧不符合契约（等下一帧）：{err}");
+            dev_warn!("[hm-ui] 宿主帧不符合契约（等下一帧）：{err}");
             if let Some(dict) = dict {
                 tr.set_dict(dict);
             }
@@ -400,7 +396,11 @@ fn snapshot_args(audience: Option<&str>) -> Value {
 /// （横幅 + `renderer-log`；此前只进控制台、整窗停在空壳）。热帧解码失败维持只 warn、等下一帧。
 /// 订阅失败（Channel 与事件回落都没挂上）时不发 `renderer-ready`，改挂「未处理的
 /// 错误」横幅（[`stream_failure_detail`]；此前只进控制台，窗口停在首帧快照上、用户无从知道）。
-fn start_host<F: Frame>(state: FrameSignal<F>, tr: Tr, on_init_error: Rc<dyn Fn(String)>) {
+fn start_host<F: Frame>(
+    state: FrameSignal<F>,
+    tr: Tr,
+    on_fatal: fn(crate::fatal::FatalKind, &str),
+) {
     let merger = Rc::new(RefCell::new(FrameMerger::with_keys(F::KEYS)));
     leptos::task::spawn_local(async move {
         let feed = {
@@ -413,11 +413,11 @@ fn start_host<F: Frame>(state: FrameSignal<F>, tr: Tr, on_init_error: Rc<dyn Fn(
         };
         let subscribed = match bridge::subscribe_frames(F::AUDIENCE, feed).await {
             Ok(transport) => {
-                leptos::logging::log!("[hm-ui] 状态流经 {transport:?} 订阅");
+                dev_log!("[hm-ui] 状态流经 {transport:?} 订阅");
                 Ok(())
             }
             Err(err) => {
-                leptos::logging::warn!("[hm-ui] 订阅状态流失败：{err}");
+                dev_warn!("[hm-ui] 订阅状态流失败：{err}");
                 Err(stream_failure_detail(&err))
             }
         };
@@ -425,14 +425,15 @@ fn start_host<F: Frame>(state: FrameSignal<F>, tr: Tr, on_init_error: Rc<dyn Fn(
         let (snapshot_ok, init_error) =
             land_snapshot(&merger, state, tr, bridge::call(cmd, args).await);
         if let Some(message) = init_error {
-            on_init_error(message);
+            crate::fatal::remember_dict(tr.now());
+            on_fatal(crate::fatal::FatalKind::Init, &message);
         }
         match ready_step(subscribed, snapshot_ok) {
             ReadyStep::Ready => bridge::fire(commands::RENDERER_READY),
             // 字典此时已随快照到了
             ReadyStep::Banner(detail) => {
                 crate::fatal::remember_dict(tr.now());
-                crate::fatal::show_fatal(crate::fatal::FatalKind::Unhandled, &detail);
+                on_fatal(crate::fatal::FatalKind::Unhandled, &detail);
             }
             ReadyStep::Quiet => {}
         }
@@ -462,7 +463,7 @@ fn land_snapshot<F: Frame>(
             )
         }
         Err(err) => {
-            leptos::logging::warn!("[hm-ui] get-state 失败：{err}");
+            dev_warn!("[hm-ui] get-state 失败：{err}");
             (false, Some(err.to_string()))
         }
     }
@@ -504,25 +505,25 @@ fn start_sample<F: Frame>(state: FrameSignal<F>, tr: Tr, lang: String) {
     leptos::task::spawn_local(async move {
         let dict = match bridge::fetch_text_async(&format!("./locales/{lang}.json")).await {
             Ok(text) => serde_json::from_str::<Map<String, Value>>(&text).unwrap_or_else(|err| {
-                leptos::logging::warn!("[hm-ui] 字典解析失败：{err}");
+                dev_warn!("[hm-ui] 字典解析失败：{err}");
                 Map::new()
             }),
             Err(err) => {
-                leptos::logging::warn!("[hm-ui] 读取字典失败：{err:?}");
+                dev_warn!("[hm-ui] 读取字典失败：{err:?}");
                 Map::new()
             }
         };
         let text = match bridge::fetch_text_async("./samples/appstate.sample.json").await {
             Ok(text) => text,
             Err(err) => {
-                leptos::logging::warn!("[hm-ui] 读取样例快照失败：{err:?}");
+                dev_warn!("[hm-ui] 读取样例快照失败：{err:?}");
                 return;
             }
         };
         let mut snapshot = match serde_json::from_str::<Value>(&text) {
             Ok(Value::Object(map)) => map,
             Ok(_) | Err(_) => {
-                leptos::logging::warn!("[hm-ui] 样例快照不是 JSON 对象");
+                dev_warn!("[hm-ui] 样例快照不是 JSON 对象");
                 return;
             }
         };
@@ -541,34 +542,66 @@ pub fn start_frames<F: Frame>(
     tr: Tr,
     has_host: bool,
     sample_lang: &str,
-    on_init_error: impl Fn(String) + 'static,
+    on_fatal: fn(crate::fatal::FatalKind, &str),
 ) {
     if has_host {
-        start_host(state, tr, Rc::new(on_init_error));
+        start_host(state, tr, on_fatal);
     } else {
         start_sample(state, tr, sample_lang.to_owned());
     }
 }
 
 /// 启动帧来源（出货包）：一律走宿主桥。没有宿主时订阅与 `get-state` 都以 [`bridge::BridgeError::NoHost`] 失败，
-/// `get-state` 那一下按初始化失败交给 `on_init_error`（`fatal.init` 横幅）。
+/// `get-state` 那一下按初始化失败交给 `on_fatal`（`fatal.init` 横幅）。
 #[cfg(not(feature = "replay"))]
 pub fn start_frames<F: Frame>(
     state: FrameSignal<F>,
     tr: Tr,
     _has_host: bool,
     _sample_lang: &str,
-    on_init_error: impl Fn(String) + 'static,
+    on_fatal: fn(crate::fatal::FatalKind, &str),
 ) {
-    start_host(state, tr, Rc::new(on_init_error));
+    start_host(state, tr, on_fatal);
 }
 
 /// 订阅一个派生值，并保证它求过值（hm-ui `.track()` 审计，与 10-09 `settled_memo` 同因）。`Memo::track()` 只登记
 /// 订阅、不先求值：从没被读过值的 Memo 还没订阅它自己的上游，上游变了它不会通知，只 `track()` 它的 Effect 也就永远
 /// 不因它重跑。读一次值（`with`）既求值、也照常登记订阅。只被订阅、别处不读（或只在条件分支里读）值的 Memo /
 /// 派生 `Signal` 一律走这里；`RwSignal` / `ArcRwSignal` 这类源信号没有这个问题，照用 `track()`。
-pub(crate) fn track_value(source: &impl With) {
-    source.with(|_| ());
+pub(crate) trait TrackValue {
+    fn track_value_once(&self);
+}
+
+impl<T: Send + Sync + 'static> TrackValue for AnyMemo<T> {
+    #[inline]
+    fn track_value_once(&self) {
+        any_track_value(self.inner);
+    }
+}
+
+impl<T: Send + Sync + 'static> TrackValue for Memo<T> {
+    #[inline]
+    fn track_value_once(&self) {
+        self.with(|_| ());
+    }
+}
+
+impl<T: Send + Sync + 'static> TrackValue for Signal<T> {
+    #[inline]
+    fn track_value_once(&self) {
+        self.with(|_| ());
+    }
+}
+
+impl<T: Send + Sync + 'static> TrackValue for RwSignal<T> {
+    #[inline]
+    fn track_value_once(&self) {
+        self.with(|_| ());
+    }
+}
+
+pub(crate) fn track_value(source: &impl TrackValue) {
+    source.track_value_once();
 }
 
 /// 跟帧 Effect 的早退：本轮输入键与上一轮（Effect 的 `prev`）相同就不做副作用、原样交回键；首跑与键变了
@@ -578,6 +611,180 @@ pub(crate) fn on_key_change<K: PartialEq>(prev: Option<K>, key: K, act: impl FnO
         act();
     }
     key
+}
+
+#[inline(never)]
+fn fx_unit(mut f: Box<dyn FnMut()>) -> Effect<leptos::prelude::LocalStorage> {
+    Effect::new(move |_| f())
+}
+
+/// 类型擦除的 `Effect`：把上轮状态 `Option<T>` 保存在外层闭包中，所有 `Effect` 统一收敛到唯一一份 `Effect<()>` 状态机。
+pub(crate) fn fx<T: 'static>(
+    mut f: impl FnMut(Option<T>) -> T + 'static,
+) -> Effect<leptos::prelude::LocalStorage> {
+    let mut prev: Option<T> = None;
+    fx_unit(Box::new(move || {
+        prev = Some(f(prev.take()));
+    }))
+}
+
+type AnyVal = Box<dyn std::any::Any + Send + Sync>;
+type AnyMemoFn = Box<dyn Fn(Option<AnyVal>) -> (AnyVal, bool) + Send + Sync>;
+
+#[inline(never)]
+fn any_memo_boxed(f: AnyMemoFn) -> Memo<AnyVal> {
+    Memo::new_owning(f)
+}
+
+#[inline(never)]
+fn any_with(m: Memo<AnyVal>, f: &mut dyn FnMut(&dyn std::any::Any)) {
+    m.with(|val| f(val.as_ref()));
+}
+
+#[inline(never)]
+fn any_with_untracked(m: Memo<AnyVal>, f: &mut dyn FnMut(&dyn std::any::Any)) {
+    m.with_untracked(|val| f(val.as_ref()));
+}
+
+#[inline(never)]
+fn any_try_with_untracked(m: Memo<AnyVal>, f: &mut dyn FnMut(&dyn std::any::Any)) -> bool {
+    m.try_with_untracked(|val| f(val.as_ref())).is_some()
+}
+
+#[inline(never)]
+fn any_track(m: Memo<AnyVal>) {
+    m.track();
+}
+
+#[inline(never)]
+fn any_track_value(m: Memo<AnyVal>) {
+    m.with(|_| ());
+}
+
+/// 类型擦除的 `Memo` 包装：所有值类型 `T` 共用唯一一份 `Memo<Box<dyn Any + Send + Sync>>` 单态化，
+/// 避免 100+ 种 `ArcMemo<T>` / `ReadGuard<T>` / `WriteGuard<T>` / `drop_glue` 在 WASM 中重复展开。
+pub(crate) struct AnyMemo<T: 'static> {
+    inner: Memo<AnyVal>,
+    _marker: std::marker::PhantomData<fn() -> T>,
+}
+
+impl<T: 'static> Clone for AnyMemo<T> {
+    #[inline]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T: 'static> Copy for AnyMemo<T> {}
+
+impl<T: 'static> AnyMemo<T> {
+    #[inline]
+    pub(crate) fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        let mut f = Some(f);
+        let mut out: Option<R> = None;
+        any_with(self.inner, &mut |val| {
+            if let (Some(typed), Some(f)) = (val.downcast_ref::<T>(), f.take()) {
+                out = Some(f(typed));
+            }
+        });
+        out.unwrap_or_else(|| unreachable!())
+    }
+
+    #[inline]
+    pub(crate) fn with_untracked<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        let mut f = Some(f);
+        let mut out: Option<R> = None;
+        any_with_untracked(self.inner, &mut |val| {
+            if let (Some(typed), Some(f)) = (val.downcast_ref::<T>(), f.take()) {
+                out = Some(f(typed));
+            }
+        });
+        out.unwrap_or_else(|| unreachable!())
+    }
+
+    #[inline]
+    pub(crate) fn try_with_untracked<R>(&self, f: impl FnOnce(&T) -> R) -> Option<R> {
+        let mut f = Some(f);
+        let mut out: Option<R> = None;
+        if any_try_with_untracked(self.inner, &mut |val| {
+            if let (Some(typed), Some(f)) = (val.downcast_ref::<T>(), f.take()) {
+                out = Some(f(typed));
+            }
+        }) {
+            out
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub(crate) fn get(&self) -> T
+    where
+        T: Clone,
+    {
+        self.with(Clone::clone)
+    }
+
+    #[inline]
+    pub(crate) fn get_untracked(&self) -> T
+    where
+        T: Clone,
+    {
+        self.with_untracked(Clone::clone)
+    }
+
+    #[inline]
+    pub(crate) fn try_get_untracked(&self) -> Option<T>
+    where
+        T: Clone,
+    {
+        self.try_with_untracked(Clone::clone)
+    }
+
+    #[inline]
+    pub(crate) fn track(&self) {
+        any_track(self.inner);
+    }
+}
+
+impl<T: Clone + Send + Sync + 'static> From<AnyMemo<T>> for Signal<T> {
+    #[inline]
+    fn from(m: AnyMemo<T>) -> Self {
+        Signal::derive(move || m.get())
+    }
+}
+
+/// 类型擦除的 `Memo`：统一落到唯一一份 `AnyVal` `ArcMemo` 单态化。
+pub(crate) fn memo<T: PartialEq + Send + Sync + 'static>(
+    f: impl Fn(Option<&T>) -> T + Send + Sync + 'static,
+) -> AnyMemo<T> {
+    AnyMemo {
+        inner: any_memo_boxed(Box::new(move |prev: Option<AnyVal>| {
+            let prev_ref = prev.as_ref().and_then(|b| b.downcast_ref::<T>());
+            let next = f(prev_ref);
+            if prev_ref == Some(&next) {
+                if let Some(old) = prev {
+                    return (old, false);
+                }
+            }
+            (Box::new(next) as AnyVal, true)
+        })),
+        _marker: std::marker::PhantomData,
+    }
+}
+
+/// 类型擦除的 `Memo::new_owning`：统一落到唯一一份 `AnyVal` `ArcMemo` 单态化。
+pub(crate) fn memo_owning<T: Send + Sync + 'static>(
+    f: impl Fn(Option<T>) -> (T, bool) + Send + Sync + 'static,
+) -> AnyMemo<T> {
+    AnyMemo {
+        inner: any_memo_boxed(Box::new(move |prev: Option<AnyVal>| {
+            let prev_t = prev.and_then(|b| b.downcast::<T>().ok()).map(|b| *b);
+            let (next, changed) = f(prev_t);
+            (Box::new(next) as AnyVal, changed)
+        })),
+        _marker: std::marker::PhantomData,
+    }
 }
 
 #[cfg(test)]
@@ -817,6 +1024,11 @@ mod tests {
     impl Frame for Whole {
         fn lang(&self) -> &str {
             self.frame["lang"].as_str().unwrap_or_default()
+        }
+
+        fn decode(frame: &Value) -> Result<Self, serde_json::Error> {
+            use serde::Deserialize;
+            Self::deserialize(crate::value_de::ObjDe(frame))
         }
     }
 

@@ -88,6 +88,7 @@ fn overlay_show_facts<R: tauri::Runtime>(app: &AppHandle<R>) -> OverlayShowFacts
             hm_contract::game_type::is_battlegrounds_type(facts.game_type.as_deref());
         let show = policy::overlay_should_show(&policy::OverlayShowInput {
             overlay_enabled: settings.overlay_enabled,
+            overlay_preview: settings.overlay_preview,
             hide_when_hs_exited: policy::hide_overlay_when_hs_exited(
                 policy::Platform::current(),
                 c.hs_process_running,
@@ -103,15 +104,27 @@ fn overlay_show_facts<R: tauri::Runtime>(app: &AppHandle<R>) -> OverlayShowFacts
         });
         OverlayShowFacts {
             show,
-            trackers_in_background: trackers_in_background(c),
+            trackers_in_background: trackers_in_background(
+                c,
+                settings.overlay_hide_when_unfocused,
+                settings.overlay_preview,
+            ),
             battlegrounds,
             arena_drafting,
         }
     })
 }
 
-/// Keep detached trackers interactive when one of HearthMate's own overlay windows has focus.
-pub(crate) fn trackers_in_background(c: &crate::context::ShellState) -> bool {
+/// Keep detached trackers interactive when one of HearthMate's own overlay windows has focus,
+/// when preview mode is enabled, or when hiding on unfocus is turned off.
+pub(crate) fn trackers_in_background(
+    c: &crate::context::ShellState,
+    overlay_hide_when_unfocused: bool,
+    overlay_preview: bool,
+) -> bool {
+    if !overlay_hide_when_unfocused || overlay_preview {
+        return false;
+    }
     let foreground = c
         .hs_window
         .as_ref()
@@ -367,15 +380,20 @@ pub fn apply_overlay_ignore<R: tauri::Runtime>(app: &AppHandle<R>, ignore: bool)
     };
     let peek = ctx.overlay_peek();
     let locked = ctx.read_settings(|c| c.settings.click_through_locked());
-    ctx.with(|c| {
+    let left_widget = ctx.with(|c| {
         // With direct click targets, only the native cursor sample can decide whether to pass through.
         if locked && !c.overlay_direct_rects.is_empty() {
-            return;
+            return false;
         }
+        let prev = c.overlay_ignoring;
         c.overlay_ignoring =
             policy::overlay_ignore_from_request(locked, peek, ignore, c.overlay_ignoring);
+        !prev && c.overlay_ignoring
     });
     sync_overlay_ignore_after_show(app);
+    if left_widget {
+        notify_overlay_state(app, hm_contract::ipc::events::OVERLAY_CURSOR_LEAVE, true);
+    }
 }
 
 /// 轮询算出的穿透结论直接作期望值下发（锁定与 Alt 已在 [`policy::click_through_decision`] 里算过，
@@ -384,8 +402,15 @@ fn apply_polled_ignore<R: tauri::Runtime>(app: &AppHandle<R>, ignore: bool) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
-    ctx.with(|c| c.overlay_ignoring = ignore);
+    let left_widget = ctx.with(|c| {
+        let prev = c.overlay_ignoring;
+        c.overlay_ignoring = ignore;
+        !prev && ignore
+    });
     sync_overlay_ignore_after_show(app);
+    if left_widget {
+        notify_overlay_state(app, hm_contract::ipc::events::OVERLAY_CURSOR_LEAVE, true);
+    }
 }
 
 /// 把期望的穿透态真正下发到窗口上。窗口不存在 / 还没显示时是空操作。
@@ -422,7 +447,7 @@ const CLICK_THROUGH_IDLE_POLL_MS: u64 = 250;
 ///
 /// 只要**炉石在跑或悬浮层可见**就保持 60 fps：
 /// - 炉石在跑：悬浮层随时会（重新）显示，显示后不能留一段慢拍吃鼠标的空窗；
-/// - 悬浮层可见：用户正在点悬浮层，命中测试照旧。
+/// - 悬浮层可见（如 `overlayPreview` 下炉石没开）：用户正在点悬浮层，命中测试照旧。
 ///
 /// 非 Windows 平台进程探测恒判「在跑」（[`crate::hs_path::hs_process_running_from_probe`]），
 /// 节拍与改动前一致。悬浮层显隐逻辑不读这里，只读不改。
@@ -572,10 +597,16 @@ fn click_through_tick<R: tauri::Runtime>(
     let just_pressed = |key: usize| previous[key] >= 0 && (sample[key] < 0 || sample[key] & 1 != 0);
     // Poll only while a played-card grid is open. A game click reaches the
     // game normally. Clicks delivered to the overlay already have a DOM handler.
-    if (outside && just_pressed(0)) || just_pressed(1) {
+    let outside_click = outside && just_pressed(0);
+    let escape = just_pressed(1);
+    if outside_click || escape {
         let event = hm_contract::ipc::events::OVERLAY_PLAYED_POOL_DISMISS;
+        let payload = serde_json::json!({
+            "request": request,
+            "escape": !outside_click,
+        });
         if let Err(err) =
-            crate::bus::emit_to_window(handle, hm_domain::labels::OVERLAY_LABEL, event, request)
+            crate::bus::emit_to_window(handle, hm_domain::labels::OVERLAY_LABEL, event, payload)
         {
             tracing::debug!("[overlay] {event} 投递失败：{err}");
         }
@@ -787,13 +818,14 @@ mod tests {
         });
     }
 
-    /// 写入内存中的锁定状态。
+    /// 写锁定态（只改内存）；同时标记引导已完成，免得首启预览的临时解锁盖过它。
     fn set_locked(ctx: &AppContext, locked: bool) {
         let mut patch = serde_json::Map::new();
         patch.insert(
             "clickThroughLocked".to_string(),
             serde_json::Value::Bool(locked),
         );
+        patch.insert("onboardingDone".to_string(), serde_json::Value::Bool(true));
         ctx.with_settings_mut(|c| c.settings.set_deferred(&patch));
         assert_eq!(
             ctx.read_settings(|c| c.settings.click_through_locked()),
@@ -898,7 +930,7 @@ mod tests {
         assert_eq!(
             click_through_poll_ms(false, true),
             CLICK_THROUGH_POLL_MS,
-            "悬浮层可见照旧 60 fps"
+            "悬浮层可见（预览）照旧 60 fps"
         );
         let idle = click_through_poll_ms(false, false);
         assert!(idle > CLICK_THROUGH_POLL_MS, "空闲要降频");
@@ -1027,6 +1059,35 @@ mod tests {
         assert!(!ctx.overlay_peek(), "未锁定没有临时交互态");
         super::apply_overlay_ignore(app.handle(), true);
         assert_eq!(ignoring(&ctx), (true, Some(true)));
+    }
+
+    #[test]
+    fn trackers_in_background_respects_hide_when_unfocused_and_preview_mode() {
+        let (app, _dir) = mock_app_with_ctx(&["overlay"]);
+        let ctx = app.state::<AppContext>();
+        ctx.with(|shell| {
+            shell.hs_window_vm = Some(hm_contract::types::HsWindowVM {
+                foreground: Some(false),
+                ..hm_contract::types::HsWindowVM::default()
+            });
+            assert!(
+                super::trackers_in_background(shell, true, false),
+                "失焦隐藏开启且非预览时，炉石后台必须收起追踪器"
+            );
+            assert!(
+                !super::trackers_in_background(shell, true, true),
+                "overlayPreview=true 预览模式打开时，炉石在后台也必须保持可见"
+            );
+            assert!(
+                !super::trackers_in_background(shell, false, false),
+                "overlayHideWhenUnfocused=false 时，炉石失焦不得隐藏追踪器"
+            );
+            shell.own_overlay_foreground = true;
+            assert!(
+                !super::trackers_in_background(shell, true, false),
+                "焦点落在记牌器自身独立窗时不得隐藏"
+            );
+        });
     }
 
     #[cfg(windows)]

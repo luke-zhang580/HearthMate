@@ -206,9 +206,17 @@ fn clicking_our_own_overlay_does_not_count_as_unfocused() {
 #[test]
 fn overlay_visibility_matches_ts_cases() {
     assert!(overlay_should_show(&base()));
-    // 总开关关掉时隐藏
+    // 总开关关掉：预览也救不回来
     assert!(!overlay_should_show(&OverlayShowInput {
         overlay_enabled: false,
+        overlay_preview: true,
+        ..base()
+    }));
+    // 预览压过一切（含炉石已退出）
+    assert!(overlay_should_show(&OverlayShowInput {
+        overlay_preview: true,
+        hide_when_hs_exited: true,
+        in_game: false,
         ..base()
     }));
     // 炉石退出

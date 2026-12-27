@@ -422,7 +422,13 @@ fn settings_filter_note_keys_exist_and_retired_advanced_key_is_gone() {
 #[ignore = "冒烟夹具导出，门禁按需跑"]
 fn export_settings_ui_schema_for_smoke() {
     let out = std::env::var_os("HM_SMOKE_SCHEMA_OUT").expect("要设 HM_SMOKE_SCHEMA_OUT=<输出路径>");
-    let wire = serde_json::to_string(&settings_ui_schema()).expect("序列化");
+    let mut schema = settings_ui_schema();
+    schema.counter_keywords = hm_app::ipc::settings_ui::counter_keywords_from_bundled(
+        &hm_contract::repo_root!().join("data"),
+        None,
+        None,
+    );
+    let wire = serde_json::to_string(&schema).expect("序列化");
     std::fs::write(&out, wire).unwrap_or_else(|e| panic!("写 {out:?} 失败：{e}"));
     let skin_out = Path::new(&out).with_file_name(SMOKE_SKIN_VM_FILE);
     let skin = serde_json::to_string(&smoke_skin_vm_ivory_dark()).expect("序列化");

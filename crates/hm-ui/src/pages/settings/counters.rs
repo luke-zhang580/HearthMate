@@ -6,7 +6,7 @@
 //!
 //! 规则一律调 `hm_contract::counters_ui`，前端不复刻：
 //! - 每格显示值 / 「已改动」/ 小节标题 / 总述 / 首帧展开态 = [`counter_table`]（落盘 ⊕ 待确认层）；
-//! - 待确认层是窗口级的同一份（`pages::counter_pending`，首启第 4 步与设置页模式开关的 `set-ui-mode` 也读它）：
+//! - 待确认层是窗口级的同一份（`pages::counter_pending`，首启第 5 步与设置页模式开关的 `set-ui-mode` 也读它）：
 //!   下拉 change → `set` 后以 `merged` 整表提交 `set-setting { counterModes }`；失败 `clear` + toast
 //!   `settings.saveFailed` + 那一格留 tip；新帧到达先 `reconcile` 撤掉已追平的格；
 //! - 搜索逐行命中 = [`counter_row_matches`]；有命中的小节展开、无命中的整节收起。
@@ -77,20 +77,35 @@ fn section_ids(section: CounterSection) -> impl Iterator<Item = SpecialCounterId
 }
 
 /// 搜索掩码按节分（下标同 `COUNTER_SECTIONS`）：bit j = 本节第 j 行（`(节序, 行序)` 的行序）。按节而不用跨全表的
-/// 宽整数，是为了行与小节的闭包只捕获本节一个 `u64` 信号（主窗包体积）。总数不受 64 限，单节不能过 64 行——超了
-/// `1 << j` 回绕到低位、搜索藏错行，由用例 `each_section_fits_its_mask` 拦。
-type SearchMasks = [u64; COUNTER_SECTIONS.len()];
+/// 大数组，让行与小节的闭包只捕获本节一个 `u128` 信号。单节上限扩至 128 行，由 `each_section_fits_its_mask` 守卫。
+type SearchMasks = [u128; COUNTER_SECTIONS.len()];
 
 /// 一节全部行的位。
-fn section_bits(section: CounterSection) -> u64 {
+fn section_bits(section: CounterSection) -> u128 {
     section_ids(section)
         .enumerate()
-        .fold(0, |m, (j, _)| m | (1 << j))
+        .fold(0, |m, (j, _)| m | (1u128 << j))
 }
 
-/// 搜索要藏起的行，按节给：名字与 id 都不含查询的行（[`counter_row_matches`] 判）。`name_of` 给按
-/// 界面语言取好的计数器名；空查询（去首尾空白后）一行都不藏。
-fn search_masks(query: &str, name_of: impl Fn(SpecialCounterId) -> String) -> SearchMasks {
+fn counter_matches_with_keywords(
+    id: SpecialCounterId,
+    name: &str,
+    extra: &str,
+    query: &str,
+) -> bool {
+    if counter_row_matches(id, name, query) {
+        return true;
+    }
+    let q = query.trim().to_lowercase();
+    !q.is_empty() && extra.to_lowercase().contains(&q)
+}
+
+/// 搜索要藏起的行，按节给：名字、id 与关联卡牌关键词都不含查询的行藏起；空查询（去首尾空白后）一行都不藏。
+fn search_masks(
+    query: &str,
+    name_of: impl Fn(SpecialCounterId) -> String,
+    extra_of: impl Fn(SpecialCounterId) -> String,
+) -> SearchMasks {
     let mut masks = [0; COUNTER_SECTIONS.len()];
     if query.trim().is_empty() {
         return masks;
@@ -98,14 +113,54 @@ fn search_masks(query: &str, name_of: impl Fn(SpecialCounterId) -> String) -> Se
     for (mask, &section) in masks.iter_mut().zip(&COUNTER_SECTIONS) {
         *mask = section_ids(section)
             .enumerate()
-            .filter(|&(_, id)| !counter_row_matches(id, &name_of(id), query))
-            .fold(0, |m, (j, _)| m | (1 << j));
+            .filter(|&(_, id)| {
+                !counter_matches_with_keywords(id, &name_of(id), &extra_of(id), query)
+            })
+            .fold(0, |m, (j, _)| m | (1u128 << j));
     }
     masks
 }
 
+/// 批量操作的目标计数器：有搜索词时仅作用于当前可见的过滤命中项，空搜索时作用于全表。
+fn bulk_target_ids(query: &str, masks: &SearchMasks) -> Vec<SpecialCounterId> {
+    if query.trim().is_empty() {
+        return SPECIAL_COUNTER_IDS.to_vec();
+    }
+    let mut out = Vec::new();
+    for (&section, &mask) in COUNTER_SECTIONS.iter().zip(masks) {
+        for (j, id) in section_ids(section).enumerate() {
+            if (mask & (1u128 << j)) == 0 {
+                out.push(id);
+            }
+        }
+    }
+    out
+}
+
+/// 当前界面模式下的「恢复默认」目标态：专家模式可用侧默认 `Always`，普通模式默认 `Auto`
+///（与 `hm_contract::counters_ui::ui_mode_counter_modes` 基线一致）。
+const fn mode_default_vis(mode: UiMode) -> CounterVis {
+    match mode {
+        UiMode::Expert => CounterVis::Always,
+        UiMode::Normal => CounterVis::Auto,
+    }
+}
+
+fn apply_bulk_pending(
+    pending: &mut hm_contract::counters_ui::PendingCounterModes,
+    targets: &[SpecialCounterId],
+    vis: CounterVis,
+) {
+    for &id in targets {
+        pending.set(id, CounterSide::Mine, vis);
+        if counter_side_available(id, CounterSide::Opp) {
+            pending.set(id, CounterSide::Opp, vis);
+        }
+    }
+}
+
 /// 小节整节收起：本节的行全被搜索藏掉（空查询掩码为 0）。
-fn fold_hidden(mask: u64, bits: u64) -> bool {
+fn fold_hidden(mask: u128, bits: u128) -> bool {
     bits != 0 && (mask & bits) == bits
 }
 
@@ -213,12 +268,12 @@ fn cell_view(
 fn row_view(
     tr: Tr,
     table: Memo<CounterTableVM>,
-    masked: RwSignal<u64>,
+    masked: RwSignal<u128>,
     id: SpecialCounterId,
     at: (usize, usize),
 ) -> impl IntoView {
     let key = id.as_str();
-    let bit = 1u64 << at.1;
+    let bit = 1u128 << at.1;
     let off = move || (masked.get() & bit) != 0;
     let name = move || tr.get(&counter_label_key(id));
     view! {
@@ -243,7 +298,7 @@ fn row_view(
 fn fold_view(
     tr: Tr,
     table: Memo<CounterTableVM>,
-    masked: RwSignal<u64>,
+    masked: RwSignal<u128>,
     i: usize,
     section: CounterSection,
 ) -> impl IntoView {
@@ -326,8 +381,9 @@ pub(crate) fn CountersSection() -> impl IntoView {
     let env = super::use_settings();
     // 待确认层写入后的页内修订号（层本身不带响应式）
     let rev = RwSignal::new(0u64);
-    // 每节搜索藏起的行（[`SearchMasks`]）；只在搜索框输入时改写，换语言不重放搜索
-    let masked = COUNTER_SECTIONS.map(|_| RwSignal::new(0u64));
+    // 每节搜索藏起的行（[`SearchMasks`]）与当前搜索词
+    let masked = COUNTER_SECTIONS.map(|_| RwSignal::new(0u128));
+    let search_q = RwSignal::new(String::new());
 
     // 整张表：先按帧里的落盘值撤掉已追平的格，再派生。
     // 只随落盘设置（`env.frame` 按值去重）与待确认层修订号重算
@@ -405,17 +461,94 @@ pub(crate) fn CountersSection() -> impl IntoView {
         });
     };
 
-    // 搜索：只露命中的行；有命中的小节自动展开、无命中的整节收起
-    let on_search = move |ev: web_sys::Event| {
-        let query = event_target_value(&ev);
+    let run_search = move |q: &str| {
         let dict = tr.now();
-        let masks = search_masks(&query, |id| dict.text(&counter_label_key(id)));
-        if !query.trim().is_empty() {
+        let kw_map = env
+            .schema
+            .with_untracked(|s| s.as_deref().map(|sc| sc.counter_keywords.clone()));
+        let masks = search_masks(
+            q,
+            |id| dict.text(&counter_label_key(id)),
+            |id| {
+                let tip = dict.text(&format!("counterTip.{}", id.as_str()));
+                let kw = kw_map
+                    .as_ref()
+                    .and_then(|m| m.get(id.as_str()))
+                    .map(String::as_str)
+                    .unwrap_or_default();
+                if kw.is_empty() {
+                    tip
+                } else {
+                    format!("{tip} {kw}")
+                }
+            },
+        );
+        if !q.trim().is_empty() {
             set_folds(folds() | folds_with_hits(&masks));
         }
         for (sig, mask) in masked.into_iter().zip(masks) {
             sig.set(mask);
         }
+    };
+
+    // 搜索：只露命中的行；有命中的小节自动展开、无命中的整节收起
+    let on_search = move |ev: web_sys::Event| {
+        let q = event_target_value(&ev);
+        search_q.set(q.clone());
+        run_search(&q);
+    };
+
+    // 元数据首次回包时，若搜索框已有输入，补跑一次把双语关联卡名关键词纳入命中
+    Effect::new(move |_| {
+        env.schema.track();
+        let q = search_q.get_untracked();
+        if !q.trim().is_empty() {
+            run_search(&q);
+        }
+    });
+
+    let on_bulk_click = move |ev: leptos::ev::MouseEvent| {
+        let Some(btn) = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+            .and_then(|el| el.closest("[data-bulk-vis]").ok().flatten())
+        else {
+            return;
+        };
+        let raw = btn.get_attribute("data-bulk-vis").unwrap_or_default();
+        let explicit_vis = match raw.as_str() {
+            "always" => Some(CounterVis::Always),
+            "never" => Some(CounterVis::Never),
+            "auto" => Some(CounterVis::Auto),
+            "reset" => None,
+            _ => return,
+        };
+        let cur_masks = masked.map(|s| s.get_untracked());
+        let targets = bulk_target_ids(&search_q.get_untracked(), &cur_masks);
+        if targets.is_empty() {
+            return;
+        }
+        let (backup, merged) = ctx.state.with_untracked(|s| {
+            let empty = CounterModes::default();
+            let (saved, ui_mode) = match s.as_deref() {
+                Some(s) => (&s.settings.counter_modes, s.settings.ui_mode),
+                None => (&empty, UiMode::Normal),
+            };
+            let vis = explicit_vis.unwrap_or_else(|| mode_default_vis(ui_mode));
+            with_pending(|p| {
+                let backup = p.clone();
+                apply_bulk_pending(p, &targets, vis);
+                (backup, p.merged(saved))
+            })
+        });
+        rev.update(|r| *r += 1);
+        spawn_local(async move {
+            if write_setting(tr, json!({ "counterModes": merged })).await {
+                return;
+            }
+            with_pending(|p| *p = backup);
+            rev.update(|r| *r += 1);
+        });
     };
 
     let folds_view = COUNTER_SECTIONS
@@ -448,6 +581,40 @@ pub(crate) fn CountersSection() -> impl IntoView {
             <p class="hnt hint" id="counter-modes-changed">
                 {super::dom::hl_slot(query, note)}
             </p>
+            <div class="counter-modes-bulk" role="group" on:click=on_bulk_click>
+                <button
+                    type="button"
+                    class="btn ghost xs"
+                    data-bulk-vis="auto"
+                    data-i18n="settings.counterBulkAuto"
+                >
+                    {tr.t("settings.counterBulkAuto")}
+                </button>
+                <button
+                    type="button"
+                    class="btn ghost xs"
+                    data-bulk-vis="always"
+                    data-i18n="settings.counterBulkAlways"
+                >
+                    {tr.t("settings.counterBulkAlways")}
+                </button>
+                <button
+                    type="button"
+                    class="btn ghost xs"
+                    data-bulk-vis="never"
+                    data-i18n="settings.counterBulkNever"
+                >
+                    {tr.t("settings.counterBulkNever")}
+                </button>
+                <button
+                    type="button"
+                    class="btn ghost xs"
+                    data-bulk-vis="reset"
+                    data-i18n="settings.counterBulkReset"
+                >
+                    {tr.t("settings.counterBulkReset")}
+                </button>
+            </div>
             <div id="counter-modes" class="counter-modes">
                 <span class="cm-head"></span>
                 <span>{tr.t(side_label_key(CounterSide::Mine))}</span>
@@ -482,17 +649,17 @@ mod tests {
             assert_eq!(table.sections[i].section, section);
             counts.push(ids.len());
         }
-        assert_eq!(counts, [5, 25, 7, 12, 40]);
+        assert_eq!(counts, [12, 34, 11, 13, 52]);
     }
 
-    /// 搜索掩码按节：每节的位恰是本节行序 0..n，单节不过 64 行（见 [`SearchMasks`]），各节合起来是全部计数器。
+    /// 搜索掩码按节：每节的位恰是本节行序 0..n，单节不过 128 行（见 [`SearchMasks`]），各节合起来是全部计数器。
     #[test]
     fn each_section_fits_its_mask() {
         let mut total = 0;
         for &section in &COUNTER_SECTIONS {
             let n = section_ids(section).count();
             assert!(
-                n <= u64::BITS as usize,
+                n <= u128::BITS as usize,
                 "{section:?} 有 {n} 行，超过一节掩码的位数"
             );
             let bits = section_bits(section);
@@ -510,11 +677,11 @@ mod tests {
         COUNTER_SECTIONS.iter().zip(masks).any(|(&s, &mask)| {
             section_ids(s)
                 .position(|c| c == id)
-                .is_some_and(|j| mask & (1 << j) != 0)
+                .is_some_and(|j| mask & (1u128 << j) != 0)
         })
     }
 
-    /// 名字或 id 命中即露；空白查询全露；命中的小节展开、整节无命中的收起。
+    /// 名字、id 或双语关联卡名命中即露；空白查询全露；批量切换按过滤范围写入且对手不可用格保持 Auto。
     #[test]
     fn search_hides_rows_and_folds_like_ts() {
         let zh = |id: SpecialCounterId| match id {
@@ -523,8 +690,12 @@ mod tests {
             SpecialCounterId::DragonsInHand => "手牌龙".to_owned(),
             other => other.as_str().to_owned(),
         };
-        assert_eq!(search_masks("   ", zh), [0; 5]);
-        let masks = search_masks(" 龙 ", zh);
+        let extra = |id: SpecialCounterId| match id {
+            SpecialCounterId::Protoss => "阿塔尼斯 Artanis 高阶圣堂武士".to_owned(),
+            _ => String::new(),
+        };
+        assert_eq!(search_masks("   ", zh, extra), [0; 5]);
+        let masks = search_masks(" 龙 ", zh, extra);
         let tribe = section_bits(CounterSection::Tribe);
         let visible: Vec<SpecialCounterId> = SPECIAL_COUNTER_IDS
             .into_iter()
@@ -541,8 +712,30 @@ mod tests {
         assert!(!fold_hidden(masks[3], tribe));
         assert!(fold_hidden(masks[0], section_bits(CounterSection::Turn)));
         assert_eq!(folds_with_hits(&masks), 1 << 3, "只有部落一节有命中");
+        assert_eq!(bulk_target_ids(" 龙 ", &masks), visible);
+        assert_eq!(bulk_target_ids("", &masks).len(), SPECIAL_COUNTER_IDS.len());
+
+        let mut pending = PendingCounterModes::default();
+        apply_bulk_pending(&mut pending, &visible, CounterVis::Always);
+        let merged = pending.merged(&CounterModes::default());
+        assert_eq!(merged[&SpecialCounterId::Dragons].mine, CounterVis::Always);
+        assert_eq!(merged[&SpecialCounterId::Dragons].opp, CounterVis::Always);
+        assert_eq!(
+            merged[&SpecialCounterId::DragonsInHand].mine,
+            CounterVis::Always
+        );
+        assert_eq!(
+            merged[&SpecialCounterId::DragonsInHand].opp,
+            CounterVis::Auto,
+            "对手不可得侧批量写仍保持 Auto"
+        );
+
+        let by_kw = search_masks("artanis", zh, extra);
+        assert!(!hidden(&by_kw, SpecialCounterId::Protoss));
+        assert!(hidden(&by_kw, SpecialCounterId::Fatigue));
+
         // id 也算（英文 id 小写包含）
-        let by_id = search_masks("CORPSES", |_| String::new());
+        let by_id = search_masks("CORPSES", |_| String::new(), |_| String::new());
         assert!(!hidden(&by_id, SpecialCounterId::Corpses));
         assert!(!hidden(&by_id, SpecialCounterId::CorpsesSpent));
         assert!(hidden(&by_id, SpecialCounterId::Fatigue));

@@ -168,6 +168,7 @@ pub struct DataPlane {
             indexmap::IndexMap<String, hm_core::overlay_stage::ConstructedMulliganStageStat>,
         >,
     >,
+    pub constructed_detail_raw: Option<std::sync::Arc<serde_json::Value>>,
     pub arena_mulligan:
         Option<indexmap::IndexMap<String, hm_core::overlay_stage::ArenaMulliganStageStat>>,
     pub arena_discover: Option<hm_contract::types::DiscoverVM>,

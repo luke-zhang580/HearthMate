@@ -991,6 +991,7 @@ fn overlay_visibility_follows_published_engine_facts() {
     ctx.with(|c| c.hs_process_running = true);
     ctx.write_settings(&patch(serde_json::json!({
         "overlayEnabled": true,
+        "overlayPreview": false,
     })))
     .expect("写盘");
     assert!(

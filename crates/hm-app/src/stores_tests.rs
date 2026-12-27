@@ -1414,7 +1414,11 @@ fn arena_class_table_failures_cool_down_per_mode() {
     let _ = s.cloud().refresh(http.as_ref(), t0 + 2_000);
     let urls: Vec<_> = requests
         .try_iter()
-        .filter(|url| url.contains("/arena/stats/") && !url.contains("/discover/"))
+        .filter(|url| {
+            url.contains("/arena/stats/")
+                && !url.contains("/discover/")
+                && !url.contains("/legendary-buckets/")
+        })
         .collect();
     assert!(!urls.is_empty());
     assert!(urls.iter().all(|url| url.contains("/past-3/")), "{urls:?}");
@@ -1486,6 +1490,7 @@ fn arena_class_request_uses_the_live_mode_and_hero_without_a_matching_draft() {
         let input = super::ArenaMetaInput {
             mode,
             hero_class: Some("DRUID".into()),
+            power_context: None,
             cloud_enabled: true,
         };
         let (class, _) = Stores::arena_stat_tables(&cloud.state, &input);
@@ -2228,6 +2233,7 @@ fn arena_game_meta_merges_arena_card_winrates() {
     let ug_mage = super::ArenaMetaInput {
         mode: ArenaMode::Underground,
         hero_class: Some("MAGE".to_string()),
+        power_context: None,
         cloud_enabled: true,
     };
     let merged = s.meta_shard(Some(&ug_mage));
@@ -2313,6 +2319,7 @@ fn arena_game_meta_drops_constructed_wr_outside_the_arena_table() {
     let normal = super::ArenaMetaInput {
         mode: ArenaMode::Normal,
         hero_class: Some("MAGE".to_string()),
+        power_context: None,
         cloud_enabled: true,
     };
     let merged = s.meta_shard(Some(&normal));
@@ -2523,6 +2530,7 @@ fn shares_deck_list_matches_the_core_predicate() {
         deck_fingerprint: deck_list_fingerprint(code),
         deck_code: code.map(str::to_owned),
         opp_name: None,
+        opp_class: None,
         result: "WON".to_string(),
         game_type: None,
     };
@@ -3052,7 +3060,7 @@ fn hero_choice_offer_uses_class_winrates() {
         .iter()
         .map(|c| c.recommended == Some(true))
         .collect();
-    assert_eq!(best, vec![false, false, false]);
+    assert_eq!(best, vec![false, true, false]);
 }
 
 /// 三名候选英雄全部达到样本门槛时，推荐标记落在职业胜率最高的一张。

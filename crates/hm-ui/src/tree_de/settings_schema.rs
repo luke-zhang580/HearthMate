@@ -13,12 +13,13 @@ use crate::value_de::{seq_with, struct_readers, Fields};
 use super::enums;
 
 struct_readers! {
-    pub(crate) fn settings_schema -> SettingsUiSchema {
+    pub(crate) fn settings_schema(v) -> SettingsUiSchema {
         req groups: |v| seq_with(v, group),
         req rows: |v| seq_with(v, row),
         req dep_rules: |v| seq_with(v, dep_rule),
         req normal_order,
         opt replays_bytes,
+        counter_keywords = default_str_map(v, "counterKeywords")?,
     }
 
     fn group -> SettingGroupSchema {
@@ -117,6 +118,24 @@ fn default_seq<T>(
 ) -> Result<Vec<T>, Error> {
     v.get(key)
         .map_or_else(|| Ok(Vec::new()), |v| seq_with(v, item))
+}
+
+fn default_str_map(
+    v: &Value,
+    key: &str,
+) -> Result<std::collections::HashMap<String, String>, Error> {
+    let Some(val) = v.get(key) else {
+        return Ok(std::collections::HashMap::new());
+    };
+    let map = crate::value_de::expect_map(val)?;
+    let mut out = std::collections::HashMap::with_capacity(map.len());
+    for (k, cell) in map {
+        let s = cell
+            .as_str()
+            .ok_or_else(|| crate::value_de::invalid_type(cell, &"a string"))?;
+        out.insert(k.clone(), s.to_owned());
+    }
+    Ok(out)
 }
 
 fn kind<'a>(v: &'a Value, what: &'static str) -> Result<&'a str, Error> {

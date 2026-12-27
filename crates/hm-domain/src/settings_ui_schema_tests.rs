@@ -49,7 +49,7 @@ fn settings_with(patch: Value) -> Map<String, Value> {
 }
 
 /// 迁移之后新增的设置行，不参与旧版行结构对拍。
-const NON_TS_ROWS: [&str; 7] = [
+const NON_TS_ROWS: [&str; 16] = [
     "set-pool-scroll-binding",
     "set-detail-level",
     "set-expert-active",
@@ -57,6 +57,15 @@ const NON_TS_ROWS: [&str; 7] = [
     "set-data-backup-row",
     "set-backup-quota",
     "set-save-replay-snippets",
+    "set-overlay-counters-layout",
+    "set-overlay-counters-hub-scale",
+    "set-mulligan-linger",
+    "set-arena-show-current-options",
+    "set-show-board-play-order",
+    "set-overlay-show-stats-change",
+    "set-overlay-show-plagues-on-top",
+    "set-sort-hand-by-zone-order",
+    "set-opp-show-arena-legendary-buckets",
 ];
 
 /* ─────────────────────────────── 键覆盖（表驱动） ─────────────────────────────── */
@@ -101,7 +110,7 @@ fn every_schema_key_has_exactly_one_row_or_is_registered_hidden() {
     assert_eq!(with_key + hidden.len(), SETTING_SCHEMA.len());
     assert_eq!(
         SETTING_SCHEMA.len(),
-        112,
+        129,
         "SETTING_SCHEMA 键数变了：先给新键行或隐藏登记"
     );
 }
@@ -230,12 +239,13 @@ fn ids_are_unique_and_groups_are_contiguous_in_nav_order() {
 fn numeric_controls_take_ranges_from_setting_num_ranges() {
     let schema = schema();
     // 期望值：(键, min, max, step)
-    let ts: [(&str, f64, f64, f64); 8] = [
+    let ts: [(&str, f64, f64, f64); 9] = [
         ("skinBgMask", 0.3, 0.9, 0.05),
         ("skinBgBlur", 0.0, 20.0, 1.0),
         ("overlayOpacity", 0.4, 1.0, 0.02),
         // 用户 2026-11-06 裁定：上限 1.6 → 1.4
         ("overlayScale", 0.7, 1.4, 0.05),
+        ("overlayCountersHubScale", 0.7, 1.4, 0.05),
         ("overlayFontScale", 0.85, 1.3, 0.05),
         ("turnSoundVolume", 0.1, 1.0, 0.05),
         ("httpOverlayPort", 1024.0, 65535.0, 1.0),
@@ -306,7 +316,7 @@ fn option_controls_follow_enum_values_and_whitelists() {
         );
         checked += 1;
     }
-    assert_eq!(checked, 10, "下拉 / 分段行数（TS：2 分段 + 8 下拉）");
+    assert_eq!(checked, 13, "下拉 / 分段行数（5 分段 + 8 下拉）");
     // 构建结果与文案表一致（值来自宿主、文案按值查）
     let schema = schema();
     match &row(&schema, "set-arena-time").control {
@@ -334,6 +344,19 @@ fn option_controls_follow_enum_values_and_whitelists() {
             vec!["dark", "light", "auto"]
         ),
         other => panic!("基底不是分段：{other:?}"),
+    }
+    for r in &schema.rows {
+        if matches!(
+            r.control,
+            SettingControl::Seg { .. } | SettingControl::DetailLevel { .. }
+        ) {
+            assert_eq!(
+                r.tag,
+                hm_contract::settings_ui::SettingRowTag::Div,
+                "#{} 为分段/档位控件，外层行必须是 div（不可用 label 包裹 radiogroup）",
+                r.id
+            );
+        }
     }
 }
 
@@ -444,9 +467,10 @@ fn dep_rules_port_the_twelve_ts_rules() {
             ("dep-proxy-manual", "proxyMode", Some("manual")),
             ("dep-skin-color", "skinBgMode", Some("color")),
             ("dep-skin-image", "skinBgMode", Some("image")),
+            ("dep-counters", "showCounters", None),
         ]
     );
-    assert_eq!(DEP_RULES.len(), 12);
+    assert_eq!(DEP_RULES.len(), 13);
     for rule in &schema.dep_rules {
         match &rule.equals {
             None => assert_eq!(
@@ -735,13 +759,18 @@ fn detail_levels_port_ir_e_17() {
         .map(|k| (*k).to_string())
         .collect();
     assert_eq!(keys, &ui_show, "档位键 = show* 去掉 showSession");
-    assert_eq!(keys.len(), 11);
+    assert_eq!(keys.len(), 12);
     assert_eq!(
         levels.iter().map(|l| l.value.as_str()).collect::<Vec<_>>(),
         vec!["lite", "standard"]
     );
     let lite = detail_level_patch(keys, &levels[0]);
-    for key in ["showGrave", "showBgPanel", "showOppHandMarkers"] {
+    for key in [
+        "showGrave",
+        "showBgPanel",
+        "showOppHandMarkers",
+        "showBoardPlayOrder",
+    ] {
         assert_eq!(lite[key], json!(true), "简洁档关掉了 {key}");
     }
     for key in [

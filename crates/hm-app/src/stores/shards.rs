@@ -227,9 +227,10 @@ impl Stores {
             return format!("{meta_rev}");
         };
         format!(
-            "{meta_rev}|{:?}|{}|{}|{}|{}",
+            "{meta_rev}|{:?}|{}|{}|{}|{}|{}",
             a.mode,
             a.hero_class.as_deref().unwrap_or(""),
+            a.power_context.as_deref().unwrap_or(""),
             a.cloud_enabled,
             self.arena_revision(),
             cloud.revision
@@ -262,9 +263,16 @@ impl Stores {
                 (&state.arena_ug_cards, &state.arena_by_class_ug)
             }
         };
-        let class = hm_data::arena_pick_score::arena_class_context(a.hero_class.as_deref())
-            .and_then(|class| classes.get(&class))
+        let class = a
+            .power_context
+            .as_deref()
+            .and_then(|ctx| classes.get(ctx))
             .filter(|m| !m.is_empty())
+            .or_else(|| {
+                hm_data::arena_pick_score::arena_class_context(a.hero_class.as_deref())
+                    .and_then(|class| classes.get(&class))
+                    .filter(|m| !m.is_empty())
+            })
             .map(Arc::as_ref);
         (class, global.as_deref().filter(|m| !m.is_empty()))
     }

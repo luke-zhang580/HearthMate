@@ -430,7 +430,7 @@ fn click_button(env: SettingsCtx, ev: &web_sys::MouseEvent, btn: web_sys::Elemen
         "btn-onboard-reshow" => {
             spawn_write(
                 env,
-                json_map(json!({ "onboardingDone": false, "onboardingModeSelected": false })),
+                json_map(json!({ "onboardingDone": false, "onboardingStep": 0 })),
             );
             toast_saved(tr);
         }
@@ -732,6 +732,7 @@ pub(super) fn switch_mode(env: SettingsCtx, expert: bool) {
     let req = counter_pending::ui_mode_request(
         mode,
         UiModeSource::Settings,
+        None,
         &state.settings.counter_modes,
     );
     let local = Value::String(if expert { "expert" } else { "normal" }.to_owned());
@@ -778,12 +779,15 @@ fn seg_pick(env: SettingsCtx, item: &web_sys::Element) {
                 spawn_write(env, detail_level_patch(keys, level));
             }
         }
-        // 外观组的两个分段（基底 / 背景模式）：写回同时即时换肤
+        // 外观组的两个分段（基底 / 背景模式）：写回同时即时换肤；其余分段直接常规写入
         Some((SettingControl::Seg { .. }, Some("skinBase"))) => {
             super::skin::change_base(env, value)
         }
-        Some((SettingControl::Seg { .. }, Some(key))) => {
+        Some((SettingControl::Seg { .. }, Some(key))) if key.starts_with("skin") => {
             write_skin(env, one(key, Value::String(value)))
+        }
+        Some((SettingControl::Seg { .. }, Some(key))) => {
+            spawn_write(env, one(key, Value::String(value)))
         }
         _ => {}
     }
@@ -991,6 +995,9 @@ fn layout_reset_patch() -> Value {
         "overlayPosArenaDeck",
         "overlayPosMulligan",
         "overlayPosOppHandMarkers",
+        "overlayPosCountersHub",
+        "overlayPosSecretCands",
+        "overlayPosDiscover",
         "overlayPosStreamerMask",
         "overlayPosStreamerMaskBg",
     ] {

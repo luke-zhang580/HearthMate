@@ -10,11 +10,21 @@ pub const SECRET_PLACEHOLDER: &str = "••••••";
 /// 悬浮层 / 独立面板窗可写的设置键前缀（几何位置与尺寸）。
 pub const OVERLAY_SETTING_KEY_PREFIXES: [&str; 2] = ["overlayPos", "overlaySize"];
 
-/// 悬浮层就地工具条和战棋随从池可写的设置键。
-pub const OVERLAY_INPANEL_KEYS: [&str; 11] = [
+/// 悬浮层就地工具条、留牌切片切换和战棋随从池可写的设置键。
+pub const OVERLAY_INPANEL_KEYS: [&str; 21] = [
     "overlayOpacity",
     "overlayFontScale",
     "clickThroughLocked",
+    "overlayCountersLayout",
+    "overlayCountersHubScale",
+    "counterModes",
+    "assemblePoolSort",
+    "mulliganCoinFilter",
+    "mulliganOppFilter",
+    "mulliganDataSource",
+    "constructedRank",
+    "constructedTime",
+    "arenaTimeSlice",
     "bgPinnedMinions",
     "bgPinnedRaces",
     "bgPinnedTiers",
@@ -141,6 +151,13 @@ mod tests {
             "overlayOpacity",
             "overlayFontScale",
             "clickThroughLocked",
+            "overlayCountersLayout",
+            "overlayCountersHubScale",
+            "counterModes",
+            "assemblePoolSort",
+            "mulliganCoinFilter",
+            "mulliganOppFilter",
+            "mulliganDataSource",
             "bgPinnedMinions",
             "bgPinnedRaces",
             "bgPinnedTiers",

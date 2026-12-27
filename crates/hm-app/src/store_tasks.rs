@@ -45,12 +45,19 @@ pub fn sync_engine_cards(app: &AppHandle) {
     ctx.engine().set_cards(revision, snapshot, locale);
 }
 
-/// 把最近一轮竞技场发现样本及补丁号交给对局引擎。
+/// 把最近一轮竞技场发现样本、补丁号及传说卡牌包参考表交给对局引擎。
 pub fn sync_engine_arena_discover(stores: &Stores, engine: &mut crate::engine::Engine) {
     if let Some(samples) = stores.arena_discover_samples() {
         engine
             .tracker_mut()
             .set_arena_discover_samples(&samples.card_ids, samples.patch);
+    }
+    let (normal, underground) = stores.arena_legendary_buckets();
+    if normal.is_some() || underground.is_some() {
+        engine.tracker_mut().set_arena_bucket_references(
+            normal.unwrap_or_default(),
+            underground.unwrap_or_default(),
+        );
     }
 }
 
@@ -389,6 +396,12 @@ pub fn sync_cloud_stats(app: &AppHandle) {
         crate::bus::broadcast(app);
         return;
     }
+    if let Some(ctx) = app.try_state::<AppContext>() {
+        let engine = ctx.engine().snapshot();
+        let input = crate::state::ConstructedCloudKeys::from_snapshot(&engine.snapshot)
+            .into_cloud_input(engine.cards.as_deref());
+        stores.schedule_constructed_refresh(input, Clock::System.now_ms());
+    }
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let Some(stores) = stores_of(&handle) else {
@@ -428,8 +441,34 @@ pub(crate) fn claim_arena_class_stats(
     if facts.in_game {
         let (mode, hero) = facts.arena_meta_keys.as_ref()?;
         let class = arena_class_context(hero.as_deref())?;
+        let power_id = facts.arena_hero_power.clone().or_else(|| {
+            let run = stores.arena().current()?;
+            let run_cls = current_arena_hero_class(stores)?;
+            (arena_class_context(Some(&run_cls)).as_deref() == Some(class.as_str()))
+                .then_some(run.hero_power_card_id)?
+        });
+        if let Some(power_ctx) = power_id.as_deref().and_then(|power| {
+            stores.with_cards(|db| {
+                hm_data::arena::view::normalized_arena_hero_power_context(
+                    db,
+                    hero.as_deref(),
+                    Some(power),
+                )
+            })
+        }) {
+            if let Some(fetch) =
+                cloud.claim_arena_class_fetch_for_mode(&power_ctx, Some(*mode), now)
+            {
+                return Some(fetch);
+            }
+        }
         cloud.claim_arena_class_fetch_for_mode(&class, Some(*mode), now)
     } else {
+        if let Some(power_ctx) = crate::stores::current_arena_hero_power_context(stores) {
+            if let Some(fetch) = cloud.claim_arena_class_fetch(&power_ctx, now) {
+                return Some(fetch);
+            }
+        }
         let class = arena_class_context(current_arena_hero_class(stores).as_deref())?;
         cloud.claim_arena_class_fetch(&class, now)
     }
@@ -467,32 +506,6 @@ pub fn ensure_arena_class_stats(app: &AppHandle, facts: &EngineFacts) {
     });
 }
 
-/// Fetch guides only while the player is choosing a hero, independently of the statistics refresh.
-pub fn ensure_arena_hero_guides(app: &AppHandle, ctx: &AppContext) {
-    let stores = ctx.stores();
-    let Some(job) = stores.cloud().claim_arena_guides(Clock::System.now_ms()) else {
-        return;
-    };
-    let handle = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let worker = Arc::clone(&stores);
-        let changed =
-            crate::supervise::blocking_logged("[cloud] 竞技场职业攻略", move || {
-                worker.cloud().refresh_arena_guides(
-                    job,
-                    worker.http().as_ref(),
-                    Clock::System.now_ms(),
-                )
-            })
-            .await
-            .unwrap_or(false);
-        if changed {
-            stores.bump_arena_revision();
-            crate::bus::broadcast(&handle);
-        }
-    });
-}
-
 /// 拉一轮云统计。
 pub async fn refresh_cloud_stats(app: &AppHandle) {
     let Some(stores) = stores_of(app) else { return };
@@ -515,8 +528,11 @@ pub async fn refresh_cloud_stats(app: &AppHandle) {
     // 全局发现池不受云统计切片代际约束：统计结果过期时，已发布卡池仍需同步给引擎。
     sync_engine_cards(app);
     let discover = stores.arena_discover_samples();
+    let (buckets_normal, buckets_ug) = stores.arena_legendary_buckets();
     if let Some(ctx) = app.try_state::<AppContext>() {
         ctx.engine().set_discover(discover);
+        ctx.engine()
+            .set_arena_legendary_buckets(buckets_normal, buckets_ug);
     }
     crate::bus::broadcast(app);
 }

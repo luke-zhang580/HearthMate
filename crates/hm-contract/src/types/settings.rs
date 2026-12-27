@@ -147,6 +147,128 @@ impl Lang {
     }
 }
 
+/// `AppSettings.overlayCountersLayout`：计数器布局模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OverlayCountersLayout {
+    #[default]
+    Panel,
+    Hub,
+    Both,
+}
+
+impl OverlayCountersLayout {
+    /// 线上枚举字面量。
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Panel => "panel",
+            Self::Hub => "hub",
+            Self::Both => "both",
+        }
+    }
+}
+
+const fn default_counters_hub_scale() -> f64 {
+    1.0
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+/// `AppSettings.assemblePoolSort`：37.2 拼装浮窗排序口径。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AssemblePoolSort {
+    /// 按出现率降序（默认）
+    #[default]
+    Appearance,
+    /// 按选取率降序
+    PickRate,
+}
+
+impl AssemblePoolSort {
+    /// 线上枚举字面量。
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Appearance => "appearance",
+            Self::PickRate => "pickRate",
+        }
+    }
+}
+
+/// `AppSettings.mulliganLingerMode`：留牌确认后的驻留时长模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum MulliganLingerMode {
+    /// 确认后立即收起
+    #[serde(rename = "off")]
+    Off,
+    /// 确认后驻留 5 秒（默认）
+    #[default]
+    #[serde(rename = "5")]
+    Sec5,
+    /// 确认后驻留 10 秒
+    #[serde(rename = "10")]
+    Sec10,
+    /// 持续驻留直到手动关闭或对局结束
+    #[serde(rename = "persist")]
+    Persist,
+}
+
+/// `AppSettings.mulliganCoinFilter`：留牌统计先后手筛选。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MulliganCoinFilter {
+    /// 跟随当前对局先后手（默认）
+    #[default]
+    Auto,
+    /// 不限先后手
+    All,
+    /// 仅先手
+    Play,
+    /// 仅后手
+    Coin,
+}
+
+/// `AppSettings.mulliganOppFilter`：留牌统计对阵职业筛选。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MulliganOppFilter {
+    /// 当前对阵职业（默认）
+    #[default]
+    Current,
+    /// 全部职业
+    All,
+}
+
+/// `AppSettings.mulliganDataSource`：留牌统计数据来源（双显 / 社区 / 个人）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MulliganDataSource {
+    /// 社区与个人同时展示（默认）
+    #[default]
+    Both,
+    /// 仅社区云端统计
+    Community,
+    /// 仅个人历史统计
+    Personal,
+}
+
+/// `AppSettings.oppShowArenaLegendaryBuckets`：竞技场对手记牌器「推测传说卡牌包」展示方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OppArenaLegendaryBucketsMode {
+    /// 默认折叠（点击标题展开）
+    #[default]
+    Collapsed,
+    /// 默认展开
+    Expanded,
+    /// 关闭不显示
+    Off,
+}
+
 /// `AppSettings.proxyMode`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ProxyMode {
@@ -235,6 +357,7 @@ contract_custom_default! {
     pub struct AppSettings {
         pub lang: Lang,
         pub overlay_enabled: bool,
+        pub overlay_preview: bool,
         pub overlay_scale: f64,
         pub overlay_opacity: f64,
         /// 悬浮层根字号缩放（相对 13px，范围约 0.85–1.3）
@@ -242,6 +365,33 @@ contract_custom_default! {
         pub click_through_locked: bool,
         #[serde(default = "crate::hotkey::default_pool_hold")]
         pub pool_scroll_binding: String,
+        /// 37.2 拼装三列浮窗排序方式（`appearance` / `pickRate`）
+        #[serde(default)]
+        pub assemble_pool_sort: AssemblePoolSort,
+        /// 起手留牌助手确认后的驻留时长（`off` / `5` / `10` / `persist`）
+        #[serde(default)]
+        pub mulligan_linger_mode: MulliganLingerMode,
+        /// 起手留牌助手先后手切片（`auto` / `all` / `play` / `coin`）
+        #[serde(default)]
+        pub mulligan_coin_filter: MulliganCoinFilter,
+        /// 起手留牌助手对阵职业切片（`current` / `all`）
+        #[serde(default)]
+        pub mulligan_opp_filter: MulliganOppFilter,
+        /// 起手留牌助手数据源（`both` / `community` / `personal`）
+        #[serde(default)]
+        pub mulligan_data_source: MulliganDataSource,
+        /// 竞技场侧栏在三选一舞台开启时是否常显当前候选与礼包子卡（默认开）
+        #[serde(default = "default_true")]
+        pub arena_show_current_options: bool,
+        /// 手牌攻防增益/减益提示（如 `+2/+2`，默认开）
+        #[serde(default = "default_true")]
+        pub overlay_show_stats_change: bool,
+        /// 将疫病 / 抽到时施放牌浮置牌库顶部并附合并抽中率（默认开）
+        #[serde(default = "default_true")]
+        pub overlay_show_plagues_on_top: bool,
+        /// 我方手牌按区域顺序排列（true）还是按法力值排序（false）
+        #[serde(default = "default_true")]
+        pub sort_hand_by_zone_order: bool,
         pub show_opponent_panel: bool,
         /// 悬浮层模块：奥秘助手
         pub show_secrets: bool,
@@ -249,6 +399,12 @@ contract_custom_default! {
         pub show_opp_hand_markers: bool,
         /// 悬浮层模块：机制计数器
         pub show_counters: bool,
+        /// 计数器显示布局：嵌入面板底部（`panel`）、独立双列中枢（`hub`）或同时显示（`both`）
+        #[serde(default)]
+        pub overlay_counters_layout: OverlayCountersLayout,
+        /// 独立双列计数器中枢缩放倍率（0.7–1.4，默认 1.0）
+        #[serde(default = "default_counters_hub_scale")]
+        pub overlay_counters_hub_scale: f64,
         /// 各计数器双方 Auto/Always/Never；缺省全 auto
         pub counter_modes: CounterModes,
         /// 悬浮层模块：墓地
@@ -257,6 +413,9 @@ contract_custom_default! {
         pub show_timer: bool,
         /// 悬浮层模块：对手牌库推算
         pub show_opp_deck_guess: bool,
+        /// 悬浮层模块：竞技场对手推测传说卡牌包（`collapsed` / `expanded` / `off`，默认折叠）
+        #[serde(default)]
+        pub opp_show_arena_legendary_buckets: OppArenaLegendaryBucketsMode,
         /// 我方记牌器主列表：已抽走的牌灰显留在原位（true，默认）还是整行隐藏（false）
         pub overlay_show_drawn: bool,
         /// 卡牌行右端显示「下一抽 %」（超几何；悬停给 2 / 3 抽内累计）。默认开
@@ -265,6 +424,9 @@ contract_custom_default! {
         pub show_effects: bool,
         /// 悬浮层模块：场上随从入场序（亡语顺序参考；构筑）
         pub show_play_order: bool,
+        /// 悬浮层模块：战场上叠加随从登场顺序徽章（`#board-play-order`，默认开，独立于侧栏列表）
+        #[serde(default = "default_true")]
+        pub show_board_play_order: bool,
         /// 悬浮层模块：酒馆战棋面板
         pub show_bg_panel: bool,
         /// 悬浮层模块：发现/三选助手
@@ -286,10 +448,19 @@ contract_custom_default! {
         pub overlay_pos_mulligan: OverlayPixelPos,
         /// 对手手牌标记层舞台位置；{-1,-1} 表示用缺省几何（居中方形舞台）
         pub overlay_pos_opp_hand_markers: OverlayPixelPos,
+        /// 独立双列计数器中枢位置；{-1,-1} 表示用缺省几何
+        #[serde(default = "OverlayPixelPos::unset")]
+        pub overlay_pos_counters_hub: OverlayPixelPos,
+        /// 贴屏奥秘候选浮窗位置；{-1,-1} 表示用缺省几何与面板避让
+        #[serde(default = "OverlayPixelPos::unset")]
+        pub overlay_pos_secret_cands: OverlayPixelPos,
+        /// 局内发现 / 抉择 / 探底贴牌舞台位置；{-1,-1} 表示用缺省居中几何
+        #[serde(default = "OverlayPixelPos::unset")]
+        pub overlay_pos_discover: OverlayPixelPos,
         pub overlay_size_deck: OverlaySize,
         pub overlay_size_opp: OverlaySize,
         /// 炉石不在前台时隐藏悬浮层。默认 true：Alt+Tab 出去后面板不该继续盖在别的窗口上。
-        /// 主播模式（遮罩必须常驻）为例外；侧车读不到前台状态时不隐藏（fail-open）。
+        /// 主播模式（遮罩必须常驻）与悬浮层预览为例外；侧车读不到前台状态时不隐藏（fail-open）。
         /// /
         pub overlay_hide_when_unfocused: bool,
         /// 我方回合开始时任务栏闪烁提醒
@@ -434,11 +605,10 @@ contract_custom_default! {
         pub skin_advanced_json: String,
 
         // ───── 引导与提示 ─────
-        /// 四步就绪旅程是否走完
+        /// 五步就绪旅程是否走完
         pub onboarding_done: bool,
-        /// 首启引导已选择界面模式。
-        #[serde(default)]
-        pub onboarding_mode_selected: bool,
+        /// 就绪旅程当前步 0–5
+        pub onboarding_step: i64,
         /// 信息量档位
         pub ui_mode: UiMode,
         /// 首启信息量改写前的设置快照（≤16 KB，按 UTF-8 字节计），供「恢复上次设置」回滚
@@ -492,21 +662,35 @@ impl Default for AppSettings {
         AppSettings {
             lang: Lang::ZhCn,
             overlay_enabled: true,
+            overlay_preview: false,
             overlay_scale: 1.0,
             overlay_opacity: 0.94,
             overlay_font_scale: 1.0,
             // 新用户首局不被面板挡住操作：锁定穿透，要看说明时按住 Alt 临时交互
             click_through_locked: true,
             pool_scroll_binding: crate::hotkey::default_pool_hold(),
+            assemble_pool_sort: AssemblePoolSort::Appearance,
+            mulligan_linger_mode: MulliganLingerMode::Sec5,
+            mulligan_coin_filter: MulliganCoinFilter::Auto,
+            mulligan_opp_filter: MulliganOppFilter::Current,
+            mulligan_data_source: MulliganDataSource::Both,
+            arena_show_current_options: true,
+            show_board_play_order: true,
+            overlay_show_stats_change: true,
+            overlay_show_plagues_on_top: true,
+            sort_hand_by_zone_order: true,
             // 模块开关按 uiMode='normal' 落，口径单源 shared/uiMode.uiModeShowPatch
             show_opponent_panel: true,
             show_secrets: true,
             show_opp_hand_markers: true,
             show_counters: false,
+            overlay_counters_layout: OverlayCountersLayout::Panel,
+            overlay_counters_hub_scale: 1.0,
             counter_modes: default_counter_modes(),
             show_grave: true,
             show_timer: true,
             show_opp_deck_guess: true,
+            opp_show_arena_legendary_buckets: OppArenaLegendaryBucketsMode::Collapsed,
             overlay_show_drawn: true,
             overlay_draw_odds: true,
             show_effects: false,
@@ -547,6 +731,21 @@ impl Default for AppSettings {
                 anchor: None,
             },
             overlay_pos_opp_hand_markers: OverlayPixelPos {
+                x: -1.0,
+                y: -1.0,
+                anchor: None,
+            },
+            overlay_pos_counters_hub: OverlayPixelPos {
+                x: -1.0,
+                y: -1.0,
+                anchor: None,
+            },
+            overlay_pos_secret_cands: OverlayPixelPos {
+                x: -1.0,
+                y: -1.0,
+                anchor: None,
+            },
+            overlay_pos_discover: OverlayPixelPos {
                 x: -1.0,
                 y: -1.0,
                 anchor: None,
@@ -639,7 +838,7 @@ impl Default for AppSettings {
             skin_semantic_scheme: SkinSemanticScheme::Default,
             skin_advanced_json: "{}".to_string(),
             onboarding_done: false,
-            onboarding_mode_selected: false,
+            onboarding_step: 0,
             ui_mode: UiMode::Normal,
             prev_settings_snapshot: "{}".to_string(),
             overlay_hints_seen: 0,
@@ -712,9 +911,24 @@ mod tests {
             .expect("AppSettings serializes as JSON object");
         // 删除全部带 #[serde(default)] 的键，确认缺键反序列化结果与 AppSettings::default() 逐字段一致。
         for key in [
-            "onboardingModeSelected",
             "poolScrollBinding",
+            "assemblePoolSort",
+            "mulliganLingerMode",
+            "mulliganCoinFilter",
+            "mulliganOppFilter",
+            "mulliganDataSource",
+            "arenaShowCurrentOptions",
+            "showBoardPlayOrder",
+            "overlayShowStatsChange",
+            "overlayShowPlaguesOnTop",
+            "sortHandByZoneOrder",
+            "oppShowArenaLegendaryBuckets",
+            "overlayCountersLayout",
+            "overlayCountersHubScale",
             "overlayPosArenaDeck",
+            "overlayPosCountersHub",
+            "overlayPosSecretCands",
+            "overlayPosDiscover",
             "bgPinnedTiers",
             "bgPinnedMechanics",
             "bgShopHighlightGolden",

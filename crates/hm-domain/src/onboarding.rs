@@ -1,6 +1,10 @@
 //! 首启引导的宿主 VM 与 `set-ui-mode` 的整份补丁（[`ui_mode_plan`]）。
 //!
-//! 首启四步的完成判定、文案与动作均由宿主提供。
+//! # 首启五步（`StatusVM.onboarding`）
+//!
+//! [`onboarding_vm`]：每步的完成 / 出错 / 进行中判定、`.state` 文案与按钮都由宿主给。第 4 步「预览」的完成条件
+//! 有一半是渲染层的会话记忆（「本会话看见预览开过、现在关了」）——宿主看不见窗口里发生过什么，这一半仍由渲染层
+//! 判断并写 `{ onboardingStep: previewStepValue }`；落盘的位与「正在对局」由宿主判（[`OnboardingVM::preview_mark_due`]）。
 //!
 //! # 模式补丁（`set-ui-mode`）
 //!
@@ -9,8 +13,8 @@
 //!
 //! | 调用处 | 写的键 |
 //! | --- | --- |
-//! | 首启第 4 步（`onboarding`） | `uiMode` + `onboardingModeSelected`；**引导未完成时**连带模块开关 + 计数器表 + `mode` 快照 |
-//! | 设置页开关（`settings`） | `uiMode` + 模块开关 + 计数器表 + `mode` 快照（含 `uiMode` 旧值），不碰 `onboardingModeSelected` |
+//! | 首启第 5 步（`onboarding`） | `uiMode` + `onboardingStep`（点亮第 5 步那一位）；**引导未完成时**连带模块开关 + 计数器表 + `mode` 快照 |
+//! | 设置页开关（`settings`） | `uiMode` + 模块开关 + 计数器表 + `mode` 快照（含 `uiMode` 旧值），不碰 `onboardingStep` |
 //!
 //! 切专家**一键开启**全部模块（用户 09-24 裁决）、计数器 `auto` 抬成 `always`（手调的 `never` 保留）；
 //! 切普通回到 `NORMAL_MODULE_OFF` 四项关、计数器全 `auto`、`showSession` 不动。计数器以「落盘值 ⊕
@@ -39,6 +43,46 @@ use crate::status_page::{
 };
 use crate::ui_mode::ui_mode_show_patch;
 use hm_contract::counters_ui::ui_mode_counter_modes;
+
+/* ───────────────────────────── onboardingStep 的位编码 ───────────────────────────── */
+
+/// 只完成预览。
+const STEP_PREVIEW_ONLY: i64 = 4;
+/// 只选了档。
+const STEP_MODE_ONLY: i64 = 3;
+/// 两步都完成。
+const STEP_BOTH: i64 = 5;
+
+/// `onboardingStep` 里记的两件互相独立的事。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OnboardFlags {
+    /// 第 4 步「悬浮层预览」已完成
+    pub preview: bool,
+    /// 第 5 步「选档」已完成
+    pub mode: bool,
+}
+
+/// `onboardingStep` 的值拆成两件事；3 / 4 / 5 以外的值两件都算没完成。
+#[must_use]
+pub fn onboard_flags(step: i64) -> OnboardFlags {
+    OnboardFlags {
+        preview: step == STEP_PREVIEW_ONLY || step == STEP_BOTH,
+        mode: step == STEP_MODE_ONLY || step == STEP_BOTH,
+    }
+}
+
+/// 两件事合回 `onboardingStep` 的值（都没完成是 0）。
+#[must_use]
+pub fn onboard_step_value(flags: OnboardFlags) -> i64 {
+    match (flags.preview, flags.mode) {
+        (true, true) => STEP_BOTH,
+        (true, false) => STEP_PREVIEW_ONLY,
+        (false, true) => STEP_MODE_ONLY,
+        (false, false) => 0,
+    }
+}
+
+/* ───────────────────────────── 首启五步 ───────────────────────────── */
 
 fn step(
     done: bool,
@@ -150,9 +194,42 @@ fn cards_step(input: &StatusInput<'_>) -> OnboardStepVM {
     )
 }
 
-/// 第 4 步：选档（没选之前不写出厂的「普通」）。
-fn ui_mode_step(s: &StatusPageSettings) -> OnboardStepVM {
-    let text = if s.onboarding_mode_selected {
+/// 第 4 步：悬浮层预览。
+/// 宿主侧的完成条件：落盘的预览位，或正在对局（「开过又关掉」的会话记忆在渲染层，见模块头）。
+fn preview_step(
+    input: &StatusInput<'_>,
+    s: &StatusPageSettings,
+    flags: OnboardFlags,
+) -> OnboardStepVM {
+    let done = flags.preview || input.game.in_game;
+    let enabled = input.flags.overlay_enabled;
+    let text = UiText::key(if !enabled {
+        "onboard.hint.previewDisabled"
+    } else if s.overlay_preview {
+        "onboard.hint.previewOn"
+    } else {
+        "onboard.hint.preview"
+    });
+    // 按钮文案随预览开关切换、与点击动作一致；总开关关着时「启用并预览」
+    let action = (!done).then(|| {
+        step_action(
+            StatusActionKind::TogglePreview,
+            if !enabled {
+                "onboard.act.previewEnable"
+            } else if s.overlay_preview {
+                "onboard.act.previewClose"
+            } else {
+                "onboard.act.preview"
+            },
+            None,
+        )
+    });
+    step(done, false, false, text, action)
+}
+
+/// 第 5 步：选档（没选之前不写出厂的「普通」）。
+fn ui_mode_step(s: &StatusPageSettings, flags: OnboardFlags) -> OnboardStepVM {
+    let text = if flags.mode {
         UiText::key(match s.ui_mode {
             UiMode::Normal => "onboard.uiMode.normal",
             UiMode::Expert => "onboard.uiMode.expert",
@@ -160,7 +237,7 @@ fn ui_mode_step(s: &StatusPageSettings) -> OnboardStepVM {
     } else {
         UiText::key("onboard.hint.uiModePick")
     };
-    step(s.onboarding_mode_selected, false, false, text, None)
+    step(flags.mode, false, false, text, None)
 }
 
 /// 卡片底部的就地开关（用户裁定 10-09：首启**在引导中提示**内存读取与云统计）：照实显示设置当前值，
@@ -196,11 +273,13 @@ fn onboard_toggles(input: &StatusInput<'_>) -> Vec<OnboardToggleVM> {
 /// 首启引导卡（`StatusVM.onboarding`）。
 #[must_use]
 pub fn onboarding_vm(input: &StatusInput<'_>, s: &StatusPageSettings) -> OnboardingVM {
+    let flags = onboard_flags(s.onboarding_step);
     let steps = vec![
         hs_path_step(input, s),
         log_config_step(input),
         cards_step(input),
-        ui_mode_step(s),
+        preview_step(input, s, flags),
+        ui_mode_step(s, flags),
     ];
     let ready = steps.iter().filter(|st| st.done).fold(0, |n, _| n + 1);
     OnboardingVM {
@@ -208,8 +287,13 @@ pub fn onboarding_vm(input: &StatusInput<'_>, s: &StatusPageSettings) -> Onboard
         all_done: steps.iter().all(|st| st.done),
         steps,
         ready,
-        // 第 4 步分段：本步没做之前两项都不选中（`syncUiModeSeg` :982-987）
-        ui_mode_pick: s.onboarding_mode_selected.then_some(s.ui_mode),
+        // 第 5 步分段：本步没做之前两项都不选中（`syncUiModeSeg` :982-987）
+        ui_mode_pick: flags.mode.then_some(s.ui_mode),
+        preview_mark_due: !s.onboarding_done && !flags.preview && input.game.in_game,
+        preview_step_value: onboard_step_value(OnboardFlags {
+            preview: true,
+            mode: flags.mode,
+        }),
         toggles: onboard_toggles(input),
     }
 }
@@ -251,7 +335,16 @@ pub fn ui_mode_plan(current: &Map<String, Value>, req: &SetUiModeRequest) -> UiM
     let mut patch = Map::new();
     patch.insert("uiMode".to_string(), Value::from(ui_mode_name(req.mode)));
     if req.source == UiModeSource::Onboarding {
-        patch.insert("onboardingModeSelected".to_string(), Value::Bool(true));
+        // 只点亮第 5 步；第 4 步照旧由它自己的条件决定，渲染层在途的预览写入一并带上
+        let step = current
+            .get("onboardingStep")
+            .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
+            .unwrap_or(0);
+        let value = onboard_step_value(OnboardFlags {
+            preview: onboard_flags(step).preview || req.preview_done == Some(true),
+            mode: true,
+        });
+        patch.insert("onboardingStep".to_string(), Value::from(value));
     }
     // 设置页每次都改模块；首启只在引导未完成时改
     let apply_modules = match req.source {
@@ -352,10 +445,10 @@ mod tests {
         }
     }
 
-    fn pending(mode_selected: bool) -> StatusPageSettings {
+    fn pending(step: i64) -> StatusPageSettings {
         StatusPageSettings {
             onboarding_done: false,
-            onboarding_mode_selected: mode_selected,
+            onboarding_step: step,
             show_session: true,
             ..StatusPageSettings::default()
         }
@@ -396,7 +489,11 @@ mod tests {
     fn ui_mode_show_patch_matches_ts() {
         let expert = ui_mode_show_patch(UiMode::Expert);
         assert_eq!(expert.len(), UI_MODE_SHOW_KEYS.len());
-        assert_eq!(UI_MODE_SHOW_KEYS.len(), 12, "D-5 删 showBgSim：13 → 12");
+        assert_eq!(
+            UI_MODE_SHOW_KEYS.len(),
+            13,
+            "R10-03 新增独立战场登场序 showBoardPlayOrder：12 → 13"
+        );
         assert!(
             expert.iter().all(|(_, on)| *on),
             "IR2-G-03：专家一键开启全部模块"
@@ -440,14 +537,15 @@ mod tests {
             CounterVis::Auto
         );
         assert_eq!(auto.len(), SPECIAL_COUNTER_IDS.len());
-        for sole in [
-            SpecialCounterId::Ceaseless,
-            SpecialCounterId::Discovers,
-            SpecialCounterId::DragonsInHand,
-        ] {
+        for sole in [SpecialCounterId::Ceaseless, SpecialCounterId::DragonsInHand] {
             assert_eq!(auto[&sole].opp, CounterVis::Auto, "{sole:?} 对手侧不可得");
             assert_eq!(auto[&sole].mine, CounterVis::Always);
         }
+        assert!(
+            counter_side_available(SpecialCounterId::Discovers, CounterSide::Opp),
+            "对手发现次数可得"
+        );
+        assert_eq!(auto[&SpecialCounterId::Discovers].opp, CounterVis::Always);
         assert!(
             counter_side_available(SpecialCounterId::Drawn, CounterSide::Opp),
             "对手抽牌张数可得"
@@ -476,38 +574,126 @@ mod tests {
         assert_eq!(show, UI_MODE_SHOW_KEYS.to_vec());
     }
 
+    /// `onboard_flags` / `onboard_step_value` 的位编码：4 = 只预览、3 = 只选档、5 = 都完成，其余值（如 1）两件都算没完成。
     #[test]
-    fn selecting_interface_mode_completes_ready_onboarding() {
-        let (hs, db, game) = (healthy_hs(), ready_db(), GameVM::default());
-        let waiting = vm(&hs, &db, &game, overlay_on(), &pending(false));
-        assert_eq!(waiting.steps.len(), 4);
-        assert_eq!(waiting.ready, 3);
-        assert!(!waiting.all_done);
-        assert_eq!(waiting.ui_mode_pick, None);
-        assert_eq!(render(&waiting.steps[3].text), "onboard.hint.uiModePick");
+    fn onboarding_step_bits() {
+        for (step, preview, mode) in [
+            (0, false, false),
+            (3, false, true),
+            (4, true, false),
+            (5, true, true),
+            (1, false, false),
+        ] {
+            assert_eq!(
+                onboard_flags(step),
+                OnboardFlags { preview, mode },
+                "step {step}"
+            );
+        }
+        for step in [0, 3, 4, 5] {
+            assert_eq!(onboard_step_value(onboard_flags(step)), step);
+        }
+    }
 
+    /// 第 5 步直接选档不点亮第 4 步「预览」，五步不会因此全绿折叠：宿主拼的 `onboardingStep`
+    /// 只加选档那一位；回流后第 5 步绿、第 4 步仍待办；已落盘的 4 / 5 照常读。
+    #[test]
+    fn onboarding_step_five_does_not_light_step_four() {
+        let mut current = crate::settings_rules::default_settings_map();
+        current.insert("onboardingDone".into(), json!(false));
+        current.insert("onboardingStep".into(), json!(0));
         let req = SetUiModeRequest {
             mode: UiMode::Normal,
             source: UiModeSource::Onboarding,
             ..SetUiModeRequest::default()
         };
-        let patch = ui_mode_plan(&crate::settings_rules::default_settings_map(), &req).patch;
-        assert_eq!(patch["uiMode"], json!("normal"));
-        assert_eq!(patch["onboardingModeSelected"], json!(true));
-        let ready = vm(&hs, &db, &game, overlay_on(), &pending(true));
-        assert!(ready.all_done);
-        assert_eq!(ready.ready, 4);
-        assert_eq!(ready.ui_mode_pick, Some(UiMode::Normal));
-        assert_eq!(render(&ready.steps[3].text), "onboard.uiMode.normal");
-
-        let no_cards = vm(
-            &hs,
-            &CardsDbVM::default(),
-            &game,
-            overlay_on(),
-            &pending(true),
+        let plan = ui_mode_plan(&current, &req);
+        assert_eq!(plan.patch["uiMode"], json!("normal"));
+        assert_eq!(
+            plan.patch["onboardingStep"],
+            json!(3),
+            "选档写成了「两步都完成」"
         );
-        assert!(!no_cards.all_done);
+        // 渲染层在途的「预览完成」一并带上
+        let with_preview = SetUiModeRequest {
+            preview_done: Some(true),
+            ..req.clone()
+        };
+        assert_eq!(
+            ui_mode_plan(&current, &with_preview).patch["onboardingStep"],
+            json!(5)
+        );
+        current.insert("onboardingStep".into(), json!(4));
+        assert_eq!(
+            ui_mode_plan(&current, &req).patch["onboardingStep"],
+            json!(5)
+        );
+        let (hs, db, game) = (healthy_hs(), ready_db(), GameVM::default());
+        let steps = |step: i64| vm(&hs, &db, &game, overlay_on(), &pending(step)).steps;
+        let s3 = steps(3);
+        assert!(s3[4].done && !s3[3].done, "第 5 步绿、第 4 步仍待办");
+        let s4 = steps(4);
+        assert!(s4[3].done && !s4[4].done, "只完成预览时第 5 步不该绿");
+        let s5 = steps(5);
+        assert!(s5[3].done && s5[4].done);
+        let all = vm(&hs, &db, &game, overlay_on(), &pending(5));
+        assert!(all.all_done);
+        assert_eq!(all.ready, 5);
+        assert_eq!(all.ui_mode_pick, Some(UiMode::Normal));
+        assert_eq!(
+            vm(&hs, &db, &game, overlay_on(), &pending(4)).ui_mode_pick,
+            None,
+            "IR2-G-11：没选过档两项都不选中"
+        );
+        assert_eq!(render(&s3[4].text), "onboard.uiMode.normal");
+        assert_eq!(render(&s4[4].text), "onboard.hint.uiModePick");
+    }
+
+    /// 第 4 步按钮文案随预览开关切换，与点击动作一致；总开关关着时是「启用并预览」；
+    /// 正在对局算完成，并提示渲染层把预览位落盘。
+    #[test]
+    fn preview_step_labels_follow_the_toggle() {
+        let (hs, db) = (healthy_hs(), ready_db());
+        let game = GameVM::default();
+        let step4 = |flags: StatusFlags, preview: bool| {
+            let s = StatusPageSettings {
+                overlay_preview: preview,
+                ..pending(0)
+            };
+            vm(&hs, &db, &game, flags, &s).steps.swap_remove(3)
+        };
+        let off = step4(overlay_on(), false);
+        assert!(!off.done);
+        assert_eq!(render(&off.text), "onboard.hint.preview");
+        let act = off.action.expect("未完成给按钮");
+        assert_eq!(
+            (act.kind, act.label_key.as_str()),
+            (StatusActionKind::TogglePreview, "onboard.act.preview")
+        );
+        let on = step4(overlay_on(), true);
+        assert_eq!(render(&on.text), "onboard.hint.previewOn");
+        assert_eq!(
+            on.action.expect("按钮").label_key,
+            "onboard.act.previewClose"
+        );
+        let disabled = step4(StatusFlags::default(), true);
+        assert_eq!(render(&disabled.text), "onboard.hint.previewDisabled");
+        assert_eq!(
+            disabled.action.expect("按钮").label_key,
+            "onboard.act.previewEnable"
+        );
+        let in_game = GameVM {
+            in_game: true,
+            ..GameVM::default()
+        };
+        let playing = vm(&hs, &db, &in_game, overlay_on(), &pending(3));
+        assert!(playing.steps[3].done && playing.steps[3].action.is_none());
+        assert!(playing.preview_mark_due);
+        assert_eq!(playing.preview_step_value, 5, "保留已选档那一位");
+        assert_eq!(
+            vm(&hs, &db, &game, overlay_on(), &pending(0)).preview_step_value,
+            4
+        );
     }
 
     /// 首启第 1 步：被拒说原因 +「重新选择」；没找到给提示 +「手动指定」
@@ -522,7 +708,7 @@ mod tests {
         };
         let s = StatusPageSettings {
             hs_path: "D:\\Games\\Battle.net".into(),
-            ..pending(false)
+            ..pending(0)
         };
         let step1 = vm(&rejected, &db, &game, overlay_on(), &s)
             .steps
@@ -540,7 +726,7 @@ mod tests {
             hs_path: None,
             ..healthy_hs()
         };
-        let step1 = vm(&missing, &db, &game, overlay_on(), &pending(false))
+        let step1 = vm(&missing, &db, &game, overlay_on(), &pending(0))
             .steps
             .swap_remove(0);
         assert_eq!(render(&step1.text), "onboard.hint.hsPath");
@@ -554,7 +740,7 @@ mod tests {
             ),
             "U11：没找到也就地弹选目录框，不深链设置页"
         );
-        let ok = vm(&healthy_hs(), &db, &game, overlay_on(), &pending(false))
+        let ok = vm(&healthy_hs(), &db, &game, overlay_on(), &pending(0))
             .steps
             .swap_remove(0);
         assert!(ok.done && ok.action.is_none());
@@ -562,7 +748,7 @@ mod tests {
     }
 
     /// 第 2 / 3 步：日志配置的四态与按钮、卡牌数据的四态。
-    /// 引导里恒两个就地开关（内存读取、云统计，页面顺序），勾选照实读设置当前值；不计入四步。
+    /// 引导里恒两个就地开关（内存读取、云统计，页面顺序），勾选照实读设置当前值；不计入五步。
     #[test]
     fn privacy_toggles_show_the_current_settings() {
         let (hs, db, game) = (healthy_hs(), ready_db(), GameVM::default());
@@ -572,7 +758,7 @@ mod tests {
                 .map(|t| (t.key.clone(), t.on))
                 .collect::<Vec<_>>()
         };
-        let off = vm(&hs, &db, &game, StatusFlags::default(), &pending(false));
+        let off = vm(&hs, &db, &game, StatusFlags::default(), &pending(0));
         assert_eq!(
             ons(&off),
             [
@@ -582,12 +768,12 @@ mod tests {
         );
         let ids: Vec<_> = off.toggles.iter().map(|t| t.id.clone()).collect();
         assert_eq!(ids, ["onboard-memory-reader", "onboard-cloud-stats"]);
-        assert_eq!(off.steps.len(), 4, "开关不算一步");
+        assert_eq!(off.steps.len(), 5, "开关不算一步");
         let memory_only = StatusFlags {
             memory_reader_enabled: true,
             ..StatusFlags::default()
         };
-        let mixed = vm(&hs, &db, &game, memory_only, &pending(false));
+        let mixed = vm(&hs, &db, &game, memory_only, &pending(0));
         assert_eq!(
             ons(&mixed),
             [
@@ -602,7 +788,7 @@ mod tests {
         let game = GameVM::default();
         let db = ready_db();
         let step2 = |hs: HsVM| {
-            vm(&hs, &db, &game, overlay_on(), &pending(false))
+            vm(&hs, &db, &game, overlay_on(), &pending(0))
                 .steps
                 .swap_remove(1)
         };
@@ -647,7 +833,7 @@ mod tests {
         assert!(step2(healthy_hs()).done);
         let hs = healthy_hs();
         let step3 = |db: CardsDbVM| {
-            vm(&hs, &db, &game, overlay_on(), &pending(false))
+            vm(&hs, &db, &game, overlay_on(), &pending(0))
                 .steps
                 .swap_remove(2)
         };
@@ -689,7 +875,7 @@ mod tests {
         );
     }
 
-    /// 设置页开关（`writeUiMode`）：每次都改模块与计数器表，快照含 `uiMode` 旧值；首启在引导完成后只写档位与首启选档标志。
+    /// 设置页开关（`writeUiMode`）：每次都改模块与计数器表，快照含 `uiMode` 旧值；首启在引导完成后只写档位与步骤位。
     #[test]
     fn settings_source_always_patches_modules_with_a_mode_snapshot() {
         let current = crate::settings_rules::default_settings_map();
@@ -712,7 +898,7 @@ mod tests {
             json!({ "mine": "always", "opp": "auto" })
         );
         assert!(
-            !plan.patch.contains_key("onboardingModeSelected"),
+            !plan.patch.contains_key("onboardingStep"),
             "设置页不碰引导步骤"
         );
         let snapshot: serde_json::Value = serde_json::from_str(
@@ -725,7 +911,7 @@ mod tests {
         assert_eq!(snapshot["mode"]["uiMode"], json!("normal"));
         assert_eq!(snapshot["mode"]["showEffects"], json!(false));
         assert!(snapshot["mode"]["counterModes"].is_object());
-        // 首启、引导已完成：只写档位与首启选档标志，不碰模块
+        // 首启、引导已完成：只写档位与第 5 步那一位，不碰模块
         let mut done = current.clone();
         done.insert("onboardingDone".into(), json!(true));
         let plan = ui_mode_plan(
@@ -737,7 +923,7 @@ mod tests {
         );
         let mut keys: Vec<&str> = plan.patch.keys().map(String::as_str).collect();
         keys.sort_unstable();
-        assert_eq!(keys, vec!["onboardingModeSelected", "uiMode"]);
+        assert_eq!(keys, vec!["onboardingStep", "uiMode"]);
         // 首启、引导未完成：快照不含 uiMode
         let mut fresh = current;
         fresh.insert("onboardingDone".into(), json!(false));
@@ -768,6 +954,7 @@ mod tests {
         let req = SetUiModeRequest {
             mode: UiMode::Expert,
             source: UiModeSource::Settings,
+            preview_done: None,
             pending_counter_modes: vec![
                 over(
                     SpecialCounterId::Fatigue,

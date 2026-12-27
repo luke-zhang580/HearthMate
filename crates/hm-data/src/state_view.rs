@@ -80,6 +80,33 @@ impl StoreLookups {
     }
 }
 
+/// 计算当前卡组对阵本局对手职业的历史战绩（样本为 0 或未知职业时回 `None`）。
+#[must_use]
+pub fn vs_class_record_of(
+    lk: &StoreLookups,
+    code: Option<&str>,
+    opp_class: Option<&str>,
+) -> Option<hm_contract::deck_panel::DeckVsClassVM> {
+    let code = code.filter(|c| !c.is_empty())?;
+    let opp_class = opp_class.filter(|k| !k.is_empty())?;
+    let code_fp = hm_core::deckstring::deck_list_fingerprint(Some(code));
+    let results: Vec<&str> = lk
+        .matches
+        .iter()
+        .filter(|m| !hm_contract::game_type::is_deckless_type(m.game_type.as_deref()))
+        .filter(|m| m.opp_class.as_deref() == Some(opp_class))
+        .filter(|m| m.shares_deck_list(code, code_fp.as_deref()))
+        .map(|m| m.result.as_str())
+        .collect();
+    let wl = crate::matches::record::match_wl_of(&results);
+    (wl.total > 0).then(|| hm_contract::deck_panel::DeckVsClassVM {
+        opp_class: opp_class.to_owned(),
+        w: wl.w,
+        l: wl.l,
+        rate: wl.rate as f64,
+    })
+}
+
 /// 将存储查询快照叠到对局视图上；只查内存，不持锁、不执行 IO。
 pub fn attach_store_lookups(snapshot: &mut hm_contract::types::AppState, lk: &StoreLookups) {
     // `deck.record`：同牌表战绩。按 `matchesShareDeckList` 比牌表，不是比卡组码字符串，

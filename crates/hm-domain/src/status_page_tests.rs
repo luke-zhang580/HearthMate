@@ -916,7 +916,7 @@ fn rejected_hs_path_with_auto_detect_fallback_warns() {
     assert!(row.actions.is_empty());
 }
 
-/// 首启旅程卡展开时，安装目录 / 日志配置 / 卡牌数据的错误不在结论条复述，只说「就绪 n / 4」。
+/// 首启旅程卡展开时，安装目录 / 日志配置 / 卡牌数据的错误不在结论条复述，只说「就绪 n / 5」。
 #[test]
 fn hero_defers_journey_rows_to_the_onboarding_card() {
     let mut fx = Fx::healthy();
@@ -1896,12 +1896,22 @@ fn http_overlay_row_starting_failed_running() {
     assert!(row.actions.is_empty());
 }
 
-/// 悬浮层开关和锁定状态行。
+/// 悬浮层开关 / 锁定行与预览按钮。
 #[test]
-fn overlay_switch_and_lock_status() {
+fn overlay_switch_row_and_preview_button() {
     let mut fx = Fx::healthy();
     assert!(fx.row("st-overlay").is_none());
+    assert_eq!(fx.page().preview.label_key, "btn.overlayPreview.off");
+    fx.settings.overlay_preview = true;
+    let preview = fx.page().preview;
+    assert_eq!(
+        (preview.label_key.as_str(), preview.on),
+        ("btn.overlayPreview.on", true)
+    );
     fx.flags.overlay_enabled = false;
+    let page = fx.page();
+    assert_eq!(page.preview.label_key, "btn.overlayPreview.enable");
+    assert!(!page.preview.on);
     let row = fx.row("st-overlay").expect("关掉露出");
     assert_eq!(
         (render(&row.text).as_str(), row.tone),

@@ -9,7 +9,7 @@ use hm_contract::types::UiMode;
 /* ───────────────────────────── 模式补丁 ───────────────────────────── */
 
 /// 悬浮层模块开关全集（`UI_MODE_SHOW_KEYS`，顺序即设置页「模块开关」组的顺序）。
-pub const UI_MODE_SHOW_KEYS: [&str; 12] = [
+pub const UI_MODE_SHOW_KEYS: [&str; 13] = [
     "showOpponentPanel",
     "showSecrets",
     "showOppHandMarkers",
@@ -19,6 +19,7 @@ pub const UI_MODE_SHOW_KEYS: [&str; 12] = [
     "showOppDeckGuess",
     "showEffects",
     "showPlayOrder",
+    "showBoardPlayOrder",
     "showBgPanel",
     "showDiscover",
     "showSession",

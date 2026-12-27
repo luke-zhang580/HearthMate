@@ -19,19 +19,16 @@ pub fn install_bus_hooks(app: &AppHandle) {
 
 /// [`crate::bus::flush_now`] 投完一帧之后的上层副作用（总线的 `after_flush` 钩子）。
 pub(super) fn after_flush_now(app: &AppHandle, ctx: &AppContext) {
+    // 真局开局收回首启预览的临时解锁；托盘属于壳层编排，避免悬浮层反向依赖托盘。
+    let facts = ctx.engine().facts();
+    if ctx.note_real_game(facts.in_game) {
+        crate::tray::sync_tray_menu(app);
+        broadcast(app);
+    }
     // 主窗原生标题栏跟皮肤的有效基底；明暗没变是空操作。
     crate::windows::sync_main_title_theme(app, ctx);
     // 网络任务仍在投递后启动；构筑上下文已在组帧前同步，首帧不会借用上一局的留牌率。
-    let facts = ctx.engine().facts();
     crate::store_tasks::ensure_arena_class_stats(app, &facts);
-    if !facts.in_game
-        && facts
-            .arena_choices
-            .as_deref()
-            .is_some_and(hm_data::arena_pick_score::is_arena_hero_choice)
-    {
-        crate::store_tasks::ensure_arena_hero_guides(app, ctx);
-    }
     crate::store_tasks::ensure_cards_current(app);
     maybe_flash_turn(app);
 }
@@ -61,10 +58,8 @@ pub fn serial_frame(ctx: &AppContext, want_dict: bool) -> SerialFrame<'_> {
     let mut broadcaster = ctx.broadcaster();
     let engine = EngineFrameInput::collect(ctx.engine());
     if ctx.read_settings(|c| c.settings.flag("cloudStatsEnabled")) {
-        let input = constructed_cloud_input(
-            crate::state::ConstructedCloudKeys::from_snapshot(&engine.snapshot),
-            engine.cards.as_deref(),
-        );
+        let input = crate::state::ConstructedCloudKeys::from_snapshot(&engine.snapshot)
+            .into_cloud_input(engine.cards.as_deref());
         // 仅更新请求与内存投影，不执行 HTTP/磁盘；与本帧同序，不能延到投递后。
         ctx.stores()
             .schedule_constructed_refresh(input, hm_data::clock::system_now_ms());
@@ -140,40 +135,6 @@ pub fn arena_offer_input(engine: &EngineHsInput) -> crate::stores::ArenaOfferInp
         package_popup: mem.and_then(|m| m.arena_package_popup.clone()),
         selected_mode: mem.and_then(|m| m.arena_selection_mode),
         scene: engine.scene.clone(),
-    }
-}
-
-/// 构筑云统计的四项入参。
-///
-/// 前三项全在对局引擎里（`keys` 取自本帧快照）；`heroClass` 在对局外要回落到当前卡组的
-/// 英雄 dbfId；查表也使用同一引擎发布的卡库快照。
-pub(super) fn constructed_cloud_input(
-    keys: crate::state::ConstructedCloudKeys,
-    cards: Option<&hm_data::cards::CardsDb>,
-) -> crate::stores::ConstructedInput {
-    use hm_data::cloud::parse as cloud_parse;
-    let hero_class = keys
-        .my_class
-        .clone()
-        .filter(|k| !k.is_empty())
-        .or_else(|| {
-            keys.deck_hero_dbf
-                .and_then(|dbf| cards?.get_by_dbf(dbf).and_then(|c| c.card_class.clone()))
-        })
-        .unwrap_or_default();
-    crate::stores::ConstructedInput {
-        preferred_card_ids: cloud_parse::constructed_deck_card_ids(&keys.deck_cards),
-        deck_fingerprint: hm_core::deckstring::deck_list_fingerprint(keys.deck_code.as_deref()),
-        mulligan: cloud_parse::constructed_mulligan_slice_from(
-            keys.coin_play,
-            keys.opp_class.as_deref(),
-        ),
-        format: cloud_parse::constructed_cloud_format(
-            keys.in_game,
-            keys.game_type.as_deref(),
-            keys.format_type.as_deref(),
-        ),
-        hero_class,
     }
 }
 

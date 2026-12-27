@@ -312,7 +312,7 @@ async fn open(
     let (tx, rx) = bridge::oneshot();
     PENDING.with_borrow_mut(|slot| *slot = Some(Pending { tx, input }));
     if let Err(err) = dialog.show_modal() {
-        leptos::logging::warn!("[hm-ui] showModal 失败：{err:?}");
+        dev_warn!("[hm-ui] showModal 失败：{err:?}");
         finish(false);
     } else if let (Some(f), Some(_)) = (&field, input) {
         // 取名框：焦点给输入框并全选初值，直接打字即替换

@@ -264,6 +264,37 @@ impl ConstructedCloudKeys {
             my_class: game.my_class.clone(),
         }
     }
+
+    /// 组装构筑云统计入参（对局外 `hero_class` 回落到当前卡组英雄 dbfId）。
+    #[must_use]
+    pub(crate) fn into_cloud_input(
+        self,
+        cards: Option<&hm_data::cards::CardsDb>,
+    ) -> hm_data::cloud::runtime::ConstructedInput {
+        use hm_data::cloud::parse as cloud_parse;
+        let hero_class = self
+            .my_class
+            .filter(|k| !k.is_empty())
+            .or_else(|| {
+                self.deck_hero_dbf
+                    .and_then(|dbf| cards?.get_by_dbf(dbf).and_then(|c| c.card_class.clone()))
+            })
+            .unwrap_or_default();
+        hm_data::cloud::runtime::ConstructedInput {
+            preferred_card_ids: cloud_parse::constructed_deck_card_ids(&self.deck_cards),
+            deck_fingerprint: hm_core::deckstring::deck_list_fingerprint(self.deck_code.as_deref()),
+            mulligan: cloud_parse::constructed_mulligan_slice_from(
+                self.coin_play,
+                self.opp_class.as_deref(),
+            ),
+            format: cloud_parse::constructed_cloud_format(
+                self.in_game,
+                self.game_type.as_deref(),
+                self.format_type.as_deref(),
+            ),
+            hero_class,
+        }
+    }
 }
 
 /// 一帧待广播的状态：热帧（不含 `seq`、不含分片）+ 分片。
