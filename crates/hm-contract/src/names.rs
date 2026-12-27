@@ -115,6 +115,39 @@ impl SpecialCounterId {
             C::Renferal => "renferal",
             C::AnimalCompanion => "animalCompanion",
             C::TwoMana => "twoMana",
+            C::DarkGifts => "darkGifts",
+            C::WindrunnerSisters => "windrunnerSisters",
+            C::AnimalCompanionAura => "animalCompanionAura",
+            C::Bashana => "bashana",
+            C::StarshipsLaunched => "starshipsLaunched",
+            C::ColossusOfTheCold => "colossusOfTheCold",
+            C::CthunCost => "cthunCost",
+            C::SpellweaversBrilliance => "spellweaversBrilliance",
+            C::DamageTakenThisTurn => "damageTakenThisTurn",
+            C::TableFlip => "tableFlip",
+            C::Queensguard => "queensguard",
+            C::HeroPowerDamage => "heroPowerDamage",
+            C::TotemsSummoned => "totemsSummoned",
+            C::Outcast => "outcast",
+            C::ChainedGuardian => "chainedGuardian",
+            C::WeaponsEquipped => "weaponsEquipped",
+            C::FrostSpells => "frostSpells",
+            C::FleshGiant => "fleshGiant",
+            C::GardensGrace => "gardensGrace",
+            C::Shirvallah => "shirvallah",
+            C::Lightray => "lightray",
+            C::ThirstyDrifter => "thirstyDrifter",
+            C::OverloadCardsPlayed => "overloadCardsPlayed",
+            C::Overdraft => "overdraft",
+            C::SpellsOnFriendly => "spellsOnFriendly",
+            C::NonClassCardsAddedToHand => "nonClassCardsAddedToHand",
+            C::DamageToOpponentThisTurn => "damageToOpponentThisTurn",
+            C::Bolner => "bolner",
+            C::BonelordFrostwhisper => "bonelordFrostwhisper",
+            C::Hodir => "hodir",
+            C::Freebird => "freebird",
+            C::KaelthasSpellCycle => "kaelthasSpellCycle",
+            C::CrashOfThunder => "crashOfThunder",
         }
     }
 
@@ -125,6 +158,128 @@ impl SpecialCounterId {
             .iter()
             .copied()
             .find(|c| c.as_str() == key)
+    }
+
+    /// 该计数徽章在悬停时是否可查询视觉卡牌池（`#hm-pool-tooltip`）。
+    ///
+    /// 纯数值 / 回合速率计数器（如疲劳 `fatigue`）恒返回 `false`，保持 `#hm-tip` 文本气泡。
+    #[must_use]
+    pub const fn has_card_preview(self, zero: bool) -> bool {
+        use SpecialCounterId as C;
+        if matches!(
+            self,
+            C::Excavate
+                | C::CthunShattered
+                | C::CthunAbilities
+                | C::Rafaam
+                | C::WindrunnerSisters
+                | C::VoidSoul
+                | C::ChaoticTendril
+                | C::AnimalCompanion
+                | C::AnimalCompanionAura
+                | C::Kiljaeden
+                | C::Cthun
+                | C::Jade
+                | C::JadeDisplay
+                | C::RecruitBuff
+                | C::Ceaseless
+                | C::Imbue
+                | C::Herald
+                | C::SpellMana
+                | C::Protoss
+                | C::Deathwing
+                | C::Asteroid
+                | C::Pogo
+                | C::AbyssalCurse
+                | C::Automaton
+                | C::EarthenGolem
+                | C::Golakka
+                | C::HeroAttacks
+                | C::Bashana
+                | C::ColossusOfTheCold
+                | C::CthunCost
+                | C::SpellweaversBrilliance
+                | C::TableFlip
+                | C::FleshGiant
+                | C::GardensGrace
+                | C::Shirvallah
+                | C::Hodir
+                | C::Leyline
+                | C::ComboThisTurn
+                | C::EnemyHeroHitsThisTurn
+                | C::FriendlyAttacks
+                | C::OverloadGame
+                | C::CrashOfThunder
+                | C::KaelthasSpellCycle
+                | C::Discovers
+                | C::CorpsesSpent
+                | C::BonelordFrostwhisper
+                | C::LocationsUsed
+                | C::Queensguard
+                | C::NotInDeck
+        ) {
+            return true;
+        }
+        if zero {
+            return false;
+        }
+        matches!(
+            self,
+            C::SpellsPlayed
+                | C::Schools
+                | C::Holy
+                | C::FelSpells
+                | C::FrostSpells
+                | C::BigSpells
+                | C::Secrets
+                | C::SecretsTriggered
+                | C::Libram
+                | C::LibramReduction
+                | C::Relic
+                | C::Colossus
+                | C::Combo
+                | C::Outcast
+                | C::OverloadCardsPlayed
+                | C::Lightray
+                | C::ThirstyDrifter
+                | C::OtherClass
+                | C::Dragons
+                | C::DragonsInHand
+                | C::Menagerie
+                | C::Elementals
+                | C::BloodRunes
+                | C::Renferal
+                | C::Freebird
+                | C::Treants
+                | C::TreantsDead
+                | C::TotemsSummoned
+                | C::WeaponsEquipped
+                | C::VolatileSkeleton
+                | C::ElwynnBoar
+                | C::Archmage
+                | C::Ysondre
+                | C::Died
+                | C::DiedAll
+                | C::Discarded
+                | C::Starship
+                | C::StarshipPieces
+                | C::StarshipsLaunched
+                | C::WatchPost
+                | C::Galakrond
+                | C::Ashalon
+                | C::DarkGifts
+                | C::ChainedGuardian
+                | C::Bolner
+                | C::DeathrattleSummons
+                | C::MinionMana
+                | C::TwoMana
+                | C::Shuffled
+                | C::Kindred
+                | C::DragonsSummoned
+                | C::PiratesSummoned
+                | C::BeastsSummoned
+                | C::TargetSpells
+        )
     }
 }
 

@@ -33,6 +33,8 @@ use hm_contract::overlay::{
 use hm_contract::skin::SkinFrameVM;
 use leptos::prelude::*;
 
+use crate::state::AnyMemo as Memo;
+
 use super::ctx::{OverlayCtx, PanelName};
 use crate::bridge::document;
 use crate::pages::js_num;
@@ -45,8 +47,9 @@ const HALO_ALPHA_BELOW: f64 = 0.7;
 
 /* ───────────────────────── 纯函数（原生单测） ───────────────────────── */
 
-/// 全屏层取 `overlay.phase`，独立卡组窗取 `overlay.solo.deckPhase`。
-fn phase_attr(solo: Option<PanelName>, vm: &OverlayVM) -> Option<&'static str> {
+/// `body[data-phase]` 的值：全屏层看 `overlay.phase`（只在预览开着时挂），独立卡组窗看 `overlay.solo.deckPhase`（独立窗恒按
+/// 可预览算），对手 / 战棋 / 竞技场独立窗不挂（它们没有 `.waiting-card`）。
+pub(crate) fn phase_attr(solo: Option<PanelName>, vm: &OverlayVM) -> Option<&'static str> {
     let phase = match solo {
         None => vm.phase,
         Some(PanelName::Deck) => vm.solo.deck_phase,
@@ -139,14 +142,32 @@ impl FoldPlan {
     }
 }
 
-/// 跨局重置（对局键变了）：全部收起，备牌一族（含 `spare:<id>` 动态键）展开。
+/// 跨局重置（对局键变了）：HUD 辅助折叠键收起，备牌一族（含 `spare:<id>` 动态键）与面板主分区展开，内联备牌抽屉回到默认闭合。
 pub(crate) fn reset_folds(folds: &mut HashMap<String, bool>) {
+    folds.retain(|key, _| !key.starts_with("spareInline:"));
     for key in OVERLAY_FOLD_KEYS {
         folds.entry(key.as_str().to_owned()).or_insert(false);
     }
     let spare = OverlayFoldKey::Spare.as_str();
     for (key, collapsed) in folds.iter_mut() {
-        *collapsed = overlay_fold_family(key) != spare;
+        let family = overlay_fold_family(key);
+        if OverlayFoldKey::from_key(family).is_some() {
+            *collapsed = family != spare;
+        } else if matches!(
+            key.as_str(),
+            "deckMain"
+                | "deckTop"
+                | "deckBottom"
+                | "ownHand"
+                | "oppHand"
+                | "oppPlayed"
+                | "oppKnown"
+                | "oppGuess"
+                | "oppSummoned"
+                | "oppPackage"
+        ) {
+            *collapsed = false;
+        }
     }
 }
 
@@ -204,7 +225,7 @@ fn root_el() -> Option<web_sys::HtmlElement> {
 
 /// `<html>` 上的一项属性随 `value` 写（Memo 去重：值没变不写，DOM 变更数不随帧涨）。
 fn root_attr(name: &'static str, value: Memo<RootWrite>) {
-    Effect::new(move |_| {
+    crate::state::fx(move |_| {
         let write = value.get();
         let Some(root) = root_el() else {
             return;
@@ -215,14 +236,14 @@ fn root_attr(name: &'static str, value: Memo<RootWrite>) {
             RootWrite::Remove => root.remove_attribute(name),
         };
         if let Err(err) = res {
-            leptos::logging::warn!("[hm-ui] 写 html[{name}] 失败：{err:?}");
+            dev_warn!("[hm-ui] 写 html[{name}] 失败：{err:?}");
         }
     });
 }
 
 /// `<html>` 上的一个 CSS 变量（CSSOM `style.setProperty`，CSP 安全）。
 fn root_var(name: &'static str, value: Memo<RootWrite>) {
-    Effect::new(move |_| {
+    crate::state::fx(move |_| {
         if let RootWrite::Set(v) = value.get() {
             crate::boot::set_root_style(name, &v);
         }
@@ -234,7 +255,7 @@ fn when_settings(
     ctx: OverlayCtx,
     f: impl Fn(&super::frame::OvlSettings) -> RootWrite + Send + Sync + 'static,
 ) -> Memo<RootWrite> {
-    Memo::new(move |_| {
+    crate::state::memo(move |_| {
         ctx.frame
             .settings
             .with(|s| s.as_ref().map_or(RootWrite::Keep, &f))
@@ -254,7 +275,7 @@ pub(crate) fn install(ctx: OverlayCtx, skin_frame: Memo<Option<SkinFrameVM>>) {
     // html[lang] 跟帧里的 state.lang；首帧前使用 boot.rs 按 URL 参数写入的缺省。
     // html[lang^=zh] 决定字体栈；英文首帧改为 en-US，对局中切换语言也跟随。
     let lang = ctx.frame.lang;
-    Effect::new(move |_| {
+    crate::state::fx(move |_| {
         lang.with(|l| {
             let Some(root) = root_el() else {
                 return;
@@ -263,7 +284,7 @@ pub(crate) fn install(ctx: OverlayCtx, skin_frame: Memo<Option<SkinFrameVM>>) {
                 return;
             }
             if let Err(err) = root.set_attribute("lang", l) {
-                leptos::logging::warn!("[hm-ui] 写 html[lang] 失败：{err:?}");
+                dev_warn!("[hm-ui] 写 html[lang] 失败：{err:?}");
                 return;
             }
             // 字体栈换了、文本没变：量文本宽度的读者（胶囊量宽缓存 / 错排、头部胶囊、计数徽章、正文 zoom）换代重量。
@@ -289,7 +310,7 @@ pub(crate) fn install(ctx: OverlayCtx, skin_frame: Memo<Option<SkinFrameVM>>) {
     // data-halo：本窗口实际注入的 `--panel-alpha`（宿主钳过的那套；皮肤关着 / 宿主没给分片时没注入）
     root_attr(
         "data-halo",
-        Memo::new(move |_| {
+        crate::state::memo(move |_| {
             if ctx.frame.settings.with(Option::is_none) {
                 return RootWrite::Keep;
             }
@@ -302,7 +323,7 @@ pub(crate) fn install(ctx: OverlayCtx, skin_frame: Memo<Option<SkinFrameVM>>) {
     let peek = ctx.ui.peek;
     root_attr(
         "data-peek",
-        Memo::new(move |_| {
+        crate::state::memo(move |_| {
             if peek.get() {
                 RootWrite::Set("true".to_owned())
             } else {
@@ -314,7 +335,7 @@ pub(crate) fn install(ctx: OverlayCtx, skin_frame: Memo<Option<SkinFrameVM>>) {
     let viewport = super::layout::use_viewport();
     root_var(
         "--overlay-scale",
-        Memo::new(move |_| {
+        crate::state::memo(move |_| {
             if ctx.frame.settings.with(Option::is_none) {
                 return RootWrite::Keep;
             }
@@ -338,12 +359,12 @@ pub(crate) fn install(ctx: OverlayCtx, skin_frame: Memo<Option<SkinFrameVM>>) {
     );
 
     // body[data-phase]
-    let phase = Memo::new(move |_| {
+    let phase = crate::state::memo(move |_| {
         ctx.frame
             .overlay
             .with(|o| o.as_ref().and_then(|vm| phase_attr(ctx.solo, vm)))
     });
-    Effect::new(move |_| {
+    crate::state::fx(move |_| {
         let value = phase.get();
         let Some(body) = document().and_then(|d| d.body()) else {
             return;
@@ -353,7 +374,7 @@ pub(crate) fn install(ctx: OverlayCtx, skin_frame: Memo<Option<SkinFrameVM>>) {
             None => body.remove_attribute("data-phase"),
         };
         if let Err(err) = res {
-            leptos::logging::warn!("[hm-ui] 写 body[data-phase] 失败：{err:?}");
+            dev_warn!("[hm-ui] 写 body[data-phase] 失败：{err:?}");
         }
     });
 
@@ -361,12 +382,12 @@ pub(crate) fn install(ctx: OverlayCtx, skin_frame: Memo<Option<SkinFrameVM>>) {
     install_just_shown(ctx);
 
     // 锁上的那一帧收起浮层：托盘 / 主窗 / 工具条三条锁定路径都经设置回推到这里
-    let locked = Memo::new(move |_| {
+    let locked = crate::state::memo(move |_| {
         ctx.frame
             .settings
             .with(|s| s.as_ref().map(|s| s.click_through_locked))
     });
-    Effect::new(move |prev: Option<Option<bool>>| {
+    crate::state::fx(move |prev: Option<Option<bool>>| {
         let now = locked.get();
         if !solo && locked_just_now(prev.flatten(), now) {
             super::tools::collapse_floating_pops();
@@ -378,14 +399,14 @@ pub(crate) fn install(ctx: OverlayCtx, skin_frame: Memo<Option<SkinFrameVM>>) {
 /// 折叠表的跨局重置与本局一次自动展开。墓地两档的折叠态由 hud/grave 内部按
 /// `match_key` 复位。
 fn install_folds(ctx: OverlayCtx) {
-    let input = Memo::new(move |_| {
+    let input = crate::state::memo(move |_| {
         ctx.frame.overlay.with(|o| {
             o.as_ref()
                 .map(|o| (o.match_key.clone(), o.auto_expand.clone()))
         })
     });
     let book = Rc::new(RefCell::new(FoldBook::default()));
-    Effect::new(move |_| {
+    crate::state::fx(move |_| {
         let plan = input.with(|i| {
             i.as_ref()
                 .map(|(key, expand)| book.borrow_mut().step(key, expand))
@@ -400,14 +421,14 @@ fn install_folds(ctx: OverlayCtx) {
 /// 计时器。
 fn install_just_shown(ctx: OverlayCtx) {
     for p in PanelName::ALL {
-        let shown = Memo::new(move |_| ctx.panel_shown(p));
+        let shown = crate::state::memo(move |_| ctx.panel_shown(p));
         let timer: Rc<Cell<Option<crate::timers::Timer>>> = Rc::new(Cell::new(None));
         let set = move |on: bool| {
             if ctx.ui.just_shown.with_untracked(|j| j[p.index()] != on) {
                 ctx.ui.just_shown.update(|j| j[p.index()] = on);
             }
         };
-        Effect::new(move |prev: Option<bool>| {
+        crate::state::fx(move |prev: Option<bool>| {
             let now = shown.get();
             match just_shown_step(prev, now) {
                 JustShown::Keep => {}

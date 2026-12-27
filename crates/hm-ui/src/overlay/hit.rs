@@ -27,6 +27,8 @@ use hm_contract::overlay::{
     OverlayIgnoreRequest, OverlayRectVM, OVERLAY_HIT_RESEND_BACKOFF_MS as RESEND_BACKOFF_MS,
 };
 use leptos::prelude::*;
+
+use crate::state::AnyMemo as Memo;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{
@@ -46,14 +48,17 @@ const RECT_MIN_INTERVAL_MS: f64 = 16.0;
 const FRAME_JITTER_MS: f64 = 4.0;
 /// 面板根（落位引擎的四块面板，`ctx::panel_root_class` 恒带 `panel`）：内部变更交给尺寸观察。
 const PANEL_SEL: &str = ".panel";
-/// 观察的属性：`data-locked` 翻转时拖柄进出上报集合，必须重采一次。
-const OBSERVED_ATTRS: [&str; 6] = [
+/// 观察的属性：`data-locked` 翻转时拖柄进出上报集合，必须重采一次；`data-side` 改变池浮窗跨缝桥接方向；
+/// `data-bridged` 控制浮层跨缝命中矩形的挂入/移出。
+const OBSERVED_ATTRS: [&str; 8] = [
     "class",
     "style",
     "hidden",
     "data-locked",
     "data-scroll",
+    "data-bridged",
     "data-played-request",
+    "data-side",
 ];
 
 /// 穿透：壳根组件里调用一次，启动「指针命中 → setIgnore」与命中矩形上报（矩形集合变化才发 `overlay-set-ignore`）。
@@ -71,27 +76,32 @@ pub(crate) fn install_hit_testing(locked: Memo<bool>, peek: RwSignal<bool>) {
     }
     super::drag::install_pointer_chrome();
     let settings = ctx.frame.settings;
-    Effect::new(move |_| {
+    crate::state::fx(move |_| {
         let ready = settings.with(Option::is_some);
         let now_locked = locked.get();
         if ready {
             sync_click_through_lock(now_locked);
         }
     });
-    Effect::new(move |prev: Option<bool>| {
+    crate::state::fx(move |prev: Option<bool>| {
         let on = peek.get();
         if prev == Some(true) && !on {
-            super::tip::hide_tip();
+            super::tip::end_alt_peek(last_pointer());
         }
         on
     });
+    let leave_ev = hm_contract::ipc::events::OVERLAY_CURSOR_LEAVE;
+    if let Err(err) = crate::bridge::listen_event_with(leave_ev, crate::value_de::val_bool, |_| {
+        super::tip::on_cursor_leave();
+    }) {
+        if err != crate::bridge::BridgeError::NoHost {
+            dev_warn!("[hm-ui] {leave_ev}: {err}");
+        }
+    }
 }
 
 /* ───────────────────────── 模块状态 ───────────────────────── */
 
-const OPP_DETAIL_ROWS: [&str; 2] = ["opp-played-rows", "opp-summoned-rows"];
-const OPP_DETAIL_ROWS_SEL: &str = "#opp-played-rows, #opp-summoned-rows";
-const PLAYED_GRID_ID: &str = "hm-played-pool";
 const HOVER_GRID_ID: &str = "hm-pool-tooltip";
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -124,6 +134,8 @@ struct HitState {
     sizes: Option<ResizeObserver>,
     /// 面板内部的变更可交给尺寸观察（有观察器、且没有命中节点嵌在面板里；节点表作废时一并作废）
     exempt: bool,
+    /// 锁定态下当前是否由 Alt 立即唤出了说明气泡（松开 Alt 时收起，普通悬停移动不误关浮窗）
+    alt_tip_active: bool,
 }
 
 impl Default for HitState {
@@ -140,6 +152,7 @@ impl Default for HitState {
             nodes: None,
             sizes: None,
             exempt: false,
+            alt_tip_active: false,
         }
     }
 }
@@ -240,17 +253,22 @@ pub(super) fn update_ignore_at(x: f64, y: f64) {
     set_ignore(!hit);
 }
 
-/// 锁定穿透态的「按住 Alt 看解释」：宿主在按住 Alt 且光标压在面板矩形上时临时取消
-/// 穿透，这里才收得到 mousemove；按住 Alt 就是「我现在就要看」，按坐标立即命中带 `data-tip` 的节点（不等 350ms）。
-/// 未锁定时不接管（那时 hover 本来就能用，多一条路只会打架）。
+pub(super) fn last_pointer() -> Option<(f64, f64)> {
+    HIT.with_borrow(|h| h.last_pointer)
+}
+
+/// 锁定态的「按住 Alt 立即看解释」：常态直达悬停走 `overlay::tip` 的标准委托，按住 Alt 时按坐标 0ms 唤出；
+/// 仅在刚退出 Alt 唤出态时按当前指针位置收起非直达提示，避免误杀正悬停在面板行上的池浮窗与跑马灯。
 pub(super) fn update_alt_tip(alt: bool, x: f64, y: f64) {
     if layout::is_solo() || !layout::locked_now() {
+        HIT.with_borrow_mut(|h| h.alt_tip_active = false);
         return;
     }
     if alt {
+        HIT.with_borrow_mut(|h| h.alt_tip_active = true);
         let _shown = super::tip::show_tip_at_point(x, y);
-    } else {
-        super::tip::hide_tip();
+    } else if HIT.with_borrow_mut(|h| std::mem::replace(&mut h.alt_tip_active, false)) {
+        super::tip::end_alt_peek(Some((x, y)));
     }
 }
 
@@ -278,6 +296,18 @@ fn schedule() {
 /// 取整到毫秒，60 Hz 下相邻两帧量出来是 15–18 ms：留 [`FRAME_JITTER_MS`] 的抖动，60 Hz 不跳帧，高刷屏上压回约 60 次 / 秒。
 fn gap_ok(elapsed: f64) -> bool {
     elapsed >= RECT_MIN_INTERVAL_MS - FRAME_JITTER_MS
+}
+
+/// 立即重查节点表并同步发送最新命中矩形（用于 `#counter-ctx-menu` / `.tools-pop` 打开瞬间，避开 16ms 节流导致锁定态边缘丢失命中）。
+pub(super) fn flush_rects_now() {
+    if layout::is_solo() || crate::fatal::panicked() {
+        return;
+    }
+    HIT.with_borrow_mut(|h| {
+        h.nodes = None;
+        h.last_sent_at = 0.0;
+    });
+    send();
 }
 
 /// rAF 中采样发送；内容与上次相同时不发。发送落定交给
@@ -376,6 +406,106 @@ fn reopen_record(h: &mut HitState, key: &RectKey) -> bool {
 /// 从命中节点缓存取视口矩形，跳过零尺寸或已摘下的节点。
 /// 新增命中节点或锁定翻转时重查缓存；已退出白名单的节点
 /// 这里按当前选择器 `matches` 滤掉，结果与现查一遍相同。
+fn pool_bridged_rect(el: &Element, id: &str, x: f64, y: f64, w: f64, h: f64) -> OverlayRectVM {
+    if id != HOVER_GRID_ID {
+        return OverlayRectVM { x, y, w, h };
+    }
+    match el.get_attribute("data-side").as_deref() {
+        Some("left") => OverlayRectVM {
+            x,
+            y,
+            w: w + 8.0,
+            h,
+        },
+        Some("below") => {
+            if el.get_attribute("data-valign").as_deref() == Some("bottom") {
+                OverlayRectVM {
+                    x,
+                    y,
+                    w,
+                    h: h + 8.0,
+                }
+            } else {
+                OverlayRectVM {
+                    x,
+                    y: (y - 8.0).max(0.0),
+                    w,
+                    h: h + 8.0,
+                }
+            }
+        }
+        _ => OverlayRectVM {
+            x: (x - 8.0).max(0.0),
+            y,
+            w: w + 8.0,
+            h,
+        },
+    }
+}
+
+fn push_pool_column_rects(el: &Element, direct: bool, regular: bool, hit: &mut HitRects) -> bool {
+    let bridged = el.has_attribute("data-bridged");
+    let native = el.has_attribute("data-native");
+    let mut cols: Vec<OverlayRectVM> = Vec::with_capacity(2);
+    for (sel, skip) in [
+        (
+            ":scope > .hm-pool-shell > .hm-pool-main:not([hidden])",
+            native,
+        ),
+        (
+            ":scope > .hm-pool-shell > .hm-pool-side-col:not([hidden])",
+            false,
+        ),
+    ] {
+        if skip {
+            continue;
+        }
+        if let Ok(Some(col)) = el.query_selector(sel) {
+            let r = col.get_bounding_client_rect();
+            if let Some([x, y, w, h]) = rounded_rect(r.left(), r.top(), r.width(), r.height()) {
+                cols.push(OverlayRectVM { x, y, w, h });
+            }
+        }
+    }
+    if cols.is_empty() {
+        return false;
+    }
+    let mut out: Vec<OverlayRectVM> = Vec::with_capacity(3);
+    if cols.len() == 2 {
+        let (a, b) = (cols[0], cols[1]);
+        let (left_c, right_c) = if a.x <= b.x { (a, b) } else { (b, a) };
+        let gap_x = left_c.x + left_c.w;
+        let gap_w = right_c.x - gap_x;
+        let top = left_c.y.max(right_c.y);
+        let bot = (left_c.y + left_c.h).min(right_c.y + right_c.h);
+        if gap_w > 0.0 && gap_w <= 24.0 && bot > top {
+            out.push(OverlayRectVM {
+                x: gap_x,
+                y: top,
+                w: gap_w,
+                h: bot - top,
+            });
+        }
+    }
+    for c in cols {
+        let rect = if bridged {
+            pool_bridged_rect(el, HOVER_GRID_ID, c.x, c.y, c.w, c.h)
+        } else {
+            c
+        };
+        out.push(rect);
+    }
+    for rect in out {
+        if direct {
+            hit.direct.push(rect);
+        }
+        if regular {
+            hit.regular.push(rect);
+        }
+    }
+    true
+}
+
 fn collect_rects() -> HitRects {
     let Some(doc) = document() else {
         return HitRects::default();
@@ -391,53 +521,50 @@ fn collect_rects() -> HitRects {
         let mut hit = HitRects::default();
         for el in h.nodes.iter().flatten() {
             let id = el.id();
-            let detail_rows = OPP_DETAIL_ROWS.contains(&id.as_str());
-            let regular = !detail_rows && el.matches(sel).unwrap_or(false);
+            let regular = el.matches(sel).unwrap_or(false);
+            let played_req = (id == HOVER_GRID_ID)
+                .then(|| {
+                    el.get_attribute("data-played-request")
+                        .and_then(|value| value.parse().ok())
+                })
+                .flatten();
             let direct = locked_attr.as_deref() == Some("true")
-                && (detail_rows || id == PLAYED_GRID_ID || (regular && id == HOVER_GRID_ID));
+                && (played_req.is_some()
+                    || (regular && !el.class_list().contains("streamer-mask")));
             if !direct && !regular {
                 continue;
             }
-            let rect = el.get_bounding_client_rect();
-            let (mut l, mut t, mut r, mut b) =
-                (rect.left(), rect.top(), rect.right(), rect.bottom());
-            if detail_rows {
-                let Some(body) = el.closest("#opp-body").ok().flatten() else {
-                    continue;
-                };
-                let clip = body.get_bounding_client_rect();
-                (l, t, r, b) = (
-                    l.max(clip.left()),
-                    t.max(clip.top()),
-                    r.min(clip.right()),
-                    b.min(clip.bottom()),
-                );
+            if id == HOVER_GRID_ID && push_pool_column_rects(el, direct, regular, &mut hit) {
+                if played_req.is_some() {
+                    hit.played_pool = played_req;
+                }
+                continue;
             }
-            let Some([x, y, w, h]) = rounded_rect(l, t, r - l, b - t) else {
+            let rect = el.get_bounding_client_rect();
+            let Some([x, y, w, h]) =
+                rounded_rect(rect.left(), rect.top(), rect.width(), rect.height())
+            else {
                 continue;
             };
-            let rect = OverlayRectVM { x, y, w, h };
-            if id == PLAYED_GRID_ID {
-                hit.played_pool = el
-                    .get_attribute("data-played-request")
-                    .and_then(|value| value.parse().ok());
+            if played_req.is_some() {
+                hit.played_pool = played_req;
             }
+            let bridged = pool_bridged_rect(el, &id, x, y, w, h);
             if direct {
-                hit.direct.push(rect);
+                hit.direct.push(bridged);
             }
             if regular {
-                hit.regular.push(rect);
+                hit.regular.push(bridged);
             }
         }
         hit
     })
 }
 
-/// Scrolling changes the visible part of the play list without resizing it.
+/// 面板滚动改变可见行位置（不改变面板外尺寸）：立即同步被钉住浮窗锚点，并在全屏层排一次命中采样。
 pub(super) fn opponent_body_scrolled() {
-    if layout::is_solo() {
-        super::synergy::pool_tooltip::sync_played_anchor();
-    } else {
+    super::synergy::pool_tooltip::sync_played_anchor();
+    if !layout::is_solo() {
         schedule();
     }
 }
@@ -445,21 +572,15 @@ pub(super) fn opponent_body_scrolled() {
 /// 重查命中节点表（整张白名单，锁定态的拖柄由 [`collect_rects`] 滤掉），尺寸观察器整份换成新表；并判面板内部的变更能不能
 /// 交给尺寸观察（`HitState.exempt`：有观察器、且没有命中节点嵌在某块面板里——嵌着的话面板内的增删可能只挪它不改面板尺寸）。
 fn requery(doc: &Document) {
-    let mut nodes: Vec<Element> = match doc.query_selector_all(OVERLAY_IGNORE_CLOSEST_SEL) {
+    let nodes: Vec<Element> = match doc.query_selector_all(OVERLAY_IGNORE_CLOSEST_SEL) {
         Ok(list) => (0..list.length())
             .filter_map(|i| list.item(i)?.dyn_into::<Element>().ok())
             .collect(),
         Err(_) => Vec::new(),
     };
-    nodes.extend(
-        OPP_DETAIL_ROWS
-            .into_iter()
-            .filter_map(|id| doc.get_element_by_id(id)),
-    );
     let nested = nodes.iter().any(|n| {
-        !OPP_DETAIL_ROWS.contains(&n.id().as_str())
-            && n.parent_element()
-                .is_some_and(|p| matches!(p.closest(PANEL_SEL), Ok(Some(_))))
+        n.parent_element()
+            .is_some_and(|p| matches!(p.closest(PANEL_SEL), Ok(Some(_))))
     });
     HIT.with_borrow_mut(|h| {
         if let Some(sizes) = &h.sizes {
@@ -495,11 +616,11 @@ fn observe() {
             }
             init.set_attribute_filter(&JsValue::from(filter));
             if let Err(err) = observer.observe_with_options(&root, &init) {
-                leptos::logging::warn!("[hm-ui] 命中矩形观察启动失败：{err:?}");
+                dev_warn!("[hm-ui] 命中矩形观察启动失败：{err:?}");
             }
         }
         // 无 MutationObserver 的宿主：退化为「只在 report() 时采样」
-        Err(err) => leptos::logging::warn!("[hm-ui] 命中矩形观察不可用：{err:?}"),
+        Err(err) => dev_warn!("[hm-ui] 命中矩形观察不可用：{err:?}"),
     }
     // 观察器与回调与页面同寿
     cb.forget();
@@ -508,7 +629,7 @@ fn observe() {
         // 节点表在首次采样时查（`requery` 挂观察）
         Ok(sizes) => HIT.with_borrow_mut(|h| h.sizes = Some(sizes)),
         // 没有 ResizeObserver 时 exempt 恒假，面板内部变更也重采。
-        Err(err) => leptos::logging::warn!("[hm-ui] 命中节点尺寸观察不可用：{err:?}"),
+        Err(err) => dev_warn!("[hm-ui] 命中节点尺寸观察不可用：{err:?}"),
     }
     sized.forget();
     let _resize = window_event_listener_untyped("resize", |_| schedule());
@@ -645,12 +766,10 @@ struct DomRec<'a> {
 
 fn has_hit(el: &Element) -> bool {
     matches!(el.query_selector(OVERLAY_IGNORE_CLOSEST_SEL), Ok(Some(_)))
-        || matches!(el.query_selector(OPP_DETAIL_ROWS_SEL), Ok(Some(_)))
 }
 
 fn is_hit(el: &Element) -> bool {
-    OPP_DETAIL_ROWS.contains(&el.id().as_str())
-        || el.matches(OVERLAY_IGNORE_CLOSEST_SEL).unwrap_or(true)
+    el.matches(OVERLAY_IGNORE_CLOSEST_SEL).unwrap_or(true)
 }
 
 impl RecFacts for DomRec<'_> {
@@ -662,7 +781,8 @@ impl RecFacts for DomRec<'_> {
             Some("style") => RecKind::Style,
             Some("class") => RecKind::Class,
             Some("hidden") => RecKind::Hidden,
-            Some("data-played-request") => RecKind::PlayedRequest,
+            Some("data-played-request" | "data-side") => RecKind::PlayedRequest,
+            Some("data-locked" | "data-scroll" | "data-bridged") => RecKind::Locked,
             _ => RecKind::Locked,
         }
     }
@@ -710,9 +830,7 @@ fn style_moves_rects(el: &Element) -> bool {
         return true;
     }
     match el.query_selector(OVERLAY_IGNORE_CLOSEST_SEL) {
-        Ok(found) => {
-            found.is_some() || matches!(el.query_selector(OPP_DETAIL_ROWS_SEL), Ok(Some(_)))
-        }
+        Ok(found) => found.is_some(),
         Err(_) => true,
     }
 }
@@ -788,7 +906,9 @@ mod tests {
                 "hidden",
                 "data-locked",
                 "data-scroll",
-                "data-played-request"
+                "data-bridged",
+                "data-played-request",
+                "data-side"
             ]
         );
     }

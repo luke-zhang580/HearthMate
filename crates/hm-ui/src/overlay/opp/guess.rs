@@ -24,12 +24,12 @@ use crate::pages::tip_kv_attrs;
 pub(super) fn GuessSection() -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
-    let inferred = Memo::new(move |_| {
+    let inferred = crate::state::memo(move |_| {
         ctx.frame
             .opp_panel
             .with(|p| p.as_ref().is_some_and(|p| p.guess_inferred))
     });
-    let sep_tip = Memo::new(move |_| {
+    let sep_tip = crate::state::memo(move |_| {
         let rows = ctx.frame.opp_panel.with(|p| {
             guess_tip_rows(
                 tr,
@@ -52,7 +52,7 @@ pub(super) fn GuessSection() -> impl IntoView {
     };
 
     // 推测行：未导入对手卡组且有推测（原型有逐张推测时带概率，只有核心牌时不带）；行键 = cardId
-    let guess_keys = Memo::new(move |_| {
+    let guess_keys = crate::state::memo(move |_| {
         ctx.frame.opp.with(|o| {
             let guess = o
                 .as_ref()
@@ -70,7 +70,7 @@ pub(super) fn GuessSection() -> impl IntoView {
             .map(|g| (g, inferred))
     };
     // 导入卡组行：下标按「还有剩余 → 抽光」两段排；跨过 0 才是结构变化
-    let deck_idx = Memo::new(move |_| {
+    let deck_idx = crate::state::memo(move |_| {
         ctx.frame.opp.with(|o| {
             o.as_ref()
                 .filter(|o| o.deck_imported)
@@ -79,7 +79,7 @@ pub(super) fn GuessSection() -> impl IntoView {
         })
     });
     // 行键 = 显示次序上的 cardId：一张牌抽光沉底是一次挪动，不牵动其间各行
-    let deck_keys = Memo::new(move |_| {
+    let deck_keys = crate::state::memo(move |_| {
         deck_idx.with(|idx| {
             ctx.frame.opp.with(|o| {
                 let deck = o.as_ref().map_or(&[][..], |o| o.deck.as_slice());
@@ -104,10 +104,15 @@ pub(super) fn GuessSection() -> impl IntoView {
     };
 
     view! {
-        <div class="sep" data-tip-kv=sep_kv title=sep_title style:order={order::GUESS}>
+        <super::super::ctx::FoldHead
+            key="oppGuess".into()
+            class="sep zone-head"
+            attr:data-tip-kv=sep_kv
+            attr:title=sep_title
+        >
             {tr.t("overlay.oppDeckGuess")}
             {tag}
-        </div>
+        </super::super::ctx::FoldHead>
         {keyed_rows(tr, guess_keys, pick_guess, guess_row_view)}
         {keyed_rows(tr, deck_keys, pick_deck, deck_row_view)}
     }
@@ -164,6 +169,7 @@ pub(super) fn guess_row(tr: Tr, g: &OppGuessCardVM, inferred: bool) -> GuessRow 
         name: g.name.clone(),
         right,
         card_id: card_id_opt(&g.card_id),
+        rarity: g.rarity.clone(),
         depleted: g.seen,
         pct: (inferred && !fabled).then_some(pct),
         pct_title,
@@ -191,6 +197,7 @@ fn guess_row_view(tr: Tr, input: &(OppGuessCardVM, bool)) -> impl IntoView {
     let GuessRow { data, tip } = guess_row(tr, &input.0, input.1);
     let style = row_style("");
     let extra = RowExtra {
+        flag: ("data-opp-guess", Some("1")),
         order: order::GUESS,
         tip,
         ..RowExtra::default()

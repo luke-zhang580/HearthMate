@@ -4,9 +4,12 @@
 //! 否则写来源」。传说组只在竞技场局由宿主给（`OppVM.arenaPackageHints`）。
 
 use hm_contract::types::{
-    ArenaPackageHintVM, CardLiteVM, DeckKnownCardVM, OppCardVM, OppSummonedVM,
+    ArenaLegendaryBucketCardVM, ArenaLegendaryBucketVM, ArenaPackageHintVM, CardLiteVM,
+    DeckKnownCardVM, OppArenaLegendaryBucketsMode, OppCardVM, OppSummonedVM,
 };
 use leptos::prelude::*;
+
+use crate::state::AnyMemo as Memo;
 
 use super::super::ctx::use_overlay;
 use super::super::deck::known::known_row;
@@ -26,14 +29,14 @@ use crate::pages::tip_kv_attrs;
 pub(super) fn KnownSection() -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
-    let keys = Memo::new(move |_| {
+    let keys = crate::state::memo(move |_| {
         ctx.frame.opp.with(|o| {
             let known = o.as_ref().map_or(&[][..], |o| o.deck_known.as_slice());
             row_keys(known.iter().map(|c| c.card_id.as_str()))
         })
     });
-    let len = Memo::new(move |_| keys.with(Vec::len));
-    let has = Memo::new(move |_| len.get() > 0);
+    let len = crate::state::memo(move |_| keys.with(Vec::len));
+    let has = crate::state::memo(move |_| len.get() > 0);
     let count = move || times(i64::try_from(len.get()).unwrap_or(i64::MAX));
     let pick = move |i: usize| {
         ctx.frame
@@ -43,10 +46,14 @@ pub(super) fn KnownSection() -> impl IntoView {
     move || {
         has.get().then(|| {
             view! {
-                <div class="sep deck-known-head" data-deck-known="opp" style:order={order::DECK_KNOWN}>
+                <super::super::ctx::FoldHead
+                    key="oppKnown".into()
+                    class="sep zone-head deck-known-head"
+                    attr:data-deck-known="opp"
+                >
                     <span class="sep-label">{tr.t("overlay.oppDeckKnown")}</span>
                     <span class="sep-count">{count}</span>
-                </div>
+                </super::super::ctx::FoldHead>
                 {keyed_rows(tr, keys, pick, known_row_view)}
             }
         })
@@ -65,22 +72,215 @@ fn known_row_view(tr: Tr, c: &DeckKnownCardVM) -> impl IntoView {
     overlay_card_row(known_row(tr, "", c, false), row_style(""), extra)
 }
 
-/* ───────────────────────── 传说组提示 ───────────────────────── */
-
-/// 传说组提示：对手打出了本机「传说 → 组卡」表里某组的牌时列出同组还没见到的牌；与牌库推测同档、排在它之后。
-/// 段很少出现、行数很少：整段按值重建（tachys 原位比对，没变的节点不写）。
+/// 竞技场 / 地下竞技场对手「推测传说卡牌包」：按设置默认折叠/展开/关闭，点击标题切换展开；
+/// 已在牌库外现身的牌标 `depleted` 压暗，每行均挂 `data-card-id` 直接支持 `#hm-pool-tooltip` 悬停/固定详情。
 #[component]
-pub(super) fn PackageSection() -> impl IntoView {
+pub(super) fn LegendaryBucketsSection() -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
-    let hints = Memo::new(move |_| {
+    let mode = crate::state::memo(move |_| {
+        ctx.frame.settings.with(|s| {
+            s.as_ref()
+                .map_or(OppArenaLegendaryBucketsMode::default(), |s| {
+                    s.opp_show_arena_legendary_buckets
+                })
+        })
+    });
+    // 切换「默认折叠 / 默认展开」时清空单包手动覆盖，立即按新默认状态刷新（对齐 Firestone applyLegendaryBucketDefault）。
+    let prev_mode = std::rc::Rc::new(std::cell::Cell::new(mode.get_untracked()));
+    {
+        let prev_mode = std::rc::Rc::clone(&prev_mode);
+        let folds = ctx.ui.folds;
+        crate::state::fx(move |_| {
+            let next = mode.get();
+            let prev = prev_mode.replace(next);
+            if prev != next
+                && matches!(
+                    next,
+                    OppArenaLegendaryBucketsMode::Collapsed
+                        | OppArenaLegendaryBucketsMode::Expanded
+                )
+            {
+                folds.update(|m| m.retain(|k, _| !k.starts_with("oppBucket:")));
+            }
+        });
+    }
+    let buckets = crate::state::memo(move |_| {
+        if mode.get() == OppArenaLegendaryBucketsMode::Off {
+            return Vec::new();
+        }
         ctx.frame.opp.with(|o| {
             o.as_ref()
-                .and_then(|o| o.arena_package_hints.clone())
+                .and_then(|o| o.arena_legendary_buckets.clone())
                 .unwrap_or_default()
         })
     });
     move || {
+        let _dict = tr.tracked();
+        let list = buckets.get();
+        if list.is_empty() {
+            return None;
+        }
+        let blocks = list
+            .into_iter()
+            .map(|b| legendary_bucket_block(ctx.ui, tr, mode, b))
+            .collect_view();
+        Some(blocks)
+    }
+}
+
+fn legendary_bucket_row(tr: Tr, c: &ArenaLegendaryBucketCardVM) -> CardRowData {
+    CardRowData {
+        cost: c.cost,
+        name: if c.name.is_empty() {
+            c.card_id.clone()
+        } else {
+            c.name.clone()
+        },
+        right: if c.known_not_in_deck {
+            tr.get("overlay.oppArenaBucketSeen")
+        } else {
+            String::new()
+        },
+        card_id: card_id_opt(&c.card_id),
+        rarity: c.rarity.clone(),
+        depleted: c.known_not_in_deck,
+        tip_kv: vec![(
+            tr.get("overlay.arenaPackageTitle"),
+            tr.get("overlay.oppArenaBucketTip"),
+        )],
+        ..CardRowData::default()
+    }
+}
+
+fn legendary_bucket_block(
+    ui: super::super::ctx::OverlayUi,
+    tr: Tr,
+    mode: Memo<OppArenaLegendaryBucketsMode>,
+    bucket: ArenaLegendaryBucketVM,
+) -> AnyView {
+    let fold_key: std::sync::Arc<str> = std::sync::Arc::from(format!("oppBucket:{}", bucket.id));
+    let focus_key = format!("fold:{fold_key}");
+    let collapsed = {
+        let fold_key = std::sync::Arc::clone(&fold_key);
+        crate::state::memo(move |_| {
+            let default_collapsed = mode.get() == OppArenaLegendaryBucketsMode::Collapsed;
+            ui.folds.with(|m| {
+                m.get(fold_key.as_ref())
+                    .copied()
+                    .unwrap_or(default_collapsed)
+            })
+        })
+    };
+    let toggle = {
+        let fold_key = std::sync::Arc::clone(&fold_key);
+        move || {
+            let cur = collapsed.get_untracked();
+            ui.set_collapsed(&fold_key, !cur);
+        }
+    };
+    let on_click = {
+        let toggle = toggle.clone();
+        move |ev: web_sys::MouseEvent| {
+            ev.stop_propagation();
+            toggle();
+        }
+    };
+    let on_keydown = move |ev: web_sys::KeyboardEvent| {
+        if ev.repeat() {
+            return;
+        }
+        let k = ev.key();
+        if k == "Enter" || k == " " {
+            ev.prevent_default();
+            toggle();
+        }
+    };
+    let name = if bucket.legendary_name.is_empty() {
+        bucket.legendary_card_id.as_str()
+    } else {
+        bucket.legendary_name.as_str()
+    };
+    let title = tr.fmt("overlay.oppArenaBucket", &[("name", name)]);
+    let total = bucket.cards.len();
+    let remaining = bucket.cards.iter().filter(|c| !c.known_not_in_deck).count();
+    let badge = format!("{remaining}/{total}");
+    let (kv, kv_title) =
+        tip_kv_attrs(&[(title.clone(), tr.get("overlay.oppArenaBucketTip"))]).unzip();
+    let rows = bucket
+        .cards
+        .iter()
+        .map(|c| {
+            let extra = RowExtra {
+                flag: ("data-opp-bucket", Some("1")),
+                ..RowExtra::default()
+            };
+            overlay_card_row(legendary_bucket_row(tr, c), row_style(""), extra)
+        })
+        .collect_view();
+    view! {
+        <div
+            class="opp-bucket-group"
+            style:order={order::GUESS}
+            data-collapsed=move || collapsed.get().then_some("1")
+        >
+            <div
+                class="sep zone-head"
+                style:cursor="pointer"
+                tabindex="0"
+                role="button"
+                aria-expanded=move || if collapsed.get() { "false" } else { "true" }
+                data-focus-key=focus_key
+                data-tip-kv=kv
+                title=kv_title
+                on:click=on_click
+                on:keydown=on_keydown
+            >
+                <svg class="ic chev" aria-hidden="true">
+                    <use href=move || {
+                        if collapsed.get() { "#i-chevron-right" } else { "#i-chevron-down" }
+                    }></use>
+                </svg>
+                <span class="sep-label">{title}</span>
+                <span class="sep-count">{badge}</span>
+            </div>
+            {rows}
+        </div>
+    }
+    .into_any()
+}
+
+/* ───────────────────────── 传说组提示 ───────────────────────── */
+
+/// 传说组提示：对手打出了本机「传说 → 组卡」表里某组的牌时列出同组还没见到的牌；与牌库推测同档、排在它之后。
+/// 云端 `arena_legendary_buckets` 激活或设置关闭时隐藏，避免重复展示。
+#[component]
+pub(super) fn PackageSection() -> impl IntoView {
+    let ctx = use_overlay();
+    let tr = ctx.tr;
+    let hints = crate::state::memo(move |_| {
+        if ctx.frame.settings.with(|s| {
+            s.as_ref().is_some_and(|s| {
+                s.opp_show_arena_legendary_buckets == OppArenaLegendaryBucketsMode::Off
+            })
+        }) {
+            return Vec::new();
+        }
+        ctx.frame.opp.with(|o| {
+            let Some(o) = o.as_ref() else {
+                return Vec::new();
+            };
+            if o.arena_legendary_buckets
+                .as_ref()
+                .is_some_and(|b| !b.is_empty())
+            {
+                return Vec::new();
+            }
+            o.arena_package_hints.clone().unwrap_or_default()
+        })
+    });
+    move || {
+        let _dict = tr.tracked();
         let list = hints.get();
         (!list.is_empty()).then(|| {
             let title = tr.get("overlay.arenaPackageTitle");
@@ -90,9 +290,14 @@ pub(super) fn PackageSection() -> impl IntoView {
                 .map(|h| package_block(tr, h).into_any())
                 .collect_view();
             view! {
-                <div class="sep" data-tip-kv=kv title=kv_title style:order={order::GUESS}>
+                <super::super::ctx::FoldHead
+                    key="oppPackage".into()
+                    class="sep zone-head"
+                    attr:data-tip-kv=kv
+                    attr:title=kv_title
+                >
                     <span class="sep-label">{title}</span>
-                </div>
+                </super::super::ctx::FoldHead>
                 {blocks}
             }
         })
@@ -165,26 +370,50 @@ fn package_block(tr: Tr, h: &ArenaPackageHintVM) -> impl IntoView {
 
 /* ───────────────────────── 已使用 ───────────────────────── */
 
+fn opp_tag_key(tag: Option<hm_contract::deck_panel::MyOtherTag>) -> &'static str {
+    use hm_contract::deck_panel::MyOtherTag;
+    match tag {
+        None | Some(MyOtherTag::Played) => "",
+        Some(MyOtherTag::Countered) => "c",
+        Some(MyOtherTag::Burned) => "b",
+        Some(MyOtherTag::Discarded) => "d",
+        Some(MyOtherTag::Transformed) => "t",
+        Some(MyOtherTag::Stolen) => "s",
+    }
+}
+
 /// 已使用（A 级主列表，`.sep.primary`）：对手还没打出牌时整段不出。
 #[component]
 pub(super) fn PlayedSection() -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
-    // 行键 = cardId（宿主按费用 / 卡名排序，新打出的牌插在中间：只插那一行，其余行节点不动）
-    let keys: Memo<Vec<RowKey>> = Memo::new(move |_| {
+    // 行键 = cardId + 去向标签 + 变形目标（避免同卡正常打出与被反制/弃牌/变形键冲突）
+    let keys: Memo<Vec<RowKey>> = crate::state::memo(move |_| {
         ctx.frame.opp.with(|o| {
             let played = o.as_ref().map_or(&[][..], |o| o.played.as_slice());
-            row_keys(played.iter().map(|c| c.card_id.as_str()))
+            let raw: Vec<String> = played
+                .iter()
+                .map(|c| {
+                    let tk = opp_tag_key(c.tag);
+                    let into = c.into_card_id.as_deref().unwrap_or("");
+                    if tk.is_empty() && into.is_empty() {
+                        c.card_id.clone()
+                    } else {
+                        format!("{}:{tk}:{into}", c.card_id)
+                    }
+                })
+                .collect();
+            row_keys(raw.iter().map(String::as_str))
         })
     });
-    let has = Memo::new(move |_| keys.with(|k| !k.is_empty()));
+    let has = crate::state::memo(move |_| keys.with(|k| !k.is_empty()));
     let pick = move |i: usize| ctx.frame.opp.with(|o| o.as_ref()?.played.get(i).cloned());
     move || {
         has.get().then(|| {
             view! {
-                <div class="sep primary" style:order={order::PLAYED}>
+                <super::super::ctx::FoldHead key="oppPlayed".into() class="sep primary zone-head">
                     {tr.t("overlay.played")}
-                </div>
+                </super::super::ctx::FoldHead>
                 <div id="opp-played-rows" style:order={order::PLAYED}>
                     {keyed_rows(tr, keys, pick, played_row_view)}
                 </div>
@@ -193,21 +422,26 @@ pub(super) fn PlayedSection() -> impl IntoView {
     }
 }
 
-/// 已使用一行：`×n`（计数变了只改这一格）；带品质。
-pub(super) fn played_row(c: &OppCardVM) -> CardRowData {
-    CardRowData {
-        cost: c.cost,
-        name: c.name.clone(),
-        right: times(c.count),
-        card_id: card_id_opt(&c.card_id),
-        rarity: c.rarity.clone(),
-        premium: premium_u8(c.premium),
-        ..CardRowData::default()
-    }
+/// 已使用一行：`×n`（计数变了只改这一格）；带品质与行内状态标签（反制 / 爆牌 / 弃牌 / 变形 / 被偷）。
+pub(super) fn played_row(tr: Tr, c: &OppCardVM) -> CardRowData {
+    crate::overlay::deck::sections::other_tag_row(
+        tr,
+        &c.card_id,
+        &c.name,
+        c.cost,
+        c.rarity.as_deref(),
+        c.count,
+        premium_u8(c.premium),
+        c.tag.unwrap_or(hm_contract::deck_panel::MyOtherTag::Played),
+        c.into_name.as_deref(),
+        c.into_card_id.as_deref(),
+        true,
+    )
 }
 
 fn played_row_view(tr: Tr, c: &OppCardVM) -> impl IntoView {
-    let clickable = !c.card_id.is_empty();
+    let data = played_row(tr, c);
+    let clickable = data.card_id.is_some();
     let extra = RowExtra {
         flag: ("data-opp-played", clickable.then_some("1")),
         order: order::PLAYED,
@@ -216,7 +450,7 @@ fn played_row_view(tr: Tr, c: &OppCardVM) -> impl IntoView {
     };
     let mut style = row_style("");
     style.keyboard_focus = clickable;
-    overlay_card_row(played_row(c), style, extra)
+    overlay_card_row(data, style, extra)
 }
 
 /* ───────────────────────── 衍生 / 召唤 ───────────────────────── */
@@ -226,20 +460,20 @@ fn played_row_view(tr: Tr, c: &OppCardVM) -> impl IntoView {
 pub(super) fn SummonedSection() -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
-    let keys: Memo<Vec<RowKey>> = Memo::new(move |_| {
+    let keys: Memo<Vec<RowKey>> = crate::state::memo(move |_| {
         ctx.frame.opp.with(|o| {
             let summoned = o.as_ref().map_or(&[][..], |o| o.summoned.as_slice());
             row_keys(summoned.iter().map(|c| c.card_id.as_str()))
         })
     });
-    let has = Memo::new(move |_| keys.with(|k| !k.is_empty()));
+    let has = crate::state::memo(move |_| keys.with(|k| !k.is_empty()));
     let pick = move |i: usize| ctx.frame.opp.with(|o| o.as_ref()?.summoned.get(i).cloned());
     move || {
         has.get().then(|| {
             view! {
-                <div class="sep" style:order={order::SUMMONED}>
+                <super::super::ctx::FoldHead key="oppSummoned".into() class="sep zone-head">
                     {tr.t("overlay.oppSummoned")}
-                </div>
+                </super::super::ctx::FoldHead>
                 <div id="opp-summoned-rows" style:order={order::SUMMONED}>
                     {keyed_rows(tr, keys, pick, summoned_row_view)}
                 </div>
@@ -270,7 +504,7 @@ pub(super) fn summoned_row(tr: Tr, c: &OppSummonedVM) -> SummonedRow {
     } else {
         String::new()
     };
-    let summon_count = if c.count > 0 {
+    let summon_count = if c.count > 1 {
         times(c.count)
     } else {
         String::new()
@@ -290,6 +524,11 @@ pub(super) fn summoned_row(tr: Tr, c: &OppSummonedVM) -> SummonedRow {
         .filter(|n| !n.is_empty())
         .map(|n| tr.fmt("overlay.createdBy", &[("name", n)]))
         .unwrap_or_default();
+    let creator_mark = (!gift && !creator.is_empty()).then(|| RowMark {
+        id: "i-sparkle".to_owned(),
+        quality: None,
+        label: Some(creator.clone()),
+    });
     let tip = [creator, marks]
         .into_iter()
         .filter(|s| !s.is_empty())
@@ -310,7 +549,7 @@ pub(super) fn summoned_row(tr: Tr, c: &OppSummonedVM) -> SummonedRow {
                     label: None,
                 }]
             } else {
-                Vec::new()
+                creator_mark.into_iter().collect()
             },
             // 原生 `title` 使用行级单句提示；`data-tip` 经 RowExtra 透传。
             tip: tip.clone(),
@@ -453,14 +692,19 @@ mod tests {
     /// 已使用行显示 `×n` 与品质。
     #[test]
     fn played_row_counts_and_premium() {
-        let row = played_row(&OppCardVM {
-            card_id: "P".to_owned(),
-            name: "奥术飞弹".to_owned(),
-            cost: 1,
-            count: 2,
-            premium: Some(1),
-            rarity: None,
-        });
+        let tr = zh();
+        let row = played_row(
+            tr,
+            &OppCardVM {
+                card_id: "P".to_owned(),
+                name: "奥术飞弹".to_owned(),
+                cost: 1,
+                count: 2,
+                premium: Some(1),
+                rarity: None,
+                ..OppCardVM::default()
+            },
+        );
         assert_eq!(row.right, "×2");
         assert_eq!(row.premium, 1);
         assert_eq!(row.card_id.as_deref(), Some("P"));
@@ -479,7 +723,7 @@ mod tests {
             ..OppSummonedVM::default()
         };
         let row = summoned_row(tr, &plain);
-        assert_eq!(row.data.right, "嘲讽 亡语 ×1");
+        assert_eq!(row.data.right, "嘲讽 亡语");
         assert!(!row.gift);
         assert!(row.data.marks.is_empty());
         assert_eq!(row.tip.as_deref(), Some("嘲讽 · 亡语"));
@@ -510,5 +754,86 @@ mod tests {
         assert_eq!(row.data.right, "×3");
         assert_eq!(row.tip, None);
         assert_eq!(row.data.tip, None);
+    }
+
+    #[test]
+    fn played_row_renders_inline_status_tags_and_transform_tip() {
+        let tr = crate::test_support::tr_with(&[
+            ("overlay.otherCountered", "反制"),
+            ("overlay.otherBurned", "爆牌"),
+            ("overlay.otherDiscarded", "弃牌"),
+            ("overlay.otherTransformed", "变形"),
+            ("overlay.otherStolen", "被偷"),
+        ]);
+        let tf = played_row(
+            tr,
+            &OppCardVM {
+                card_id: "CS2_029".to_owned(),
+                name: "火球术".to_owned(),
+                cost: 4,
+                count: 1,
+                tag: Some(hm_contract::deck_panel::MyOtherTag::Transformed),
+                into_name: Some("绵羊".to_owned()),
+                into_card_id: Some("CS2_tk1".to_owned()),
+                ..OppCardVM::default()
+            },
+        );
+        assert_eq!(tf.name, "火球术 \u{2192} 绵羊");
+        assert_eq!(tf.source_chip.as_deref(), Some("变形"));
+        assert_eq!(tf.card_id.as_deref(), Some("CS2_tk1"));
+        assert_eq!(
+            tf.tip_kv,
+            vec![("变形".to_owned(), "火球术 \u{2192} 绵羊".to_owned())]
+        );
+
+        let burned = played_row(
+            tr,
+            &OppCardVM {
+                card_id: "CS2_032".to_owned(),
+                name: "烈焰风暴".to_owned(),
+                cost: 7,
+                count: 2,
+                tag: Some(hm_contract::deck_panel::MyOtherTag::Burned),
+                ..OppCardVM::default()
+            },
+        );
+        assert_eq!(burned.source_chip.as_deref(), Some("爆牌"));
+        assert_eq!(burned.right, "×2");
+    }
+
+    #[test]
+    fn legendary_bucket_row_dims_known_not_in_deck_and_sets_seen_badge() {
+        let tr = crate::test_support::tr_with(&[
+            ("overlay.arenaPackageTitle", "竞技场传说礼包"),
+            ("overlay.oppArenaBucketTip", "按传说选秀统计推测"),
+            ("overlay.oppArenaBucketSeen", "已见"),
+        ]);
+        let active = legendary_bucket_row(
+            tr,
+            &ArenaLegendaryBucketCardVM {
+                card_id: "BUCKET_CARD_1".to_owned(),
+                name: "伴生卡".to_owned(),
+                cost: 3,
+                rarity: Some("RARE".to_owned()),
+                known_not_in_deck: false,
+            },
+        );
+        assert_eq!(active.card_id.as_deref(), Some("BUCKET_CARD_1"));
+        assert!(!active.depleted);
+        assert!(active.right.is_empty());
+
+        let seen = legendary_bucket_row(
+            tr,
+            &ArenaLegendaryBucketCardVM {
+                card_id: "BUCKET_LEG_1".to_owned(),
+                name: String::new(),
+                cost: 6,
+                rarity: Some("LEGENDARY".to_owned()),
+                known_not_in_deck: true,
+            },
+        );
+        assert_eq!(seen.name, "BUCKET_LEG_1");
+        assert!(seen.depleted);
+        assert_eq!(seen.right, "已见");
     }
 }

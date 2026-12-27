@@ -10,8 +10,10 @@
 //!
 //! 「调整」弹层不放就地缩放档（悬浮层大小在设置页调）。
 
+use std::cell::Cell;
+
 use hm_contract::overlay::overlay_fold_family;
-use hm_contract::types::SavedDeck;
+use hm_contract::types::{OverlayCountersLayout, SavedDeck};
 use leptos::prelude::*;
 use serde_json::{json, Value};
 use wasm_bindgen::JsCast;
@@ -29,6 +31,12 @@ use crate::i18n::I18n;
 /// .86 与 `--panel-alpha` 的 CSS 缺省同值）。
 const OPACITY_STEPS: [f64; 5] = [0.4, 0.56, 0.7, 0.86, 1.0];
 const FONT_STEPS: [f64; 3] = [0.9, 1.0, 1.15];
+const HUB_SCALE_STEPS: [f64; 4] = [0.85, 1.0, 1.15, 1.3];
+const COUNTER_LAYOUTS: [(OverlayCountersLayout, &str); 3] = [
+    (OverlayCountersLayout::Panel, "settings.countersLayoutPanel"),
+    (OverlayCountersLayout::Hub, "settings.countersLayoutHub"),
+    (OverlayCountersLayout::Both, "settings.countersLayoutBoth"),
+];
 /// 浮点比较容差：设置里的值可能是 0.7000000000000001。
 const STEP_EPS: f64 = 1e-3;
 
@@ -144,10 +152,11 @@ enum BlockToggle {
 
 /// 标签键 + 翻法（墓地那格的标签要带张数，渲染时再填）。
 fn block_toggles(panel: PanelName) -> &'static [(&'static str, BlockToggle)] {
-    const DECK: [(&str, BlockToggle); 4] = [
+    const DECK: [(&str, BlockToggle); 5] = [
         ("deck.sideboard", BlockToggle::SpareFamily),
         ("overlay.effects", BlockToggle::Fold("fxMine")),
         ("overlay.playOrderMine", BlockToggle::Fold("poMine")),
+        ("overlay.myOther", BlockToggle::Fold("myOther")),
         ("overlay.graveyard", BlockToggle::Grave(Side::Mine)),
     ];
     const OPP: [(&str, BlockToggle); 4] = [
@@ -222,97 +231,220 @@ pub(super) fn render_pop(ctx: OverlayCtx, panel: PanelName, kind: ToolKind) {
     });
 }
 
-/* ───────────────────────── 视图 ───────────────────────── */
+/* ───────────────────────── 命令式 DOM 与容器委托 ───────────────────────── */
 
-/// 可点行的键盘激活：Enter / Space 阻止默认后转成一次点击。
-fn kbd_click(ev: web_sys::KeyboardEvent) {
+use super::dom::{append_svg_ic, append_text_span, dom_el as make_el};
+
+/// 可点行的键盘激活：容器委托在 `.tools-pop` 上，聚焦在非 `<button>` 的 `[role=button]` 时 Enter / Space 转点击。
+pub(super) fn kbd_click(ev: web_sys::KeyboardEvent) {
+    if ev.repeat() {
+        return;
+    }
     let key = ev.key();
     if key != "Enter" && key != " " {
         return;
     }
+    let Some(el) = ev
+        .target()
+        .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+        .and_then(|el| el.closest("[role=\"button\"]").ok().flatten())
+        .filter(|el| !el.tag_name().eq_ignore_ascii_case("BUTTON"))
+        .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok())
+    else {
+        return;
+    };
     ev.prevent_default();
-    if let Some(el) = ev
-        .current_target()
-        .and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok())
-    {
-        el.click();
+    el.click();
+}
+
+fn append_label_row(doc: &web_sys::Document, host: &web_sys::Element, label: &str) {
+    if let Some(row) = make_el(doc, "div", "trow") {
+        append_text_span(doc, &row, label);
+        let _ = host.append_child(&row);
     }
 }
 
-/// 只有标签的一行。
-fn label_row(label: String) -> AnyView {
-    view! {
-        <div class="trow">
-            <span>{label}</span>
-        </div>
+fn append_more_link(
+    doc: &web_sys::Document,
+    host: &web_sys::Element,
+    label: &str,
+    tab: &'static str,
+    anchor: Option<&'static str>,
+) {
+    let Some(row) = make_el(doc, "div", "trow more") else {
+        return;
+    };
+    let Some(btn) = make_el(doc, "button", "btn ghost xs") else {
+        return;
+    };
+    let _ = btn.set_attribute("type", "button");
+    let _ = btn.set_attribute("data-pop-act", "more");
+    let _ = btn.set_attribute("data-more-tab", tab);
+    if let Some(a) = anchor {
+        let _ = btn.set_attribute("data-more-anchor", a);
     }
-    .into_any()
+    append_svg_ic(doc, &btn, "#i-external");
+    append_text_span(doc, &btn, label);
+    let _ = row.append_child(&btn);
+    let _ = host.append_child(&row);
 }
 
-/// 末行「更多…」，点了回主窗某页（可带锚点）。
-fn more_link(label: String, tab: &'static str, anchor: Option<&'static str>) -> AnyView {
-    view! {
-        <div class="trow more">
-            <button
-                type="button"
-                class="btn ghost xs"
-                on:click=move |ev: web_sys::MouseEvent| {
-                    ev.stop_propagation();
-                    host::focus_main(tab, anchor);
-                }
-            >
-                <svg class="ic" aria-hidden="true">
-                    <use href="#i-external"></use>
-                </svg>
-                <span>{label}</span>
-            </button>
-        </div>
+fn append_clickable_row(
+    doc: &web_sys::Document,
+    host: &web_sys::Element,
+    on: bool,
+    label: &str,
+    chevron: Option<&str>,
+    act: &str,
+    extra: Option<(&str, &str)>,
+) {
+    let cls = if on {
+        "trow clickable on"
+    } else {
+        "trow clickable"
+    };
+    let Some(row) = make_el(doc, "div", cls) else {
+        return;
+    };
+    let _ = row.set_attribute("tabindex", "0");
+    let _ = row.set_attribute("role", "button");
+    let _ = row.set_attribute("data-pop-act", act);
+    if let Some((k, v)) = extra {
+        let _ = row.set_attribute(k, v);
     }
-    .into_any()
+    append_text_span(doc, &row, label);
+    if let Some(href) = chevron {
+        append_svg_ic(doc, &row, href);
+    }
+    let _ = host.append_child(&row);
 }
 
-/// 分段档用宿主确认后的值高亮，独立面板窗中支持 Tab / Enter / Space。
-fn steps_row(
-    label: String,
+fn make_steps_shell(
+    doc: &web_sys::Document,
+    host: &web_sys::Element,
+    label: &str,
+) -> Option<web_sys::Element> {
+    let row = make_el(doc, "div", "trow")?;
+    append_text_span(doc, &row, label);
+    let steps = make_el(doc, "span", "steps")?;
+    let _ = steps.set_attribute("role", "group");
+    let _ = steps.set_attribute("aria-label", label);
+    let _ = row.append_child(&steps);
+    let _ = host.append_child(&row);
+    Some(steps)
+}
+
+fn append_step_cell(
+    doc: &web_sys::Document,
+    steps: &web_sys::Element,
+    on: bool,
+    act: &str,
+    extra: (&str, &str),
+    extra2: Option<(&str, &str)>,
+    text: &str,
+) {
+    let Some(cell) = make_el(doc, "span", if on { "on" } else { "" }) else {
+        return;
+    };
+    let _ = cell.set_attribute("role", "button");
+    let _ = cell.set_attribute("tabindex", "0");
+    let _ = cell.set_attribute("aria-pressed", if on { "true" } else { "false" });
+    let _ = cell.set_attribute("data-pop-act", act);
+    let _ = cell.set_attribute(extra.0, extra.1);
+    if let Some((k, v)) = extra2 {
+        let _ = cell.set_attribute(k, v);
+    }
+    cell.set_text_content(Some(text));
+    let _ = steps.append_child(&cell);
+}
+
+fn append_steps_row(
+    doc: &web_sys::Document,
+    host: &web_sys::Element,
+    label: &str,
     values: &'static [f64],
-    current: Memo<f64>,
+    current: f64,
     key: &'static str,
-) -> AnyView {
-    let active = Memo::new(move |_| steps_active(values, current.get()));
-    let cells = values
-        .iter()
-        .map(|&v| {
-            let on = move || (v - active.get()).abs() < STEP_EPS;
-            view! {
-                <span
-                    class:on=on
-                    role="button"
-                    tabindex="0"
-                    aria-pressed=move || on().to_string()
-                    on:keydown=kbd_click
-                    on:click=move |ev: web_sys::MouseEvent| {
-                        ev.stop_propagation();
-                        set_setting_one(key, Value::from(v));
-                    }
-                >
-                    {step_label(v)}
-                </span>
-            }
-            .into_any()
-        })
-        .collect_view();
-    view! {
-        <div class="trow">
-            <span>{label.clone()}</span>
-            <span class="steps" role="group" aria-label=label>{cells}</span>
-        </div>
+) {
+    let Some(steps) = make_steps_shell(doc, host, label) else {
+        return;
+    };
+    let active = steps_active(values, current);
+    for (idx, &v) in values.iter().enumerate() {
+        append_step_cell(
+            doc,
+            &steps,
+            (v - active).abs() < STEP_EPS,
+            "step",
+            ("data-step-key", key),
+            Some(("data-step-idx", &idx.to_string())),
+            &step_label(v),
+        );
     }
-    .into_any()
 }
 
-/// 「调整」弹层：不透明度、字号、钉高（卡组 / 对手）、复位位置、更多设置。
-fn adjust_view(ctx: OverlayCtx, panel: PanelName, tr: &I18n) -> AnyView {
-    // (不透明度, 字号, 本面板尺寸 (w, h))；首帧前没有设置：什么都不画
+fn append_icon_btn_row(
+    doc: &web_sys::Document,
+    host: &web_sys::Element,
+    label: &str,
+    on: bool,
+    href: &str,
+    act: &str,
+) {
+    let Some(row) = make_el(doc, "div", "trow") else {
+        return;
+    };
+    append_text_span(doc, &row, label);
+    let cls = if on {
+        "btn ghost xs on"
+    } else {
+        "btn ghost xs"
+    };
+    if let Some(btn) = make_el(doc, "button", cls) {
+        let _ = btn.set_attribute("type", "button");
+        let _ = btn.set_attribute("aria-label", label);
+        let _ = btn.set_attribute("data-tip", label);
+        let _ = btn.set_attribute("title", label);
+        let _ = btn.set_attribute("data-pop-act", act);
+        if act == "pin" {
+            let _ = btn.set_attribute("aria-pressed", if on { "true" } else { "false" });
+        }
+        append_svg_ic(doc, &btn, href);
+        let _ = row.append_child(&btn);
+    }
+    let _ = host.append_child(&row);
+}
+
+fn append_layout_steps_row(
+    doc: &web_sys::Document,
+    host: &web_sys::Element,
+    tr: &I18n,
+    current: OverlayCountersLayout,
+) {
+    let label = tr.text("settings.overlayCountersLayout");
+    let Some(steps) = make_steps_shell(doc, host, &label) else {
+        return;
+    };
+    for (mode, label_key) in COUNTER_LAYOUTS {
+        append_step_cell(
+            doc,
+            &steps,
+            mode == current,
+            "counter-layout",
+            ("data-layout-val", mode.as_str()),
+            None,
+            &tr.text(label_key),
+        );
+    }
+}
+
+fn render_adjust_dom(
+    ctx: OverlayCtx,
+    panel: PanelName,
+    tr: &I18n,
+    doc: &web_sys::Document,
+    host: &web_sys::Element,
+) {
     let snapshot = ctx.frame.settings.with_untracked(|s| {
         s.as_ref().map(|s| {
             let size = match panel {
@@ -320,151 +452,147 @@ fn adjust_view(ctx: OverlayCtx, panel: PanelName, tr: &I18n) -> AnyView {
                 PanelName::Opp => Some((s.overlay_size_opp.w, s.overlay_size_opp.h)),
                 PanelName::Bg | PanelName::Arena => None,
             };
-            (s.overlay_opacity, s.overlay_font_scale, size)
+            (
+                s.overlay_opacity,
+                s.overlay_font_scale,
+                s.overlay_counters_layout,
+                s.overlay_counters_hub_scale,
+                size,
+            )
         })
     });
-    let Some((_, _, size)) = snapshot else {
-        return ().into_any();
+    let Some((opacity, font_scale, counters_layout, hub_scale, size)) = snapshot else {
+        return;
     };
-    let opacity = Memo::new(move |_| {
-        ctx.frame
-            .settings
-            .with(|s| s.as_ref().map_or(1.0, |s| s.overlay_opacity))
-    });
-    let font_scale = Memo::new(move |_| {
-        ctx.frame
-            .settings
-            .with(|s| s.as_ref().map_or(1.0, |s| s.overlay_font_scale))
-    });
-    let pin = size_key(panel).zip(size).map(|(key, (cur_w, cur_h))| {
-        let label = tr.text("tools.pinHeight");
-        let on_pin = move |ev: web_sys::MouseEvent| {
-            ev.stop_propagation();
-            let offset_h = web_sys::window()
-                .and_then(|w| w.document())
-                .and_then(|d| d.get_element_by_id(panel_id(panel)))
-                .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok())
-                .map_or(0.0, |el| f64::from(el.offset_height()));
-            let h = pin_height_value(cur_h, offset_h);
-            set_setting_one(key, json!({ "w": cur_w, "h": h }));
-            redraw(panel);
-        };
-        view! {
-            <div class="trow">
-                <span>{label.clone()}</span>
-                <button
-                    type="button"
-                    class={if cur_h > 0.0 { "btn ghost xs on" } else { "btn ghost xs" }}
-                    data-tip=label.clone()
-                    title=label
-                    on:click=on_pin
-                >
-                    <svg class="ic" aria-hidden="true">
-                        <use href="#i-pin"></use>
-                    </svg>
-                </button>
-            </div>
+    append_steps_row(
+        doc,
+        host,
+        &tr.text("tools.opacity"),
+        &OPACITY_STEPS,
+        opacity,
+        "overlayOpacity",
+    );
+    append_steps_row(
+        doc,
+        host,
+        &tr.text("tools.fontSize"),
+        &FONT_STEPS,
+        font_scale,
+        "overlayFontScale",
+    );
+    if ctx.solo.is_none() && matches!(panel, PanelName::Deck | PanelName::Opp) {
+        append_layout_steps_row(doc, host, tr, counters_layout);
+        if counters_layout != OverlayCountersLayout::Panel {
+            append_steps_row(
+                doc,
+                host,
+                &tr.text("settings.overlayCountersHubScale"),
+                &HUB_SCALE_STEPS,
+                hub_scale,
+                "overlayCountersHubScale",
+            );
         }
-    });
-    let reset_label = tr.text("tools.resetPos");
-    let reset = view! {
-        <div class="trow">
-            <span>{reset_label.clone()}</span>
-            <button
-                type="button"
-                class="btn ghost xs"
-                data-tip=reset_label.clone()
-                title=reset_label
-                on:click=move |ev: web_sys::MouseEvent| {
-                    ev.stop_propagation();
-                    set_setting_one(pos_key(panel), json!({ "x": -1, "y": -1 }));
-                }
-            >
-                <svg class="ic" aria-hidden="true">
-                    <use href="#i-reset"></use>
-                </svg>
-            </button>
-        </div>
-    };
-    view! {
-        {steps_row(tr.text("tools.opacity"), &OPACITY_STEPS, opacity, "overlayOpacity")}
-        {steps_row(tr.text("tools.fontSize"), &FONT_STEPS, font_scale, "overlayFontScale")}
-        {pin}
-        {reset}
-        {more_link(tr.text("tools.moreSettings"), "settings", Some("set-opacity"))}
     }
-    .into_any()
+    if let Some((_, (_, cur_h))) = size_key(panel).zip(size) {
+        append_icon_btn_row(
+            doc,
+            host,
+            &tr.text("tools.pinHeight"),
+            cur_h > 0.0,
+            "#i-pin",
+            "pin",
+        );
+    }
+    append_icon_btn_row(
+        doc,
+        host,
+        &tr.text("tools.resetPos"),
+        false,
+        "#i-reset",
+        "reset",
+    );
+    append_more_link(
+        doc,
+        host,
+        &tr.text("tools.moreSettings"),
+        "settings",
+        Some("set-opacity"),
+    );
 }
 
-/// 「切换卡组」弹层：首行「下一套」（宿主 `deck-lib-next`），其后卡组库逐套
-/// （当前那套 `.on`，点了换上那一套），末行回主窗卡组库；库为空时只有一句说明 + 回主窗。
-fn deck_view(
-    ctx: OverlayCtx,
-    panel: PanelName,
+fn render_deck_dom(
     tr: &I18n,
-    decks: Option<Vec<DeckPickRow>>,
-) -> AnyView {
+    doc: &web_sys::Document,
+    host: &web_sys::Element,
+    decks: Option<&[DeckPickRow]>,
+) {
     let Some(decks) = decks else {
-        return label_row(tr.text("tools.deckLoading"));
+        append_label_row(doc, host, &tr.text("tools.deckLoading"));
+        return;
     };
-    let open_lib = more_link(tr.text("tools.deckLibOpen"), "decklib", None);
     if decks.is_empty() {
-        return view! {
-            {label_row(tr.text("tools.deckLibEmpty"))}
-            {open_lib}
-        }
-        .into_any();
+        append_label_row(doc, host, &tr.text("tools.deckLibEmpty"));
+        append_more_link(doc, host, &tr.text("tools.deckLibOpen"), "decklib", None);
+        return;
     }
-    let tr_handle = ctx.tr;
-    let rows = decks
-        .into_iter()
-        .map(|d| {
-            let code = d.code;
-            view! {
-                <div
-                    class={if d.on { "trow clickable on" } else { "trow clickable" }}
-                    tabindex="0"
-                    role="button"
-                    on:click=move |ev: web_sys::MouseEvent| {
-                        ev.stop_propagation();
-                        close_tool_pops(ctx);
-                        apply_deck(code.clone());
-                    }
-                    on:keydown=kbd_click
-                >
-                    <span>{d.name}</span>
-                </div>
-            }
-            .into_any()
-        })
-        .collect_view();
-    view! {
-        <div
-            class="trow clickable"
-            tabindex="0"
-            role="button"
-            on:click=move |ev: web_sys::MouseEvent| {
-                ev.stop_propagation();
-                close_tool_pops(ctx);
-                switch_to_next_deck(tr_handle, panel);
-            }
-            on:keydown=kbd_click
-        >
-            <span>{tr.text("tools.deckNext")}</span>
-            <svg class="ic" aria-hidden="true">
-                <use href="#i-chevron-right"></use>
-            </svg>
-        </div>
-        {rows}
-        {open_lib}
+    append_clickable_row(
+        doc,
+        host,
+        false,
+        &tr.text("tools.deckNext"),
+        Some("#i-chevron-right"),
+        "deck-next",
+        None,
+    );
+    for d in decks {
+        append_clickable_row(
+            doc,
+            host,
+            d.on,
+            &d.name,
+            None,
+            "deck-pick",
+            Some(("data-deck-code", &d.code)),
+        );
     }
-    .into_any()
+    append_more_link(doc, host, &tr.text("tools.deckLibOpen"), "decklib", None);
+}
+
+fn attached_spare_owners(ctx: OverlayCtx) -> Vec<String> {
+    ctx.frame.deck.with_untracked(|d| {
+        let Some(d) = d.as_ref() else {
+            return Vec::new();
+        };
+        d.sideboards
+            .iter()
+            .filter(|g| {
+                !g.owner_card_id.is_empty()
+                    && d.cards.iter().any(|c| {
+                        c.hidden != Some(true)
+                            && !c.card_id.is_empty()
+                            && c.card_id == g.owner_card_id
+                    })
+            })
+            .map(|g| g.owner_card_id.clone())
+            .collect()
+    })
 }
 
 fn block_collapsed(ctx: OverlayCtx, toggle: BlockToggle) -> bool {
     match toggle {
         BlockToggle::Fold(key) => ctx.ui.collapsed(key),
-        BlockToggle::SpareFamily => ctx.ui.collapsed("spare"),
+        BlockToggle::SpareFamily => {
+            let attached = attached_spare_owners(ctx);
+            if !attached.is_empty() {
+                ctx.ui.folds.with(|m| {
+                    attached
+                        .iter()
+                        .all(|id| m.get(&format!("spareInline:{id}")) != Some(&false))
+                })
+            } else {
+                ctx.ui.collapsed("spare")
+            }
+        }
         BlockToggle::Grave(side) => grave_collapsed(side),
     }
 }
@@ -474,18 +602,29 @@ fn flip_block(ctx: OverlayCtx, toggle: BlockToggle) {
     match toggle {
         BlockToggle::Fold(key) => ctx.ui.toggle(key),
         BlockToggle::SpareFamily => {
-            // 基键与全部 `spare:<id>` 写成同一态
+            // 基键、全部 `spare:<id>` 与内联 `spareInline:<id>` 同步切换
             let family = "spare";
-            let collapsed = !ctx
-                .ui
-                .folds
-                .with_untracked(|m| m.get(family).copied().unwrap_or(false));
+            let attached = attached_spare_owners(ctx);
+            let collapsed = if !attached.is_empty() {
+                !ctx.ui.folds.with_untracked(|m| {
+                    attached
+                        .iter()
+                        .all(|id| m.get(&format!("spareInline:{id}")) != Some(&false))
+                })
+            } else {
+                !ctx.ui
+                    .folds
+                    .with_untracked(|m| m.get(family).copied().unwrap_or(false))
+            };
             ctx.ui.folds.update(|m| {
                 m.insert(family.to_owned(), collapsed);
                 for (key, value) in m.iter_mut() {
-                    if overlay_fold_family(key) == family {
+                    if overlay_fold_family(key) == family || key.starts_with("spareInline:") {
                         *value = collapsed;
                     }
+                }
+                for id in &attached {
+                    m.insert(format!("spareInline:{id}"), collapsed);
                 }
             });
         }
@@ -493,73 +632,284 @@ fn flip_block(ctx: OverlayCtx, toggle: BlockToggle) {
     }
 }
 
-/// 「区块」弹层：本面板的折叠开关逐格（折起 `i-chevron-right`，展开 `i-chevron-down`），
-/// 末行回主窗设置的「显示哪些区块」。战棋面板只有末行。
-fn blocks_view(ctx: OverlayCtx, panel: PanelName, tr: &I18n) -> AnyView {
-    let rows = block_toggles(panel)
-        .iter()
-        .map(|&(key, toggle)| {
-            let label = match toggle {
-                // 与墓地区头同一个文案：合计缺省（本局历史有缺口，宿主说不知道）只写「墓地」，不写 ×0
-                BlockToggle::Grave(side) => {
-                    let total = ctx.frame.grave.with_untracked(|g| {
-                        g.as_ref().and_then(|g| match side {
-                            Side::Mine => g.mine_total,
-                            Side::Opp => g.opp_total,
-                        })
-                    });
-                    grave_head(tr, total)
-                }
-                BlockToggle::Fold(_) | BlockToggle::SpareFamily => tr.text(key),
-            };
-            let href = if block_collapsed(ctx, toggle) {
-                "#i-chevron-right"
-            } else {
-                "#i-chevron-down"
-            };
-            view! {
-                <div
-                    class="trow clickable"
-                    tabindex="0"
-                    role="button"
-                    on:click=move |ev: web_sys::MouseEvent| {
-                        ev.stop_propagation();
-                        flip_block(ctx, toggle);
-                        redraw(panel);
-                    }
-                    on:keydown=kbd_click
-                >
-                    <span>{label}</span>
-                    <svg class="ic" aria-hidden="true">
-                        <use href=href></use>
-                    </svg>
-                </div>
+fn render_blocks_dom(
+    ctx: OverlayCtx,
+    panel: PanelName,
+    tr: &I18n,
+    doc: &web_sys::Document,
+    host: &web_sys::Element,
+) {
+    for (idx, &(key, toggle)) in block_toggles(panel).iter().enumerate() {
+        let label = match toggle {
+            BlockToggle::Grave(side) => {
+                let total = ctx.frame.grave.with_untracked(|g| {
+                    g.as_ref().and_then(|g| match side {
+                        Side::Mine => g.mine_total,
+                        Side::Opp => g.opp_total,
+                    })
+                });
+                grave_head(tr, total)
             }
-            .into_any()
-        })
-        .collect_view();
-    view! {
-        {rows}
-        {more_link(tr.text("tools.showBlocks"), "settings", Some("set-show-counters"))}
+            BlockToggle::Fold(_) | BlockToggle::SpareFamily => tr.text(key),
+        };
+        let href = if block_collapsed(ctx, toggle) {
+            "#i-chevron-right"
+        } else {
+            "#i-chevron-down"
+        };
+        let idx_s = idx.to_string();
+        append_clickable_row(
+            doc,
+            host,
+            false,
+            &label,
+            Some(href),
+            "block",
+            Some(("data-block-idx", &idx_s)),
+        );
     }
-    .into_any()
+    append_more_link(
+        doc,
+        host,
+        &tr.text("tools.showBlocks"),
+        "settings",
+        Some("set-show-counters"),
+    );
 }
 
-/// `.tools-pop` 的内容：只订阅本面板的弹层状态；画的时候读设置 / 折叠态一律不订阅（打开那一刻的快照）。
-pub(super) fn pop_body(ctx: OverlayCtx, panel: PanelName) -> impl IntoView {
-    let state = pop_state(panel);
-    move || {
-        let PopState { kind, decks, .. } = state.get();
-        untrack(move || {
-            let tr = ctx.tr.now();
-            match kind {
-                Some(ToolKind::Adjust) => adjust_view(ctx, panel, &tr),
-                Some(ToolKind::Blocks) => blocks_view(ctx, panel, &tr),
-                Some(ToolKind::Deck) => deck_view(ctx, panel, &tr, decks),
-                None => ().into_any(),
-            }
-        })
+#[inline(never)]
+fn render_pop_dom(
+    ctx: OverlayCtx,
+    panel: PanelName,
+    host: &web_sys::Element,
+    kind: Option<ToolKind>,
+    decks: Option<&[DeckPickRow]>,
+) {
+    let Some(doc) = host.owner_document() else {
+        return;
+    };
+    host.set_inner_html("");
+    let Some(kind) = kind else {
+        return;
+    };
+    let tr = ctx.tr.now();
+    match kind {
+        ToolKind::Adjust => render_adjust_dom(ctx, panel, &tr, &doc, host),
+        ToolKind::Blocks => render_blocks_dom(ctx, panel, &tr, &doc, host),
+        ToolKind::Deck => render_deck_dom(&tr, &doc, host, decks),
     }
+}
+
+fn sync_adjust_steps(
+    host: &web_sys::Element,
+    opacity: f64,
+    font_scale: f64,
+    counters_layout: OverlayCountersLayout,
+    hub_scale: f64,
+    pinned_h: bool,
+) {
+    if let Ok(list) = host.query_selector_all("[data-pop-act=\"step\"]") {
+        let op_act = steps_active(&OPACITY_STEPS, opacity);
+        let fs_act = steps_active(&FONT_STEPS, font_scale);
+        let hs_act = steps_active(&HUB_SCALE_STEPS, hub_scale);
+        for i in 0..list.length() {
+            let Some(el) = list
+                .get(i)
+                .and_then(|n| n.dyn_into::<web_sys::Element>().ok())
+            else {
+                continue;
+            };
+            let key = el.get_attribute("data-step-key").unwrap_or_default();
+            let idx = el
+                .get_attribute("data-step-idx")
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(usize::MAX);
+            let on = match key.as_str() {
+                "overlayOpacity" => OPACITY_STEPS
+                    .get(idx)
+                    .is_some_and(|&v| (v - op_act).abs() < STEP_EPS),
+                "overlayFontScale" => FONT_STEPS
+                    .get(idx)
+                    .is_some_and(|&v| (v - fs_act).abs() < STEP_EPS),
+                "overlayCountersHubScale" => HUB_SCALE_STEPS
+                    .get(idx)
+                    .is_some_and(|&v| (v - hs_act).abs() < STEP_EPS),
+                _ => false,
+            };
+            el.set_class_name(if on { "on" } else { "" });
+            let _ = el.set_attribute("aria-pressed", if on { "true" } else { "false" });
+        }
+    }
+    if let Ok(list) = host.query_selector_all("[data-pop-act=\"counter-layout\"]") {
+        for i in 0..list.length() {
+            let Some(el) = list
+                .get(i)
+                .and_then(|n| n.dyn_into::<web_sys::Element>().ok())
+            else {
+                continue;
+            };
+            let on =
+                el.get_attribute("data-layout-val").as_deref() == Some(counters_layout.as_str());
+            el.set_class_name(if on { "on" } else { "" });
+            let _ = el.set_attribute("aria-pressed", if on { "true" } else { "false" });
+        }
+    }
+    if let Ok(Some(pin_btn)) = host.query_selector("[data-pop-act=\"pin\"]") {
+        let _ = pin_btn.class_list().toggle_with_force("on", pinned_h);
+        let _ = pin_btn.set_attribute("aria-pressed", if pinned_h { "true" } else { "false" });
+    }
+}
+
+/// `.tools-pop` 点击委托：按 `data-pop-act` 分派。
+#[inline(never)]
+pub(super) fn on_pop_click(ctx: OverlayCtx, panel: PanelName, ev: web_sys::MouseEvent) {
+    let Some(act_el) = ev
+        .target()
+        .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+        .and_then(|el| el.closest("[data-pop-act]").ok().flatten())
+    else {
+        return;
+    };
+    let act = act_el.get_attribute("data-pop-act").unwrap_or_default();
+    ev.stop_propagation();
+    match act.as_str() {
+        "step" => {
+            let key = act_el.get_attribute("data-step-key").unwrap_or_default();
+            let idx = act_el
+                .get_attribute("data-step-idx")
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(usize::MAX);
+            let val = match key.as_str() {
+                "overlayOpacity" => OPACITY_STEPS.get(idx).map(|&v| ("overlayOpacity", v)),
+                "overlayFontScale" => FONT_STEPS.get(idx).map(|&v| ("overlayFontScale", v)),
+                "overlayCountersHubScale" => HUB_SCALE_STEPS
+                    .get(idx)
+                    .map(|&v| ("overlayCountersHubScale", v)),
+                _ => None,
+            };
+            if let Some((k, v)) = val {
+                set_setting_one(k, Value::from(v));
+            }
+        }
+        "counter-layout" => {
+            let val = act_el.get_attribute("data-layout-val").unwrap_or_default();
+            if matches!(val.as_str(), "panel" | "hub" | "both") {
+                set_setting_one("overlayCountersLayout", Value::String(val));
+            }
+        }
+        "pin" => {
+            let Some(key) = size_key(panel) else {
+                return;
+            };
+            let cur = ctx.frame.settings.with_untracked(|s| {
+                s.as_ref().and_then(|s| match panel {
+                    PanelName::Deck => Some((s.overlay_size_deck.w, s.overlay_size_deck.h)),
+                    PanelName::Opp => Some((s.overlay_size_opp.w, s.overlay_size_opp.h)),
+                    PanelName::Bg | PanelName::Arena => None,
+                })
+            });
+            let Some((cur_w, cur_h)) = cur else {
+                return;
+            };
+            let offset_h = web_sys::window()
+                .and_then(|w| w.document())
+                .and_then(|d| d.get_element_by_id(panel_id(panel)))
+                .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok())
+                .map_or(0.0, |el| f64::from(el.offset_height()));
+            let h = pin_height_value(cur_h, offset_h);
+            let next_pinned = h > 0;
+            let _ = act_el.class_list().toggle_with_force("on", next_pinned);
+            let _ =
+                act_el.set_attribute("aria-pressed", if next_pinned { "true" } else { "false" });
+            set_setting_one(key, json!({ "w": cur_w, "h": h }));
+        }
+        "reset" => {
+            set_setting_one(pos_key(panel), json!({ "x": -1, "y": -1 }));
+        }
+        "more" => {
+            let tab = act_el.get_attribute("data-more-tab").unwrap_or_default();
+            if !tab.is_empty() {
+                let anchor = act_el.get_attribute("data-more-anchor");
+                host::focus_main(&tab, anchor.as_deref());
+            }
+        }
+        "block" => {
+            if let Some(&(_, toggle)) = act_el
+                .get_attribute("data-block-idx")
+                .and_then(|s| s.parse::<usize>().ok())
+                .and_then(|i| block_toggles(panel).get(i))
+            {
+                flip_block(ctx, toggle);
+                redraw(panel);
+            }
+        }
+        "deck-next" => {
+            close_tool_pops(ctx);
+            switch_to_next_deck(ctx.tr, panel);
+        }
+        "deck-pick" => {
+            let code = act_el.get_attribute("data-deck-code").unwrap_or_default();
+            close_tool_pops(ctx);
+            apply_deck(code);
+        }
+        _ => {}
+    }
+}
+
+/// 挂载 `.tools-pop` 内容同步与「调整」档位高亮。
+pub(super) fn mount_pop_body(
+    ctx: OverlayCtx,
+    panel: PanelName,
+    pop_ref: NodeRef<leptos::html::Div>,
+) {
+    let state = pop_state(panel);
+    crate::state::fx(move |_| {
+        let _tr = ctx.tr.tracked();
+        let PopState { kind, decks, .. } = state.get();
+        let Some(el) = pop_ref.get() else {
+            return;
+        };
+        untrack(|| render_pop_dom(ctx, panel, &el, kind, decks.as_deref()));
+    });
+    let state_adj = pop_state(panel);
+    crate::state::fx(move |_| {
+        if state_adj.with(|s| s.kind) != Some(ToolKind::Adjust) {
+            return;
+        }
+        let Some(el) = pop_ref.get() else {
+            return;
+        };
+        let (op, fs, cl, hs, pinned_h) = ctx.frame.settings.with(|s| {
+            s.as_ref()
+                .map_or((1.0, 1.0, OverlayCountersLayout::Panel, 1.0, false), |s| {
+                    let ph = match panel {
+                        PanelName::Deck => s.overlay_size_deck.h > 0.0,
+                        PanelName::Opp => s.overlay_size_opp.h > 0.0,
+                        PanelName::Bg | PanelName::Arena => false,
+                    };
+                    (
+                        s.overlay_opacity,
+                        s.overlay_font_scale,
+                        s.overlay_counters_layout,
+                        s.overlay_counters_hub_scale,
+                        ph,
+                    )
+                })
+        });
+        sync_adjust_steps(&el, op, fs, cl, hs, pinned_h);
+    });
+    let prev_layout = Cell::new(u8::MAX);
+    crate::state::fx(move |_| {
+        let cur = ctx.frame.settings.with(|s| {
+            s.as_ref()
+                .map_or(u8::MAX, |s| s.overlay_counters_layout as u8)
+        });
+        if prev_layout.replace(cur) != cur
+            && pop_state(panel).with_untracked(|s| s.kind) == Some(ToolKind::Adjust)
+        {
+            redraw(panel);
+        }
+    });
 }
 
 #[cfg(test)]
@@ -684,6 +1034,7 @@ mod tests {
                 "deck.sideboard",
                 "overlay.effects",
                 "overlay.playOrderMine",
+                "overlay.myOther",
                 "overlay.graveyard"
             ]
         );

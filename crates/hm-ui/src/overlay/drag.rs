@@ -65,9 +65,17 @@ pub(crate) enum StageKey {
     StreamerMask,
     /// 主播遮罩战棋贴片 `#streamer-mask-bg`（整块即拖柄）→ `overlayPosStreamerMaskBg`（0–1 比例）
     StreamerMaskBg,
+    /// 双栏计数聚合中心 `#counters-hub`（顶栏拖柄，双击复位）→ `overlayPosCountersHub`
+    CountersHub,
+    /// 对手手牌扇形标记层 `#opp-hand-markers`（左上拖柄，双击复位）→ `overlayPosOppHandMarkers`
+    OppHandMarkers,
+    /// 贴屏奥秘候选浮窗 `#secret-cands`（顶栏拖柄，双击复位）→ `overlayPosSecretCands`
+    SecretCands,
+    /// 局内发现贴牌舞台 `#discover-stage`（左上拖柄，双击复位）→ `overlayPosDiscover`
+    Discover,
 }
 
-const STAGE_COUNT: usize = 4;
+const STAGE_COUNT: usize = 8;
 
 /// 贴屏舞台（留牌 / 竞技场三选一）与主播遮罩的拖柄：拖动改位置并写回 `key` 对应的设置。
 /// 舞台落位本身由调用方按几何算好写 style（拖动中先问 [`pointer_held`]、松手后过 `resolve_pending_*`）。
@@ -83,7 +91,7 @@ pub(crate) fn bind_stage_drag(
         return;
     }
     install_pointer_chrome();
-    Effect::new(move |_| {
+    crate::state::fx(move |_| {
         if let (Some(st), Some(h)) = (stage.get(), handle.get()) {
             attach_stage(
                 key,
@@ -147,6 +155,10 @@ impl Target {
             Self::Stage(StageKey::Mulligan) => "overlayPosMulligan",
             Self::Stage(StageKey::StreamerMask) => "overlayPosStreamerMask",
             Self::Stage(StageKey::StreamerMaskBg) => "overlayPosStreamerMaskBg",
+            Self::Stage(StageKey::CountersHub) => "overlayPosCountersHub",
+            Self::Stage(StageKey::OppHandMarkers) => "overlayPosOppHandMarkers",
+            Self::Stage(StageKey::SecretCands) => "overlayPosSecretCands",
+            Self::Stage(StageKey::Discover) => "overlayPosDiscover",
         }
     }
 
@@ -158,13 +170,22 @@ impl Target {
         )
     }
 
-    /// 留牌和竞技场舞台记中心锚点，面板和遮罩记边缘锚点。
+    /// 留牌、竞技场、对手手牌标记和局内发现舞台记中心锚点，面板、计数聚合中心、奥秘候选浮窗和遮罩记边缘锚点。
     const fn anchor(self) -> AnchorMode {
         match self {
-            Self::Stage(StageKey::Mulligan | StageKey::Arena) => AnchorMode::Center,
-            Self::Panel(_) | Self::Stage(StageKey::StreamerMask | StageKey::StreamerMaskBg) => {
-                AnchorMode::Edge
-            }
+            Self::Stage(
+                StageKey::Mulligan
+                | StageKey::Arena
+                | StageKey::OppHandMarkers
+                | StageKey::Discover,
+            ) => AnchorMode::Center,
+            Self::Panel(_)
+            | Self::Stage(
+                StageKey::StreamerMask
+                | StageKey::StreamerMaskBg
+                | StageKey::CountersHub
+                | StageKey::SecretCands,
+            ) => AnchorMode::Edge,
         }
     }
 }
@@ -184,6 +205,10 @@ const fn stage_index(key: StageKey) -> usize {
         StageKey::Arena => 1,
         StageKey::StreamerMask => 2,
         StageKey::StreamerMaskBg => 3,
+        StageKey::CountersHub => 4,
+        StageKey::OppHandMarkers => 5,
+        StageKey::SecretCands => 6,
+        StageKey::Discover => 7,
     }
 }
 
@@ -212,6 +237,7 @@ struct ResizeOp {
     start_y: f64,
     start_w: f64,
     start_h: f64,
+    moved: bool,
     h_touched: bool,
     fixed_h: bool,
 }
@@ -439,7 +465,7 @@ fn patch_insert(patch: &mut Map<String, Value>, key: &str, value: &impl Serializ
         Ok(v) => {
             patch.insert(key.to_owned(), v);
         }
-        Err(err) => leptos::logging::warn!("[hm-ui] 悬浮层位置序列化失败（{key}）：{err}"),
+        Err(err) => dev_warn!("[hm-ui] 悬浮层位置序列化失败（{key}）：{err}"),
     }
 }
 
@@ -503,7 +529,7 @@ fn send_patch(patch: Map<String, Value>) {
 /* ───────────────────────── 绑定 ───────────────────────── */
 
 /// 落位引擎登记面板根时绑定指针入口：
-/// 直属 resize-grip 触发拉伸，panel-header 触发拖动，panel-tools 除外；
+/// 直属 resize-grip 触发拉伸（双击恢复自动宽高），panel-header 触发拖动（双击复位位置），panel-tools 除外；
 /// 没有标题栏时整块面板可拖。
 pub(super) fn bind_panel_pointer(p: PanelName, el: &HtmlElement, resizable: bool) {
     install_pointer_chrome();
@@ -514,6 +540,51 @@ pub(super) fn bind_panel_pointer(p: PanelName, el: &HtmlElement, resizable: bool
     add_listener(el, "pointerdown", &cb);
     // 面板节点常驻 DOM（只切 hidden），回调与节点同寿
     cb.forget();
+    let panel_dbl = el.clone();
+    listen(el, "dblclick", move |ev| {
+        on_panel_dblclick(p, &panel_dbl, resizable, ev);
+    });
+}
+
+fn on_panel_dblclick(p: PanelName, el: &HtmlElement, resizable: bool, ev: &Event) {
+    if layout::locked_now() {
+        return;
+    }
+    let Some(target) = ev.target().and_then(|t| t.dyn_into::<Element>().ok()) else {
+        return;
+    };
+    let now = js_sys::Date::now();
+    let due = DRAG.with_borrow(|d| reset_due(d.dragged_at, now));
+    if !due {
+        return;
+    }
+    if resizable {
+        let on_grip = closest(&target, ".resize-grip")
+            .is_some_and(|g| g.parent_element().as_ref() == Some(el.as_ref()));
+        if on_grip {
+            if let Some((size_key, _)) = size_keys(p) {
+                ev.stop_propagation();
+                DRAG.with_borrow_mut(|d| {
+                    d.pending_size.retain(|e| e.key != size_key);
+                });
+                let mut patch = Map::new();
+                patch_insert(&mut patch, size_key, &OverlaySize { w: -1.0, h: -1.0 });
+                send_patch(patch);
+            }
+            return;
+        }
+    }
+    let on_header = closest(&target, ".panel-header")
+        .is_some_and(|h| h.parent_element().as_ref() == Some(el.as_ref()));
+    let on_control = closest(&target, "button, .panel-tools, .panel-min-btn").is_some();
+    if on_header && !on_control {
+        ev.stop_propagation();
+        let key = Target::Panel(p).setting_key();
+        DRAG.with_borrow_mut(|d| {
+            d.pending_pos.retain(|e| e.key != key);
+        });
+        send_patch(reset_patch(key));
+    }
 }
 
 fn attach_stage(key: StageKey, el: HtmlElement, handle: HtmlElement) {
@@ -540,9 +611,29 @@ fn attach_stage(key: StageKey, el: HtmlElement, handle: HtmlElement) {
     });
     add_listener(&handle, "pointerdown", &cb);
     cb.forget();
-    if matches!(key, StageKey::Arena | StageKey::Mulligan) {
-        listen(&handle, "dblclick", move |_| reset_stage_position(key));
+    if stage_supports_dblclick_reset(key) {
+        listen(&handle, "dblclick", move |ev| {
+            let on_button = ev
+                .target()
+                .and_then(|t| t.dyn_into::<Element>().ok())
+                .is_some_and(|el| el.closest("button").ok().flatten().is_some());
+            if !on_button {
+                reset_stage_position(key);
+            }
+        });
     }
+}
+
+pub(super) const fn stage_supports_dblclick_reset(key: StageKey) -> bool {
+    matches!(
+        key,
+        StageKey::Arena
+            | StageKey::Mulligan
+            | StageKey::CountersHub
+            | StageKey::OppHandMarkers
+            | StageKey::SecretCands
+            | StageKey::Discover
+    )
 }
 
 fn detach_stage(key: StageKey) {
@@ -551,7 +642,7 @@ fn detach_stage(key: StageKey) {
 
 fn add_listener(target: &EventTarget, name: &str, cb: &Closure<dyn FnMut(Event)>) {
     if let Err(err) = target.add_event_listener_with_callback(name, cb.as_ref().unchecked_ref()) {
-        leptos::logging::warn!("[hm-ui] 悬浮层 {name} 监听失败：{err:?}");
+        dev_warn!("[hm-ui] 悬浮层 {name} 监听失败：{err:?}");
     }
 }
 
@@ -594,8 +685,10 @@ fn on_panel_pointerdown(p: PanelName, panel: &HtmlElement, resizable: bool, ev: 
             else {
                 return;
             };
-            // 工具条落在标题栏内：按下按钮不能顺带开始拖面板
-            if closest(&target, ".panel-tools").is_some_and(|bar| contains(&header, &bar)) {
+            // 工具条与收起按钮落在标题栏内：按下按钮不能顺带开始拖面板
+            if closest(&target, ".panel-tools, .panel-min-btn")
+                .is_some_and(|bar| contains(&header, &bar))
+            {
                 return;
             }
             header
@@ -611,6 +704,15 @@ fn on_stage_pointerdown(key: StageKey, stage: &HtmlElement, handle: &HtmlElement
         return;
     };
     if pe.button() != 0 || layout::locked_now() {
+        return;
+    }
+    if key == StageKey::CountersHub
+        && ev
+            .target()
+            .and_then(|t| t.dyn_into::<Element>().ok())
+            .and_then(|el| closest(&el, "button"))
+            .is_some()
+    {
         return;
     }
     ev.prevent_default();
@@ -676,6 +778,7 @@ fn start_resize(p: PanelName, el: &HtmlElement, grip: Element, pe: &PointerEvent
         start_y: f64::from(pe.client_y()),
         start_w: f64::from(el.offset_width()),
         start_h: f64::from(el.offset_height()),
+        moved: false,
         h_touched: false,
         fixed_h,
     };
@@ -708,10 +811,15 @@ pub(super) fn install_pointer_chrome() {
     listen(&doc, "mouseleave", on_mouseleave);
 }
 
-fn listen(target: &EventTarget, name: &str, handler: impl Fn(&Event) + 'static) {
+#[inline(never)]
+fn listen_boxed(target: &EventTarget, name: &str, mut handler: Box<dyn FnMut(&Event)>) {
     let cb = Closure::<dyn FnMut(Event)>::new(move |ev: Event| handler(&ev));
     add_listener(target, name, &cb);
     cb.forget();
+}
+
+fn listen(target: &EventTarget, name: &str, handler: impl Fn(&Event) + 'static) {
+    listen_boxed(target, name, Box::new(handler));
 }
 
 fn pointer_ops_active() -> (bool, bool) {
@@ -784,7 +892,13 @@ fn drag_move(x: f64, y: f64) {
         return;
     };
     let (vw, vh) = layout::inner_size();
-    let pos = overlay_drag_pos(x, y, dx, dy, vw, vh, VIEW_MARGIN);
+    let mut pos = overlay_drag_pos(x, y, dx, dy, vw, vh, VIEW_MARGIN);
+    if let Target::Panel(_) = target {
+        let panel_w = f64::from(el.offset_width()) * layout::panel_scale();
+        if panel_w > 0.0 {
+            pos.x = pos.x.min((vw - panel_w.min(vw)).max(0.0));
+        }
+    }
     let (left, top) = (layout::px(pos.x), layout::px(pos.y));
     match target {
         // 面板经落位引擎的写入口（缓存与 DOM 一致）
@@ -800,14 +914,32 @@ fn drag_move(x: f64, y: f64) {
 }
 
 fn resize_move(x: f64, y: f64) {
-    let Some(op) = DRAG.with_borrow(|d| d.resize.clone()) else {
+    let Some(op) = DRAG.with_borrow_mut(|d| {
+        let op = d.resize.as_mut()?;
+        if !op.moved {
+            // 门槛以内不改宽高，确保原地双击拉伸角能干净复位默认尺寸而不触发防误触冷却
+            if !past_threshold((op.start_x, op.start_y), (x, y)) {
+                return None;
+            }
+            op.moved = true;
+        }
+        Some(op.clone())
+    }) else {
         return;
     };
+    let (vw, vh) = layout::inner_size();
     let scale = layout::panel_scale();
     let dw = (x - op.start_x) / scale;
     let dh = (y - op.start_y) / scale;
-    let w = overlay_resize_width(op.start_w, dw, RESIZE_MIN_W, RESIZE_MAX_W);
+    let max_w = (vw / scale).clamp(RESIZE_MIN_W, RESIZE_MAX_W);
+    let w = overlay_resize_width(op.start_w, dw, RESIZE_MIN_W, max_w);
     layout::put(op.panel, Prop::Width, &layout::px(w));
+    let cur_left = f64::from(op.el.offset_left());
+    let screen_w = w * scale;
+    if cur_left + screen_w > vw {
+        let clamped_left = (vw - screen_w).max(0.0);
+        layout::put(op.panel, Prop::Left, &layout::px(clamped_left));
+    }
     let touched = op.h_touched || dh.abs() >= RESIZE_H_TOUCH_PX;
     if touched && !op.h_touched {
         DRAG.with_borrow_mut(|d| {
@@ -817,7 +949,6 @@ fn resize_move(x: f64, y: f64) {
         });
     }
     if touched {
-        let (_, vh) = layout::inner_size();
         let max_h = (vh - f64::from(op.el.offset_top())) / scale;
         let h = resize_height(op.start_h, dh, max_h);
         layout::put(op.panel, Prop::Height, &layout::px(h));
@@ -880,11 +1011,16 @@ fn commit_drag() {
         };
         let mode = op.target.anchor();
         let ow = f64::from(op.el.offset_width());
-        // 屏上实际宽：面板 = offsetWidth × 实际缩放；舞台不缩放，就是自身宽
+        // 屏上实际宽：Center 舞台自身宽；Edge 优先取真实渲染宽（兼容未缩放 #secret-cands、--hm-hub-scale #counters-hub 与缩放面板）。
         let width = if mode == AnchorMode::Center {
             ow
         } else {
-            ow * layout::panel_scale()
+            let rect_w = op.el.get_bounding_client_rect().width();
+            if rect_w.is_finite() && rect_w > 0.0 {
+                rect_w
+            } else {
+                ow * layout::panel_scale()
+            }
         };
         let pos = anchored(px, width, vw, vh, mode);
         remember_pos(node, key, pos.clone(), now);
@@ -901,25 +1037,27 @@ fn commit_resize() {
     };
     let _released = op.capture.release_pointer_capture(op.pointer_id);
     layout::set_pointer_op(None);
+    if !op.moved {
+        touch_epoch();
+        return;
+    }
     let Some((size_key, pos_key)) = size_keys(op.panel) else {
         return;
     };
     let (vw, vh) = layout::inner_size();
     let now = js_sys::Date::now();
-    let w = overlay_resize_width(
-        f64::from(op.el.offset_width()),
-        0.0,
-        RESIZE_MIN_W,
-        RESIZE_MAX_W,
-    );
+    DRAG.with_borrow_mut(|d| d.dragged_at = now);
+    let scale = layout::panel_scale();
+    let max_w = (vw / scale).clamp(RESIZE_MIN_W, RESIZE_MAX_W);
+    let w = overlay_resize_width(f64::from(op.el.offset_width()), 0.0, RESIZE_MIN_W, max_w);
     let prev_h = layout::saved_size(op.panel).map(|s| s.h);
     let h = committed_height(op.h_touched, f64::from(op.el.offset_height()), prev_h);
     // 位置按新宽重记锚点：贴右的面板拉宽后若只改宽不改锚点，下一帧右缘回到旧锚点、整块往左一跳
     let px = Xy {
-        x: f64::from(op.el.offset_left()),
+        x: f64::from(op.el.offset_left()).min((vw - w * scale).max(0.0)),
         y: f64::from(op.el.offset_top()),
     };
-    let pos = anchored(px, w * layout::panel_scale(), vw, vh, AnchorMode::Edge);
+    let pos = anchored(px, w * scale, vw, vh, AnchorMode::Edge);
     let node: &Element = op.el.as_ref();
     remember_size(node, size_key, w, h, now);
     remember_pos(node, pos_key, pos.clone(), now);
@@ -1107,6 +1245,30 @@ mod tests {
                 true,
                 AnchorMode::Edge,
             ),
+            (
+                Target::Stage(StageKey::CountersHub),
+                "overlayPosCountersHub",
+                false,
+                AnchorMode::Edge,
+            ),
+            (
+                Target::Stage(StageKey::OppHandMarkers),
+                "overlayPosOppHandMarkers",
+                false,
+                AnchorMode::Center,
+            ),
+            (
+                Target::Stage(StageKey::SecretCands),
+                "overlayPosSecretCands",
+                false,
+                AnchorMode::Edge,
+            ),
+            (
+                Target::Stage(StageKey::Discover),
+                "overlayPosDiscover",
+                false,
+                AnchorMode::Center,
+            ),
         ];
         for (t, key, ratio, mode) in cases {
             assert_eq!(t.setting_key(), key);
@@ -1132,9 +1294,29 @@ mod tests {
             StageKey::Arena,
             StageKey::StreamerMask,
             StageKey::StreamerMaskBg,
+            StageKey::CountersHub,
+            StageKey::OppHandMarkers,
+            StageKey::SecretCands,
+            StageKey::Discover,
         ];
         let mut seen: Vec<usize> = keys.iter().map(|k| stage_index(*k)).collect();
         seen.sort_unstable();
         assert_eq!(seen, (0..STAGE_COUNT).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn all_six_user_draggable_stages_support_dblclick_reset() {
+        for key in [
+            StageKey::Arena,
+            StageKey::Mulligan,
+            StageKey::CountersHub,
+            StageKey::OppHandMarkers,
+            StageKey::SecretCands,
+            StageKey::Discover,
+        ] {
+            assert!(stage_supports_dblclick_reset(key), "{key:?}");
+        }
+        assert!(!stage_supports_dblclick_reset(StageKey::StreamerMask));
+        assert!(!stage_supports_dblclick_reset(StageKey::StreamerMaskBg));
     }
 }

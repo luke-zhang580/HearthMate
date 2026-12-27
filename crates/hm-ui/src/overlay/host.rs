@@ -12,6 +12,7 @@
 //! | [`focus_main`] | `focus-main` | `target: { tab, anchor? }` |
 //! | [`overlay_hint_shown`] | `overlay-hint-shown` | — |
 //! | [`notify_main`] | `overlay-notify` | `notice: { kind, key }` |
+//! | [`copy_overlay_deck`] | `copy-overlay-deck` | `side: "mine" \| "opp"` |
 //! | [`bg_pin`] | `bg-pin` | `payload` |
 //! | [`report_ignore`] | `overlay-set-ignore` | `payload: { ignore, rects }`（去重在调用方 `hit.rs`，落定结局回调给它） |
 //!
@@ -23,7 +24,7 @@
 
 use std::cell::Cell;
 
-use hm_contract::bg_panel::{BgPinReply, BgPinRequest};
+use hm_contract::bg_panel::{BgPinKind, BgPinOp, BgPinRequest};
 use hm_contract::ipc::{events, IpcApplied, IpcReply, IpcResult};
 use hm_contract::overlay::{OverlayHotkeyPayload, OverlayIgnoreRequest};
 use hm_contract::settings_guard::overlay_setting_allowed;
@@ -70,11 +71,11 @@ pub(crate) async fn set_setting_accepted(patch: Map<String, Value>) -> bool {
             false
         }
         Some(Ok(IpcReply::Failed(r))) => {
-            leptos::logging::warn!("[hm-ui] set-setting 被拒：{:?}", r.error);
+            dev_warn!("[hm-ui] set-setting 被拒：{:?}", r.error);
             false
         }
         Some(Ok(IpcReply::Data(r))) if !r.ok => {
-            leptos::logging::warn!("[hm-ui] set-setting 未生效：{:?}", r.error);
+            dev_warn!("[hm-ui] set-setting 未生效：{:?}", r.error);
             false
         }
         Some(Ok(IpcReply::Data(_))) => true,
@@ -84,20 +85,27 @@ pub(crate) async fn set_setting_accepted(patch: Map<String, Value>) -> bool {
 
 /// 卡组库全部卡组：失败信封（越权等）按 `Rejected` 交回。
 pub(crate) async fn deck_lib_list() -> Result<Vec<SavedDeck>, BridgeError> {
-    match bridge::cmd_reply_with("deck-lib-list", &(), crate::tree_de::saved_decks).await? {
+    let reply = bridge::call("deck-lib-list", Value::Null).await?;
+    match bridge::decode_ipc_reply_with("deck-lib-list", &reply, crate::tree_de::saved_decks)? {
         IpcReply::Data(decks) => Ok(decks),
         IpcReply::Failed(r) => Err(BridgeError::Rejected(r.error.unwrap_or_default())),
     }
 }
 
+#[inline(never)]
+async fn cmd_ipc_result(channel: &'static str, args: Value) -> Result<IpcResult, BridgeError> {
+    let reply = bridge::call(channel, args).await?;
+    bridge::decode_reply_with(channel, &reply, crate::tree_de::ipc_result)
+}
+
 /// 换上一套卡组。
 pub(crate) async fn import_deck(text: String) -> Result<IpcResult, BridgeError> {
-    bridge::cmd("import-deck", &json!({ "text": text })).await
+    cmd_ipc_result("import-deck", json!({ "text": text })).await
 }
 
 /// 卡组库的下一套（宿主定位与导入）：`ok: false` 时 `error` 是 `empty` / `noOther` 等。
 pub(crate) async fn deck_lib_next() -> Result<IpcResult, BridgeError> {
-    bridge::cmd("deck-lib-next", &()).await
+    cmd_ipc_result("deck-lib-next", Value::Null).await
 }
 
 /// 奥秘候选手动排除 / 恢复：结果随下一帧回推，不等回包。
@@ -152,9 +160,40 @@ pub(crate) fn notify_main(kind: &str, key: &str) {
     });
 }
 
-/// 战棋置顶（`bg-pin`）：回包带提交后的置顶快照。
-pub(crate) async fn bg_pin(req: BgPinRequest) -> Result<IpcReply<BgPinReply>, BridgeError> {
-    bridge::cmd_reply("bg-pin", &json!({ "payload": req })).await
+/// 悬浮层一键复制我方或对手已知卡组码（宿主写剪贴板并同步防自激）。
+pub(crate) async fn copy_overlay_deck(side: &'static str) -> Result<IpcResult, BridgeError> {
+    cmd_ipc_result("copy-overlay-deck", json!({ "side": side })).await
+}
+
+/// 战棋置顶（`bg-pin`）：前端状态跟宿主下一帧，回包只校验信封成败。
+pub(crate) async fn bg_pin(req: BgPinRequest) -> Result<IpcReply<()>, BridgeError> {
+    let mut p = Map::with_capacity(3);
+    p.insert(
+        "op".to_owned(),
+        Value::from(match req.op {
+            BgPinOp::Toggle => "toggle",
+            BgPinOp::Remember => "remember",
+        }),
+    );
+    if let Some(kind) = req.kind {
+        p.insert(
+            "kind".to_owned(),
+            Value::from(match kind {
+                BgPinKind::Minion => "minion",
+                BgPinKind::Race => "race",
+                BgPinKind::Tier => "tier",
+                BgPinKind::Mechanic => "mechanic",
+            }),
+        );
+    }
+    if let Some(id) = req.id {
+        p.insert("id".to_owned(), Value::String(id));
+    }
+    if let Some(on) = req.on {
+        p.insert("on".to_owned(), Value::Bool(on));
+    }
+    let reply = bridge::call("bg-pin", json!({ "payload": Value::Object(p) })).await?;
+    bridge::decode_ipc_reply_with("bg-pin", &reply, |_| Ok(()))
 }
 
 /// 穿透上报（`overlay-set-ignore` 的发送端）：每次调用都发。去重（与上一次发出的 `ignore` +
@@ -205,7 +244,7 @@ where
 /// `{ ok: false, error }`（invoke 照常 resolve，不能只看 resolve 就当成功）。失败信封按宿主拒绝交回（调用方退避补发）；认不出的形状
 /// 当宿主已收下（同解码失败，[`ignore_error_needs_resend`]）。
 fn ignore_reply(reply: Value) -> Result<(), BridgeError> {
-    match bridge::ipc_reply_from_tree::<()>(&reply) {
+    match bridge::ipc_reply_from_tree_with(&reply, crate::value_de::val_unit) {
         Ok(IpcReply::Failed(r)) if !r.ok => Err(BridgeError::Rejected(r.error.unwrap_or_default())),
         _ => Ok(()),
     }
@@ -232,18 +271,23 @@ fn ignore_error_needs_resend(err: &BridgeError) -> bool {
 
 /// 订阅 `overlay-hotkey`（全局热键推送，载荷形状不符的丢弃并记一条日志）。无宿主时不挂。壳根上订阅一次。
 pub(crate) fn on_overlay_hotkey(cb: impl FnMut(OverlayHotkeyPayload) + 'static) {
-    if let Err(err) = bridge::listen_event::<OverlayHotkeyPayload>(events::OVERLAY_HOTKEY, cb) {
+    if let Err(err) = bridge::listen_event_with(
+        events::OVERLAY_HOTKEY,
+        crate::tree_de::overlay_hotkey_payload,
+        cb,
+    ) {
         if err != BridgeError::NoHost {
-            leptos::logging::warn!("[hm-ui] 订阅 overlay-hotkey 失败：{err}");
+            dev_warn!("[hm-ui] 订阅 overlay-hotkey 失败：{err}");
         }
     }
 }
 
 /// 订阅 `overlay-peek`（锁定态按住 Alt 的临时交互进出，只认布尔）。无宿主时不挂。壳根上订阅一次。
 pub(crate) fn on_overlay_peek(cb: impl FnMut(bool) + 'static) {
-    if let Err(err) = bridge::listen_event::<bool>(events::OVERLAY_PEEK, cb) {
+    if let Err(err) = bridge::listen_event_with(events::OVERLAY_PEEK, crate::value_de::val_bool, cb)
+    {
         if err != BridgeError::NoHost {
-            leptos::logging::warn!("[hm-ui] 订阅 overlay-peek 失败：{err}");
+            dev_warn!("[hm-ui] 订阅 overlay-peek 失败：{err}");
         }
     }
 }

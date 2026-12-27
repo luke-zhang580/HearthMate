@@ -58,7 +58,7 @@ pub(super) fn CombatBlock(st: BgView) -> impl IntoView {
 
 fn combat_block(ctx: OverlayCtx, st: BgView) -> impl IntoView {
     let tr = ctx.tr;
-    let cols = Memo::new(move |_| {
+    let cols = crate::state::memo(move |_| {
         ctx.frame.bg.with(|bg| {
             ctx.frame.bg_panel.with(|p| {
                 match (bg.as_ref(), p.as_ref().and_then(|p| p.last_combat.as_ref())) {

@@ -297,7 +297,7 @@ fn set_attr(el: &web_sys::HtmlElement, name: &str, value: Option<&str>) {
         None => el.remove_attribute(name),
     };
     if let Err(err) = res {
-        leptos::logging::warn!("[hm-ui] 写 {name} 失败：{err:?}");
+        dev_warn!("[hm-ui] 写 {name} 失败：{err:?}");
     }
 }
 
@@ -325,8 +325,10 @@ fn write_vars(root: &web_sys::HtmlElement, vars: &hm_contract::skin::SkinVars) {
     LAST_KEYS.with_borrow_mut(|last| write_scoped_vars(root, vars, last));
 }
 
-/// 复制令牌表，并按宿主改写底图地址。
-fn with_host_bg_image(vars: &hm_contract::skin::SkinVars) -> hm_contract::skin::SkinVars {
+/// 令牌表的副本，底图地址已按宿主改写（[`host_bg_image_css`]）：注入与设置页预览各改写一次再交给 [`write_scoped_vars`]。
+pub(crate) fn with_host_bg_image(
+    vars: &hm_contract::skin::SkinVars,
+) -> hm_contract::skin::SkinVars {
     let mut vars = vars.clone();
     if let Some(image) = vars.get_mut(PANEL_IMAGE) {
         *image = host_bg_image_css(image);
@@ -335,7 +337,7 @@ fn with_host_bg_image(vars: &hm_contract::skin::SkinVars) -> hm_contract::skin::
 }
 
 /// 向一个区域原样写一份令牌表（底图地址先经 [`with_host_bg_image`]）；不改页面皮肤、缓存或底图探测状态。
-fn write_scoped_vars(
+pub(crate) fn write_scoped_vars(
     root: &web_sys::HtmlElement,
     vars: &hm_contract::skin::SkinVars,
     last: &mut Vec<String>,
@@ -346,7 +348,7 @@ fn write_scoped_vars(
     }
     for (key, value) in vars {
         if let Err(err) = style.set_property(key, value) {
-            leptos::logging::warn!("[hm-ui] setProperty {key} 失败：{err:?}");
+            dev_warn!("[hm-ui] setProperty {key} 失败：{err:?}");
         }
     }
     *last = vars.keys().cloned().collect();
@@ -392,7 +394,7 @@ fn apply_vm(vm: &SkinVM) {
             .style()
             .set_property("--panel-alpha", &crate::pages::js_num(alpha))
         {
-            leptos::logging::warn!("[hm-ui] setProperty --panel-alpha 失败：{err:?}");
+            dev_warn!("[hm-ui] setProperty --panel-alpha 失败：{err:?}");
         }
     }
     let image = vars.get(PANEL_IMAGE).map_or("none", String::as_str);
@@ -400,9 +402,18 @@ fn apply_vm(vm: &SkinVM) {
     if image != "none" {
         probe_bg_image(image);
     }
-    if let Ok(json) = serde_json::to_string(&vars) {
-        write_local(VARS_SLOT, CACHE_KEY, &json);
+    let mut json = String::with_capacity(vars.len() * 32 + 2);
+    json.push('{');
+    for (idx, (k, v)) in vars.iter().enumerate() {
+        if idx > 0 {
+            json.push(',');
+        }
+        crate::pages::push_json_str(&mut json, k);
+        json.push(':');
+        crate::pages::push_json_str(&mut json, v);
     }
+    json.push('}');
+    write_local(VARS_SLOT, CACHE_KEY, &json);
     write_local(META_SLOT, CACHE_META_KEY, &cached_meta_json(vm));
     APPLIED_VM.with_borrow_mut(|last| *last = Some(vm.clone()));
 }
@@ -515,7 +526,7 @@ fn probe_bg_image(css_value: &str) {
     .into_js_value();
     let _hooked = js_sys::Reflect::set(&img, &JsValue::from_str("onerror"), &on_error);
     if let Err(err) = img.set_attribute("src", &url) {
-        leptos::logging::warn!("[hm-ui] 底图探测失败：{err:?}");
+        dev_warn!("[hm-ui] 底图探测失败：{err:?}");
     }
 }
 
@@ -584,7 +595,7 @@ fn install_core(
     scheme.set(media_prefers_light());
     let writer = scheme.clone();
     on_media_change(LIGHT_QUERY, move || writer.set(media_prefers_light()));
-    Effect::new(move |_| {
+    crate::state::fx(move |_| {
         let light = scheme.get();
         read(&mut |frame: &SkinFrameVM| {
             let vm = pick(frame, light);

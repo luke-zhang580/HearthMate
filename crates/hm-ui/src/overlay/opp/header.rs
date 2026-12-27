@@ -11,6 +11,8 @@
 use hm_contract::opp_panel::{OppSubChipKind, OppSubChipVM};
 use leptos::prelude::*;
 
+use crate::state::AnyMemo as Memo;
+
 use super::super::ctx::{use_overlay, PanelName};
 use super::super::hud::{HeroHpPills, Side};
 use super::super::sub_chips::{SubChip, SubChipRow};
@@ -32,7 +34,7 @@ pub(super) fn OppHeader(live: Memo<bool>, klass: Memo<Option<String>>) -> impl I
         }
     };
     // 职业点提示复用宿主职业 chip 的文案；没有对应职业提示时摘除属性。
-    let dot_tip = Memo::new(move |_| {
+    let dot_tip = crate::state::memo(move |_| {
         if !live.get() {
             return None;
         }
@@ -50,7 +52,7 @@ pub(super) fn OppHeader(live: Memo<bool>, klass: Memo<Option<String>>) -> impl I
     let dot_klass = move || klass.get();
     let dot_tip_attr = move || dot_tip.get();
     // 副标题完整提示（职业 · 昵称 · 疑似套路 · 历史战绩，存疑说明、云端环境胜率与切片各占一行）
-    let sub_tip = Memo::new(move |_| {
+    let sub_tip = crate::state::memo(move |_| {
         if !live.get() {
             return None;
         }
@@ -60,7 +62,7 @@ pub(super) fn OppHeader(live: Memo<bool>, klass: Memo<Option<String>>) -> impl I
             .filter(|t| !t.is_empty())
     });
 
-    let chips = Memo::new(move |_| {
+    let chips = crate::state::memo(move |_| {
         if !live.get() {
             return Vec::new();
         }
@@ -71,11 +73,9 @@ pub(super) fn OppHeader(live: Memo<bool>, klass: Memo<Option<String>>) -> impl I
         })
     });
     // 面板在屏上（热键收起不算）：不在屏上时副标题不量，显出后按新宽重算
-    let visible = Memo::new(move |_| live.get() && !ctx.ui.panel_hidden_by_hotkey(PanelName::Opp));
+    let visible =
+        crate::state::memo(move |_| live.get() && !ctx.ui.panel_hidden_by_hotkey(PanelName::Opp));
 
-    let lock_tip = tr.t("overlay.lockBadge.tip");
-    let lock_aria = tr.t("overlay.lockBadge.aria");
-    let unlock_tip = tr.t("overlay.unlockedTip");
     view! {
         <div class="panel-header">
             <div class="panel-title-row">
@@ -89,27 +89,11 @@ pub(super) fn OppHeader(live: Memo<bool>, klass: Memo<Option<String>>) -> impl I
                 <span class="panel-title" id="opp-title">
                     {title}
                 </span>
-                <button
-                    type="button"
-                    class="lock-badge"
-                    data-bound="1"
-                    data-i18n-tip="overlay.lockBadge.tip"
-                    data-i18n-aria="overlay.lockBadge.aria"
-                    data-tip=lock_tip
-                    aria-label=lock_aria
-                >
-                    <svg class="ic xs" aria-hidden="true">
-                        <use href="#i-lock"></use>
-                    </svg>
-                </button>
-                <span class="unlock-badge" data-i18n-tip="overlay.unlockedTip" aria-hidden="true" data-tip=unlock_tip>
-                    <svg class="ic xs" aria-hidden="true">
-                        <use href="#i-unlock"></use>
-                    </svg>
-                </span>
+                {super::super::ctx::lock_badges(tr)}
                 <span class="hud-pills panel-hp" id="opp-hp">
                     <HeroHpPills side=Side::Opp />
                 </span>
+                <super::super::ctx::PanelMinBtn panel=PanelName::Opp />
             </div>
             <div class="panel-sub-row">
                 <SubChipRow id="opp-sub" panel=PanelName::Opp chips=chips live=visible tip=sub_tip />

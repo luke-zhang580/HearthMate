@@ -5,11 +5,11 @@ use hm_contract::ipc::{
     SkinPresetRenameReply, SkinPresetSelectionReply, UserSkinPreset,
 };
 use hm_contract::prev_settings::RestorePrevSettingsReply;
-use hm_contract::skin::{SkinFrameVM, SkinHostsVM, SkinIssueParam, SkinIssueVM, SkinVM};
+use hm_contract::skin::{SkinFrameVM, SkinHostsVM, SkinIssueParam, SkinIssueVM, SkinVM, SkinVars};
 use serde::de::Error as _;
 use serde_json::{Error, Value};
 
-use crate::value_de::{invalid_type, seq_with, struct_readers};
+use crate::value_de::{expect_map, invalid_type, seq_with, struct_readers};
 
 use super::enums;
 
@@ -48,7 +48,7 @@ struct_readers! {
     }
 
     fn skin_vm -> SkinVM {
-        req css_vars,
+        req css_vars: skin_vars,
         req base: enums::skin_tone,
         req tile_tone: enums::skin_tone,
         req class_scheme: enums::skin_class_scheme,
@@ -68,6 +68,19 @@ struct_readers! {
     }
 }
 
+#[inline(never)]
+fn skin_vars(v: &Value) -> Result<SkinVars, Error> {
+    let map = expect_map(v)?;
+    let mut out = SkinVars::with_capacity(map.len());
+    for (k, val) in map {
+        let Value::String(s) = val else {
+            return Err(invalid_type(val, &"a string"));
+        };
+        out.insert(k.clone(), s.clone());
+    }
+    Ok(out)
+}
+
 fn skin_param(v: &Value) -> Result<SkinIssueParam, Error> {
     match v {
         Value::Number(n) => n.as_f64().map(SkinIssueParam::Num),
@@ -80,12 +93,19 @@ fn skin_param(v: &Value) -> Result<SkinIssueParam, Error> {
 struct_readers! {
     fn skin_issue -> SkinIssueVM {
         req code: enums::skin_issue_code,
-        opt params: |v| match v {
-            Value::Object(map) => map
-                .iter()
-                .map(|(key, value)| skin_param(value).map(|p| (key.clone(), p)))
-                .collect(),
-            other => Err(invalid_type(other, &"a map")),
+        opt params: |v| {
+            let map = expect_map(v)?;
+            let mut out = SkinIssueVM {
+                code: hm_contract::skin::SkinIssueCode::NotObject,
+                params: None,
+            }
+            .params
+            .unwrap_or_default();
+            out.reserve(map.len());
+            for (key, value) in map {
+                out.insert(key.clone(), skin_param(value)?);
+            }
+            Ok(out)
         },
     }
 }
@@ -127,7 +147,7 @@ struct_readers! {
         opt error,
         opt apply_errors,
         opt skin_issues: skin_issues,
-        opt reason,
+        opt reason: |v| super::overlay_frame::ui_text(v).map(Box::new),
     }
 
     pub(crate) fn restore_settings -> RestorePrevSettingsReply {

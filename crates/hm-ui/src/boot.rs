@@ -281,7 +281,7 @@ pub fn set_root_style(name: &str, value: &str) {
         .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok());
     if let Some(root) = root {
         if let Err(err) = root.style().set_property(name, value) {
-            leptos::logging::warn!("[hm-ui] setProperty {name} 失败：{err:?}");
+            dev_warn!("[hm-ui] setProperty {name} 失败：{err:?}");
         }
     }
 }
@@ -290,7 +290,7 @@ pub fn set_root_style(name: &str, value: &str) {
 pub fn set_root_attr(name: &str, value: &str) {
     if let Some(root) = document().and_then(|d| d.document_element()) {
         if let Err(err) = root.set_attribute(name, value) {
-            leptos::logging::warn!("[hm-ui] setAttribute {name} 失败：{err:?}");
+            dev_warn!("[hm-ui] setAttribute {name} 失败：{err:?}");
         }
     }
 }
@@ -327,7 +327,7 @@ pub fn prepare_document(params: &Params) -> Rc<Ready> {
                 }
                 for name in sheets {
                     if let Err(err) = append_stylesheet(&doc, &head, name, &ready) {
-                        leptos::logging::warn!("[hm-ui] 样式表 {name} 挂载失败：{err:?}");
+                        dev_warn!("[hm-ui] 样式表 {name} 挂载失败：{err:?}");
                         ready.css_done();
                     }
                 }
@@ -387,7 +387,7 @@ fn append_stylesheet(
         let ready = Rc::clone(ready);
         let name = name.to_owned();
         Closure::<dyn FnMut()>::new(move || {
-            leptos::logging::warn!("[hm-ui] 样式表 {name} 加载失败");
+            dev_warn!("[hm-ui] 样式表 {name} 加载失败");
             ready.css_done();
         })
     };
@@ -420,11 +420,11 @@ fn inject_icons(ready: Rc<Ready>) {
                 let body = document().and_then(|d| d.body());
                 match body.map(|b| b.insert_adjacent_html("afterbegin", &svg)) {
                     Some(Ok(())) => {}
-                    Some(Err(err)) => leptos::logging::warn!("[hm-ui] 注入图标失败：{err:?}"),
-                    None => leptos::logging::warn!("[hm-ui] 注入图标失败：没有 body"),
+                    Some(Err(err)) => dev_warn!("[hm-ui] 注入图标失败：{err:?}"),
+                    None => dev_warn!("[hm-ui] 注入图标失败：没有 body"),
                 }
             }
-            Err(err) => leptos::logging::warn!("[hm-ui] 读取 icons.svg 失败：{err:?}"),
+            Err(err) => dev_warn!("[hm-ui] 读取 icons.svg 失败：{err:?}"),
         }
         ready.icons_done();
     });

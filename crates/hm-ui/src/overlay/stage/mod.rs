@@ -16,14 +16,20 @@
 //! `#opp-hand-markers` 不挂 `.panel`（[LOCK]：命中矩形按 `.panel` 上报，整条透明带会变成点击黑洞）。独立面板窗
 //! （`?panel=`）里两块恒不出。
 
+mod discover;
 mod hand_markers;
 mod mulligan;
+mod play_order;
 
+pub(crate) use discover::DiscoverStage;
 pub(crate) use hand_markers::OppHandMarkers;
 pub(crate) use mulligan::MulliganStage;
+pub(crate) use play_order::BoardPlayOrderStage;
 
 use hm_contract::types::OverlayPixelPos;
 use leptos::prelude::*;
+
+use crate::state::AnyMemo as Memo;
 
 use crate::overlay::drag::{pending_pixel_untracked, pointer_held};
 use crate::overlay::geometry::{StageRect, Xy};
@@ -33,17 +39,64 @@ use crate::pages::js_num;
 /// 舞台拖过之后夹进视口至少留出的可抓宽度。
 const STAGE_MARGIN: f64 = 60.0;
 
+pub(crate) use super::dom::{dom_el, dom_svg_use, dom_text, dom_tip};
+
 /// 舞台里「没有可用数据」的原因胶囊 `.arena-draft-miss`（竞技场三选一舞台与留牌舞台共用一份 DOM）。
-pub(crate) fn miss_chip(t: String) -> AnyView {
-    view! {
-        <div class="arena-draft-miss" role="status">
-            <svg class="ic" aria-hidden="true">
-                <use href="#i-info-f"></use>
-            </svg>
-            <span>{t}</span>
-        </div>
+#[inline(never)]
+pub(crate) fn append_miss_chip(doc: &web_sys::Document, parent: &web_sys::Element, text: &str) {
+    let Some(box_el) = dom_el(doc, "div", "arena-draft-miss") else {
+        return;
+    };
+    let _ = box_el.set_attribute("role", "status");
+    if let Some(svg) = dom_svg_use(doc, "ic", "#i-info-f") {
+        let _ = box_el.append_child(&svg);
     }
-    .into_any()
+    if let Some(span) = dom_text(doc, "span", "", text) {
+        let _ = box_el.append_child(&span);
+    }
+    let _ = parent.append_child(&box_el);
+}
+
+/// 命令式构建与 `card_row::row_shell` 同构的卡牌行根骨架（`[.shade][.gem][.name > span]`），调用方可继续追加标记、计数与尾槽。
+#[inline(never)]
+pub(crate) fn dom_card_row(
+    doc: &web_sys::Document,
+    class: &str,
+    card_id: Option<&str>,
+    gem_class: &str,
+    cost: &str,
+    name: &str,
+    tip: Option<&str>,
+) -> Option<web_sys::Element> {
+    use wasm_bindgen::JsCast;
+    let row = dom_el(doc, "div", class)?;
+    if let Some(cid) = card_id.filter(|s| !s.is_empty()) {
+        let _ = row.set_attribute("data-card-id", cid);
+        if let Ok(he) = row.clone().dyn_into::<web_sys::HtmlElement>() {
+            let _ = he.style().set_property(
+                "background-image",
+                &crate::components::card_art_tile_css(cid),
+            );
+        }
+    }
+    dom_tip(&row, tip);
+    if let Some(shade) = dom_el(doc, "div", "shade") {
+        let _ = row.append_child(&shade);
+    }
+    if let Some(gem) = dom_text(doc, "div", gem_class, cost) {
+        let _ = row.append_child(&gem);
+    }
+    if let Some(name_el) = dom_el(doc, "div", "name") {
+        if !name.is_empty() {
+            dom_tip(&name_el, Some(name));
+        }
+        let _ = name_el.set_attribute("data-tip-overflow", "");
+        if let Some(sp) = dom_text(doc, "span", "", name) {
+            let _ = name_el.append_child(&sp);
+        }
+        let _ = row.append_child(&name_el);
+    }
+    Some(row)
 }
 
 /// 舞台根节点的内联样式：四个几何属性 + 一个自定义属性
@@ -126,7 +179,7 @@ fn install_stage_style(
     shown: Memo<bool>,
     style: impl Fn(&web_sys::Element) -> Option<StageStyle> + 'static,
 ) {
-    Effect::new(move |_| {
+    crate::state::fx(move |_| {
         if !shown.get() {
             return;
         }

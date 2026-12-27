@@ -1,60 +1,22 @@
-//! 英雄列表包含等待卡与 `.bg-hero-row`（名次 tile / 头像 / 名字 /
-//! 我方或队友圆点 / 下个对手箭头 / 血量 · 酒馆等级 · 云端场均），带交手阵容时整行与 `.bg-last-board` 包进 `.bg-hero-group`。
-//!
-//! 原样数据（身份 / 名字 / 名次数字 / 等级数字 / 阵容卡牌）读 `bg.heroes[i]`，派生（名次色档、血量文案、升本回合、云端胶囊、
-//! 饰品名、阵容取哪份）读与之逐下标对齐的 `bgPanel.heroes[i]`。结构 = 以 [`RowKey`]（cardId + 同 cardId 第几个 + 带不带阵容）
-//! 为键的 `<For>`：宿主每帧按名次重排时只挪行节点，不整段新建 + 卸旧；每行按行键在行键表里找本帧下标
-//! （`row_at`，只在行键表变了时重找），英雄行与阵容各读本行的一半（`HeroPart`，各自只比较自己那一半）。
-//! 行内每块各有 `Memo`：战斗阶段每帧只有各行 `.hp` 的文本 / class 在变，名次 / 等级 / 场均 / 阵容只在自己变了时重建那一小块。
+//! 英雄列表与交手阵容（命令式 DOM 渲染，按 [`RowKey`] 原位复用节点以保悬停与 150 ms `.linger`）。
+
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use hm_contract::bg_panel::{BgHeroBoardVM, BgHeroCloudVM, BgHeroRowVM, BgHeroTierVM, BgPlaceTone};
 use hm_contract::types::{BgBoardCardVM, UiText};
 use leptos::prelude::*;
+use wasm_bindgen::JsCast;
+use web_sys::{Document, Element, HtmlElement};
 
-use super::{hero_memo, hero_src, kv_tip, opt, ui, BoardCard, HeroPart, HeroSrc, Tip, LINGER};
+use super::{apply_tip, dom_board_row, kv_tip, opt, ui, BoardCard, Tip, LINGER};
 use crate::components::card_art_tile_css;
-use crate::components::card_row::OverlayCardRow;
 use crate::i18n::Tr;
-use crate::overlay::ctx::{memo_step, overlay_row_style, use_overlay, OverlayCtx};
+use crate::overlay::ctx::{use_overlay, OverlayCtx};
+use crate::overlay::dom::{dom_el, dom_svg_use, dom_text, dom_tip, sync_attr, sync_text};
 use crate::overlay::frame::OvlBgHero as BgHeroVM;
 
-/// `#bg-main` 的英雄段：英雄列表为空时显示等待卡，否则逐英雄渲染一行或一组。
-/// 行集合以 [`RowKey`] 为键：键保留时复用节点，`grouped` 翻转则换键并重建该行。
-#[component]
-pub(super) fn HeroList() -> impl IntoView {
-    let ctx = use_overlay();
-    // 结构：每个英雄一个行键（cardId + 同 cardId 第几个 + 带不带悬停阵容——决定外面包不包 `.bg-hero-group`）
-    // 借用比较行键序列；未变时复用原向量，不分配也不通知。
-    let keys = Memo::new_owning(move |prev: Option<Vec<RowKey>>| {
-        ctx.frame.bg_panel.with(|p| {
-            let heroes = p.as_ref().map(|p| p.heroes.as_slice()).unwrap_or_default();
-            match prev {
-                Some(prev) if keys_match(&prev, heroes) => (prev, false),
-                _ => (row_keys(heroes), true),
-            }
-        })
-    });
-    view! {
-        {move || keys.with(Vec::is_empty).then(|| waiting_card(ctx.tr))}
-        {move || {
-            keys.get()
-                .into_iter()
-                .map(move |row| {
-                    // 每行一个下标 Memo（行键表变了才重找），英雄行与阵容共用
-                    let at = row_at(keys, &row);
-                    if row.grouped {
-                        view! { <HeroGroup at=at/> }.into_any()
-                    } else {
-                        view! { <HeroRow at=at/> }.into_any()
-                    }
-                })
-                .collect::<Vec<AnyView>>()
-        }}
-    }
-}
-
-/// 英雄行的键：英雄 cardId（`bgPanel.heroes[i].heroCardId`）+ 同一 cardId 在列表里第几次出现（选人前的占位英雄可能重复，
-/// 靠它保证 `<For>` 的键唯一）+ 该行带不带交手阵容（翻转即换键，整行换新）。
+/// 英雄行的键：英雄 cardId + 同 cardId 第几次出现 + 是否带交手阵容。
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct RowKey {
     card_id: String,
@@ -62,7 +24,6 @@ struct RowKey {
     grouped: bool,
 }
 
-/// 按显示顺序由派生行算行键（O(n²)，n 是英雄数，至多 8）。
 fn row_keys(heroes: &[BgHeroRowVM]) -> Vec<RowKey> {
     heroes
         .iter()
@@ -78,8 +39,7 @@ fn row_keys(heroes: &[BgHeroRowVM]) -> Vec<RowKey> {
         .collect()
 }
 
-/// 上一份行键与本帧派生行对得上（不分配）：张数相同、逐个 cardId 与「带不带阵容」相同。`nth` 只由 cardId 序列决定，
-/// cardId 序列相同则 `nth` 逐个相同，不必再数。
+#[cfg(test)]
 fn keys_match(prev: &[RowKey], heroes: &[BgHeroRowVM]) -> bool {
     prev.len() == heroes.len()
         && prev
@@ -88,75 +48,13 @@ fn keys_match(prev: &[RowKey], heroes: &[BgHeroRowVM]) -> bool {
             .all(|(k, h)| k.card_id == h.hero_card_id && k.grouped == h.board.is_some())
 }
 
-/// 行键在本帧行键表里的下标 = 本帧派生行里第 `nth` 个 cardId 为 `card_id` 的那行（`grouped` 不看）；已不在列表里时 `None`。
+#[cfg(test)]
 fn key_index(keys: &[RowKey], card_id: &str, nth: usize) -> Option<usize> {
     keys.iter()
         .position(|k| k.card_id == card_id && k.nth == nth)
 }
 
-/// 一行的本帧下标（`hero_src` 的输入）：重排后跟着走。读的是列表层的行键表——只在英雄序列 / 带不带
-/// 阵容状态使行键表变化时重新查找，不订阅其余英雄字段。
-fn row_at(keys: Memo<Vec<RowKey>>, row: &RowKey) -> Memo<Option<usize>> {
-    let (card_id, nth) = (row.card_id.clone(), row.nth);
-    Memo::new(move |_| keys.with(|ks| key_index(ks, &card_id, nth)))
-}
-
-/// 空态（刚进战棋、英雄列表还没解析出来）：图标 + 标题 + 状态行。
-fn waiting_card(tr: Tr) -> impl IntoView {
-    view! {
-        <div class="waiting-card">
-            <div class="head">
-                <svg class="ic" aria-hidden="true">
-                    <use href="#i-status"></use>
-                </svg>
-                <span>{tr.get("overlay.bgTitle")}</span>
-            </div>
-            <div class="state">{crate::pages::t_or(tr, "bg.waiting", "…".to_owned())}</div>
-        </div>
-    }
-}
-
-/// 英雄行与阵容浮层共用 hover 容器：CSS `.bg-hero-group:hover` 控制展开，事件处理补 150 ms 的 `.linger` 宽限
-/// （斜向滑出 / 短暂越界不闪没）。同一时刻至多一个计时器，组件卸载时清掉。
-#[component]
-fn HeroGroup(at: Memo<Option<usize>>) -> impl IntoView {
-    let linger = RwSignal::new(false);
-    let timer = StoredValue::new(None::<crate::timers::Timer>);
-    let clear = move || {
-        timer.update_value(|t| {
-            if let Some(handle) = t.take() {
-                handle.clear();
-            }
-        });
-    };
-    on_cleanup(clear);
-    let enter = move |_: web_sys::MouseEvent| {
-        clear();
-        if linger.get_untracked() {
-            linger.set(false);
-        }
-    };
-    let leave = move |_: web_sys::MouseEvent| {
-        clear();
-        if !linger.get_untracked() {
-            linger.set(true);
-        }
-        let done = move || {
-            timer.set_value(None);
-            linger.set(false);
-        };
-        if let Some(handle) = crate::timers::timeout(done, LINGER) {
-            timer.set_value(Some(handle));
-        }
-    };
-    view! {
-        <div class=move || group_class(linger.get()) on:mouseenter=enter on:mouseleave=leave>
-            <HeroRow at=at/>
-            <HeroBoard at=at/>
-        </div>
-    }
-}
-
+#[cfg(test)]
 const fn group_class(linger: bool) -> &'static str {
     if linger {
         "bg-hero-group linger"
@@ -186,7 +84,7 @@ impl HeroIdent {
         }
     }
 
-    /// 与 [`HeroIdent::of`]`(h)` 相等（借用上比较，不分配）。
+    #[cfg(test)]
     fn same(&self, h: &BgHeroVM) -> bool {
         self.card_id == h.hero_card_id
             && self.name == h.name
@@ -196,8 +94,11 @@ impl HeroIdent {
     }
 }
 
-/// [`HeroRow`] 身份块的一步：与上一份在借用上相等就原样留下（不克隆两段字符串、不通知）。
-fn ident_step(prev: Option<Option<HeroIdent>>, s: Option<&HeroSrc>) -> (Option<HeroIdent>, bool) {
+#[cfg(test)]
+fn ident_step(
+    prev: Option<Option<HeroIdent>>,
+    s: Option<&super::HeroSrc>,
+) -> (Option<HeroIdent>, bool) {
     match (prev, s) {
         (Some(Some(p)), Some((h, _))) if p.same(h) => (Some(p), false),
         (Some(None), None) => (None, false),
@@ -205,7 +106,6 @@ fn ident_step(prev: Option<Option<HeroIdent>>, s: Option<&HeroSrc>) -> (Option<H
     }
 }
 
-/// 行 class 按 `bg-hero-row`、`next-opp`、`me`、`teammate` 的顺序组合。
 fn hero_row_class(i: &HeroIdent) -> String {
     let mut cls = String::from("bg-hero-row");
     for (on, name) in [
@@ -220,7 +120,6 @@ fn hero_row_class(i: &HeroIdent) -> String {
     cls
 }
 
-/// 名次 tile 的类名直接映射宿主色档，不在这里重新计算名次阈值。
 const fn place_class(tone: BgPlaceTone) -> &'static str {
     match tone {
         BgPlaceTone::Top1 => "bg-place top1",
@@ -237,206 +136,16 @@ const fn hp_class(low: bool) -> &'static str {
     }
 }
 
-/// 本行英雄（[`hero_src`]）一个字段的记忆：借用上比较（[`memo_step`]），没变不克隆、不通知；行已
-/// 移出或该字段缺省时返回 None。`pick` 使用函数指针，每种字段类型仅单态化一份。
-fn row_field<T>(src: Memo<Option<HeroSrc>>, pick: fn(&HeroSrc) -> Option<&T>) -> Memo<Option<T>>
-where
-    T: Clone + PartialEq + Send + Sync + 'static,
-{
-    Memo::new_owning(move |prev| src.with(|s| memo_step(prev, s.as_ref().and_then(pick))))
-}
+/* ───────────────────────── 交手阵容模型 ───────────────────────── */
 
-/// 一个英雄行 `.bg-hero-row`（本帧下标 `at`，见 `row_at`）。
-///
-/// 字段记忆在借用上比较（[`row_field`]）、小值按值比较（`hero_memo` 只取 `Copy` 值），本行只有血量变的帧
-/// 只重跑 `.hp` 文本（低血翻转时才动 class）；只有名次数字 / 色档 / 提示变的帧只改名次 tile 的数字文本 / class / 提示
-/// 属性，tile 只在「有没有名次 / 是不是第 1 名（星）」翻转时重建。等级与场均照旧整块重建，但只在自己变了时。
-#[component]
-fn HeroRow(at: Memo<Option<usize>>) -> impl IntoView {
-    let ctx = use_overlay();
-    let tr = ctx.tr;
-    let src = hero_src(ctx, at, HeroPart::Row);
-    let ident = Memo::new_owning(move |prev| src.with(|s| ident_step(prev, s.as_ref())));
-    let trinkets = row_field::<String>(src, |s| s.1.trinkets.as_ref());
-    let hp_text = row_field::<String>(src, |s| Some(&s.1.hp_text));
-    let hp_low = hero_memo(src, |_, r| r.hp_low);
-    let place_tone = hero_memo(src, |_, r| r.place.as_ref().map(|p| p.tone));
-    let place_star = Memo::new(move |_| place_tone.get().flatten().map(|t| t == BgPlaceTone::Top1));
-    let place_n = hero_memo(src, |h, _| h.place.unwrap_or_default());
-    let place_tip_src = row_field::<UiText>(src, |s| s.1.place.as_ref().map(|p| &p.tip));
-    let place_tip =
-        Memo::new(move |_| place_tip_src.with(|t| t.as_ref().and_then(|t| opt(ui(ctx, t)))));
-    let level = hero_memo(src, |h, _| h.tech_level);
-    let tier = row_field::<BgHeroTierVM>(src, |s| s.1.tier.as_ref());
-    let cloud = row_field::<BgHeroCloudVM>(src, |s| s.1.cloud.as_ref());
-    let card_id =
-        Memo::new(move |_| ident.with(|i| i.as_ref().and_then(|i| opt(i.card_id.clone()))));
-    let art = Memo::new(move |_| card_id.with(|id| id.as_deref().map(card_art_tile_css)));
-    let name = move || ident.with(|i| i.as_ref().map(|i| i.name.clone()).unwrap_or_default());
-    // 对手已获得饰品（日志可见时）：整行与名字都挂键值提示 [[饰品, 名字列表]]，标题是英雄名
-    let kv = Memo::new(move |_| {
-        trinkets
-            .with(|l| {
-                l.as_ref()
-                    .map(|l| Tip::kv(&[(tr.get("bg.trinkets"), l.clone())], &name()))
-            })
-            .unwrap_or_default()
-    });
-    // 名字先用普通提示，有饰品时再合并键值提示，原生 title 随后者采用键值表的降级文案。
-    let name_tip = Memo::new(move |_| Tip::text(name()).then(kv.get()));
-    view! {
-        <div
-            class=move || ident.with(|i| i.as_ref().map(hero_row_class).unwrap_or_default())
-            data-card-id=move || card_id.get()
-            style:background-image=move || art.get()
-            data-tip-kv=move || kv.with(|t| t.kv.clone())
-            data-tip-title=move || kv.with(|t| t.kv_title.clone())
-            title=move || kv.with(|t| t.title.clone())
-        >
-            <div class="shade"></div>
-            {move || place_star.get().map(|star| place_tile(star, place_tone, place_n, place_tip))}
-            <div class="avatar" style:background-image=move || art.get()></div>
-            <div
-                class="name"
-                data-tip=move || name_tip.with(|t| t.tip.clone())
-                data-tip-kv=move || name_tip.with(|t| t.kv.clone())
-                data-tip-title=move || name_tip.with(|t| t.kv_title.clone())
-                title=move || name_tip.with(|t| t.title.clone())
-            >
-                {name}
-            </div>
-            {move || {
-                ident
-                    .with(|i| i.as_ref().map(|i| (i.mine, i.teammate)))
-                    .and_then(|(mine, mate)| me_dot(tr, mine, mate))
-            }}
-            {move || ident.with(|i| i.as_ref().is_some_and(|i| i.next)).then(|| next_icon(tr))}
-            <div class="bg-meta">
-                <span class=move || hp_class(hp_low.get().unwrap_or_default())>
-                    {move || hp_text.get().unwrap_or_default()}
-                </span>
-                {move || {
-                    tier.with(|t| {
-                        level
-                            .get()
-                            .flatten()
-                            .zip(t.as_ref())
-                            .map(|(lv, t)| tier_capsule(ctx, lv, t))
-                    })
-                }}
-                {move || cloud.with(|c| c.as_ref().map(|c| cloud_capsule(ctx, c)))}
-            </div>
-        </div>
-    }
-}
-
-/// 名次 tile 20×20：第 1 名画星，其余画名次数字；名次未解析时不建（宿主 `place` 缺省）。结构只随 `star`（是不是第 1 名）
-/// 重建，数字、色档 class 与提示各自原位更新。
-fn place_tile(
-    star: bool,
-    tone: Memo<Option<Option<BgPlaceTone>>>,
-    n: Memo<Option<i64>>,
-    tip: Memo<Option<String>>,
-) -> impl IntoView {
-    let inner = if star {
-        view! {
-            <svg class="ic xs" aria-hidden="true">
-                <use href="#i-star-f"></use>
-            </svg>
-        }
-        .into_any()
-    } else {
-        view! { <span>{move || n.get().unwrap_or_default().to_string()}</span> }.into_any()
-    };
-    view! {
-        <div
-            class=move || tone.get().flatten().map_or("bg-place", place_class)
-            data-tip=move || tip.get()
-            title=move || tip.get()
-        >
-            {inner}
-        </div>
-    }
-}
-
-/// 自己那行的实心圆点 / Duo 队友的队伍圆点（提示写明是队友）；都不是时不出。
-fn me_dot(tr: Tr, mine: bool, mate: bool) -> Option<AnyView> {
-    if mine {
-        Some(view! { <span class="me-dot"></span> }.into_any())
-    } else if mate {
-        let tip = opt(tr.get("bg.myTeammateBoard"));
-        Some(
-            view! { <span class="me-dot teammate-dot" data-tip=tip.clone() title=tip></span> }
-                .into_any(),
-        )
-    } else {
-        None
-    }
-}
-
-/// 下个对手的箭头（`i-arrow-right-f`，提示 `bg.nextOpp`）。
-fn next_icon(tr: Tr) -> impl IntoView {
-    let tip = opt(tr.get("bg.nextOpp"));
-    view! {
-        <svg class="ic next-ic" aria-hidden="true" data-tip=tip.clone() title=tip>
-            <use href="#i-arrow-right-f"></use>
-        </svg>
-    }
-}
-
-/// 酒馆等级胶囊：`i-tier-up` 图标与等级；右侧小字显示最近升本回合，完整历史进入键值提示。
-fn tier_capsule(ctx: OverlayCtx, level: i64, t: &BgHeroTierVM) -> impl IntoView {
-    let Tip {
-        tip,
-        kv,
-        kv_title,
-        title,
-    } = kv_tip(ctx, &t.tip);
-    let up = t.last_up_round.map(|round| {
-        view! {
-            <span class="up bg-tier-ups">
-                <svg class="ic xs" aria-hidden="true">
-                    <use href="#i-chevron-up"></use>
-                </svg>
-                <span>{round.to_string()}</span>
-            </span>
-        }
-    });
-    view! {
-        <span class="bg-tier" data-tip=tip data-tip-kv=kv data-tip-title=kv_title title=title>
-            <svg class="ic xs" aria-hidden="true">
-                <use href="#i-tier-up"></use>
-            </svg>
-            <span>{level.to_string()}</span>
-            {up}
-        </span>
-    }
-}
-
-/// Firestone 公开场均胶囊（设置开启且有有限的场均时宿主才给）。
-fn cloud_capsule(ctx: OverlayCtx, c: &BgHeroCloudVM) -> impl IntoView {
-    let tip = opt(ui(ctx, &c.tip));
-    view! {
-        <span class="bg-cloud-avg" data-tip=tip.clone() title=tip>
-            {ui(ctx, &c.text)}
-        </span>
-    }
-}
-
-/* ───────────────────────── 交手阵容浮层 ───────────────────────── */
-
-/// 悬停展开的交手阵容（已解析好要画的卡与历史段）。
 #[derive(Clone, Debug, Default, PartialEq)]
 struct BoardView {
-    /// 最新一次阵容的卡（宿主 `latest` 缺省 = `lastBoard`，有值 = `boards[latest]`）
     latest: Vec<BoardCard>,
-    /// 最近几次历史：[回合标签, 随从名以 ` · ` 连接（空盘为空串，不出名单行）]
     recent: Vec<(UiText, String)>,
-    /// 交手次数
+    recent_cards: Vec<Vec<(String, String)>>,
     encounters: UiText,
 }
 
-/// 一段历史阵容的随从名按顺序用「 · 」连接；空盘得到空串。
 fn names_line(cards: &[BgBoardCardVM]) -> String {
     cards
         .iter()
@@ -445,7 +154,7 @@ fn names_line(cards: &[BgBoardCardVM]) -> String {
         .join(" · ")
 }
 
-/// `line == names_line(cards)`（`cards` 为 `None` = 宿主下标越界，按空盘算），逐段剥前缀比较，不分配。
+#[cfg(test)]
 fn names_eq(line: &str, cards: Option<&[BgBoardCardVM]>) -> bool {
     let cards = cards.unwrap_or_default();
     let mut rest = line;
@@ -464,7 +173,6 @@ fn names_eq(line: &str, cards: Option<&[BgBoardCardVM]>) -> bool {
     rest.is_empty()
 }
 
-/// 宿主下标处那次阵容的卡（越界 / 没有历史时 `None`）。
 fn snap_cards(h: &BgHeroVM, i: i64) -> Option<&[BgBoardCardVM]> {
     let boards = h.boards.as_deref().unwrap_or_default();
     usize::try_from(i)
@@ -473,7 +181,6 @@ fn snap_cards(h: &BgHeroVM, i: i64) -> Option<&[BgBoardCardVM]> {
         .map(|s| s.cards.as_slice())
 }
 
-/// 最新一次阵容的卡：宿主 `latest` 缺省 = `lastBoard`，有值 = `boards[latest]`（越界为空）。
 fn latest_cards<'a>(h: &'a BgHeroVM, b: &BgHeroBoardVM) -> &'a [BgBoardCardVM] {
     match b.latest {
         None => h.last_board.as_deref().unwrap_or_default(),
@@ -481,10 +188,12 @@ fn latest_cards<'a>(h: &'a BgHeroVM, b: &BgHeroBoardVM) -> &'a [BgBoardCardVM] {
     }
 }
 
-/// 按宿主下标取出要画的阵容（宿主只给下标，不复制卡牌数组）。
 fn board_view(h: &BgHeroVM, b: &BgHeroBoardVM) -> BoardView {
     BoardView {
-        latest: latest_cards(h, b).iter().map(BoardCard::plain).collect(),
+        latest: latest_cards(h, b)
+            .iter()
+            .map(BoardCard::with_stats)
+            .collect(),
         recent: b
             .recent
             .iter()
@@ -493,19 +202,32 @@ fn board_view(h: &BgHeroVM, b: &BgHeroBoardVM) -> BoardView {
                 (r.label.clone(), names)
             })
             .collect(),
+        recent_cards: b
+            .recent
+            .iter()
+            .map(|r| {
+                snap_cards(h, r.index)
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|c| (c.card_id.clone(), c.name.clone()))
+                    .collect()
+            })
+            .collect(),
         encounters: b.encounters.clone(),
     }
 }
 
+#[cfg(test)]
 impl BoardView {
-    /// 与 [`board_view`]`(h, b)` 相等（借用上比较，不分配）：卡逐张比 `BoardCard::plain` 的四项，历史段比标签与
-    /// [`names_eq`]，再比交手次数。
     fn same(&self, h: &BgHeroVM, b: &BgHeroBoardVM) -> bool {
         let latest = latest_cards(h, b);
         self.encounters == b.encounters
             && self.latest.len() == latest.len()
             && self.latest.iter().zip(latest).all(|(p, c)| {
-                p.cost == c.cost && p.name == c.name && p.card_id == c.card_id && p.right.is_empty()
+                p.cost == c.cost
+                    && p.name == c.name
+                    && p.card_id == c.card_id
+                    && p.right == super::atk_hp(c.atk, c.health)
             })
             && self.recent.len() == b.recent.len()
             && self
@@ -518,8 +240,7 @@ impl BoardView {
     }
 }
 
-/// [`HeroBoard`] 的一步：本行阵容那一半（`hero_src` Board 半）变了时，先在借用上与上一份要画的阵容
-/// 比较，相等时复用原模型，不分配、不通知；不等才重新构建卡牌与历史名单。
+#[cfg(test)]
 fn board_step(
     prev: Option<Option<BoardView>>,
     next: Option<(&BgHeroVM, &BgHeroBoardVM)>,
@@ -531,57 +252,424 @@ fn board_step(
     }
 }
 
-/// `.bg-last-board`：标题 + 最近一次阵容（卡牌行）+ 最近 2–3 次历史（标题 + 随从名）+ 交手次数。显隐全交给 CSS。
-#[component]
-fn HeroBoard(at: Memo<Option<usize>>) -> impl IntoView {
-    let ctx = use_overlay();
-    let tr = ctx.tr;
-    let src = hero_src(ctx, at, HeroPart::Board);
-    let board = Memo::new_owning(move |prev| {
-        src.with(|s| {
-            board_step(
-                prev,
-                s.as_ref().and_then(|(h, r)| Some((h, r.board.as_ref()?))),
-            )
-        })
-    });
-    view! {
-        <div class="bg-last-board">
-            {move || {
-                board
-                    .get()
-                    .map(|b| {
-                        let rows = b
-                            .latest
-                            .into_iter()
-                            .map(|c| {
-                                view! { <OverlayCardRow data=c.row_data() style=overlay_row_style()/> }
-                                    .into_any()
-                            })
-                            .collect_view();
-                        let recent = b
-                            .recent
-                            .into_iter()
-                            .map(|(label, names)| {
-                                let names = (!names.is_empty())
-                                    .then(|| view! { <div class="bg-board-names">{names}</div> });
-                                view! {
-                                    <div class="sep bg-board-turn">{ui(ctx, &label)}</div>
-                                    {names}
-                                }
-                                    .into_any()
-                            })
-                            .collect_view();
-                        view! {
-                            <div class="sep">{tr.get("bg.lastBoard")}</div>
-                            {rows}
-                            {recent}
-                            <div class="bg-encounters">{ui(ctx, &b.encounters)}</div>
-                        }
-                    })
-            }}
-        </div>
+/* ───────────────────────── 命令式 DOM 渲染与原位复用 ───────────────────────── */
+
+#[inline(never)]
+fn set_bg_art(el: &Element, art: Option<&str>) {
+    let Ok(he) = el.clone().dyn_into::<HtmlElement>() else {
+        return;
+    };
+    let style = he.style();
+    match art {
+        Some(css) => {
+            if style.get_property_value("background-image").ok().as_deref() != Some(css) {
+                let _ = style.set_property("background-image", css);
+            }
+        }
+        None => {
+            let _ = style.remove_property("background-image");
+        }
     }
+}
+
+#[inline(never)]
+fn build_waiting_card(doc: &Document, tr: Tr) -> Option<Element> {
+    let card = dom_el(doc, "div", "waiting-card")?;
+    if let Some(head) = dom_el(doc, "div", "head") {
+        if let Some(svg) = dom_svg_use(doc, "ic", "#i-status") {
+            let _ = head.append_child(&svg);
+        }
+        if let Some(sp) = dom_text(doc, "span", "", &tr.get("overlay.bgTitle")) {
+            let _ = head.append_child(&sp);
+        }
+        let _ = card.append_child(&head);
+    }
+    if let Some(st) = dom_text(
+        doc,
+        "div",
+        "state",
+        &crate::pages::t_or(tr, "bg.waiting", "…".to_owned()),
+    ) {
+        let _ = card.append_child(&st);
+    }
+    Some(card)
+}
+
+#[inline(never)]
+fn append_tier_capsule(
+    doc: &Document,
+    meta: &Element,
+    ctx: OverlayCtx,
+    level: i64,
+    t: &BgHeroTierVM,
+) {
+    let Some(span) = dom_el(doc, "span", "bg-tier") else {
+        return;
+    };
+    let tip = kv_tip(ctx, &t.tip);
+    apply_tip(&span, &tip);
+    if let Some(svg) = dom_svg_use(doc, "ic xs", "#i-tier-up") {
+        let _ = span.append_child(&svg);
+    }
+    if let Some(lv) = dom_text(doc, "span", "", &level.to_string()) {
+        let _ = span.append_child(&lv);
+    }
+    if let Some(round) = t.last_up_round {
+        if let Some(up) = dom_el(doc, "span", "up bg-tier-ups") {
+            if let Some(svg) = dom_svg_use(doc, "ic xs", "#i-chevron-up") {
+                let _ = up.append_child(&svg);
+            }
+            if let Some(sp) = dom_text(doc, "span", "", &round.to_string()) {
+                let _ = up.append_child(&sp);
+            }
+            let _ = span.append_child(&up);
+        }
+    }
+    let _ = meta.append_child(&span);
+}
+
+#[inline(never)]
+fn append_cloud_capsule(doc: &Document, meta: &Element, ctx: OverlayCtx, c: &BgHeroCloudVM) {
+    let Some(sp) = dom_text(doc, "span", "bg-cloud-avg", &ui(ctx, &c.text)) else {
+        return;
+    };
+    dom_tip(&sp, opt(ui(ctx, &c.tip)).as_deref());
+    let _ = meta.append_child(&sp);
+}
+
+#[inline(never)]
+fn sync_hero_row_el(
+    doc: &Document,
+    row_el: &Element,
+    ctx: OverlayCtx,
+    h: &BgHeroVM,
+    r: &BgHeroRowVM,
+) {
+    let tr = ctx.tr;
+    let ident = HeroIdent::of(h);
+    let cls = hero_row_class(&ident);
+    if row_el.class_name() != cls {
+        row_el.set_class_name(&cls);
+    }
+    let cid = opt(ident.card_id.clone());
+    sync_attr(row_el, "data-card-id", cid.as_deref());
+    let art = cid.as_deref().map(card_art_tile_css);
+    set_bg_art(row_el, art.as_deref());
+
+    let kv = r
+        .trinkets
+        .as_ref()
+        .map(|l| Tip::kv(&[(tr.get("bg.trinkets"), l.clone())], &ident.name))
+        .unwrap_or_default();
+    apply_tip(row_el, &kv);
+    let name_tip = Tip::text(ident.name.clone()).then(kv);
+
+    // 若已存在骨架（.bg-meta / .hp）且只有血量文案/低血变了，走极速原位路径；
+    // 否则在保留 row_el 根节点不变的前提下重建子节点（不破坏 :hover 状态）。
+    let place_cls = r.place.as_ref().map_or("", |p| place_class(p.tone));
+    let cloud_txt = r
+        .cloud
+        .as_ref()
+        .map(|c| ui(ctx, &c.text))
+        .unwrap_or_default();
+    let place_n = h.place.unwrap_or(-1);
+    let tech_n = h.tech_level.unwrap_or(-1);
+    let up_n = r.tier.as_ref().and_then(|t| t.last_up_round).unwrap_or(-1);
+    let flags =
+        u8::from(ident.mine) | (u8::from(ident.teammate) << 1) | (u8::from(ident.next) << 2);
+    let sig = format!(
+        "{}|{place_cls}|{place_n}|{tech_n}|{up_n}|{cloud_txt}|{flags}",
+        ident.name
+    );
+    if row_el.get_attribute("data-row-sig").as_deref() == Some(sig.as_str()) {
+        if let Some(hp) = row_el.query_selector(".bg-meta > .hp").ok().flatten() {
+            let hp_cls = hp_class(r.hp_low);
+            if hp.class_name() != hp_cls {
+                hp.set_class_name(hp_cls);
+            }
+            sync_text(&hp, &r.hp_text);
+            return;
+        }
+    }
+    let _ = row_el.set_attribute("data-row-sig", &sig);
+    row_el.set_text_content(None);
+
+    if let Some(shade) = dom_el(doc, "div", "shade") {
+        let _ = row_el.append_child(&shade);
+    }
+    if let Some(place) = r.place.as_ref() {
+        if let Some(tile) = dom_el(doc, "div", place_class(place.tone)) {
+            dom_tip(&tile, opt(ui(ctx, &place.tip)).as_deref());
+            if place.tone == BgPlaceTone::Top1 {
+                if let Some(svg) = dom_svg_use(doc, "ic xs", "#i-star-f") {
+                    let _ = tile.append_child(&svg);
+                }
+            } else if let Some(sp) =
+                dom_text(doc, "span", "", &h.place.unwrap_or_default().to_string())
+            {
+                let _ = tile.append_child(&sp);
+            }
+            let _ = row_el.append_child(&tile);
+        }
+    }
+    if let Some(avatar) = dom_el(doc, "div", "avatar") {
+        set_bg_art(&avatar, art.as_deref());
+        let _ = row_el.append_child(&avatar);
+    }
+    if let Some(name_el) = dom_text(doc, "div", "name", &ident.name) {
+        apply_tip(&name_el, &name_tip);
+        let _ = row_el.append_child(&name_el);
+    }
+    if ident.mine {
+        if let Some(dot) = dom_el(doc, "span", "me-dot") {
+            let _ = row_el.append_child(&dot);
+        }
+    } else if ident.teammate {
+        if let Some(dot) = dom_el(doc, "span", "me-dot teammate-dot") {
+            dom_tip(&dot, opt(tr.get("bg.myTeammateBoard")).as_deref());
+            let _ = row_el.append_child(&dot);
+        }
+    }
+    if ident.next {
+        if let Some(svg) = dom_svg_use(doc, "ic next-ic", "#i-arrow-right-f") {
+            dom_tip(&svg, opt(tr.get("bg.nextOpp")).as_deref());
+            let _ = row_el.append_child(&svg);
+        }
+    }
+    if let Some(meta) = dom_el(doc, "div", "bg-meta") {
+        if let Some(hp) = dom_text(doc, "span", hp_class(r.hp_low), &r.hp_text) {
+            let _ = meta.append_child(&hp);
+        }
+        if let (Some(lv), Some(t)) = (h.tech_level, r.tier.as_ref()) {
+            append_tier_capsule(doc, &meta, ctx, lv, t);
+        }
+        if let Some(c) = r.cloud.as_ref() {
+            append_cloud_capsule(doc, &meta, ctx, c);
+        }
+        let _ = row_el.append_child(&meta);
+    }
+}
+
+#[inline(never)]
+fn sync_hero_board_el(
+    doc: &Document,
+    board_el: &Element,
+    ctx: OverlayCtx,
+    h: &BgHeroVM,
+    b: &BgHeroBoardVM,
+) {
+    let view = board_view(h, b);
+    board_el.set_text_content(None);
+    if let Some(sep) = dom_text(doc, "div", "sep", &ctx.tr.get("bg.lastBoard")) {
+        let _ = board_el.append_child(&sep);
+    }
+    for card in &view.latest {
+        if let Some(row) = dom_board_row(doc, card) {
+            let _ = board_el.append_child(&row);
+        }
+    }
+    for ((label, names), cards) in view.recent.iter().zip(&view.recent_cards) {
+        if let Some(turn) = dom_text(doc, "div", "sep bg-board-turn", &ui(ctx, label)) {
+            let _ = board_el.append_child(&turn);
+        }
+        if !names.is_empty() {
+            if let Some(line) = dom_el(doc, "div", "bg-board-names") {
+                for (i, (cid, cname)) in cards.iter().enumerate() {
+                    if i > 0 {
+                        let _ = line.append_child(&doc.create_text_node(" · "));
+                    }
+                    if let Some(sp) = dom_text(doc, "span", "bg-recent-card", cname) {
+                        if !cid.is_empty() {
+                            let _ = sp.set_attribute("data-card-id", cid);
+                        }
+                        let _ = line.append_child(&sp);
+                    }
+                }
+                let _ = board_el.append_child(&line);
+            }
+        }
+    }
+    if let Some(enc) = dom_text(doc, "div", "bg-encounters", &ui(ctx, &view.encounters)) {
+        let _ = board_el.append_child(&enc);
+    }
+}
+
+struct LingerState {
+    group: Option<Element>,
+    timer: Option<crate::timers::Timer>,
+}
+
+impl LingerState {
+    fn clear(&mut self) {
+        if let Some(t) = self.timer.take() {
+            t.clear();
+        }
+        if let Some(g) = self.group.take() {
+            let _ = g.class_list().remove_1("linger");
+        }
+    }
+}
+
+thread_local! {
+    static HERO_LINGER: RefCell<LingerState> = const {
+        RefCell::new(LingerState {
+            group: None,
+            timer: None,
+        })
+    };
+}
+
+fn schedule_linger_clear() {
+    let handle = crate::timers::timeout(
+        move || {
+            let inside_pool = crate::bridge::document()
+                .and_then(|d| d.query_selector("#hm-pool-tooltip:hover").ok().flatten())
+                .is_some();
+            if inside_pool {
+                schedule_linger_clear();
+                return;
+            }
+            let _ = HERO_LINGER.try_with(|s| s.borrow_mut().clear());
+        },
+        LINGER,
+    );
+    let _ = HERO_LINGER.try_with(|s| s.borrow_mut().timer = handle);
+}
+
+/// `#bg-main` 的英雄段：空态展示等待卡，否则按 [`RowKey`] 原位复用并更新各英雄行与交手阵容。
+#[component]
+pub(super) fn HeroList() -> AnyView {
+    let ctx = use_overlay();
+    let host = NodeRef::<leptos::html::Div>::new();
+    let cache: Rc<RefCell<Vec<(RowKey, Element)>>> = Rc::new(RefCell::new(Vec::new()));
+
+    on_cleanup(|| {
+        let _ = HERO_LINGER.try_with(|s| s.borrow_mut().clear());
+    });
+
+    let on_over = move |ev: web_sys::MouseEvent| {
+        let Some(g) = ev
+            .target()
+            .and_then(|t| t.dyn_into::<Element>().ok())
+            .and_then(|el| el.closest(".bg-hero-group").ok().flatten())
+        else {
+            return;
+        };
+        HERO_LINGER.with_borrow_mut(|st| {
+            if st.group.as_ref().is_some_and(|cur| cur == &g) {
+                st.clear();
+            }
+        });
+    };
+
+    let on_out = move |ev: web_sys::MouseEvent| {
+        let Some(g) = ev
+            .target()
+            .and_then(|t| t.dyn_into::<Element>().ok())
+            .and_then(|el| el.closest(".bg-hero-group").ok().flatten())
+        else {
+            return;
+        };
+        let still_inside = ev
+            .related_target()
+            .and_then(|t| t.dyn_into::<web_sys::Node>().ok())
+            .is_some_and(|n| g.contains(Some(&n)));
+        if still_inside {
+            return;
+        }
+        HERO_LINGER.with_borrow_mut(|st| {
+            st.clear();
+            let _ = g.class_list().add_1("linger");
+            st.group = Some(g);
+        });
+        schedule_linger_clear();
+    };
+
+    crate::state::fx(move |_| {
+        let _dict = ctx.tr.tracked();
+        let Some(el) = host.get() else { return };
+        let host_el: &Element = el.as_ref();
+        let Some(doc) = host_el.owner_document() else {
+            return;
+        };
+        ctx.frame.bg_panel.with(|panel| {
+            ctx.frame.bg.with(|bg| {
+                let rows = panel.as_ref().map(|p| p.heroes.as_slice()).unwrap_or(&[]);
+                let raw = bg.as_ref().map(|b| b.heroes.as_slice()).unwrap_or(&[]);
+                let mut entries = cache.borrow_mut();
+                if rows.is_empty() {
+                    entries.clear();
+                    host_el.set_text_content(None);
+                    if let Some(wait) = build_waiting_card(&doc, ctx.tr) {
+                        let _ = host_el.append_child(&wait);
+                    }
+                    return;
+                }
+                if entries.is_empty() {
+                    host_el.set_text_content(None);
+                }
+                let next_keys = row_keys(rows);
+                let mut old = std::mem::take(&mut *entries);
+                let mut next_entries = Vec::with_capacity(next_keys.len());
+                for (idx, key) in next_keys.into_iter().enumerate() {
+                    let reused = old
+                        .iter()
+                        .position(|(k, _)| *k == key)
+                        .map(|pos| old.remove(pos).1);
+                    let node = match reused {
+                        Some(el) => el,
+                        None if key.grouped => {
+                            let Some(g) = dom_el(&doc, "div", "bg-hero-group") else {
+                                continue;
+                            };
+                            if let Some(r) = dom_el(&doc, "div", "bg-hero-row") {
+                                let _ = g.append_child(&r);
+                            }
+                            if let Some(b) = dom_el(&doc, "div", "bg-last-board") {
+                                let _ = g.append_child(&b);
+                            }
+                            g
+                        }
+                        None => {
+                            let Some(r) = dom_el(&doc, "div", "bg-hero-row") else {
+                                continue;
+                            };
+                            r
+                        }
+                    };
+                    if let (Some(h), Some(r)) = (raw.get(idx), rows.get(idx)) {
+                        if key.grouped {
+                            if let Some(row_el) = node.first_element_child() {
+                                sync_hero_row_el(&doc, &row_el, ctx, h, r);
+                            }
+                            if let (Some(board_el), Some(b)) =
+                                (node.last_element_child(), r.board.as_ref())
+                            {
+                                sync_hero_board_el(&doc, &board_el, ctx, h, b);
+                            }
+                        } else {
+                            sync_hero_row_el(&doc, &node, ctx, h, r);
+                        }
+                    }
+                    // 仅当位置不符时移动节点，原位不动以保悬停态
+                    let cur_at = host_el.children().item(u32::try_from(idx).unwrap_or(0));
+                    if cur_at.as_ref() != Some(&node) {
+                        let _ = host_el.insert_before(&node, cur_at.as_ref().map(AsRef::as_ref));
+                    }
+                    next_entries.push((key, node));
+                }
+                for (_, stale) in old {
+                    stale.remove();
+                }
+                *entries = next_entries;
+            });
+        });
+    });
+
+    view! {
+        <div style="display:contents" node_ref=host on:mouseover=on_over on:mouseout=on_out></div>
+    }
+    .into_any()
 }
 
 #[cfg(test)]
@@ -599,7 +687,6 @@ mod tests {
         }
     }
 
-    /// 队友行带 `.teammate`，自己不标队友；名次类名按宿主色档映射。
     #[test]
     fn row_and_place_classes() {
         let me = HeroIdent {
@@ -619,7 +706,6 @@ mod tests {
         assert_eq!(place_class(BgPlaceTone::Bottom), "bg-place bottom");
         assert_eq!(hp_class(true), "hp low");
         assert_eq!(group_class(true), "bg-hero-group linger");
-        // 队友标志缺省时视为 false。
         let h = BgHeroVM {
             hero_card_id: "H".to_owned(),
             name: "英雄".to_owned(),
@@ -631,7 +717,6 @@ mod tests {
         assert!(!i.mine && !i.teammate && i.next);
     }
 
-    /// 交手阵容：latest 缺省画 lastBoard、有值画 boards[latest]；历史段按宿主下标取名、空盘与越界为空串。
     #[test]
     fn board_view_resolves_host_indices() {
         let h = BgHeroVM {
@@ -701,12 +786,10 @@ mod tests {
         }
     }
 
-    /// 行键表里的下标（`row_at` 的口径）。
     fn index_in(heroes: &[BgHeroRowVM], card_id: &str, nth: usize) -> Option<usize> {
         key_index(&row_keys(heroes), card_id, nth)
     }
 
-    /// 行键查询与逐行寻找第 nth 个同 cardId 的参考算法返回同一下标。
     #[test]
     fn key_index_matches_scanning_the_rows() {
         let scan = |heroes: &[BgHeroRowVM], card_id: &str, nth: usize| {
@@ -739,7 +822,6 @@ mod tests {
         }
     }
 
-    /// 身份块在借用上比较——只有名字 / cardId / 三个标记变了才通知。
     #[test]
     fn ident_step_skips_equal_idents() {
         let h = BgHeroVM {
@@ -748,7 +830,7 @@ mod tests {
             is_mine: Some(true),
             ..BgHeroVM::default()
         };
-        let src: HeroSrc = (h.clone(), BgHeroRowVM::default());
+        let src: super::super::HeroSrc = (h.clone(), BgHeroRowVM::default());
         let (first, changed) = ident_step(None, Some(&src));
         assert!(changed);
         assert_eq!(first, Some(HeroIdent::of(&h)));
@@ -776,7 +858,6 @@ mod tests {
         }
     }
 
-    /// 选人前占位英雄 cardId 重复时靠 `nth` 区分，键两两不同；`key_index` 按 (cardId, nth) 找回各自下标。
     #[test]
     fn hero_row_keys_unique_with_duplicate_card_ids() {
         let heroes = [
@@ -804,7 +885,6 @@ mod tests {
         assert!(row_keys(&[]).is_empty());
     }
 
-    /// 宿主按名次重排：键集合不变、只换顺序（`<For>` 只挪节点），各键的 `key_index` 跟到新位置。
     #[test]
     fn hero_row_keys_follow_reorder() {
         let before = [
@@ -823,7 +903,6 @@ mod tests {
         assert_eq!(index_in(&after, "A", 0), Some(1));
         assert_eq!(index_in(&after, "B", 0), Some(2));
         assert_eq!(index_in(&after, "C", 0), Some(0));
-        // 重复 cardId 换位：nth 按显示顺序重编，同 (cardId, nth) 仍是唯一一行
         let dup = [
             hero_row("P", false),
             hero_row("Q", false),
@@ -832,7 +911,6 @@ mod tests {
         assert_eq!(index_in(&dup, "P", 1), Some(2));
     }
 
-    /// 交手阵容有无改变行键与 `.bg-hero-group` 外壳；`key_index` 的身份查找不比较 grouped。
     #[test]
     fn hero_row_key_changes_when_grouped_flips() {
         let plain = row_keys(&[hero_row("A", false), hero_row("B", false)]);
@@ -846,8 +924,6 @@ mod tests {
         );
     }
 
-    /// `keys_match` 与「重建行键再比较」同判——英雄序列、带不带阵容、张数任一变了都不匹配；只有
-    /// 非结构字段（血量文案）变了照旧匹配（不分配、不通知）。
     #[test]
     fn keys_match_agrees_with_rebuilt_keys() {
         let base = vec![
@@ -885,7 +961,6 @@ mod tests {
         assert_eq!(row_keys(&hp), keys);
     }
 
-    /// `names_eq` 与「拼出名单再比较」同判（含空盘 / 唯一空名字为空串、分隔符错位、顺序颠倒）。
     #[test]
     fn names_eq_agrees_with_names_line() {
         let sets: [&[&str]; 6] = [&[], &[""], &["甲"], &["甲", "乙"], &["", ""], &["—"]];
@@ -906,8 +981,6 @@ mod tests {
         assert!(!names_eq("甲", None));
     }
 
-    /// 阵容一步——要画的阵容没变（借用上比较）不通知、不重建；卡名 / 费用 / 取哪份 / 历史名单 / 历史标签 /
-    /// 交手次数任一变了都通知，结果等于重新解析；`same` 与「重新解析再比较」同判。
     #[test]
     fn board_step_skips_equal_views() {
         let h = BgHeroVM {
@@ -947,6 +1020,12 @@ mod tests {
             cost: 2,
             ..card("A", "甲")
         }]);
+        let mut stats = h.clone();
+        stats.last_board = Some(vec![BgBoardCardVM {
+            atk: Some(8),
+            health: Some(9),
+            ..card("A", "甲")
+        }]);
         let mut snap = h.clone();
         snap.boards = Some(vec![BgBoardSnapVM {
             turn: 3,
@@ -967,6 +1046,7 @@ mod tests {
         let cases = [
             (&renamed, &vm),
             (&cost, &vm),
+            (&stats, &vm),
             (&snap, &vm),
             (&h, &latest),
             (&h, &label),

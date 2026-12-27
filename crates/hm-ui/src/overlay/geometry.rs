@@ -389,8 +389,8 @@ pub(crate) fn secret_cands_placement(i: &SecretCandsInput) -> SecretCandsPlaceme
     let gap = i.gap.unwrap_or(4.0);
     let mut left = w_ / 2.0 + 0.24 * h_;
     let mut width = 19.0 * font_px;
-    // 浮窗底边：上缘 11vh + 最大高度 20vh（overlay.css）+ 内距与边
-    let bottom = 0.31 * h_ + font_px;
+    // 浮窗底边：上缘 11vh + 最大高度 min(52vh, 520px)（overlay.css）+ 内距与边
+    let bottom = 0.11 * h_ + mn(0.52 * h_, 520.0) + font_px;
     if let Some(a) = i.avoid {
         if a.x.is_finite() && a.y.is_finite() && a.y < bottom {
             let limit = a.x - gap;
@@ -399,6 +399,12 @@ pub(crate) fn secret_cands_placement(i: &SecretCandsInput) -> SecretCandsPlaceme
                 left = mn(left, limit - width);
             }
         }
+    }
+    // 无面板遮挡时同样夹进右视口边缘，防窄屏或放大字号下奥秘浮窗右缘出屏。
+    let vp_limit = w_ - gap;
+    if left + width > vp_limit {
+        width = mx(13.0 * font_px, mn(width, vp_limit - left));
+        left = mn(left, vp_limit - width);
     }
     // 左右缘各自取整再相减：分别取整宽与左缘会让右缘多出 1px、越过 gap
     let l = mx(0.0, js_round(left));
@@ -896,7 +902,13 @@ mod tests {
         let locked = selectors(overlay_rect_selector(true));
         assert_eq!(
             OVERLAY_DRAG_HANDLE_SELS,
-            &[".arena-draft-handle", ".mulligan-handle"]
+            &[
+                ".arena-draft-handle",
+                ".mulligan-handle",
+                ".ohm-handle",
+                ".secret-cands-grip",
+                ".discover-handle",
+            ]
         );
         for h in OVERLAY_DRAG_HANDLE_SELS {
             assert!(!locked.contains(h), "锁定态仍上报 {h}");
@@ -1318,7 +1330,7 @@ mod tests {
                 1.0,
                 Some(Xy {
                     x: 1051.0,
-                    y: 437.0
+                    y: 537.0
                 })
             ),
             plain
@@ -1866,5 +1878,24 @@ mod tests {
             226.0,
             0.0,
         );
+    }
+
+    #[test]
+    fn secret_cands_placement_clamps_right_edge_without_avoid_panel() {
+        let p = secret_cands_placement(&SecretCandsInput {
+            inner_w: 1280.0,
+            inner_h: 960.0,
+            font_scale: 1.4,
+            user_scale: 1.5,
+            avoid: None,
+            gap: Some(6.0),
+        });
+        assert!(
+            p.left + p.width <= 1280.0 - 6.0 + 1.0,
+            "right edge overflowed viewport: left={} width={}",
+            p.left,
+            p.width
+        );
+        assert!(p.left >= 6.0, "left edge negative: {}", p.left);
     }
 }

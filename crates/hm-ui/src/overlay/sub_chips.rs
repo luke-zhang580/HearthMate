@@ -13,9 +13,12 @@
 //! - 只是宿主实际宽度变了（ResizeObserver：拖拽调宽、落位引擎改面板宽）：度量不变，按新宽就地重算。观察器在渲染步里
 //!   回调，这里改的 DOM 赶在本帧绘制之前重新布局，不会先画出一帧未删减的整行；拉宽时补回先前摘掉的胶囊。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use leptos::prelude::*;
+
+use crate::state::AnyMemo as Memo;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 
@@ -190,8 +193,19 @@ fn host_width(id: &'static str) -> ArcRwSignal<i32> {
     })
 }
 
+/// 合并同一帧内重复到达的 ResizeObserver 通知，把 `width.set` 推迟到下一帧 rAF，
+/// 避免在浏览器布局通知投递步内同步增删胶囊节点触发 `ResizeObserver loop`。
+fn claim_width_frame(pending: &Cell<bool>) -> bool {
+    !pending.replace(true)
+}
+
+fn next_observed_width(cur: i32, next: i32) -> Option<i32> {
+    (cur != next).then_some(next)
+}
+
 /// 观察 `id` 那枚宿主的宽度：每个 id 一个观察器，与页面同寿；头部重挂时先断开旧节点再观察新节点。没有
 /// ResizeObserver 时退回只跟设置 / 客户区。
+#[inline(never)]
 fn observe_width(id: &'static str, host: &web_sys::Element) {
     WIDTHS.with_borrow_mut(|all| {
         let Some(HostWidth { width, ro, .. }) = all.iter_mut().find(|h| h.id == id) else {
@@ -199,13 +213,22 @@ fn observe_width(id: &'static str, host: &web_sys::Element) {
         };
         if ro.is_none() {
             let width = width.clone();
+            let pending = Rc::new(Cell::new(false));
             let cb = Closure::<dyn FnMut(JsValue)>::new(move |_: JsValue| {
-                let w = document()
-                    .get_element_by_id(id)
-                    .map_or(0, |e| e.client_width());
-                if width.get_untracked() != w {
-                    width.set(w);
+                if !claim_width_frame(&pending) {
+                    return;
                 }
+                let pending = Rc::clone(&pending);
+                let width = width.clone();
+                on_frame(move || {
+                    pending.set(false);
+                    let w = document()
+                        .get_element_by_id(id)
+                        .map_or(0, |e| e.client_width());
+                    if let Some(next) = next_observed_width(width.get_untracked(), w) {
+                        width.set(next);
+                    }
+                });
             });
             *ro = web_sys::ResizeObserver::new(cb.as_ref().unchecked_ref()).ok();
             cb.forget();
@@ -232,7 +255,7 @@ pub(super) fn SubChipRow(
     let metrics = StoredValue::new(None::<RowMetrics>);
     let host = NodeRef::<leptos::html::Span>::new();
     let viewport = use_viewport();
-    let size = Memo::new(move |_| {
+    let size = crate::state::memo(move |_| {
         ctx.frame.settings.with(|s| {
             s.as_ref().and_then(|s| match panel {
                 PanelName::Deck => Some((s.overlay_size_deck.w, s.overlay_size_deck.h)),
@@ -242,12 +265,12 @@ pub(super) fn SubChipRow(
         })
     });
     let width = host_width(id);
-    Effect::new(move |_| {
+    crate::state::fx(move |_| {
         if let Some(el) = host.get() {
             observe_width(id, &el);
         }
     });
-    Effect::new(move |_| {
+    crate::state::fx(move |_| {
         let all = chips.get();
         let env = MeasureEnv {
             epoch: {
@@ -313,7 +336,7 @@ pub(super) fn SubChipRow(
     });
     let rendered: StoredValue<Vec<(SubChip, web_sys::Element)>, LocalStorage> =
         StoredValue::new_local(Vec::new());
-    Effect::new(move |_| {
+    crate::state::fx(move |_| {
         let Some(el) = host.get() else {
             return;
         };
@@ -613,5 +636,16 @@ mod tests {
             drop: vec![true],
         };
         assert_eq!(shown_chips(all.clone(), &short), &all[1..]);
+    }
+
+    #[test]
+    fn deferred_width_frame_coalesces_notifications_and_skips_unchanged_width() {
+        let pending = Cell::new(false);
+        assert!(claim_width_frame(&pending), "首次通知认领 rAF");
+        assert!(!claim_width_frame(&pending), "同帧重复通知合并");
+        pending.set(false);
+        assert!(claim_width_frame(&pending), "rAF 落地后允许下一帧再次认领");
+        assert_eq!(next_observed_width(180, 180), None);
+        assert_eq!(next_observed_width(180, 212), Some(212));
     }
 }

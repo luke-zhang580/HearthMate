@@ -21,6 +21,8 @@ use std::cell::{Cell, RefCell};
 
 use hm_contract::types::{OverlayPixelPos, OverlaySize};
 use leptos::prelude::*;
+
+use crate::state::AnyMemo as Memo;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Element, Event, HtmlElement};
@@ -30,7 +32,7 @@ use super::drag::{self, StageKey};
 use super::geometry::{
     arena_draft_stage_pos, arena_draft_stage_rect, body_zoom_fit, body_zoom_needs_fix,
     body_zoom_refit, clamp_overlay_panel_pos, counter_host_needs_refit, measure_visible_span,
-    mulligan_stats_rects, overlay_default_panel_pos, overlay_edge_gap, overlay_effective_scale,
+    mulligan_stats_rects, overlay_default_panel_pos, overlay_effective_scale,
     overlay_left_panel_width, overlay_panel_auto_max_height, overlay_panel_fixed_height,
     overlay_panel_top_avoiding, overlay_panel_width, overlay_panel_zoom_key, overlay_stage_scale,
     resolve_overlay_panel_pos, secret_cands_placement, MulliganRectsInput, PanelSide, Rect,
@@ -86,7 +88,7 @@ pub(crate) fn use_viewport() -> Memo<Viewport> {
     let ctx = use_overlay();
     let size = window_size();
     let settings = ctx.frame.settings;
-    Memo::new(move |_| {
+    crate::state::memo(move |_| {
         let (w, h) = size.get();
         let (user, font) = settings.with(|s| {
             s.as_ref()
@@ -111,7 +113,7 @@ pub(crate) fn bind_panel(p: PanelName, node: NodeRef<leptos::html::Div>, resizab
     init(ctx);
     let solo = ctx.solo.is_some();
     // 节点挂载 / 换节点：登记并挂监听（同一节点重复登记是空操作）
-    Effect::new(move |_| {
+    crate::state::fx(move |_| {
         if let Some(el) = node.get() {
             attach(p, el.unchecked_into::<HtmlElement>(), resizable, solo);
         }
@@ -119,19 +121,29 @@ pub(crate) fn bind_panel(p: PanelName, node: NodeRef<leptos::html::Div>, resizab
     // 输入变了就排一次落位（订阅帧序号，但只在帧内容纪元 / 热键收起 / 客户区 / 拖拽纪元
     // 变了时才排，见 `pass_step`）
     let size = window_size();
-    Effect::new(move |prev| pass_step(prev, ctx.frame, ctx.ui.hotkey_hidden, &size, schedule_pass));
+    crate::state::fx(move |prev| {
+        pass_step(
+            prev,
+            ctx.frame,
+            ctx.ui.hotkey_hidden,
+            ctx.ui.minimized,
+            &size,
+            schedule_pass,
+        )
+    });
     on_cleanup(move || detach(p));
 }
 
-/// 落位 Effect 的早退键：（帧内容纪元, 热键收起, 客户区, 拖拽纪元）。`settings` / `overlay` 与面板内容、
+/// 落位 Effect 的早退键：（帧内容纪元, 热键收起, 顶栏收起, 客户区, 拖拽纪元）。`settings` / `overlay` 与面板内容、
 /// 显隐都随段变而涨纪元；只换 `seq` 的同内容帧键不变、不排落位。
-type PassKey = (u32, [bool; 4], (f64, f64), u64);
+type PassKey = (u32, [bool; 4], [bool; 4], (f64, f64), u64);
 
-/// 落位 Effect 的一步：订阅照旧（`seq` / `settings` / `overlay` + 三个源信号读值即订阅），键变了才 `act`（排落位）。
+/// 落位 Effect 的一步：订阅照旧（`seq` / `settings` / `overlay` + 四个源信号读值即订阅），键变了才 `act`（排落位）。
 fn pass_step(
     prev: Option<PassKey>,
     frame: super::ctx::OverlayFrame,
     hidden: RwSignal<[bool; 4]>,
+    minimized: RwSignal<[bool; 4]>,
     size: &ArcRwSignal<(f64, f64)>,
     act: impl FnOnce(),
 ) -> PassKey {
@@ -141,6 +153,7 @@ fn pass_step(
     let key = (
         super::ctx::content_epoch(),
         hidden.get(),
+        minimized.get(),
         size.get(),
         drag::epoch(),
     );
@@ -377,7 +390,7 @@ pub(super) fn write_style(el: &HtmlElement, name: &str, value: &str) {
         style.set_property(name, value)
     };
     if let Err(err) = res {
-        leptos::logging::warn!("[hm-ui] 悬浮层落位写 {name} 失败：{err:?}");
+        dev_warn!("[hm-ui] 悬浮层落位写 {name} 失败：{err:?}");
     }
 }
 
@@ -493,6 +506,7 @@ struct Geo {
     pos_bg: OverlayPixelPos,
     pos_arena_deck: OverlayPixelPos,
     pos_mulligan: OverlayPixelPos,
+    pos_secret_cands: OverlayPixelPos,
     size_deck: OverlaySize,
     size_opp: OverlaySize,
 }
@@ -507,6 +521,7 @@ impl Geo {
             pos_bg: s.overlay_pos_bg.clone(),
             pos_arena_deck: s.overlay_pos_arena_deck.clone(),
             pos_mulligan: s.overlay_pos_mulligan.clone(),
+            pos_secret_cands: s.overlay_pos_secret_cands.clone(),
             size_deck: s.overlay_size_deck.clone(),
             size_opp: s.overlay_size_opp.clone(),
         }
@@ -545,10 +560,14 @@ fn place_xy(i: &PlaceInput<'_>) -> Xy {
         .pending_w
         .filter(|pw| *pw > 0.0)
         .map_or(i.width, |pw| pw * i.scale);
+    let clamp_w = w.min(i.vw).max(VIEW_MARGIN);
     if let Some(px) = resolve_overlay_panel_pos(i.saved, w, i.vw, i.vh) {
-        return clamp_overlay_panel_pos(px, i.vw, i.vh, VIEW_MARGIN);
+        let mut p = clamp_overlay_panel_pos(px, i.vw, i.vh, VIEW_MARGIN);
+        p.x = p.x.min((i.vw - clamp_w).max(0.0));
+        return p;
     }
-    let pos = clamp_overlay_panel_pos(i.def, i.vw, i.vh, VIEW_MARGIN);
+    let mut pos = clamp_overlay_panel_pos(i.def, i.vw, i.vh, VIEW_MARGIN);
+    pos.x = pos.x.min((i.vw - clamp_w).max(0.0));
     if i.avoid.is_empty() {
         return pos;
     }
@@ -716,8 +735,7 @@ fn layout_full(ctx: OverlayCtx, g: &Geo, env: &Env) {
     }
     if let Some(el) = panel_el(PanelName::Arena).filter(|el| !is_hidden(el)) {
         let width = left_w * env.scale;
-        let gap = overlay_edge_gap(env.vh);
-        let def = Xy { x: gap, y: gap };
+        let def = overlay_default_panel_pos(PanelSide::Left, width, env.vw, env.vh);
         let arena = place(PanelName::Arena, &g.pos_arena_deck, def, width, env, &[]);
         let top = arena.map_or_else(|| f64::from(el.offset_top()), |b| b.y);
         put(PanelName::Arena, Prop::Width, &px(left_w));
@@ -783,6 +801,15 @@ fn apply_size(p: PanelName, saved: &OverlaySize, top: Option<f64>, default_w: f6
     }
     let (w, h) = drag::resolve_pending_size(node, saved);
     put(p, Prop::Width, &px(overlay_panel_width(w, default_w)));
+    let minimized = CTX
+        .get()
+        .and_then(|c| c.ui.minimized.try_with_untracked(|m| m[p.index()]))
+        .unwrap_or(false);
+    if minimized {
+        put(p, Prop::Height, "");
+        put(p, Prop::MaxHeight, "none");
+        return;
+    }
     let top = top.unwrap_or_else(|| f64::from(el.offset_top()));
     match height_rule(h, top, env.vh, env.scale) {
         HeightRule::Fixed(fixed) => {
@@ -868,7 +895,7 @@ fn place_secret_cands(ctx: OverlayCtx, g: &Geo, env: &Env, deck: Option<Xy>) {
     else {
         return;
     };
-    if is_hidden(&el) {
+    if is_hidden(&el) || drag::held_untracked(&el) {
         return;
     }
     let deck_on_screen = deck.is_some()
@@ -882,6 +909,14 @@ fn place_secret_cands(ctx: OverlayCtx, g: &Geo, env: &Env, deck: Option<Xy>) {
         avoid: deck.filter(|_| deck_on_screen),
         gap: None,
     });
+    let saved = drag::pending_pixel_untracked(&el, g.pos_secret_cands.clone());
+    let (target_left, target_top) =
+        if let Some(px) = resolve_overlay_panel_pos(&saved, p.width, env.vw, env.vh) {
+            let pos = clamp_overlay_panel_pos(px, env.vw, env.vh, VIEW_MARGIN);
+            (pos.x, Some(pos.y))
+        } else {
+            (p.left, None)
+        };
     let Ok(host) = el.dyn_into::<HtmlElement>() else {
         return;
     };
@@ -889,12 +924,13 @@ fn place_secret_cands(ctx: OverlayCtx, g: &Geo, env: &Env, deck: Option<Xy>) {
         .style()
         .get_property_value("left")
         .is_ok_and(|v| !v.is_empty());
-    let geom = (p.left, p.width);
+    let geom = (target_left, p.width);
     let same = LAYOUT.with_borrow_mut(|st| st.last_secret.replace(geom) == Some(geom));
-    if same && has_left {
+    write_style(&host, "top", &target_top.map_or_else(String::new, px));
+    if same && has_left && target_top.is_none() {
         return;
     }
-    write_style(&host, "left", &px(p.left));
+    write_style(&host, "left", &px(target_left));
     write_style(&host, "width", &px(p.width));
 }
 
@@ -1197,7 +1233,7 @@ fn bind_load_refit(p: PanelName, el: &HtmlElement) {
     if let Err(err) =
         el.add_event_listener_with_callback_and_bool("load", cb.as_ref().unchecked_ref(), true)
     {
-        leptos::logging::warn!("[hm-ui] 悬浮层面板 load 监听失败：{err:?}");
+        dev_warn!("[hm-ui] 悬浮层面板 load 监听失败：{err:?}");
     }
     // 面板节点的生命期 = 页面生命期（面板常驻 DOM，只切 hidden），回调常驻
     cb.forget();
@@ -1538,7 +1574,7 @@ mod tests {
         });
         let owner = Owner::new();
         owner.with(|| {
-            let runs = Memo::new(move |prev: Option<&u32>| {
+            let runs = crate::state::memo(move |prev: Option<&u32>| {
                 track_settled();
                 prev.map_or(0, |n| n + 1)
             });
@@ -1727,10 +1763,11 @@ mod tests {
             // 面板读过 `counters` 段：分段器替它比
             frame.counters.with_untracked(|_| ());
             let hidden = RwSignal::new([false; 4]);
+            let minimized = RwSignal::new([false; 4]);
             let size = ArcRwSignal::new((800.0, 600.0));
             let sz = size.clone();
-            let probe = Memo::new(move |prev: Option<&PassKey>| {
-                pass_step(prev.copied(), frame, hidden, &sz, || {
+            let probe = crate::state::memo(move |prev: Option<&PassKey>| {
+                pass_step(prev.copied(), frame, hidden, minimized, &sz, || {
                     PASSES.fetch_add(1, Ordering::Relaxed);
                 })
             });
@@ -1747,10 +1784,39 @@ mod tests {
             assert_eq!(passes(), 3, "段内容变了：排");
             hidden.set([true, false, false, false]);
             assert_eq!(passes(), 4, "热键收起变了：排");
+            minimized.set([false, true, false, false]);
+            assert_eq!(passes(), 5, "顶栏收起变了：排");
             size.set((1024.0, 768.0));
-            assert_eq!(passes(), 5, "客户区变了：排");
+            assert_eq!(passes(), 6, "客户区变了：排");
             state.set(super::super::ctx::epoch_test_frame(4, 6));
-            assert_eq!(passes(), 5, "又一帧同内容：不排");
+            assert_eq!(passes(), 6, "又一帧同内容：不排");
         });
+    }
+
+    #[test]
+    fn place_xy_clamps_right_edge_so_resize_grip_stays_in_viewport() {
+        let saved = OverlayPixelPos {
+            x: 1850.0,
+            y: 120.0,
+            anchor: None,
+        };
+        let p = place_xy(&PlaceInput {
+            saved: &saved,
+            def: Xy {
+                x: 1600.0,
+                y: 120.0,
+            },
+            width: 320.0,
+            pending_w: None,
+            scale: 1.0,
+            vw: 1920.0,
+            vh: 1080.0,
+            avoid: &[],
+        });
+        assert!(
+            p.x + 320.0 <= 1920.0,
+            "panel right edge exceeded viewport: x={} w=320",
+            p.x
+        );
     }
 }

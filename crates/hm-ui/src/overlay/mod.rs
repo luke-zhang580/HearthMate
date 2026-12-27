@@ -38,6 +38,7 @@ mod bg;
 mod chime;
 mod ctx;
 mod deck;
+mod dom;
 mod drag;
 mod frame;
 mod geometry;
@@ -97,7 +98,7 @@ fn request_repaint(ctx: OverlayCtx) {
 
 fn install_synergy_repaint(ctx: OverlayCtx) {
     ctx.frame.hs.with_untracked(|_| ());
-    Effect::new(move |prev| {
+    crate::state::fx(move |prev| {
         crate::state::track_value(&ctx.frame.seq);
         let revision = ctx
             .state
@@ -106,12 +107,12 @@ fn install_synergy_repaint(ctx: OverlayCtx) {
             request_repaint(ctx)
         })
     });
-    let power_revision = Memo::new(move |_| {
+    let power_revision = crate::state::memo(move |_| {
         ctx.frame
             .overlay
             .with(|overlay| overlay.as_ref().and_then(|vm| vm.power_revision))
     });
-    Effect::new(move |previous: Option<()>| {
+    crate::state::fx(move |previous: Option<()>| {
         crate::state::track_value(&power_revision);
         ctx.frame.deck.with(|_| ());
         ctx.frame.opp.with(|_| ());
@@ -129,9 +130,11 @@ fn install_synergy_repaint(ctx: OverlayCtx) {
 
 // These layers manage their own children. Ignore their mutations to avoid scheduling another repaint.
 #[cfg(not(feature = "replay"))]
-const SELF_MANAGED_SEL: &str = "#legend-pop, #hm-tip, #hm-pool-tooltip, #hm-played-pool";
+const SELF_MANAGED_SEL: &str =
+    "#legend-pop, #hm-tip, #hm-pool-tooltip, #counter-ctx-menu, #board-play-order";
 #[cfg(feature = "replay")]
-const SELF_MANAGED_SEL: &str = "#legend-pop, #hm-tip, #hm-pool-tooltip, #hm-played-pool, #hm-perf";
+const SELF_MANAGED_SEL: &str =
+    "#legend-pop, #hm-tip, #hm-pool-tooltip, #counter-ctx-menu, #board-play-order, #hm-perf";
 
 fn observe_local_rebuilds(ctx: OverlayCtx) {
     let Some(body) = web_sys::window()
@@ -149,11 +152,11 @@ fn observe_local_rebuilds(ctx: OverlayCtx) {
             init.set_subtree(true);
             init.set_child_list(true);
             if let Err(err) = observer.observe_with_options(&body, &init) {
-                leptos::logging::warn!("[hm-ui] 本地重建观察启动失败：{err:?}");
+                dev_warn!("[hm-ui] 本地重建观察启动失败：{err:?}");
             }
         }
         // 无 MutationObserver 的宿主：退化为只跟宿主帧
-        Err(err) => leptos::logging::warn!("[hm-ui] 本地重建观察不可用：{err:?}"),
+        Err(err) => dev_warn!("[hm-ui] 本地重建观察不可用：{err:?}"),
     }
     // 观察器与回调与页面同寿
     cb.forget();
@@ -200,7 +203,7 @@ fn settle_after_fonts() {
 }
 
 /// 悬浮层页面：全屏悬浮层与独立面板窗共用。
-pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
+pub fn page(params: Params, ready: Rc<Ready>) -> AnyView {
     let solo = route::solo_panel();
     // 致命兜底改走悬浮层分支（`#overlay-fatal` 一行；全屏层 panic 时放开命中矩形）
     crate::fatal::set_overlay_host(solo.is_none());
@@ -215,8 +218,10 @@ pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
         ui: OverlayUi::new(),
     };
     provide_context(ctx);
+    ctx::register_root_overlay(ctx);
     // 两窗通用的取词句柄（`components::use_tr()`，卡牌行用）
     provide_context(tr);
+    crate::i18n::register_root_tr(tr);
 
     // 本窗口的皮肤分片（子树记忆：分片没换不通知，皮肤注入的 Effect 只在分片 / 系统深浅色变了时跑）
     let skin_frame = ctx::subtree(state, |s| s.skin.as_ref());
@@ -231,17 +236,20 @@ pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
     observe_local_rebuilds(ctx);
 
     // 致命兜底的文案随字典（panic 路径不读信号，只读这份抄本）
-    Effect::new(move |_| crate::fatal::remember_dict(tr.tracked()));
-    state::start_frames(state, tr, params.tauri, &params.lang, move |err| {
-        crate::fatal::remember_dict(tr.now());
-        crate::fatal::show_fatal(crate::fatal::FatalKind::Init, &err);
-    });
+    crate::state::fx(move |_| crate::fatal::remember_dict(tr.tracked()));
+    state::start_frames(
+        state,
+        tr,
+        params.tauri,
+        &params.lang,
+        crate::fatal::show_overlay_fatal,
+    );
     // 就绪闸门：首帧上屏（回放驱动据此开始计时）。报过一次就不再读 `state`——本轮没有订阅任何信号，Effect 自动退订，
     // 不再每帧为幂等的 `frame_done` 跑一遍
     {
         let ready = Rc::clone(&ready);
         let framed = Cell::new(false);
-        Effect::new(move |_| {
+        crate::state::fx(move |_| {
             if framed.get() {
                 return;
             }
@@ -262,25 +270,32 @@ pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
     #[cfg(any(test, feature = "replay"))]
     replay::start(&params, ready, state);
 
-    // 面板与舞台各自返回 AnyView：根的 build/rebuild 不再展开所有面板的泛型子树。
-    // 边界只在常驻组件初始化时建立；内部 Memo、For 和按显隐更新的粒度保持不变。
-    view! {
-        <streamer::StreamerMasks/>
-        <deck::DeckPanel/>
-        <opp::OppPanel/>
-        <arena::ArenaDraftPanel/>
-        <arena::ArenaStage/>
-        <stage::MulliganStage/>
-        <bg::BgPanel/>
-        <bg::BgShopStage/>
-        <stage::OppHandMarkers/>
-        <hud::SecretCandsFloat/>
-        <legend::LegendPop/>
-        // 自绘 tooltip：锁定穿透时按 Alt，由 hit 按坐标唤出；pointer-events:none，不参与命中判定。
-        <synergy::pool_tooltip::PoolTooltip/>
-        <div id="hm-tip" class="tip" role="tooltip" hidden></div>
-    }
+    // 面板与舞台各自返回 AnyView，顶层用 Vec<AnyView> 挂载，避免 14 元异构元组展开泛型 Render/drop_glue。
+    vec![
+        view! { <streamer::StreamerMasks/> }.into_any(),
+        view! { <deck::DeckPanel/> }.into_any(),
+        view! { <opp::OppPanel/> }.into_any(),
+        view! { <arena::ArenaDraftPanel/> }.into_any(),
+        view! { <arena::ArenaStage/> }.into_any(),
+        view! { <stage::MulliganStage/> }.into_any(),
+        view! { <stage::DiscoverStage/> }.into_any(),
+        view! { <bg::BgPanel/> }.into_any(),
+        view! { <bg::BgShopStage/> }.into_any(),
+        view! { <stage::OppHandMarkers/> }.into_any(),
+        view! { <stage::BoardPlayOrderStage/> }.into_any(),
+        view! { <badges::CountersHub/> }.into_any(),
+        view! { <hud::SecretCandsFloat/> }.into_any(),
+        view! { <legend::LegendPop/> }.into_any(),
+        view! { <synergy::pool_tooltip::PoolTooltip/> }.into_any(),
+        hidden_overlay_div("counter-ctx-menu", "counter-ctx-menu", "menu"),
+        hidden_overlay_div("hm-tip", "tip", "tooltip"),
+    ]
     .into_any()
+}
+
+#[inline(never)]
+fn hidden_overlay_div(id: &'static str, cls: &'static str, role: &'static str) -> AnyView {
+    view! { <div id=id class=cls role=role hidden></div> }.into_any()
 }
 
 #[cfg(test)]
@@ -311,7 +326,7 @@ mod tests {
             let frame = OverlayFrame::new(state);
             frame.hs.with_untracked(|_| ());
             let seq = frame.seq;
-            let probe = Memo::new(move |prev: Option<&u32>| {
+            let probe = crate::state::memo(move |prev: Option<&u32>| {
                 crate::state::track_value(&seq);
                 crate::state::on_key_change(prev.copied(), ctx::content_epoch(), || {
                     REPAINTS.fetch_add(1, Ordering::Relaxed);

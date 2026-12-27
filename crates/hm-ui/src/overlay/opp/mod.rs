@@ -31,7 +31,9 @@
 
 mod guess;
 mod hand;
-pub(super) use hand::{hand_buff_tips, hand_cost_tip, hand_generation_stats_tip, hidden_hand_cost};
+pub(in crate::overlay) use hand::{
+    hand_buff_tips, hand_cost_tip, hand_generation_stats_tip, hand_intel_rows, hidden_hand_cost,
+};
 mod header;
 mod lists;
 
@@ -41,10 +43,14 @@ use hm_contract::opp_panel::{OppHandSource, OppPanelSectionsVM, OppPanelVM};
 use hm_contract::types::{OppHandCardVM, PossibleCardVM, UiText};
 use leptos::prelude::*;
 
+use crate::state::AnyMemo as Memo;
+
 use self::guess::GuessSection;
 use self::hand::HandSection;
 use self::header::OppHeader;
-use self::lists::{KnownSection, PackageSection, PlayedSection, SummonedSection};
+use self::lists::{
+    KnownSection, LegendaryBucketsSection, PackageSection, PlayedSection, SummonedSection,
+};
 use super::badges::CounterBadges;
 use super::ctx::{
     overlay_card_row, panel_root_class, premium_u8, row_style, times, use_overlay, OverlayCtx,
@@ -75,16 +81,8 @@ pub(super) fn hand_drawer_tip(tr: Tr, card: &OppHandCardVM) -> Option<(String, S
 }
 
 pub(super) fn unknown_hand_card_name(tr: Tr, card: &OppHandCardVM) -> Option<String> {
-    if card.transformed_printed_cost.is_some() {
-        let key = match card.shifting_source_card_id.as_deref() {
-            Some("WON_026") => Some("overlay.poisonousHandMinion"),
-            Some("WON_039") => Some("overlay.spellDamageHandMinion"),
-            Some("WON_077") => Some("overlay.stealthHandMinion"),
-            _ => None,
-        };
-        if let Some(key) = key {
-            return Some(tr.get(key));
-        }
+    if let Some(key) = card.hidden_name_key.as_deref().filter(|k| !k.is_empty()) {
+        return Some(tr.get(key));
     }
     if let Some(rarity) = hand_rarity_label(tr, card) {
         let key = match card.known_card_type.as_deref() {
@@ -111,9 +109,10 @@ pub(super) fn unknown_hand_card_name(tr: Tr, card: &OppHandCardVM) -> Option<Str
 }
 
 pub(super) fn hand_creator_tip(tr: Tr, card: &OppHandCardVM, name: &str) -> (String, String) {
-    let (label, description) = match card.creator_card_id.as_deref() {
-        Some("DRG_092") => ("overlay.transformation", "overlay.transformedBy"),
-        _ => ("legend.mark.created", "overlay.createdBy"),
+    let (label, description) = if card.creator_transformed == Some(true) {
+        ("overlay.transformation", "overlay.transformedBy")
+    } else {
+        ("legend.mark.created", "overlay.createdBy")
     };
     (tr.get(label), tr.fmt(description, &[("name", name)]))
 }
@@ -127,6 +126,33 @@ pub(super) fn hand_rarity_label(tr: Tr, card: &OppHandCardVM) -> Option<String> 
         _ => return None,
     };
     Some(tr.get(key))
+}
+
+pub(super) fn rune_names(tr: Tr, mask: u8) -> String {
+    let names: Vec<_> = [
+        (1, "pop.pool_blood"),
+        (2, "pop.pool_frost"),
+        (4, "pop.pool_unholy"),
+    ]
+    .into_iter()
+    .filter(|(bit, _)| mask & bit != 0)
+    .map(|(_, key)| tr.get(key))
+    .collect();
+    if names.is_empty() {
+        tr.get("pop.anyRune")
+    } else {
+        names.join(" + ")
+    }
+}
+
+pub(super) fn hand_effect_tips(tr: Tr, card: &OppHandCardVM, rows: &mut Vec<(String, String)>) {
+    rows.extend(icebelt_draw_tip(tr, card));
+    if let Some(mask @ 1..=7) = card.scion_runes {
+        rows.push((tr.get("deck.runes"), rune_names(tr, mask)));
+    }
+    if let Some(cost @ 1..=10) = card.cheese_summon_cost {
+        rows.push((tr.get("overlay.cheeseSummonCost"), cost.to_string()));
+    }
 }
 
 pub(super) fn icebelt_draw_tip(tr: Tr, card: &OppHandCardVM) -> Option<(String, String)> {
@@ -173,18 +199,19 @@ pub(crate) fn OppPanel() -> AnyView {
 
     // 仅在所属面板启用且有对手数据时构建内容；
     // 全屏层显隐取宿主 panels.opp；独立窗由 panel_live 判断所属面板。
-    let live =
-        Memo::new(move |_| ctx.panel_live(PanelName::Opp) && ctx.frame.opp.with(Option::is_some));
+    let live = crate::state::memo(move |_| {
+        ctx.panel_live(PanelName::Opp) && ctx.frame.opp.with(Option::is_some)
+    });
     // 根与职业点的 `data-klass` 来自对手职业，缺省用空串；面板不跟帧时保留上一值，
     // 从未跟帧时不写该属性。
-    let klass = Memo::new(move |prev: Option<&Option<String>>| {
+    let klass = crate::state::memo(move |prev: Option<&Option<String>>| {
         klass_step(live.get(), prev, || {
             ctx.frame
                 .opp
                 .with(|o| o.as_ref().map(|o| o.klass.clone().unwrap_or_default()))
         })
     });
-    let alerts = Memo::new(move |_| {
+    let alerts = crate::state::memo(move |_| {
         if !live.get() {
             return Vec::new();
         }
@@ -197,7 +224,7 @@ pub(crate) fn OppPanel() -> AnyView {
         })
     });
     // 内容高度可能因区块、行数或告警变化而改变，需请求正文缩放适配。
-    let shape = Memo::new(move |_| {
+    let shape = crate::state::memo(move |_| {
         if !live.get() {
             return BodyShape::default();
         }
@@ -216,11 +243,45 @@ pub(crate) fn OppPanel() -> AnyView {
             })
         });
         s.alerts = alerts.with(|a| !a.is_empty());
+        s.buckets_mode = ctx.frame.settings.with(|set| {
+            set.as_ref().map_or(
+                hm_contract::types::OppArenaLegendaryBucketsMode::default(),
+                |set| set.opp_show_arena_legendary_buckets,
+            )
+        });
         s.live = true;
         s
     });
-    Effect::new(move |_| {
+    let folds = crate::state::memo(move |_| {
+        ctx.ui.folds.with(|m| {
+            let mut mine: Vec<(String, bool)> = m
+                .iter()
+                .filter(|(k, _)| {
+                    k.starts_with("oppBucket:")
+                        || matches!(
+                            k.as_str(),
+                            "oppHand"
+                                | "oppPlayed"
+                                | "oppKnown"
+                                | "oppGuess"
+                                | "oppPackage"
+                                | "oppSummoned"
+                                | "secrets"
+                                | "fxOpp"
+                                | "voidOpp"
+                                | "godfreyOpp"
+                                | "poOpp"
+                        )
+                })
+                .map(|(k, v)| (k.clone(), *v))
+                .collect();
+            crate::pages::sort_by(&mut mine, |a, b| a.cmp(b));
+            mine
+        })
+    });
+    crate::state::fx(move |_| {
         crate::state::track_value(&shape);
+        crate::state::track_value(&folds);
         request_refit(PanelName::Opp);
     });
 
@@ -233,11 +294,21 @@ pub(crate) fn OppPanel() -> AnyView {
             <OppHeader live=live klass=klass />
             <PanelToolPops panel=PanelName::Opp />
             <AlertLine id="opp-alert" alerts=alerts />
-            <div class="panel-body" id="opp-body" on:scroll=move |_| super::hit::opponent_body_scrolled()>
+            <div
+                class="panel-body"
+                id="opp-body"
+                data-fold-hand=move || ctx.ui.collapsed("oppHand").then_some("1")
+                data-fold-played=move || ctx.ui.collapsed("oppPlayed").then_some("1")
+                data-fold-known=move || ctx.ui.collapsed("oppKnown").then_some("1")
+                data-fold-guess=move || ctx.ui.collapsed("oppGuess").then_some("1")
+                data-fold-package=move || ctx.ui.collapsed("oppPackage").then_some("1")
+                data-fold-summoned=move || ctx.ui.collapsed("oppSummoned").then_some("1")
+                on:scroll=move |_| super::hit::opponent_body_scrolled()
+            >
                 {body}
             </div>
             <CounterBadges side=CounterSide::Opp />
-            <div class="panel-footer" id="opp-footer"></div>
+            <OppFooter live=live />
             <div class="resize-grip" aria-hidden="true">
                 <svg class="ic xs" aria-hidden="true">
                     <use href="#i-resize"></use>
@@ -254,7 +325,9 @@ pub(crate) fn OppPanel() -> AnyView {
 #[component]
 fn OppBody() -> impl IntoView {
     let ctx = use_overlay();
-    let on = move |pick: fn(&OppPanelSectionsVM) -> bool| Memo::new(move |_| section_on(ctx, pick));
+    let on = move |pick: fn(&OppPanelSectionsVM) -> bool| {
+        crate::state::memo(move |_| section_on(ctx, pick))
+    };
     let secrets_on = on(|s| s.secrets);
     let effects_on = on(|s| s.effects);
     let play_order_on = on(|s| s.play_order);
@@ -285,10 +358,58 @@ fn OppBody() -> impl IntoView {
         {play_order}
         <KnownSection />
         {guess}
+        <LegendaryBucketsSection />
         <PackageSection />
         <PlayedSection />
         <SummonedSection />
         <SectionHost kind=SecKind::Grave side=Side::Opp order=order::GRAVE live=grave_on />
+    }
+}
+
+/// `#opp-footer`：对手牌库剩余与手牌数胶囊 + 一键复制对手已知卡组码按钮。
+#[component]
+fn OppFooter(live: Memo<bool>) -> impl IntoView {
+    let ctx = use_overlay();
+    let tr = ctx.tr;
+    let info = crate::state::memo(move |_| {
+        if !live.get() {
+            return None;
+        }
+        ctx.frame.opp.with(|opp| {
+            let o = opp.as_ref()?;
+            let can_copy = !o.played.is_empty() || !o.deck.is_empty() || !o.deck_known.is_empty();
+            let show = o.deck_count > 0 || o.hand_size > 0 || can_copy;
+            if !show {
+                return None;
+            }
+            Some((
+                format!(
+                    "{} {} · {} {}",
+                    tr.get("overlay.deck"),
+                    o.deck_count,
+                    tr.get("overlay.hand"),
+                    o.hand_size
+                ),
+                can_copy,
+            ))
+        })
+    });
+    let has_footer = crate::state::memo(move |_| info.with(Option::is_some));
+    crate::state::fx(move |_| {
+        crate::state::track_value(&has_footer);
+        request_refit(PanelName::Opp);
+    });
+    view! {
+        <div class="panel-footer" id="opp-footer">
+            {move || {
+                info.get().map(|(text, can_copy)| {
+                    super::ctx::footer_deck_recap(
+                        text,
+                        can_copy.then(|| ("opp", tr.get("decklib.copy"))),
+                    )
+                })
+            }}
+        </div>
     }
 }
 
@@ -327,6 +448,8 @@ struct BodyShape {
     deck: usize,
     imported: bool,
     packages: Vec<usize>,
+    buckets: Vec<usize>,
+    buckets_mode: hm_contract::types::OppArenaLegendaryBucketsMode,
     played: usize,
     summoned: usize,
 }
@@ -344,6 +467,12 @@ impl BodyShape {
                 .iter()
                 .flatten()
                 .map(|h| h.rest.len())
+                .collect(),
+            buckets: o
+                .arena_legendary_buckets
+                .iter()
+                .flatten()
+                .map(|b| b.cards.len())
                 .collect(),
             played: o.played.len(),
             summoned: o.summoned.len(),
@@ -379,32 +508,45 @@ pub(super) fn index_keys(len: usize) -> Vec<RowKey> {
 /// 末尾加一行、打出一张 = 卸那一行），不整段新建 + 卸旧；每行一个行级 Memo（按行键找到本帧下标、`pick` 取本行数据），
 /// 内容变了只原位重建那一行（tachys 按值比对，只写变了的文本 / 属性）。行闭包订阅字典：`CardRow` 体内的品质卡名提示与
 /// 标记说明随换语言换新（组件体本身不跟踪信号）。行视图一律 `.into_any()`。
+type RowMaker = Box<dyn Fn(RowKey) -> Box<dyn Fn() -> Option<AnyView> + Send + Sync> + Send + Sync>;
+
+#[inline(never)]
+fn keyed_rows_shell(keys: Memo<Vec<RowKey>>, make: RowMaker) -> AnyView {
+    (move || {
+        keys.get()
+            .into_iter()
+            .map(|k| {
+                let render = make(k);
+                (move || render()).into_any()
+            })
+            .collect::<Vec<AnyView>>()
+    })
+    .into_any()
+}
+
 fn keyed_rows<T, V>(
     tr: Tr,
     keys: Memo<Vec<RowKey>>,
     pick: impl Fn(usize) -> Option<T> + Copy + Send + Sync + 'static,
     row: fn(Tr, &T) -> V,
-) -> impl IntoView
+) -> AnyView
 where
     T: Clone + PartialEq + Send + Sync + 'static,
     V: IntoView + 'static,
 {
-    move || {
-        keys.get()
-            .into_iter()
-            .map(move |k| {
-                let data = Memo::new(move |_| {
-                    let ix = keys.with(|ks| ks.iter().position(|x| *x == k))?;
-                    pick(ix)
-                });
-                (move || {
-                    let _dict = tr.tracked();
-                    data.with(|d| d.as_ref().map(|d| row(tr, d)))
-                })
-                .into_any()
+    keyed_rows_shell(
+        keys,
+        Box::new(move |k| {
+            let data = crate::state::memo(move |_| {
+                let ix = keys.with(|ks| ks.iter().position(|x| *x == k))?;
+                pick(ix)
+            });
+            Box::new(move || {
+                let _dict = tr.tracked();
+                data.with(|d| d.as_ref().map(|d| row(tr, d).into_any()))
             })
-            .collect::<Vec<AnyView>>()
-    }
+        }),
+    )
 }
 
 /// 宿主文案（`UiText`）取词插值；对手面板的文案不含本地化数值，语言参数不用。
@@ -589,6 +731,7 @@ mod tests {
                 card_id: (*id).to_owned(),
                 name: format!("{id}名"),
                 cost: 1,
+                ..PossibleCardVM::default()
             })
             .collect()
     }
@@ -659,6 +802,7 @@ mod tests {
                 count: 1,
                 premium: None,
                 rarity: None,
+                ..hm_contract::types::OppCardVM::default()
             }],
             hand_size: 3,
             ..OppVM::default()

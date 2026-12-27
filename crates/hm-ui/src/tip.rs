@@ -23,8 +23,10 @@ use wasm_bindgen::JsCast;
 use crate::bridge::document;
 use crate::tip_observer::{title_to_restore, TipObserver};
 
-/// 悬停出 tip 的延迟。
-const SHOW_DELAY_MS: u64 = 350;
+/// 悬停出 tip 的延迟（普通按钮/图标/无池徽章）。
+const SHOW_DELAY_MS: u64 = 150;
+/// 溢出截断文本（`[data-tip-overflow]`）延迟：让位于 200 ms 行内跑马灯与异步池浮窗，仅在无池详情时兜底唤出。
+const OVERFLOW_SHOW_DELAY_MS: u64 = 700;
 /// 视口边距。
 const EDGE: f64 = 8.0;
 /// 锚点选择器（交给 `closest(…)`）。
@@ -33,27 +35,211 @@ const SVG_NS: &str = "http://www.w3.org/2000/svg";
 
 /* ───────────────────────── 纯函数（原生单测） ───────────────────────── */
 
+struct TipJson<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> TipJson<'a> {
+    fn skip_ws(&mut self) {
+        while self.pos < self.bytes.len()
+            && matches!(self.bytes[self.pos], b' ' | b'\t' | b'\n' | b'\r')
+        {
+            self.pos += 1;
+        }
+    }
+
+    fn eat(&mut self, b: u8) -> bool {
+        self.skip_ws();
+        if self.bytes.get(self.pos) == Some(&b) {
+            self.pos += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn parse_string(&mut self) -> Option<String> {
+        self.skip_ws();
+        if self.bytes.get(self.pos) != Some(&b'"') {
+            return None;
+        }
+        self.pos += 1;
+        let mut out = String::new();
+        while self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            if b == b'"' {
+                self.pos += 1;
+                return Some(out);
+            }
+            if b == b'\\' {
+                self.pos += 1;
+                let esc = *self.bytes.get(self.pos)?;
+                self.pos += 1;
+                match esc {
+                    b'"' => out.push('"'),
+                    b'\\' => out.push('\\'),
+                    b'/' => out.push('/'),
+                    b'b' => out.push('\x08'),
+                    b'f' => out.push('\x0c'),
+                    b'n' => out.push('\n'),
+                    b'r' => out.push('\r'),
+                    b't' => out.push('\t'),
+                    b'u' => {
+                        let hex =
+                            std::str::from_utf8(self.bytes.get(self.pos..self.pos + 4)?).ok()?;
+                        let code = u16::from_str_radix(hex, 16).ok()?;
+                        self.pos += 4;
+                        if (0xD800..=0xDBFF).contains(&code)
+                            && self.bytes.get(self.pos..self.pos + 2) == Some(b"\\u")
+                        {
+                            let low_hex =
+                                std::str::from_utf8(self.bytes.get(self.pos + 2..self.pos + 6)?)
+                                    .ok()?;
+                            let low = u16::from_str_radix(low_hex, 16).ok()?;
+                            if (0xDC00..=0xDFFF).contains(&low) {
+                                self.pos += 6;
+                                let cp = 0x10000
+                                    + (((u32::from(code) - 0xD800) << 10)
+                                        | (u32::from(low) - 0xDC00));
+                                out.push(char::from_u32(cp)?);
+                                continue;
+                            }
+                        }
+                        out.push(char::from_u32(u32::from(code))?);
+                    }
+                    _ => return None,
+                }
+            } else {
+                let start = self.pos;
+                while self.pos < self.bytes.len()
+                    && self.bytes[self.pos] != b'"'
+                    && self.bytes[self.pos] != b'\\'
+                {
+                    self.pos += 1;
+                }
+                out.push_str(std::str::from_utf8(&self.bytes[start..self.pos]).ok()?);
+            }
+        }
+        None
+    }
+
+    fn parse_value_text(&mut self) -> Option<String> {
+        self.skip_ws();
+        let start = self.pos;
+        match *self.bytes.get(self.pos)? {
+            b'"' => self.parse_string(),
+            b'[' => {
+                self.pos += 1;
+                if !self.eat(b']') {
+                    loop {
+                        self.parse_value_text()?;
+                        if self.eat(b']') {
+                            break;
+                        }
+                        if !self.eat(b',') {
+                            return None;
+                        }
+                    }
+                }
+                std::str::from_utf8(&self.bytes[start..self.pos])
+                    .ok()
+                    .map(str::to_owned)
+            }
+            b'{' => {
+                self.pos += 1;
+                if !self.eat(b'}') {
+                    loop {
+                        self.parse_string()?;
+                        if !self.eat(b':') {
+                            return None;
+                        }
+                        self.parse_value_text()?;
+                        if self.eat(b'}') {
+                            break;
+                        }
+                        if !self.eat(b',') {
+                            return None;
+                        }
+                    }
+                }
+                std::str::from_utf8(&self.bytes[start..self.pos])
+                    .ok()
+                    .map(str::to_owned)
+            }
+            _ => {
+                while self.pos < self.bytes.len()
+                    && !matches!(
+                        self.bytes[self.pos],
+                        b',' | b']' | b'}' | b' ' | b'\t' | b'\n' | b'\r'
+                    )
+                {
+                    self.pos += 1;
+                }
+                let tok = std::str::from_utf8(&self.bytes[start..self.pos]).ok()?;
+                if tok.is_empty() {
+                    return None;
+                }
+                Some(tok.to_owned())
+            }
+        }
+    }
+
+    fn parse_pairs(&mut self) -> Option<Vec<(String, String)>> {
+        if !self.eat(b'[') {
+            return None;
+        }
+        let mut out = Vec::new();
+        if !self.eat(b']') {
+            loop {
+                self.skip_ws();
+                if self.eat(b'[') {
+                    let mut items = Vec::new();
+                    if !self.eat(b']') {
+                        loop {
+                            items.push(self.parse_value_text()?);
+                            if self.eat(b']') {
+                                break;
+                            }
+                            if !self.eat(b',') {
+                                return None;
+                            }
+                        }
+                    }
+                    if items.len() >= 2 {
+                        let mut it = items.into_iter();
+                        if let (Some(k), Some(v)) = (it.next(), it.next()) {
+                            out.push((k, v));
+                        }
+                    }
+                } else {
+                    self.parse_value_text()?;
+                }
+                if self.eat(b']') {
+                    break;
+                }
+                if !self.eat(b',') {
+                    return None;
+                }
+            }
+        }
+        self.skip_ws();
+        (self.pos == self.bytes.len()).then_some(out)
+    }
+}
+
 /// 安全解析 `data-tip-kv` / `data-tip-legend`：坏 JSON 当没写；只收长度 ≥ 2 的数组项，取前两项转字符串。
+#[inline(never)]
 fn tip_pairs(raw: Option<&str>) -> Vec<(String, String)> {
     let Some(raw) = raw.filter(|r| !r.is_empty()) else {
         return Vec::new();
     };
-    let Ok(serde_json::Value::Array(items)) = serde_json::from_str::<serde_json::Value>(raw) else {
-        return Vec::new();
-    };
-    let text = |v: &serde_json::Value| match v {
-        serde_json::Value::String(s) => s.clone(),
-        other => other.to_string(),
-    };
-    items
-        .iter()
-        .filter_map(|item| match item {
-            serde_json::Value::Array(pair) if pair.len() >= 2 => {
-                Some((text(&pair[0]), text(&pair[1])))
-            }
-            _ => None,
-        })
-        .collect()
+    TipJson {
+        bytes: raw.as_bytes(),
+        pos: 0,
+    }
+    .parse_pairs()
+    .unwrap_or_default()
 }
 
 /// tip 落位：锚点上方居中，左右夹进视口；上方放不下翻到下方，再夹进视口。
@@ -231,14 +417,50 @@ pub(crate) fn is_tip_anchor(el: &web_sys::Element) -> bool {
     ANCHOR.with_borrow(|a| a.as_ref().is_some_and(|a| is_same(a, el)))
 }
 
-/// 收起 tip：作废在途计时、收完尚未投递的标题改写再断开观察、装回原生 `title`、`#hm-tip` 去 `.show`
-/// 并 `hidden`。滚动 / 失焦 / Esc / 锁定翻转 / 收起浮层时由各窗口调用。
-pub(crate) fn hide_tip() {
+fn tip_delay_ms(overflow_attr: bool) -> u64 {
+    if overflow_attr {
+        OVERFLOW_SHOW_DELAY_MS
+    } else {
+        SHOW_DELAY_MS
+    }
+}
+
+/// 当前已登记的 `#hm-tip` 悬停锚点（供上层池浮窗决定是否需要收起盒体，不触发重入借用）。
+pub(crate) fn current_anchor() -> Option<web_sys::Element> {
+    anchor()
+}
+
+/// 仅收起 `#hm-tip` 盒体并取消在途计时，保留当前 `ANCHOR` 与已摘除的 `STASHED_TITLE`（供 `#hm-pool-tooltip`
+/// 抑制 `#hm-tip` 期间持续压制浏览器原生白框 `title` 气泡，直到指针真正移出锚点再由 [`hide_tip`] 恢复）。
+pub(crate) fn dismiss_tip_box() {
     with_arming(TipArming::cancel);
     if let Some(timer) = TIMER.take() {
         timer.clear();
     }
     PLACED_AT.set(None);
+    if let Some(el) = tip_el() {
+        let _removed = el.class_list().remove_1("show");
+        el.set_hidden(true);
+    }
+}
+
+/// 悬停到被上层浮窗（`#hm-pool-tooltip`）接管的锚点：收起 `#hm-tip` 盒体，同时登记锚点并摘除原生 `title`。
+pub(crate) fn suppress_on(target: web_sys::Element) {
+    if is_tip_anchor(&target) {
+        dismiss_tip_box();
+        stash_native_title(&target);
+        return;
+    }
+    hide_tip();
+    ANCHOR.with_borrow_mut(|a| *a = Some(target.clone()));
+    stash_native_title(&target);
+    watch_anchor(&target);
+}
+
+/// 收起 tip：作废在途计时、收完尚未投递的标题改写再断开观察、装回原生 `title`、`#hm-tip` 去 `.show`
+/// 并 `hidden`。滚动 / 失焦 / Esc / 锁定翻转 / 收起浮层时由各窗口调用。
+pub(crate) fn hide_tip() {
+    dismiss_tip_box();
     let anchor = ANCHOR.with_borrow_mut(Option::take);
     if let Some(stash) = ANCHOR_OBSERVER.with_borrow(|o| o.finish(anchor.as_ref())) {
         STASHED_TITLE.with_borrow_mut(|s| *s = stash);
@@ -248,10 +470,6 @@ pub(crate) fn hide_tip() {
         if let Some(title) = title_to_restore(stashed, anchor.has_attribute("title")) {
             let _restored = anchor.set_attribute("title", &title);
         }
-    }
-    if let Some(el) = tip_el() {
-        let _removed = el.class_list().remove_1("show");
-        el.set_hidden(true);
     }
 }
 
@@ -287,6 +505,16 @@ fn append_text(
     }
 }
 
+/// 多行值判定：含换行符或按 CJK×2 / ASCII×1 折算宽度超过 48 列时启用多行折行。
+fn tip_multiline(text: &str) -> bool {
+    text.contains('\n')
+        || text
+            .chars()
+            .map(|c| if c.is_ascii() { 1usize } else { 2usize })
+            .sum::<usize>()
+            > 48
+}
+
 /// 按三模板渲染内容；返回是否真的有东西可显示。
 fn render_tip(el: &web_sys::HtmlElement, target: &web_sys::Element) -> bool {
     let Some(doc) = document() else {
@@ -295,7 +523,16 @@ fn render_tip(el: &web_sys::HtmlElement, target: &web_sys::Element) -> bool {
     el.set_text_content(None);
     let title = target
         .get_attribute("data-tip-title")
-        .filter(|t| !t.is_empty());
+        .filter(|t| !t.is_empty())
+        .or_else(|| {
+            target
+                .query_selector("[data-tip-overflow][data-tip]")
+                .ok()
+                .flatten()
+                .filter(|child| !hidden_unless_truncated(child))
+                .and_then(|child| child.get_attribute("data-tip"))
+                .filter(|t| !t.is_empty())
+        });
     if let Some(title) = &title {
         append_text(&doc, el, "div", "tip-title", title);
     }
@@ -304,7 +541,7 @@ fn render_tip(el: &web_sys::HtmlElement, target: &web_sys::Element) -> bool {
         if let Some(tbl) = new_el(&doc, "div", "kv-tbl") {
             for (k, v) in &kv {
                 append_text(&doc, &tbl, "span", "key", k);
-                let class = if v.contains('\n') || v.chars().count() > 48 {
+                let class = if tip_multiline(v) {
                     "val tip-multiline"
                 } else {
                     "val"
@@ -329,7 +566,7 @@ fn render_tip(el: &web_sys::HtmlElement, target: &web_sys::Element) -> bool {
         return true;
     }
     if let Some(text) = target.get_attribute("data-tip").filter(|t| !t.is_empty()) {
-        let class = if text.contains('\n') || text.chars().count() > 48 {
+        let class = if tip_multiline(&text) {
             "tip-multiline"
         } else {
             ""
@@ -415,10 +652,11 @@ pub(crate) fn set_native_title(el: &web_sys::Element, title: Option<&str>) {
     };
 }
 
-/// 在锚点上出 tip；锚点已 inert（350 ms 计时期间开了模态框）就收起。
+/// 在锚点上出 tip；锚点已 inert（计时期间开了模态框或池浮窗已接管）则仅收起盒体并保持摘除原生 `title`。
 fn show_for(target: &web_sys::Element) {
     if inert(target) {
-        hide_tip();
+        dismiss_tip_box();
+        stash_native_title(target);
         return;
     }
     let Some(el) = tip_el() else {
@@ -453,6 +691,18 @@ pub(crate) fn tip_target(node: Option<web_sys::EventTarget>) -> Option<web_sys::
         };
         cur = next;
     }
+    // 内层仅为省略截断标签而外层带有富数据表时，合并到外层展示（完整名自动升为 tip-title）。
+    if cur.has_attribute("data-tip-overflow")
+        && !cur.has_attribute("data-tip-kv")
+        && !cur.has_attribute("data-tip-legend")
+    {
+        if let Some(rich) = cur
+            .parent_element()
+            .and_then(|p| p.closest("[data-tip-kv], [data-tip-legend]").ok().flatten())
+        {
+            return Some(rich);
+        }
+    }
     Some(cur)
 }
 
@@ -470,6 +720,7 @@ pub(crate) fn hover(target: web_sys::Element) {
     ANCHOR.with_borrow_mut(|a| *a = Some(target.clone()));
     stash_native_title(&target);
     watch_anchor(&target);
+    let delay_ms = tip_delay_ms(target.has_attribute("data-tip-overflow"));
     let token = with_arming(TipArming::arm);
     let armed = crate::timers::timeout(
         move || {
@@ -480,7 +731,7 @@ pub(crate) fn hover(target: web_sys::Element) {
             TIMER.set(None);
             show_for(&target);
         },
-        Duration::from_millis(SHOW_DELAY_MS),
+        Duration::from_millis(delay_ms),
     );
     if let Some(timer) = armed {
         TIMER.set(Some(timer));
@@ -524,8 +775,13 @@ fn on_anchor_mutations(records: &JsValue) {
     if let Some(stash) = ANCHOR_OBSERVER.with_borrow(|o| o.title_change(records, &anchor)) {
         STASHED_TITLE.with_borrow_mut(|s| *s = stash);
     }
-    if !anchor.is_connected() || inert(&anchor) {
+    if !anchor.is_connected() {
         hide_tip();
+        return;
+    }
+    if inert(&anchor) {
+        dismiss_tip_box();
+        stash_native_title(&anchor);
         return;
     }
     let Some(tip) = tip_el() else {
@@ -576,7 +832,7 @@ pub(crate) fn add_listener(
     );
     match res {
         Ok(()) => cb.forget(),
-        Err(err) => leptos::logging::warn!("[hm-ui] 绑定 {event} 失败：{err:?}"),
+        Err(err) => dev_warn!("[hm-ui] 绑定 {event} 失败：{err:?}"),
     }
 }
 
@@ -758,5 +1014,11 @@ mod tests {
             "计时中行没了：连计时一起收"
         );
         assert_eq!(reads.get(), 4, "没显示 / 已脱离不读布局");
+    }
+
+    #[test]
+    fn overflow_tip_uses_marquee_friendly_delay() {
+        assert_eq!(tip_delay_ms(false), 150);
+        assert_eq!(tip_delay_ms(true), 700);
     }
 }

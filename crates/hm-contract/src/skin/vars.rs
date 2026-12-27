@@ -186,15 +186,18 @@ fn ensure_aa_alpha(value: &str, layers: &[Rgb]) -> String {
     )
 }
 
-/// 卡名底片优先融入原承载面；不够时换黑/白实底，保留用户字色的 RGB。
+/// 卡名底片优先融入原承载面（先试行底、再试面板底）；仍不够时换黑/白实底，保留用户字色的 RGB。
 /// 半透明字在最佳底上仍不足时只提高 alpha，不把自定义字色替换成正文色。
-fn tile_text_pair(value: &str, preferred: Rgb) -> (String, String) {
+fn tile_text_pair(value: &str, primary: Rgb, secondary: Rgb) -> (String, String) {
     let c = parse_color(value).unwrap_or(ON_ACCENT);
-    let preferred = snap(preferred);
+    let primary = snap(primary);
+    let secondary = snap(secondary);
     let black = Rgb::opaque(0.0, 0.0, 0.0);
     let white = ON_ACCENT;
-    let bg = if contrast(c, preferred) >= FILL_MIN_CONTRAST {
-        preferred
+    let bg = if contrast(c, primary) >= FILL_MIN_CONTRAST {
+        primary
+    } else if contrast(c, secondary) >= FILL_MIN_CONTRAST {
+        secondary
     } else if contrast(c.with_alpha(1.0), black) >= contrast(c.with_alpha(1.0), white) {
         black
     } else {
@@ -223,13 +226,16 @@ fn excluded_contrast(fg: Rgb, bg: Rgb) -> f64 {
         .fold(f64::INFINITY, f64::min)
 }
 
-fn excluded_text_pair(value: &str, preferred: Rgb) -> (String, String) {
+fn excluded_text_pair(value: &str, primary: Rgb, secondary: Rgb) -> (String, String) {
     const MIN: f64 = 3.0;
     let c = parse_color(value).unwrap_or(ON_ACCENT);
-    let preferred = snap(preferred);
+    let primary = snap(primary);
+    let secondary = snap(secondary);
     let black = Rgb::opaque(0.0, 0.0, 0.0);
-    let bg = if excluded_contrast(c, preferred) >= MIN {
-        preferred
+    let bg = if excluded_contrast(c, primary) >= MIN {
+        primary
+    } else if excluded_contrast(c, secondary) >= MIN {
+        secondary
     } else if excluded_contrast(c.with_alpha(1.0), black)
         >= excluded_contrast(c.with_alpha(1.0), ON_ACCENT)
     {
@@ -255,13 +261,13 @@ fn excluded_text_pair(value: &str, preferred: Rgb) -> (String, String) {
     (text, rgb_to_hex(bg))
 }
 
-/// 覆盖窗的普通、已知、未知、耗尽卡名各有自己的色阶，必须各配一张实底。
+/// 覆盖窗的普通、已知、未知、耗尽卡名各有自己的色阶，优先融入行底，不足再退面板底或黑白实底。
 fn overlay_tile_texts(cx: &Ctx<'_>, out: &mut Out, guard: &mut Guard<'_>) {
     if cx.host == SkinHost::Main {
         return;
     }
     let row = triple_rgb(&cx.skin.overlay.row_rgb, (35.0, 36.0, 43.0));
-    for (source, text, backing, preferred) in [
+    for (source, text, backing, secondary) in [
         (
             "--hm-text-on-tile",
             "--hm-text-on-tile",
@@ -288,7 +294,7 @@ fn overlay_tile_texts(cx: &Ctx<'_>, out: &mut Out, guard: &mut Guard<'_>) {
         ),
     ] {
         let original = out.get(source);
-        let (fg, bg) = tile_text_pair(original, preferred);
+        let (fg, bg) = tile_text_pair(original, row, secondary);
         if fg != original {
             guard.fixed += 1;
         }
@@ -296,7 +302,7 @@ fn overlay_tile_texts(cx: &Ctx<'_>, out: &mut Out, guard: &mut Guard<'_>) {
         out.set(backing, bg);
     }
     let original = out.get("--hm-text-3");
-    let (fg, bg) = excluded_text_pair(original, cx.contrast_bg);
+    let (fg, bg) = excluded_text_pair(original, row, cx.contrast_bg);
     if fg != original {
         guard.fixed += 1;
     }
@@ -822,8 +828,81 @@ fn stage_vars(cx: &Ctx<'_>, out: &mut Out, sem: &Semantic) {
         b: 16.0,
         a: 0.82,
     });
-    let stage_base = SkinTone::of_rgb(over(stage, GAME_GRAY));
+    let stage_contrast_bg = over(stage, GAME_GRAY);
+    let stage_base = SkinTone::of_rgb(stage_contrast_bg);
+    let stage_tiers: [(&str, &str); 6] = if stage_base == SkinTone::Light {
+        [
+            ("--hm-stage-tier-s", "#b7791f"),
+            ("--hm-stage-tier-a", "#256535"),
+            ("--hm-stage-tier-b", "#1a4f99"),
+            ("--hm-stage-tier-c", "#5e5380"),
+            ("--hm-stage-tier-d", "#a65216"),
+            ("--hm-stage-tier-e", "#9c3a30"),
+        ]
+    } else {
+        [
+            ("--hm-stage-tier-s", "#f5b83d"),
+            ("--hm-stage-tier-a", "#6fb07a"),
+            ("--hm-stage-tier-b", "#5aa0e8"),
+            ("--hm-stage-tier-c", "#b9b0d0"),
+            ("--hm-stage-tier-d", "#d98241"),
+            ("--hm-stage-tier-e", "#d05a4e"),
+        ]
+    };
+    for (k, v) in stage_tiers {
+        out.set(k, v);
+    }
     let amber_warn = sem.warn == WARN_AMBER_FALLBACK;
+    let mut accent_guard = Guard {
+        warnings: None,
+        fixed: 0,
+    };
+    let stage_ok = stage_status_raw(cx, sem, "ok", stage_base, false);
+    let stage_err = stage_status_raw(cx, sem, "err", stage_base, false);
+    let stage_sample = stage_status_raw(cx, sem, "sample", stage_base, false);
+    let mut stage_warn = stage_status_raw(cx, sem, "warn", stage_base, false);
+    let accent_dflt = resolve_color(&d.accent.color, stage_base, "#3b8de0");
+    let mut stage_accent = resolve_color(&skin.accent.color, stage_base, &accent_dflt);
+    if let Some(accent_rgb) = parse_color(&stage_accent) {
+        if parse_color(&stage_warn).is_some_and(|w| hue_too_close(accent_rgb, w)) {
+            stage_warn = WARN_AMBER_FALLBACK.to_string();
+        }
+        for other in [&stage_ok, &stage_err, &stage_sample] {
+            if parse_color(other).is_some_and(|o| hue_too_close(accent_rgb, o)) {
+                stage_accent = nearest_accent_point(
+                    accent_rgb,
+                    &[
+                        stage_ok.as_str(),
+                        stage_err.as_str(),
+                        stage_sample.as_str(),
+                        stage_warn.as_str(),
+                    ],
+                );
+                break;
+            }
+        }
+    }
+    let stage_accent = accent_guard.ensure_contrast(
+        &stage_accent,
+        stage_contrast_bg,
+        &accent_dflt,
+        "stage.accent.color",
+    );
+    let stage_accent_rgb = parse_color(&stage_accent).unwrap_or(Rgb::opaque(59.0, 141.0, 224.0));
+    let stage_accent_text = resolve_color(&skin.accent.text, stage_base, "");
+    out.set("--hm-stage-accent", stage_accent.as_str());
+    out.set(
+        "--hm-stage-accent-text",
+        if stage_accent_text.is_empty() {
+            text_variant(stage_accent_rgb, stage_contrast_bg)
+        } else {
+            stage_accent_text
+        },
+    );
+    out.set(
+        "--hm-stage-accent-line",
+        mix(&stage_accent, &js_num_str(skin.accent.line_pct)),
+    );
     // 调色板与文字都已是舞台这一侧（深色皮肤）才整套照抄；「基底浅 + 背景深」混搭下照抄会带上 1.1:1
     if skin.base == stage_base && cx.text_base == stage_base {
         let mut copied: Vec<(String, String)> = Vec::new();
@@ -1101,7 +1180,7 @@ fn design_surfaces(cx: &Ctx<'_>, out: &mut Out) {
             "rgba(212,164,89,.42)",
             "rgba(182,125,30,.38)",
         ),
-        ("--hm-gem-unknown", "#303640", "#e5e2d9"),
+        ("--hm-gem-unknown", "#303640", "#6c6a63"),
         ("--hm-gem-common", "#4a5568", "#5a6578"),
         ("--hm-gem-rare", "#2f66a8", "#2b62a8"),
         ("--hm-gem-epic", "#6e479e", "#6b449c"),

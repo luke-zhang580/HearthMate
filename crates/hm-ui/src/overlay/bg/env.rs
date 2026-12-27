@@ -1,162 +1,13 @@
-//! 战棋主区的环境区与生命曲线。
-//!
-//! 环境区出不出、部落条用哪个口径、商店哪几张补三连 / 命中置顶、对手 MMR 一行都是宿主结论（`BgPanelVM.env`）；
-//! 异常 / 我方饰品 / 差一张三连三行原样画 `bg.anomaly` / `bg.myTrinkets` / `bg.triplesNear`。每一行各自一个 `Memo`：
-//! 商店刷新只重建商店那一行。生命曲线的数据变化只改折线 `points`、图例文本与键值提示；
-//! 对手线出现或消失时才重建生命曲线行。
+//! 战棋主区的环境区与生命曲线（命令式 DOM 渲染，保持与原 DOM 结构与属性 100% 一致）。
 
 use hm_contract::bg_panel::{BgEnvVM, BgHpCurveVM, BgShopChipVM, BgTribesVM};
 use hm_contract::types::BgCardRefVM;
 use leptos::prelude::*;
+use web_sys::{Document, Element};
 
-use super::{bg_memo, kv_tip, opt, panel_memo, ui, Tip};
-use crate::overlay::ctx::{memo_step, use_overlay, OverlayCtx};
-use crate::overlay::frame::OvlBg;
-
-/// 原样战棋数据 `bg` 的一个字段：借用上比较（[`memo_step`]），没变不克隆、不通知；没有 `bg` 或该字段
-/// 缺省时返回 None，只在对应字段变化时克隆新值。
-fn bg_field<T>(ctx: OverlayCtx, pick: fn(&OvlBg) -> Option<&T>) -> Memo<Option<T>>
-where
-    T: Clone + PartialEq + Send + Sync + 'static,
-{
-    Memo::new_owning(move |prev| {
-        ctx.frame
-            .bg
-            .with(|b| memo_step(prev, b.as_ref().and_then(pick)))
-    })
-}
-
-/// 环境区字段的独立记忆，同 [`bg_field`] 先借用比较，再决定是否克隆并通知。
-fn env_field<T>(ctx: OverlayCtx, pick: fn(&BgEnvVM) -> Option<&T>) -> Memo<Option<T>>
-where
-    T: Clone + PartialEq + Send + Sync + 'static,
-{
-    Memo::new_owning(move |prev| {
-        ctx.frame.bg_panel.with(|p| {
-            let env = p.as_ref().and_then(|p| p.env.as_ref());
-            memo_step(prev, env.and_then(pick))
-        })
-    })
-}
-
-/// `.bg-env`：宿主判定环境区该出（异常 / 饰品 / 部落 / 三连 / 血线 / 商店 / MMR 任一有数据）时才建。
-#[component]
-pub(super) fn EnvRow() -> impl IntoView {
-    let ctx = use_overlay();
-    let present = panel_memo(ctx, |p| p.env.is_some());
-    move || present.get().then(|| env_block(ctx))
-}
-
-/// 环境区按异常 → 我方饰品 → 部落 → 差一张三连 → 商店 → 对手 MMR 的顺序排列。
-fn env_block(ctx: OverlayCtx) -> impl IntoView {
-    let tr = ctx.tr;
-    // 各行字段借用上比较；饰品 / 三连两行的外壳（标签、说明）只随「有没有」翻转重建，名单变了只重建 chip
-    let anomaly = bg_field(ctx, |bg| bg.anomaly.as_ref());
-    let trinkets = bg_field(ctx, |bg| bg.my_trinkets.as_ref());
-    let trinkets_on = bg_memo(ctx, |bg| {
-        bg.my_trinkets.as_ref().is_some_and(|l| !l.is_empty())
-    });
-    let triples = bg_field(ctx, |bg| bg.triples_near.as_ref());
-    let triples_on = bg_memo(ctx, |bg| {
-        bg.triples_near.as_ref().is_some_and(|l| !l.is_empty())
-    });
-    let tribes = env_field(ctx, |e| e.tribes.as_ref());
-    let shop = env_field(ctx, |e| Some(&e.shop));
-    let mmr = env_field(ctx, |e| e.opp_mmr.as_ref());
-    view! {
-        <div class="bg-env">
-            {move || {
-                anomaly
-                    .get()
-                    .map(|a| {
-                        view! {
-                            <div class="bg-chip bg-env-anomaly" data-card-id=a.card_id>
-                                <span class="bg-env-label">{tr.get("bg.anomaly")}</span>
-                                <span class="name">{a.name}</span>
-                            </div>
-                        }
-                    })
-            }}
-            {move || {
-                trinkets_on
-                    .get()
-                    .then(|| {
-                        view! {
-                            <div class="bg-chip bg-env-trinkets">
-                                <span class="bg-env-label">{tr.get("bg.trinkets")}</span>
-                                {move || ref_chips(trinkets.get().unwrap_or_default())}
-                            </div>
-                        }
-                    })
-            }}
-            {move || tribes.get().map(|t| tribes_row(ctx, &t))}
-            {move || {
-                triples_on
-                    .get()
-                    .then(|| {
-                        let hint = opt(tr.get("bg.tripleNearHint"));
-                        view! {
-                            <div class="bg-chip bg-env-triples" data-tip=hint.clone() title=hint.clone()>
-                                <span class="bg-env-label" data-tip=hint.clone() title=hint.clone()>
-                                    {tr.get("bg.tripleNear")}
-                                </span>
-                                {move || ref_chips(triples.get().unwrap_or_default())}
-                            </div>
-                        }
-                    })
-            }}
-            {move || {
-                let list = shop.get().unwrap_or_default();
-                (!list.is_empty()).then(|| shop_row(ctx, list))
-            }}
-            {move || {
-                mmr.get()
-                    .map(|m| {
-                        // 宿主给出的对手分数文案作为可折行纯文本；匹配置信度的措辞也由宿主决定。
-                        view! { <div class="bg-chip bg-env-races bg-env-text">{ui(ctx, &m)}</div> }
-                    })
-            }}
-        </div>
-    }
-}
-
-/// 饰品、三连等名字 chip：`data-card-id` 支持联动描边，非空名字同时写入提示属性。
-fn ref_chips(list: Vec<BgCardRefVM>) -> impl IntoView {
-    list.into_iter()
-        .map(|c| {
-            let tip = opt(c.name.clone());
-            view! {
-                <span class="bg-env-trinket" data-card-id=c.card_id data-tip=tip.clone() title=tip>
-                    {c.name}
-                </span>
-            }
-            .into_any()
-        })
-        .collect_view()
-}
-
-/// 部落条（宿主 `tribesForDisplay` 口径）：推导口径挂 `.approx`，标签与整行都挂说明。
-fn tribes_row(ctx: OverlayCtx, t: &BgTribesVM) -> impl IntoView {
-    let tip = t.tip.as_ref().and_then(|x| opt(ui(ctx, x)));
-    let class = if t.approx {
-        "bg-chip bg-env-races bg-env-tribes approx"
-    } else {
-        "bg-chip bg-env-races bg-env-tribes"
-    };
-    let chips = t
-        .races
-        .iter()
-        .map(|c| view! { <span class="bg-env-race-chip">{ui(ctx, &c.text)}</span> }.into_any())
-        .collect_view();
-    view! {
-        <div class=class data-tip=tip.clone() title=tip.clone()>
-            <span class="bg-env-label" data-tip=tip.clone() title=tip.clone()>
-                {ui(ctx, &t.label)}
-            </span>
-            {chips}
-        </div>
-    }
-}
+use super::{apply_tip, kv_tip, opt, ui};
+use crate::overlay::ctx::{use_overlay, OverlayCtx};
+use crate::overlay::dom::{dom_el, dom_text, dom_tip, sync_attr, sync_text, SVG_NS};
 
 /// 商店 chip 以 `bg-env-trinket` 为基础类，补三连时加 `want`，命中置顶时加 `pinned`。
 const fn shop_chip_class(want: bool, pinned: bool) -> &'static str {
@@ -168,120 +19,260 @@ const fn shop_chip_class(want: bool, pinned: bool) -> &'static str {
     }
 }
 
-/// 商店一行（与 `bg.shop` 逐下标对齐的宿主 chip）。
-fn shop_row(ctx: OverlayCtx, list: Vec<BgShopChipVM>) -> impl IntoView {
-    let chips = list
-        .into_iter()
-        .map(|c| {
-            let tip = c.tip.as_ref().and_then(|t| opt(ui(ctx, t)));
-            view! {
-                <span
-                    class=shop_chip_class(c.want, c.pin.is_some() || c.golden == Some(true))
-                    class:suggested=c.suggested == Some(true)
-                    data-card-id=c.card_id
-                    data-tip=tip.clone()
-                    title=tip
-                >
-                    {c.name}
-                </span>
-            }
-            .into_any()
-        })
-        .collect_view();
-    view! {
-        <div class="bg-chip bg-env-triples">
-            <span class="bg-env-label">{ctx.tr.get("bg.shop")}</span>
-            {chips}
-        </div>
+#[inline(never)]
+fn append_ref_chips(doc: &Document, parent: &Element, list: &[BgCardRefVM]) {
+    for c in list {
+        let Some(sp) = dom_text(doc, "span", "bg-env-trinket", &c.name) else {
+            continue;
+        };
+        if !c.card_id.is_empty() {
+            let _ = sp.set_attribute("data-card-id", &c.card_id);
+        }
+        dom_tip(&sp, opt(c.name.clone()).as_deref());
+        let _ = parent.append_child(&sp);
     }
+}
+
+#[inline(never)]
+fn append_tribes_row(doc: &Document, parent: &Element, ctx: OverlayCtx, t: &BgTribesVM) {
+    let tip = t.tip.as_ref().and_then(|x| opt(ui(ctx, x)));
+    let cls = if t.approx {
+        "bg-chip bg-env-races bg-env-tribes approx"
+    } else {
+        "bg-chip bg-env-races bg-env-tribes"
+    };
+    let Some(row) = dom_el(doc, "div", cls) else {
+        return;
+    };
+    dom_tip(&row, tip.as_deref());
+    if let Some(lbl) = dom_text(doc, "span", "bg-env-label", &ui(ctx, &t.label)) {
+        dom_tip(&lbl, tip.as_deref());
+        let _ = row.append_child(&lbl);
+    }
+    for c in &t.races {
+        if let Some(sp) = dom_text(doc, "span", "bg-env-race-chip", &ui(ctx, &c.text)) {
+            let _ = row.append_child(&sp);
+        }
+    }
+    let _ = parent.append_child(&row);
+}
+
+#[inline(never)]
+fn append_shop_row(doc: &Document, parent: &Element, ctx: OverlayCtx, list: &[BgShopChipVM]) {
+    let Some(row) = dom_el(doc, "div", "bg-chip bg-env-triples") else {
+        return;
+    };
+    if let Some(lbl) = dom_text(doc, "span", "bg-env-label", &ctx.tr.get("bg.shop")) {
+        let _ = row.append_child(&lbl);
+    }
+    for c in list {
+        let base = shop_chip_class(c.want, c.pin.is_some() || c.golden == Some(true));
+        let cls = if c.suggested == Some(true) {
+            format!("{base} suggested")
+        } else {
+            base.to_owned()
+        };
+        let Some(sp) = dom_text(doc, "span", &cls, &c.name) else {
+            continue;
+        };
+        if !c.card_id.is_empty() {
+            let _ = sp.set_attribute("data-card-id", &c.card_id);
+        }
+        let tip = c.tip.as_ref().and_then(|t| opt(ui(ctx, t)));
+        dom_tip(&sp, tip.as_deref());
+        let _ = row.append_child(&sp);
+    }
+    let _ = parent.append_child(&row);
+}
+
+#[inline(never)]
+fn render_env(host: &Element, ctx: OverlayCtx, env: Option<&BgEnvVM>) {
+    host.set_text_content(None);
+    let Some(env) = env else { return };
+    let Some(doc) = host.owner_document() else {
+        return;
+    };
+    let Some(root) = dom_el(&doc, "div", "bg-env") else {
+        return;
+    };
+    let tr = ctx.tr;
+    ctx.frame.bg.with(|bg| {
+        if let Some(bg) = bg.as_ref() {
+            if let Some(a) = bg.anomaly.as_ref() {
+                if let Some(row) = dom_el(&doc, "div", "bg-chip bg-env-anomaly") {
+                    if !a.card_id.is_empty() {
+                        let _ = row.set_attribute("data-card-id", &a.card_id);
+                    }
+                    if let Some(lbl) = dom_text(&doc, "span", "bg-env-label", &tr.get("bg.anomaly"))
+                    {
+                        let _ = row.append_child(&lbl);
+                    }
+                    if let Some(nm) = dom_text(&doc, "span", "name", &a.name) {
+                        let _ = row.append_child(&nm);
+                    }
+                    let _ = root.append_child(&row);
+                }
+            }
+            if let Some(list) = bg.my_trinkets.as_ref().filter(|l| !l.is_empty()) {
+                if let Some(row) = dom_el(&doc, "div", "bg-chip bg-env-trinkets") {
+                    if let Some(lbl) =
+                        dom_text(&doc, "span", "bg-env-label", &tr.get("bg.trinkets"))
+                    {
+                        let _ = row.append_child(&lbl);
+                    }
+                    append_ref_chips(&doc, &row, list);
+                    let _ = root.append_child(&row);
+                }
+            }
+        }
+    });
+    if let Some(t) = env.tribes.as_ref() {
+        append_tribes_row(&doc, &root, ctx, t);
+    }
+    ctx.frame.bg.with(|bg| {
+        if let Some(list) = bg
+            .as_ref()
+            .and_then(|b| b.triples_near.as_ref())
+            .filter(|l| !l.is_empty())
+        {
+            if let Some(row) = dom_el(&doc, "div", "bg-chip bg-env-triples") {
+                let hint = opt(tr.get("bg.tripleNearHint"));
+                dom_tip(&row, hint.as_deref());
+                if let Some(lbl) = dom_text(&doc, "span", "bg-env-label", &tr.get("bg.tripleNear"))
+                {
+                    dom_tip(&lbl, hint.as_deref());
+                    let _ = row.append_child(&lbl);
+                }
+                append_ref_chips(&doc, &row, list);
+                let _ = root.append_child(&row);
+            }
+        }
+    });
+    if !env.shop.is_empty() {
+        append_shop_row(&doc, &root, ctx, &env.shop);
+    }
+    if let Some(m) = env.opp_mmr.as_ref() {
+        if let Some(row) = dom_text(&doc, "div", "bg-chip bg-env-races bg-env-text", &ui(ctx, m)) {
+            let _ = root.append_child(&row);
+        }
+    }
+    let _ = host.append_child(&root);
+}
+
+/// `.bg-env`：宿主判定环境区该出时才建。
+#[component]
+pub(super) fn EnvRow() -> AnyView {
+    let ctx = use_overlay();
+    let host = NodeRef::<leptos::html::Div>::new();
+    crate::state::fx(move |_| {
+        let _dict = ctx.tr.tracked();
+        let Some(el) = host.get() else { return };
+        let host_el: &Element = el.as_ref();
+        ctx.frame.bg_panel.with(|p| {
+            render_env(host_el, ctx, p.as_ref().and_then(|p| p.env.as_ref()));
+        });
+    });
+    view! { <div style="display:contents" node_ref=host></div> }.into_any()
 }
 
 /* ───────────────────────── 生命曲线 ───────────────────────── */
 
-/// 生命曲线行 `.bg-hp-curve`（我方 / 对手两条折线 + 两色图例 + 最近 8 回合键值表）。紧跟在 `.bg-env` 之后。
-///
-/// 行的结构只看「有没有曲线、有没有对手线」：数值变化原位改 `points` / 图例文本 / 提示属性，不重建行
-/// 或英雄列表。
-#[component]
-pub(super) fn HpCurveRow() -> impl IntoView {
-    let ctx = use_overlay();
-    let curve = panel_memo(ctx, |p| p.hp_curve.clone());
-    let shape = Memo::new(move |_| curve.with(|c| c.as_ref().map(|c| c.opp_points.is_some())));
-    let tip = Memo::new(move |_| {
-        curve.with(|c| c.as_ref().map(|c| kv_tip(ctx, &c.tip)).unwrap_or_default())
-    });
-    move || {
-        shape
-            .get()
-            .map(|has_opp| hp_curve_row(ctx, curve, tip, has_opp))
+#[inline(never)]
+fn render_hp_curve(host: &Element, ctx: OverlayCtx, curve: Option<&BgHpCurveVM>) {
+    let Some(c) = curve else {
+        host.set_text_content(None);
+        return;
+    };
+    let Some(doc) = host.owner_document() else {
+        return;
+    };
+    let has_opp = c.opp_points.is_some();
+    let existing = host.first_element_child();
+    let same_shape = existing
+        .as_ref()
+        .is_some_and(|el| el.has_attribute("data-has-opp") == has_opp);
+    let root = if same_shape {
+        existing.unwrap_or_else(|| unreachable!())
+    } else {
+        host.set_text_content(None);
+        let Some(r) = dom_el(&doc, "div", "bg-hp-curve") else {
+            return;
+        };
+        if has_opp {
+            let _ = r.set_attribute("data-has-opp", "1");
+        }
+        if let Ok(svg) = doc.create_element_ns(Some(SVG_NS), "svg") {
+            let _ = svg.set_attribute("class", "bg-hp-plot");
+            let _ = svg.set_attribute("viewBox", "0 0 100 28");
+            let _ = svg.set_attribute("preserveAspectRatio", "none");
+            let _ = svg.set_attribute("aria-hidden", "true");
+            if has_opp {
+                if let Ok(p) = doc.create_element_ns(Some(SVG_NS), "polyline") {
+                    let _ = p.set_attribute("class", "opp");
+                    let _ = svg.append_child(&p);
+                }
+            }
+            if let Ok(p) = doc.create_element_ns(Some(SVG_NS), "polyline") {
+                let _ = p.set_attribute("class", "me");
+                let _ = svg.append_child(&p);
+            }
+            let _ = r.append_child(&svg);
+        }
+        if let Some(leg) = dom_el(&doc, "div", "bg-hp-legend") {
+            for (cls, on) in [("bg-hp-key k-me", true), ("bg-hp-key k-opp", has_opp)] {
+                if !on {
+                    continue;
+                }
+                if let Some(key) = dom_el(&doc, "span", cls) {
+                    if let Some(ic) = dom_el(&doc, "i", "") {
+                        let _ = ic.set_attribute("aria-hidden", "true");
+                        let _ = key.append_child(&ic);
+                    }
+                    if let Some(sp) = dom_el(&doc, "span", "") {
+                        let _ = key.append_child(&sp);
+                    }
+                    let _ = leg.append_child(&key);
+                }
+            }
+            let _ = r.append_child(&leg);
+        }
+        let _ = host.append_child(&r);
+        r
+    };
+    let tip = kv_tip(ctx, &c.tip);
+    apply_tip(&root, &tip);
+    if let Some(me) = root.query_selector("polyline.me").ok().flatten() {
+        sync_attr(&me, "points", Some(&c.mine_points));
+    }
+    if let Some(opp_pts) = c.opp_points.as_deref() {
+        if let Some(opp) = root.query_selector("polyline.opp").ok().flatten() {
+            sync_attr(&opp, "points", Some(opp_pts));
+        }
+    }
+    if let Some(sp) = root.query_selector(".k-me > span").ok().flatten() {
+        sync_text(&sp, &ui(ctx, &c.mine_legend));
+    }
+    if let Some(opp_leg) = c.opp_legend.as_ref() {
+        if let Some(sp) = root.query_selector(".k-opp > span").ok().flatten() {
+            sync_text(&sp, &ui(ctx, opp_leg));
+        }
     }
 }
 
-fn hp_curve_row(
-    ctx: OverlayCtx,
-    curve: Memo<Option<BgHpCurveVM>>,
-    tip: Memo<Tip>,
-    has_opp: bool,
-) -> impl IntoView {
-    let mine_points = move || {
-        curve.with(|c| {
-            c.as_ref()
-                .map(|c| c.mine_points.clone())
-                .unwrap_or_default()
-        })
-    };
-    let opp_points = move || {
-        curve.with(|c| {
-            c.as_ref()
-                .and_then(|c| c.opp_points.clone())
-                .unwrap_or_default()
-        })
-    };
-    let mine_legend = move || {
-        curve.with(|c| {
-            c.as_ref()
-                .map(|c| ui(ctx, &c.mine_legend))
-                .unwrap_or_default()
-        })
-    };
-    let opp_legend = move || {
-        curve.with(|c| {
-            c.as_ref()
-                .and_then(|c| c.opp_legend.as_ref())
-                .map(|t| ui(ctx, t))
-                .unwrap_or_default()
-        })
-    };
-    // 先画对手线、后画我方线，交叉处我方线位于上层。
-    let opp_line = has_opp.then(|| view! { <polyline class="opp" points=opp_points></polyline> });
-    let opp_key = has_opp.then(|| {
-        view! {
-            <span class="bg-hp-key k-opp">
-                <i aria-hidden="true"></i>
-                <span>{opp_legend}</span>
-            </span>
-        }
+/// 生命曲线行 `.bg-hp-curve`：原位更新折线与图例文本。
+#[component]
+pub(super) fn HpCurveRow() -> AnyView {
+    let ctx = use_overlay();
+    let host = NodeRef::<leptos::html::Div>::new();
+    crate::state::fx(move |_| {
+        let _dict = ctx.tr.tracked();
+        let Some(el) = host.get() else { return };
+        let host_el: &Element = el.as_ref();
+        ctx.frame.bg_panel.with(|p| {
+            render_hp_curve(host_el, ctx, p.as_ref().and_then(|p| p.hp_curve.as_ref()));
+        });
     });
-    view! {
-        <div
-            class="bg-hp-curve"
-            data-tip-kv=move || tip.with(|t| t.kv.clone())
-            data-tip-title=move || tip.with(|t| t.kv_title.clone())
-            title=move || tip.with(|t| t.title.clone())
-        >
-            <svg class="bg-hp-plot" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true">
-                {opp_line}
-                <polyline class="me" points=mine_points></polyline>
-            </svg>
-            <div class="bg-hp-legend">
-                <span class="bg-hp-key k-me">
-                    <i aria-hidden="true"></i>
-                    <span>{mine_legend}</span>
-                </span>
-                {opp_key}
-            </div>
-        </div>
-    }
+    view! { <div style="display:contents" node_ref=host></div> }.into_any()
 }
 
 #[cfg(test)]

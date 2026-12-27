@@ -167,160 +167,160 @@ fn waiting_model(tr: Tr, phase: OverlayPhase, i: &WaitingInputs<'_>) -> WaitingM
     }
 }
 
+fn make_svg_icon(doc: &web_sys::Document, href: &str) -> Option<web_sys::Element> {
+    super::super::dom::dom_svg_use(doc, "ic", href)
+}
+
+#[inline(never)]
+fn render_waiting_dom(el: &web_sys::Element, tr: Tr, m: &WaitingModel) {
+    let Some(sig) = m.sig.as_deref() else {
+        el.set_class_name("waiting-card hidden");
+        let _ = el.remove_attribute("data-sig");
+        return;
+    };
+    el.set_class_name("waiting-card");
+    if el.get_attribute("data-sig").as_deref() == Some(sig) {
+        return;
+    }
+    let _ = el.set_attribute("data-sig", sig);
+    let Some(doc) = crate::bridge::document() else {
+        return;
+    };
+    el.set_text_content(None);
+    if let Ok(head) = doc.create_element("div") {
+        head.set_class_name("head");
+        let icon = if m.nodeck { "#i-deck" } else { "#i-hourglass" };
+        if let Some(svg) = make_svg_icon(&doc, icon) {
+            let _ = head.append_child(&svg);
+        }
+        if let Ok(t) = doc.create_element("span") {
+            t.set_class_name("t");
+            t.set_text_content(Some(&m.title));
+            let _ = head.append_child(&t);
+        }
+        let _ = el.append_child(&head);
+    }
+    if let Ok(state_el) = doc.create_element("div") {
+        if let Some(ref s) = m.state {
+            state_el.set_class_name(if s.warn { "state warn" } else { "state" });
+            match &s.tip {
+                StateTip::Kv { json, native } => {
+                    let _ = state_el.set_attribute("data-tip-kv", json);
+                    crate::tip::set_native_title(&state_el, Some(native));
+                }
+                StateTip::Plain(text) => {
+                    let _ = state_el.set_attribute("data-tip", text);
+                    crate::tip::set_native_title(&state_el, Some(text));
+                }
+            }
+            if let Some(svg) = make_svg_icon(&doc, &format!("#{}", s.icon)) {
+                let _ = state_el.append_child(&svg);
+            }
+            if let Ok(sp) = doc.create_element("span") {
+                sp.set_text_content(Some(&s.text));
+                let _ = state_el.append_child(&sp);
+            }
+        } else {
+            state_el.set_class_name("state");
+        }
+        let _ = el.append_child(&state_el);
+    }
+    if let Ok(coach_el) = doc.create_element("div") {
+        coach_el.set_class_name("coach");
+        for line in &m.coach {
+            if let Ok(d) = doc.create_element("div") {
+                d.set_text_content(Some(line));
+                let _ = coach_el.append_child(&d);
+            }
+        }
+        let _ = el.append_child(&coach_el);
+    }
+    if let Ok(btn_row) = doc.create_element("div") {
+        btn_row.set_class_name("btn-row");
+        if let Some(b) = m.button {
+            if let Ok(btn) = doc.create_element("button") {
+                let _ = btn.set_attribute("type", "button");
+                btn.set_class_name("btn");
+                let _ = btn.set_attribute("data-wait-tab", b.tab);
+                if let Some(svg) = make_svg_icon(&doc, b.icon) {
+                    let _ = btn.append_child(&svg);
+                }
+                if let Ok(sp) = doc.create_element("span") {
+                    sp.set_text_content(Some(&tr.get(b.label_key)));
+                    let _ = btn.append_child(&sp);
+                }
+                let _ = btn_row.append_child(&btn);
+            }
+        }
+        let _ = el.append_child(&btn_row);
+    }
+}
+
 /// `#deck-waiting`（`#deck-body` 首位的常驻节点）。
 #[component]
 pub(super) fn WaitingCard(env: DeckEnv) -> impl IntoView {
     let ctx = env.ctx;
     let tr = ctx.tr;
-    let phase = Memo::new(move |_| {
-        ctx.frame.overlay.with(|o| {
+    let card_ref = NodeRef::<leptos::html::Div>::new();
+    let on_click = move |ev: web_sys::MouseEvent| {
+        use wasm_bindgen::JsCast;
+        let Some(tab) = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+            .and_then(|el| el.closest("[data-wait-tab]").ok().flatten())
+            .and_then(|btn| btn.get_attribute("data-wait-tab"))
+        else {
+            return;
+        };
+        ev.stop_propagation();
+        focus_main(&tab, None);
+    };
+    crate::state::fx(move |_| {
+        let phase = ctx.frame.overlay.with(|o| {
             o.as_ref().and_then(|o| match ctx.solo {
                 None => o.phase,
                 Some(PanelName::Deck) => o.solo.deck_phase,
                 Some(_) => None,
             })
-        })
-    });
-    let model = Memo::new_owning(move |prev: Option<WaitingModel>| {
-        let Some(p) = phase.get() else {
-            // 无阶段：只摘签名（卡片 `.hidden`），内容停在上一次
-            let mut kept = prev.unwrap_or_default();
-            let changed = kept.sig.take().is_some();
-            return (kept, changed);
-        };
-        let (running, scene) = ctx.frame.hs.with(|hs| {
-            hs.as_ref().map_or((false, String::new()), |hs| {
-                (hs.process_running, hs.scene.clone().unwrap_or_default())
-            })
         });
-        let (hints_seen, hotkey) = ctx.frame.settings.with(|s| {
-            s.as_ref().map_or((0, String::new()), |s| {
-                (
-                    s.overlay_hints_seen,
-                    s.hotkey_toggle_overlay.trim().to_owned(),
+        let model = if let Some(p) = phase {
+            let (running, scene) = ctx.frame.hs.with(|hs| {
+                hs.as_ref().map_or((false, String::new()), |hs| {
+                    (hs.process_running, hs.scene.clone().unwrap_or_default())
+                })
+            });
+            let (hints_seen, hotkey) = ctx.frame.settings.with(|s| {
+                s.as_ref().map_or((0, String::new()), |s| {
+                    (
+                        s.overlay_hints_seen,
+                        s.hotkey_toggle_overlay.trim().to_owned(),
+                    )
+                })
+            });
+            let lib_has = p == OverlayPhase::NoDeck && deck_lib_has_decks();
+            ctx.frame.lang.with(|lang| {
+                waiting_model(
+                    tr,
+                    p,
+                    &WaitingInputs {
+                        lang,
+                        running,
+                        scene: &scene,
+                        coach: coach_visible(hints_seen),
+                        hotkey: &hotkey,
+                        lib_has,
+                    },
                 )
             })
-        });
-        let lib_has = p == OverlayPhase::NoDeck && deck_lib_has_decks();
-        let next = ctx.frame.lang.with(|lang| {
-            waiting_model(
-                tr,
-                p,
-                &WaitingInputs {
-                    lang,
-                    running,
-                    scene: &scene,
-                    coach: coach_visible(hints_seen),
-                    hotkey: &hotkey,
-                    lib_has,
-                },
-            )
-        });
-        let changed = prev.as_ref() != Some(&next);
-        (next, changed)
+        } else {
+            WaitingModel::default()
+        };
+        if let Some(el) = card_ref.get() {
+            let el: web_sys::Element = el.into();
+            render_waiting_dom(&el, tr, &model);
+        }
     });
-
-    let class = move || {
-        if model.with(|m| m.sig.is_some()) {
-            "waiting-card"
-        } else {
-            "waiting-card hidden"
-        }
-    };
-    let sig = move || model.with(|m| m.sig.clone());
-    let head_icon = move || {
-        if model.with(|m| m.nodeck) {
-            "#i-deck"
-        } else {
-            "#i-hourglass"
-        }
-    };
-    let title = move || model.with(|m| m.title.clone());
-    let state = Memo::new(move |_| model.with(|m| m.state.clone()));
-    let state_class = move || {
-        if state.with(|s| s.as_ref().is_some_and(|s| s.warn)) {
-            "state warn"
-        } else {
-            "state"
-        }
-    };
-    let state_kv = move || {
-        state.with(|s| match s.as_ref().map(|s| &s.tip) {
-            Some(StateTip::Kv { json, .. }) => Some(json.clone()),
-            _ => None,
-        })
-    };
-    let state_tip = move || {
-        state.with(|s| match s.as_ref().map(|s| &s.tip) {
-            Some(StateTip::Plain(text)) => Some(text.clone()),
-            _ => None,
-        })
-    };
-    let state_title = move || {
-        state.with(|s| {
-            s.as_ref().map(|s| match &s.tip {
-                StateTip::Kv { native, .. } => native.clone(),
-                StateTip::Plain(text) => text.clone(),
-            })
-        })
-    };
-    let state_body = move || {
-        state.with(|s| {
-            s.as_ref().map(|s| {
-                let text = s.text.clone();
-                view! {
-                    <svg class="ic" aria-hidden="true">
-                        <use href=format!("#{}", s.icon)></use>
-                    </svg>
-                    <span>{text}</span>
-                }
-            })
-        })
-    };
-    let coach = move || {
-        model.with(|m| {
-            m.coach
-                .iter()
-                .map(|line| view! { <div>{line.clone()}</div> }.into_any())
-                .collect_view()
-        })
-    };
-    let button = Memo::new(move |_| model.with(|m| m.button));
-    let button_view = move || {
-        button.get().map(|b| {
-            view! {
-                <button
-                    type="button"
-                    class="btn"
-                    on:click=move |ev| {
-                        ev.stop_propagation();
-                        focus_main(b.tab, None);
-                    }
-                >
-                    <svg class="ic" aria-hidden="true">
-                        <use href=b.icon></use>
-                    </svg>
-                    <span>{tr.t(b.label_key)}</span>
-                </button>
-            }
-        })
-    };
-
-    view! {
-        <div class=class id="deck-waiting" data-sig=sig>
-            <div class="head">
-                <svg class="ic" aria-hidden="true">
-                    <use href=head_icon></use>
-                </svg>
-                <span class="t">{title}</span>
-            </div>
-            <div class=state_class data-tip-kv=state_kv data-tip=state_tip title=state_title>
-                {state_body}
-            </div>
-            <div class="coach">{coach}</div>
-            <div class="btn-row">{button_view}</div>
-        </div>
-    }
+    view! { <div class="waiting-card hidden" id="deck-waiting" node_ref=card_ref on:click=on_click></div> }
 }
 
 #[cfg(test)]

@@ -10,10 +10,12 @@
 //! 主列表带 data-deck-main=1，衍生行带 data-deck-gained=1；组件属性透传到行根，内联
 //! `order` 照 `DECK_ORDER`。
 
-use hm_contract::deck_panel::{CardMetaVM, MetaNoteKind, MetaNotesVM};
+use hm_contract::deck_panel::{CardMetaVM, DeckLiveCostVM, MetaNoteKind, MetaNotesVM};
 use hm_contract::overlay::spare_fold_key;
 use hm_contract::types::{CardVM, CreatedCardVM, SideboardGroupVM};
 use leptos::prelude::*;
+
+use crate::state::AnyMemo as Memo;
 
 use super::super::ctx::{
     overlay_card_row, overlay_card_row_at, overlay_row_style, premium_u8, row_style, times,
@@ -100,6 +102,7 @@ fn same_but_odds(a: &CardVM, b: &CardVM) -> bool {
         hidden,
         depleted,
         condition_met,
+        dredged,
     } = a;
     *card_id == b.card_id
         && *dbf_id == b.dbf_id
@@ -114,6 +117,7 @@ fn same_but_odds(a: &CardVM, b: &CardVM) -> bool {
         && *hidden == b.hidden
         && *depleted == b.depleted
         && *condition_met == b.condition_met
+        && *dredged == b.dredged
 }
 
 /// 行体 Memo 的一步（s3-rows）：只有概率变了时留原值、不通知（留下的那份 `draw_odds` 是旧的，行体不读它）；其余照
@@ -136,6 +140,8 @@ pub(super) struct RowFlags {
     pub odds: bool,
     /// `DeckVM.metaNotes`：胜率行的来源注记
     pub notes: Option<MetaNotesVM>,
+    /// `DeckPanelVM.liveCosts`：我方牌库内单卡的实时费用修正
+    pub live_costs: Vec<DeckLiveCostVM>,
 }
 
 impl RowFlags {
@@ -144,6 +150,7 @@ impl RowFlags {
             tainted: deck.model_tainted == Some(true),
             odds: deck.odds_column == Some(true),
             notes: deck.meta_notes.clone(),
+            live_costs: Vec::new(),
         }
     }
 }
@@ -173,9 +180,34 @@ pub(super) fn main_row(tr: Tr, lang: &str, flags: &RowFlags, c: &CardVM) -> Main
         .as_ref()
         .filter(|_| flags.odds)
         .map(|m| meta_line(tr, lang, flags.notes.as_ref(), m));
+    let live_cost = (c.depleted != Some(true))
+        .then(|| flags.live_costs.iter().find(|lc| lc.card_id == c.card_id))
+        .flatten();
+    let (cost, cost_delta, tip_kv) = match live_cost {
+        Some(lc) if lc.cost != lc.base_cost => (
+            lc.cost,
+            if lc.cost < lc.base_cost { -1 } else { 1 },
+            vec![(
+                tr.get("overlay.previousPrintedCost"),
+                lc.base_cost.to_string(),
+            )],
+        ),
+        _ => (c.cost, 0, Vec::new()),
+    };
+    let mut marks: Vec<RowMark> = condition_mark(tr, lang, c.condition_met.as_ref())
+        .into_iter()
+        .collect();
+    if c.dredged == Some(true) {
+        marks.push(RowMark {
+            id: "i-dredge".to_owned(),
+            quality: None,
+            label: Some(tr.get("overlay.deckKnown.dredge")),
+        });
+    }
     MainRowModel {
         data: CardRowData {
-            cost: c.cost,
+            cost,
+            cost_delta,
             name: c.name.clone(),
             right: count_label(c.remaining, tainted),
             pct: flags.odds.then(String::new),
@@ -183,9 +215,9 @@ pub(super) fn main_row(tr: Tr, lang: &str, flags: &RowFlags, c: &CardVM) -> Main
             rarity: c.rarity.clone(),
             depleted: c.depleted == Some(true),
             premium: premium_u8(c.premium),
-            marks: condition_mark(tr, lang, c.condition_met.as_ref())
-                .into_iter()
-                .collect(),
+            marks,
+            tip_title: (!tip_kv.is_empty()).then(|| c.name.clone()),
+            tip_kv,
             // 原生 title 提示含联动与条件原因；data-tip 经 RowExtra 透传。
             tip: row_tip(&linked_tip, &condition_tip),
             ..CardRowData::default()
@@ -247,20 +279,30 @@ pub(super) fn spare_head(tr: Tr, g: &SideboardGroupVM) -> (String, String) {
     )
 }
 
-/// 衍生或洗入行：显示 ×count。
-pub(super) fn gained_row(c: &CreatedCardVM) -> CardRowData {
+/// 衍生或洗入行：显示 ×count，并挂载衍生星花标记对标 Firestone 卡条来源标识。
+pub(super) fn gained_row(tr: Tr, c: &CreatedCardVM) -> CardRowData {
     CardRowData {
         cost: c.cost,
         name: c.name.clone(),
         right: times(c.count),
         card_id: card_id_opt(&c.card_id),
+        marks: vec![RowMark {
+            id: "i-sparkle".to_owned(),
+            quality: None,
+            label: Some(tr.get("legend.mark.created")),
+        }],
         ..CardRowData::default()
     }
 }
 
 /* ───────────────────────── 视图 ───────────────────────── */
 
-fn main_row_view(m: MainRowModel, pct_ref: NodeRef<leptos::html::Div>) -> impl IntoView {
+#[inline(never)]
+fn main_row_view(
+    m: MainRowModel,
+    pct_ref: NodeRef<leptos::html::Div>,
+    nested_interactive: bool,
+) -> AnyView {
     let MainRowModel {
         data,
         linked_tip,
@@ -269,7 +311,10 @@ fn main_row_view(m: MainRowModel, pct_ref: NodeRef<leptos::html::Div>) -> impl I
     } = m;
     // 联动行追加 `.linked`（CSS 左缘 accent 线）。不走 `CardRowData.linked`——那条通道会在 marks 槽补 `i-link` 标记，
     // 卡组主列表联动行只加 linked 类，不另加标记。
-    let style = row_style(if linked_tip.is_some() { "linked" } else { "" });
+    let mut style = row_style(if linked_tip.is_some() { "linked" } else { "" });
+    if nested_interactive {
+        style.keyboard_focus = false;
+    }
     let tip = row_tip(&linked_tip, &condition_tip);
     overlay_card_row_at(
         data,
@@ -329,23 +374,27 @@ fn paint_pct(el: &web_sys::Element, last: &(String, String), now: &(String, Stri
     }
 }
 
-/// 主列表（DECK_ORDER.main = 0）：结构 Memo 是可见行在 `deck.cards` 里的下标，以它为键的 `<For>`——隐藏档里一张牌抽光
-/// 只卸那一行、回来只插那一行，其余行节点不动。
+/// 主列表（DECK_ORDER.main = 0）：按 `deck.cards` 槽位 `0..count` 稳定挂载，隐藏档里某张牌抽光时仅该槽位返回空视图卸除自身节点，
+/// 回来时仅该槽位恢复节点，其余行 DOM 节点保持原位不动（同时免去 `<For>` 单态化体积）。
 #[component]
-pub(super) fn MainRows(env: DeckEnv, keys: Memo<Vec<usize>>) -> impl IntoView {
+pub(super) fn MainRows(env: DeckEnv, count: Memo<usize>) -> impl IntoView {
     let DeckEnv { ctx, live, .. } = env;
     // 面板级行输入整个主列表一份（不是每行一份）
     let flags = follow(live, move || {
-        ctx.frame
-            .deck
-            .with(|d| d.as_ref().map(RowFlags::of).unwrap_or_default())
+        let live_costs = ctx
+            .frame
+            .deck_panel
+            .with(|p| p.as_ref().map(|p| p.live_costs.clone()).unwrap_or_default());
+        ctx.frame.deck.with(|d| {
+            let mut f = d.as_ref().map(RowFlags::of).unwrap_or_default();
+            f.live_costs = live_costs;
+            f
+        })
     });
-    view! {
-        <For
-            each=move || keys.get()
-            key=|src| *src
-            children=move |src| view! { <MainRow env=env flags=flags src=src/> }
-        />
+    move || {
+        (0..count.get())
+            .map(move |src| view! { <MainRow env=env flags=flags src=src/> }.into_any())
+            .collect::<Vec<AnyView>>()
     }
 }
 
@@ -361,21 +410,26 @@ fn MainRow(env: DeckEnv, flags: Memo<RowFlags>, src: usize) -> impl IntoView {
     let DeckEnv { ctx, live, .. } = env;
     let tr = ctx.tr;
     let card = follow_slice(env, move |d| d.cards.get(src));
-    let body = Memo::new_owning(move |prev| card.with(|c| body_step(prev, c.as_ref())));
-    // v2.2 备牌随牛头人 / 奇利亚斯原位悬浮或点击展开：若本行卡牌 id 拥有备牌组，直接挂在本行下方
+    let body = crate::state::memo_owning(move |prev| card.with(|c| body_step(prev, c.as_ref())));
+    // 备牌随牛头人 / 奇利亚斯等主人行内联展开：仅当本行卡牌 id 拥有备牌组时为 Some(gi)，其余行均为 None。
     let spare_gi = follow(live, move || {
         ctx.frame.deck.with(|d| {
             let d = d.as_ref()?;
             let cid = d.cards.get(src)?.card_id.as_str();
-            if cid.is_empty() {
-                return None;
-            }
-            d.sideboards.iter().position(|g| g.owner_card_id == cid)
+            (!cid.is_empty())
+                .then(|| d.sideboards.iter().position(|g| g.owner_card_id == cid))
+                .flatten()
         })
     });
     let row = follow(live, move || {
         ctx.frame.lang.with(|lang| {
-            body.with(|c| flags.with(|f| c.as_ref().map(|c| main_row(tr, lang, f, c))))
+            body.with(|c| {
+                flags.with(|f| {
+                    c.as_ref()
+                        .filter(|c| c.hidden != Some(true))
+                        .map(|c| main_row(tr, lang, f, c))
+                })
+            })
         })
     });
     let pct = follow(live, move || {
@@ -387,7 +441,7 @@ fn MainRow(env: DeckEnv, flags: Memo<RowFlags>, src: usize) -> impl IntoView {
         })
     });
     let pct_ref = NodeRef::<leptos::html::Div>::new();
-    Effect::new(
+    crate::state::fx(
         move |prev: Option<Option<(web_sys::Element, (String, String))>>| {
             let el: web_sys::Element = pct_ref.get()?.into();
             let now = pct.get();
@@ -396,90 +450,122 @@ fn MainRow(env: DeckEnv, flags: Memo<RowFlags>, src: usize) -> impl IntoView {
             Some((el, now))
         },
     );
-    let pinned = RwSignal::new(false);
-    let expanded = RwSignal::new(false);
-    move || {
-        // 订阅字典：CardRow 体内的品质名 / 卡名 tooltip 随换语言原位换新（组件体不跟踪信号）
-        let _dict = tr.tracked();
-        row.get().map(|mut m| match spare_gi.get() {
-            None => main_row_view(m, pct_ref).into_any(),
-            Some(gi) => {
-                let head = follow(live, move || {
-                    ctx.frame.deck.with(|d| {
-                        d.as_ref()
-                            .and_then(|d| d.sideboards.get(gi))
-                            .map(|g| spare_head(tr, g))
-                            .unwrap_or_default()
-                    })
-                });
-                let rows_n = follow(live, move || {
-                    ctx.frame.deck.with(|d| {
-                        d.as_ref()
-                            .and_then(|d| d.sideboards.get(gi))
-                            .map_or(0, |g| g.cards.len())
-                    })
-                });
-                // 备牌入口直接可见，在快速扫视 / 穿透锁定时也能识别。
-                m.data.source_chip = Some(format!("✦ {} {} ▾", tr.get("deck.sideboard"), rows_n.get()));
-                m.data.pct = None;
-                let owner_id = m.data.card_id.clone().unwrap_or_default();
-                let spare_attr = spare_fold_key(&owner_id);
-                let host_row = main_row_view(m, pct_ref);
-                let spare_rows = move || {
-                    (0..rows_n.get())
-                        .map(move |ri| view! { <SpareRow env=env gi=gi ri=ri/> }.into_any())
-                        .collect::<Vec<AnyView>>()
-                };
-                view! {
-                    <div
-                        class=move || if expanded.get() { "sideboard-host open" } else { "sideboard-host" }
-                        on:mouseenter=move |_| expanded.set(true)
-                        on:mouseleave=move |_| expanded.set(pinned.get_untracked())
-                        style:order="0"
-                    >
-                        <div
-                            class="sideboard-trigger"
-                            role="button"
-                            tabindex="0"
-                            aria-label=move || head.with(|h| format!("{} {}", h.0, h.1))
-                            aria-expanded=move || expanded.get().to_string()
-                            on:keydown=move |ev: leptos::ev::KeyboardEvent| {
-                                match ev.key().as_str() {
-                                    "Enter" | " " => {
-                                        ev.prevent_default();
-                                        ev.stop_propagation();
-                                        pinned.update(|v| *v = !*v);
-                                        expanded.set(pinned.get_untracked());
-                                    }
-                                    "Escape" => {
-                                        ev.prevent_default();
-                                        ev.stop_propagation();
-                                        pinned.set(false);
-                                        expanded.set(false);
-                                    },
-                                    _ => {}
-                                }
-                            }
-                            on:click=move |ev: leptos::ev::MouseEvent| {
-                                ev.stop_propagation();
-                                pinned.update(|v| *v = !*v);
-                                expanded.set(pinned.get_untracked());
-                            }
-                        >
-                            {host_row}
-                        </div>
-                        <div class="sideboard-drawer">
-                            <div class="sep sideboard-head" data-spare-key=spare_attr>
-                                <span class="sep-label">{move || head.with(|h| h.0.clone())}</span>
-                                <span class="sep-count">{move || head.with(|h| h.1.clone())}</span>
-                            </div>
-                            {spare_rows}
-                        </div>
-                    </div>
+    move || match spare_gi.get() {
+        None => view! {
+            {move || {
+                let _dict = tr.tracked();
+                row.get().map(|m| main_row_view(m, pct_ref, false))
+            }}
+        }
+        .into_any(),
+        Some(gi) => {
+            let cur_owner =
+                move || body.with(|c| c.as_ref().map(|c| c.card_id.clone()).unwrap_or_default());
+            let is_open = move || {
+                let id = cur_owner();
+                !id.is_empty()
+                    && ctx
+                        .ui
+                        .folds
+                        .with(|m| m.get(&format!("spareInline:{id}")) == Some(&false))
+            };
+            let head_pair = move || {
+                ctx.frame.deck.with(|d| {
+                    d.as_ref()
+                        .and_then(|d| d.sideboards.get(gi))
+                        .map(|g| spare_head(tr, g))
+                        .unwrap_or_default()
+                })
+            };
+            let count_len = move || {
+                ctx.frame.deck.with(|d| {
+                    d.as_ref()
+                        .and_then(|d| d.sideboards.get(gi))
+                        .map_or(0, |g| g.cards.len())
+                })
+            };
+            let host_row = move || {
+                let _dict = tr.tracked();
+                let count_n = count_len();
+                row.get().map(|mut m| {
+                    m.data.marks.push(RowMark {
+                        id: "i-layers".to_owned(),
+                        quality: None,
+                        label: Some(format!("{}: {}", tr.get("deck.sideboard"), count_n)),
+                    });
+                    main_row_view(m, pct_ref, true)
+                })
+            };
+            let spare_rows = move || {
+                (0..count_len())
+                    .map(move |ri| view! { <SpareRow env=env gi=gi ri=ri/> }.into_any())
+                    .collect::<Vec<AnyView>>()
+            };
+            let set_inline = move |toggle: bool| {
+                let id = body
+                    .with_untracked(|c| c.as_ref().map(|c| c.card_id.clone()).unwrap_or_default());
+                if !id.is_empty() {
+                    let key = format!("spareInline:{id}");
+                    let next_collapsed = if toggle {
+                        ctx.ui.folds.with_untracked(|m| m.get(&key) == Some(&false))
+                    } else {
+                        true
+                    };
+                    ctx.ui.set_collapsed(&key, next_collapsed);
+                    super::super::layout::request_refit(super::super::ctx::PanelName::Deck);
                 }
-                .into_any()
+            };
+            view! {
+                <div
+                    class=move || if is_open() { "sideboard-host open" } else { "sideboard-host" }
+                    style:display=move || row.with(Option::is_none).then_some("none")
+                    style:order="0"
+                >
+                    <div
+                        class="sideboard-trigger"
+                        role="button"
+                        tabindex="0"
+                        aria-label=move || {
+                            let h = head_pair();
+                            format!("{} {}", h.0, h.1)
+                        }
+                        aria-expanded=move || is_open().to_string()
+                        on:keydown=move |ev: leptos::ev::KeyboardEvent| {
+                            if ev.repeat() {
+                                return;
+                            }
+                            match ev.key().as_str() {
+                                "Enter" | " " => {
+                                    ev.prevent_default();
+                                    ev.stop_propagation();
+                                    set_inline(true);
+                                }
+                                "Escape" => {
+                                    ev.prevent_default();
+                                    ev.stop_propagation();
+                                    set_inline(false);
+                                }
+                                _ => {}
+                            }
+                        }
+                        on:click=move |ev: leptos::ev::MouseEvent| {
+                            ev.stop_propagation();
+                            set_inline(true);
+                        }
+                    >
+                        {host_row}
+                    </div>
+                    <div class="sideboard-drawer">
+                        <div class="sep sideboard-head" data-spare-key=move || spare_fold_key(&cur_owner())>
+                            <span class="sep-label">{move || head_pair().0}</span>
+                            <span class="sep-count">{move || head_pair().1}</span>
+                        </div>
+                        {spare_rows}
+                    </div>
+                </div>
             }
-        })
+            .into_any()
+        }
     }
 }
 
@@ -531,9 +617,9 @@ fn SpareBlock(env: DeckEnv, gi: usize, owner: String) -> impl IntoView {
     // 该组尚无独立钥匙时，按折叠族回落到 spare 基键。
     let collapsed = {
         let key = fold_key.clone();
-        Memo::new(move |_| ctx.ui.collapsed(&key))
+        crate::state::memo(move |_| ctx.ui.collapsed(&key))
     };
-    let shown_n = Memo::new(move |_| if collapsed.get() { 0 } else { rows_n.get() });
+    let shown_n = crate::state::memo(move |_| if collapsed.get() { 0 } else { rows_n.get() });
     move || {
         if attached.get() {
             return None;
@@ -564,11 +650,10 @@ fn SpareRow(env: DeckEnv, gi: usize, ri: usize) -> impl IntoView {
     let card = follow_slice(env, move |d| {
         d.sideboards.get(gi).and_then(|g| g.cards.get(ri))
     });
-    let row = Memo::new(move |_| card.with(|c| c.as_ref().map(spare_row)));
+    let row = crate::state::memo(move |_| card.with(|c| c.as_ref().map(spare_row)));
     move || {
         let _dict = tr.tracked();
-        row.get().map(|mut data| {
-            data.source_chip = Some(tr.get("deck.sideboard"));
+        row.get().map(|data| {
             overlay_card_row(
                 data,
                 overlay_row_style(),
@@ -581,60 +666,138 @@ fn SpareRow(env: DeckEnv, gi: usize, ri: usize) -> impl IntoView {
     }
 }
 
-/// 「获得 / 洗入」（DECK_ORDER.gained = 3）：普通档不出分节标题、行照留（衍生牌就在牌库里，底栏「牌库 N」算它们）；
-/// 专家档有衍生或未知牌时出 `.sep` 标题。未知身份的牌两档都是一条背面朝上的「×N」裸行。
-///
-/// 标题、衍生行与未知行分别更新：衍生行按下标键控，多洗入一张只插一行；标题与
-/// 未知行只在出没时建 / 卸，换语言只改标题文字。
+/// 纯整型抽中疫病/抽到施放牌的概率格式化（W-7：零浮点单步取整，仅当疫病张数 >= 剩余牌数时才显示 100%）。
+fn format_plague_odds(plague_count: i64, deck_remaining: i64) -> Option<String> {
+    if plague_count <= 0 || deck_remaining <= 0 {
+        return None;
+    }
+    if plague_count >= deck_remaining {
+        return Some("100%".to_owned());
+    }
+    let num = u128::try_from(plague_count).ok()?;
+    let den = u128::try_from(deck_remaining).ok()?;
+    let tenths = ((num.saturating_mul(1_000) + den / 2) / den).min(999) as u32;
+    Some(if tenths.is_multiple_of(10) {
+        format!("{}%", tenths / 10)
+    } else {
+        format!("{}.{}%", tenths / 10, tenths % 10)
+    })
+}
+
+/// 「获得 / 洗入」（DECK_ORDER.gained = 3）与「抽到时施放置顶」（order = -1）。
+/// 当 `overlayShowPlaguesOnTop` 开启时，所有 `CASTS_WHEN_DRAWN` 衍生牌（疫病 / 炸弹 / 残片等）浮至牌库顶部
+/// 并附带合并下一抽触发概率胶囊，同时从底部「洗入」分区去重。
 #[component]
 pub(super) fn Gained(env: DeckEnv, shape: Memo<GainedShape>) -> impl IntoView {
-    let tr = env.ctx.tr;
-    let head_on = Memo::new(move |_| shape.with(|s| s.expert && (s.created > 0 || s.unknown)));
-    let created = Memo::new(move |_| shape.with(|s| s.created));
-    let unknown = Memo::new(move |_| shape.with(|s| s.unknown));
+    let ctx = env.ctx;
+    let tr = ctx.tr;
+    let plagues_on_top = crate::state::memo(move |_| {
+        ctx.frame
+            .settings
+            .with(|s| s.as_ref().is_none_or(|x| x.overlay_show_plagues_on_top))
+    });
+    let top_plagues = follow(env.live, move || {
+        if !plagues_on_top.get() {
+            return (Vec::new(), 0_i64, 0_i64);
+        }
+        ctx.frame.deck.with(|d| {
+            let Some(d) = d.as_ref() else {
+                return (Vec::new(), 0, 0);
+            };
+            let list: Vec<CreatedCardVM> = d
+                .created_cards
+                .iter()
+                .filter(|c| c.casts_when_drawn == Some(true))
+                .cloned()
+                .collect();
+            let sum: i64 = list.iter().map(|c| c.count.max(0)).sum();
+            let denom = d.total_remaining.max(sum);
+            (list, sum, denom)
+        })
+    });
+    let regular_created = follow(env.live, move || {
+        let split_top = plagues_on_top.get();
+        ctx.frame.deck.with(|d| {
+            let Some(d) = d.as_ref() else {
+                return Vec::new();
+            };
+            d.created_cards
+                .iter()
+                .filter(|c| !(split_top && c.casts_when_drawn == Some(true)))
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+    });
+    let head_on = crate::state::memo(move |_| {
+        let has_regular = regular_created.with(|v| !v.is_empty());
+        shape.with(|s| s.expert && (has_regular || s.unknown))
+    });
+    let unknown = crate::state::memo(move |_| shape.with(|s| s.unknown));
     let head = move || {
-        head_on
-            .get()
-            .then(|| view! { <div class="sep" style:order="3">{tr.t("overlay.created")}</div> })
+        head_on.get().then(|| {
+            view! { <div class="sep" data-deck-gained-sep="1" style:order="3">{tr.t("overlay.created")}</div> }
+        })
+    };
+    let plagues_block = move || {
+        let _dict = tr.tracked();
+        top_plagues.with(|(list, sum, denom)| {
+            if list.is_empty() {
+                return None;
+            }
+            let odds = format_plague_odds(*sum, *denom);
+            let rows = list
+                .iter()
+                .map(|c| {
+                    overlay_card_row(
+                        gained_row(tr, c),
+                        row_style("plague-row"),
+                        RowExtra {
+                            flag: (crate::overlay::synergy::attrs::DECK_GAINED, Some("1")),
+                            tip: None,
+                            ..RowExtra::default()
+                        },
+                    )
+                })
+                .collect_view();
+            Some(view! {
+                <div class="plagues-top-block" data-plagues-top="1" style:order="-1">
+                    <div class="sep plagues-top-head">
+                        <span class="sep-label">{tr.get("overlay.plaguesOnTop")}</span>
+                        <span class="sep-count">{format!("×{sum}")}</span>
+                        {odds.map(|pct| {
+                            let lbl = tr.fmt("overlay.plaguesOdds", &[("pct", pct.as_str())]);
+                            view! { <span class="plagues-top-odds">{lbl}</span> }
+                        })}
+                    </div>
+                    {rows}
+                </div>
+            })
+        })
     };
     let unknown_row = move || unknown.get().then(|| view! { <UnknownRow env=env/> });
     view! {
+        {plagues_block}
         {head}
         {move || {
-            (0..created.get())
-                .map(move |i| view! { <GainedRow env=env ix=i/> }.into_any())
-                .collect::<Vec<AnyView>>()
+            let _dict = tr.tracked();
+            regular_created.with(|list| {
+                list.iter()
+                    .map(|c| {
+                        overlay_card_row(
+                            gained_row(tr, c),
+                            overlay_row_style(),
+                            RowExtra {
+                                flag: (crate::overlay::synergy::attrs::DECK_GAINED, Some("1")),
+                                order: "3",
+                                tip: None,
+                                ..RowExtra::default()
+                            },
+                        )
+                    })
+                    .collect_view()
+            })
         }}
         {unknown_row}
-    }
-}
-
-#[component]
-fn GainedRow(env: DeckEnv, ix: usize) -> impl IntoView {
-    let DeckEnv { ctx, live, .. } = env;
-    let tr = ctx.tr;
-    // 不走 `follow_slice`：`gained_row` 只克隆两段字符串，多一种 `Memo<Option<CreatedCardVM>>` 值类型的单态化不划算
-    let row = follow(live, move || {
-        ctx.frame.deck.with(|d| {
-            d.as_ref()
-                .and_then(|d| d.created_cards.get(ix))
-                .map(gained_row)
-        })
-    });
-    move || {
-        let _dict = tr.tracked();
-        row.get().map(|data| {
-            overlay_card_row(
-                data,
-                overlay_row_style(),
-                RowExtra {
-                    flag: (crate::overlay::synergy::attrs::DECK_GAINED, Some("1")),
-                    order: "3",
-                    tip: None,
-                    ..RowExtra::default()
-                },
-            )
-        })
     }
 }
 
@@ -648,7 +811,7 @@ fn UnknownRow(env: DeckEnv) -> impl IntoView {
             .with(|d| d.as_ref().map_or(0, |d| d.unknown_count))
     });
     view! {
-        <div class="row unknown" style:order="3">
+        <div class="row unknown" data-deck-gained-unk="1" style:order="3">
             <div class="shade"></div>
             <div class="gem r-unknown back"></div>
             <div class="name"></div>
@@ -964,16 +1127,22 @@ mod tests {
     /// overlayDeckDom (1)(3)：衍生行 `×count`；备牌行 `×剩余`、抽光灰显；分组标题「主人 · 备牌」+ 组内剩余合计。
     #[test]
     fn gained_and_spare_rows() {
-        let g = gained_row(&CreatedCardVM {
-            card_id: "G2".to_owned(),
-            name: "奥术智慧".to_owned(),
-            cost: 3,
-            count: 2,
-        });
+        let g = gained_row(
+            zh(),
+            &CreatedCardVM {
+                card_id: "G2".to_owned(),
+                name: "奥术智慧".to_owned(),
+                cost: 3,
+                count: 2,
+                casts_when_drawn: None,
+            },
+        );
         assert_eq!(
             (g.name.as_str(), g.right.as_str(), g.cost),
             ("奥术智慧", "×2", 3)
         );
+        assert_eq!(g.marks.len(), 1);
+        assert_eq!(g.marks[0].id, "i-sparkle");
         let mut spent = card("S1", "钢铁之翼", 0);
         spent.depleted = Some(true);
         let s = spare_row(&spent);
@@ -1026,5 +1195,30 @@ mod tests {
         let mut after = before.clone();
         after.condition_met = Some(UiText::key("cond.copies"));
         assert!(!same_but_odds(&before, &after), "条件变化要重画行");
+    }
+
+    #[test]
+    fn main_row_applies_live_cost_delta_for_undepleted_cards() {
+        let tr = tr_with(&[("overlay.previousPrintedCost", "原始费用")]);
+        let mut flags = RowFlags::default();
+        flags.live_costs.push(DeckLiveCostVM {
+            card_id: "CS2_029".to_owned(),
+            cost: 2,
+            base_cost: 4,
+        });
+        let mut c = card("CS2_029", "火球术", 1);
+        c.cost = 4;
+        let discounted = main_row(tr, "zh-CN", &flags, &c).data;
+        assert_eq!(discounted.cost, 2);
+        assert_eq!(discounted.cost_delta, -1);
+        assert_eq!(
+            discounted.tip_kv,
+            vec![("原始费用".to_owned(), "4".to_owned())]
+        );
+
+        c.depleted = Some(true);
+        let spent = main_row(tr, "zh-CN", &flags, &c).data;
+        assert_eq!(spent.cost, 4);
+        assert_eq!(spent.cost_delta, 0);
     }
 }

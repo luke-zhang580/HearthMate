@@ -35,6 +35,8 @@ mod secrets;
 use leptos::either::Either;
 use leptos::prelude::*;
 
+use crate::state::AnyMemo as Memo;
+
 use crate::components::card_row::{
     self, row_shell, single_mark, RowAttrs, RowMark, RowRef, RowSlots,
 };
@@ -147,6 +149,8 @@ pub(super) struct HudRowData {
     pub(super) right: String,
     /// 非空才写 `data-card-id` 与卡图背景
     pub(super) card_id: String,
+    /// 可选卡牌职业（如奥秘行的职业左缘色带）
+    pub(super) klass: Option<String>,
     /// 行根 class 全串（[`row_class`]）
     pub(super) class: String,
     /// 行级说明：`data-tip` + `title`
@@ -160,6 +164,8 @@ pub(super) struct HudRowData {
     pub(super) marks: RowMarks,
     /// 非空才造 `.secret-trigs`（插在 `.cnt` 之前）
     pub(super) trigs: Vec<TrigChip>,
+    /// 奥秘候选行独立排除/恢复按钮 `(已排除, 按钮说明)`，与行体点击钉住解耦。
+    pub(super) secret_excl_btn: Option<(bool, String)>,
 }
 
 /// 行根 class：`row` + `excluded` + 调用方追加的类，依此先后。
@@ -204,6 +210,7 @@ fn marks_slot(marks: RowMarks) -> Option<AnyView> {
                         label: Some(label),
                     })
                     .collect(),
+                false,
             )
             .into_any(),
         ),
@@ -238,7 +245,8 @@ fn trigs_slot(trigs: Vec<TrigChip>) -> Option<impl IntoView> {
 
 /// 一行（含 HUD 各区块事后补的属性）：`[.shade][.gem][.name > span][.marks][.secret-trigs][.cnt]`。
 /// 行数据按值给、行内不挂响应式闭包：区块原位重建时 tachys 按值比较，只改变了的那几处。
-pub(super) fn hud_row(d: HudRowData) -> impl IntoView {
+#[inline(never)]
+pub(super) fn hud_row(d: HudRowData) -> AnyView {
     let HudRowData {
         entity_id,
         card_zone,
@@ -246,6 +254,7 @@ pub(super) fn hud_row(d: HudRowData) -> impl IntoView {
         name,
         right,
         card_id,
+        klass,
         class,
         tip,
         quest_done,
@@ -253,17 +262,21 @@ pub(super) fn hud_row(d: HudRowData) -> impl IntoView {
         button,
         marks,
         trigs,
+        secret_excl_btn,
     } = d;
     let (gem_class, gem) = gem_parts(&name, &card_id, cost);
     // 卡名 tip 只在被省略号截断时才出（data-tip-overflow）
     let name_tip = non_empty(name.clone());
     let cnt = if cnt_best { "cnt best" } else { "cnt" };
-    row_shell(
+    let interactive = button || !card_id.is_empty();
+    let btn_card_id = non_empty(card_id.clone());
+    let row = row_shell(
         RowAttrs {
             class,
             card_id: non_empty(card_id),
-            tabindex: button.then_some("0"),
-            role: button.then_some("button"),
+            klass,
+            tabindex: interactive.then_some("0"),
+            role: interactive.then_some("button"),
             tip: tip.clone(),
             title: tip,
             entity_id: entity_id.map(|n| n.to_string()),
@@ -283,7 +296,38 @@ pub(super) fn hud_row(d: HudRowData) -> impl IntoView {
             tail: None,
         },
         RowRef::default(),
-    )
+    );
+    let Some((excluded, lbl)) = secret_excl_btn else {
+        return row;
+    };
+    let icon = if excluded { "#i-undo" } else { "#i-close" };
+    let cls = if excluded {
+        "secret-excl-btn is-excluded"
+    } else {
+        "secret-excl-btn"
+    };
+    let btn_focus_key = btn_card_id.as_ref().map(|id| format!("secret-excl:{id}"));
+    view! {
+        <div class="secret-row-wrap">
+            {row}
+            <button
+                type="button"
+                class=cls
+                data-secret-toggle="1"
+                data-secret-card-id=btn_card_id
+                data-focus-key=btn_focus_key
+                aria-pressed=if excluded { "true" } else { "false" }
+                aria-label=lbl.clone()
+                data-tip=lbl.clone()
+                title=lbl
+            >
+                <svg class="ic xs" aria-hidden="true">
+                    <use href=icon></use>
+                </svg>
+            </button>
+        </div>
+    }
+    .into_any()
 }
 
 /// 行首费用宝石的类名与文字。宿主查不到卡名时名称退回 cardId：费用也不可信，宝石留位不画。
@@ -362,6 +406,20 @@ where
         if key != last {
             if last.is_some() && key.is_some() {
                 left = !left;
+                let saved_secret_scroll = web_sys::window()
+                    .and_then(|w| w.document())
+                    .and_then(|d| d.get_element_by_id("secret-cands-list"))
+                    .map_or(0, |el| el.scroll_top());
+                if saved_secret_scroll > 0 {
+                    request_animation_frame(move || {
+                        if let Some(el) = web_sys::window()
+                            .and_then(|w| w.document())
+                            .and_then(|d| d.get_element_by_id("secret-cands-list"))
+                        {
+                            el.set_scroll_top(saved_secret_scroll);
+                        }
+                    });
+                }
                 if let Some(focus) = active_focus_key() {
                     refocus_later(focus);
                 }

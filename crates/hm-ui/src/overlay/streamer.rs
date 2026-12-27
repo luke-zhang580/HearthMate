@@ -2,8 +2,7 @@
 //!
 //! - 主贴片 `#streamer-mask`：盖 VS 加载画面的对手名。默认档只在对局开始约 20 秒内显示，常驻档整局显示；
 //! - 战棋贴片 `#streamer-mask-bg`：盖左侧排行榜名字浮窗，战棋对局内整局显示；
-//!
-//! 两片遮罩在对局中显示。
+//! - 预览（局外 + `overlayPreview`）时两片都显示，便于拖拽定位。独立面板窗不画。
 //!
 //! 20 秒窗口的起点在宿主（`GameVM.streamerMaskUntil`，hm-core `StreamerMaskClock`）：这里只拿本机时钟与它比，
 //! 窗口内挂**一只**到点计时器，到点重算一次显隐（剩余 + 250 ms，至少 250 ms），
@@ -23,6 +22,8 @@ use std::time::Duration;
 use hm_contract::types::OverlayRatioPos;
 use leptos::html::Div;
 use leptos::prelude::*;
+
+use crate::state::AnyMemo as Memo;
 
 use super::ctx::{use_overlay, OverlayFrame};
 use super::drag::{bind_stage_drag, pointer_held, resolve_pending_ratio, StageKey};
@@ -44,6 +45,8 @@ const TIMER_PAD_MS: f64 = 250.0;
 struct MaskInputs {
     /// 全屏层、悬浮层开着、主播模式开着
     enabled: bool,
+    /// 局外且开着预览
+    preview: bool,
     in_game: bool,
     /// 常驻档（整局显示）
     always: bool,
@@ -60,12 +63,12 @@ fn within_window(until: Option<i64>, now_ms: f64) -> bool {
 
 /// 主贴片显隐。
 fn main_visible(i: &MaskInputs, now_ms: f64) -> bool {
-    i.enabled && i.in_game && (i.always || within_window(i.until, now_ms))
+    i.enabled && (i.preview || (i.in_game && (i.always || within_window(i.until, now_ms))))
 }
 
 /// 战棋贴片显隐。
 fn bg_visible(i: &MaskInputs) -> bool {
-    i.enabled && i.in_game && i.has_bg
+    i.enabled && (i.preview || (i.in_game && i.has_bg))
 }
 
 /// 到点重算的延迟：`max(pad, 收起时刻 − now + pad)`。
@@ -137,11 +140,12 @@ fn position_tile(
     }
     let pos = resolve_pending_ratio(&el, saved);
     if ratio_pos_state(Some(&pos)) == RatioPosState::Invalid && !warned.replace(true) {
-        // 坐标经 serde_json 转串（不用 `{:?}`：那会链接 Rust 浮点格式化，`cargo xtask ui-size` 判红）
-        leptos::logging::warn!(
-            "[overlay] ratio position out of range (pixel value stored?): {} {}",
+        // 用 js_num 转串（不用 `{:?}` 或 serde_json::to_string：避免链接 Rust 浮点格式化与 OverlayRatioPos 序列化）
+        dev_warn!(
+            "[overlay] ratio position out of range (pixel value stored?): {} {},{}",
             el.id(),
-            serde_json::to_string(&pos).unwrap_or_default()
+            crate::pages::js_num(pos.x),
+            crate::pages::js_num(pos.y)
         );
     }
     let (left, top) = tile_pixels(&pos, def, vp);
@@ -201,7 +205,7 @@ fn mask_class(visible: bool, bg: bool) -> &'static str {
 
 /// 主播遮罩两片（壳把它放在骨架里 `#deck-panel` 之前）。
 #[component]
-pub(crate) fn StreamerMasks() -> impl IntoView {
+pub(crate) fn StreamerMasks() -> AnyView {
     let ctx = use_overlay();
     let tr = ctx.tr;
     let solo = ctx.solo.is_some();
@@ -211,7 +215,7 @@ pub(crate) fn StreamerMasks() -> impl IntoView {
     // 到点计时器触发一次 +1：显隐按本机时钟重算
     let tick = RwSignal::new(0_u32);
 
-    let inputs = Memo::new(move |_| {
+    let inputs = crate::state::memo(move |_| {
         let (in_game, until) = ctx.frame.game.with(|g| {
             g.as_ref()
                 .map_or((false, None), |g| (g.in_game, g.streamer_mask_until))
@@ -220,6 +224,7 @@ pub(crate) fn StreamerMasks() -> impl IntoView {
         ctx.frame.settings.with(|s| {
             s.as_ref().map_or_else(MaskInputs::default, |s| MaskInputs {
                 enabled: !solo && s.overlay_enabled && s.streamer_mode,
+                preview: !in_game && s.overlay_preview,
                 in_game,
                 always: s.streamer_mask_always,
                 until,
@@ -227,13 +232,13 @@ pub(crate) fn StreamerMasks() -> impl IntoView {
             })
         })
     });
-    let visible = Memo::new(move |_| {
+    let visible = crate::state::memo(move |_| {
         tick.track();
         let i = inputs.get();
         (main_visible(&i, js_sys::Date::now()), bg_visible(&i))
     });
     // 第一次显示之后才写文字与说明（见模块头）
-    let ever_shown = Memo::new(move |prev: Option<&bool>| {
+    let ever_shown = crate::state::memo(move |prev: Option<&bool>| {
         prev.copied().unwrap_or(false) || {
             let (main, bg) = visible.get();
             main || bg
@@ -242,7 +247,7 @@ pub(crate) fn StreamerMasks() -> impl IntoView {
 
     // 默认档：窗口期内挂一只到期计时器，到点重算。按 (局内, 收起时刻) 换代：键变了先清旧的再挂新的；到点后 `tick`
     // 直接驱动这里（显隐 Memo 没变时不通知），仍在窗口内就再挂一只
-    Effect::new(move |prev: Option<TimerKey>| {
+    crate::state::fx(move |prev: Option<TimerKey>| {
         tick.track();
         let (show_main, _) = visible.get();
         let i = inputs.get();
@@ -277,7 +282,7 @@ pub(crate) fn StreamerMasks() -> impl IntoView {
     let warned_main = Cell::new(false);
     let warned_bg = Cell::new(false);
     // 显隐 / 客户区与缩放 / 两片位置 / 拖拽纪元（松手提交、待回显超时）都没变的帧不碰 DOM
-    Effect::new(move |prev| {
+    crate::state::fx(move |prev| {
         tile_step(
             prev,
             ctx.frame,
@@ -351,6 +356,7 @@ pub(crate) fn StreamerMasks() -> impl IntoView {
             {bg_text}
         </div>
     }
+    .into_any()
 }
 
 #[cfg(test)]
@@ -370,12 +376,12 @@ mod tests {
         let now = 1_000_000.0;
         let off = MaskInputs::default();
         assert!(!main_visible(&off, now) && !bg_visible(&off));
-        let outside_match = MaskInputs {
-            always: true,
-            has_bg: true,
+        // 预览：两片都显示
+        let preview = MaskInputs {
+            preview: true,
             ..inputs()
         };
-        assert!(!main_visible(&outside_match, now) && !bg_visible(&outside_match));
+        assert!(main_visible(&preview, now) && bg_visible(&preview));
         // 局内默认档：窗口内显示、过点收起
         let fresh = MaskInputs {
             in_game: true,
@@ -526,15 +532,15 @@ mod tests {
                 RwSignal::new(None);
             let frame = OverlayFrame::new(state);
             let shown = RwSignal::new((true, false));
-            let visible = Memo::new(move |_| shown.get());
+            let visible = crate::state::memo(move |_| shown.get());
             let width = RwSignal::new(800.0);
-            let viewport = Memo::new(move |_| Viewport {
+            let viewport = crate::state::memo(move |_| Viewport {
                 w: width.get(),
                 h: 600.0,
                 scale: 1.0,
                 font_scale: 1.0,
             });
-            let probe = Memo::new(move |prev: Option<&TileKey>| {
+            let probe = crate::state::memo(move |prev: Option<&TileKey>| {
                 tile_step(prev.cloned(), frame, visible, viewport, |_| {
                     PLACED.fetch_add(1, Ordering::Relaxed);
                 })

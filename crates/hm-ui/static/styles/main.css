@@ -75,8 +75,9 @@ nav {
   width: 100cqw;
   z-index: -1;
   background: color-mix(in srgb, var(--hm-base-elevated) 86%, transparent);
-  backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px) saturate(1.18);
   border-bottom: 1px solid var(--hm-line);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16);
   pointer-events: none;
 }
 
@@ -254,18 +255,19 @@ h2 {
     align-self: start;
   }
 }
-/* 首页「今日战绩」：会话指标条本身就是卡片，里面的指标不再各画一层框 */
+/* 首页「今日会话」：四项核心指标以 2×2 内凹小卡排布，避免折行错位 */
 #status-session-strip {
-  display: flex;
-  flex-wrap: wrap;
-  align-content: flex-start;
-  gap: 12px 20px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
 }
 #status-session-strip .metric {
-  min-width: 120px;
-  padding: 0;
-  border: 0;
-  background: none;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--hm-line);
+  border-radius: var(--hm-radius-md);
+  background: var(--hm-base);
+  box-shadow: none;
 }
 
 /* ---------- 首页「今日」的卡片（当前卡组 / 上一局 / 最近对局 / 快捷操作 / 系统状态） ---------- */
@@ -427,6 +429,12 @@ h2 {
 
 /* ---------- 当前卡组（§5.3） ---------- */
 /* #deck-meta 住在 .card#deck-info 里，自己不再是一张卡：只排版，不画边框底色 */
+#deck-info[data-klass]:not([data-klass='']) {
+  border-left: 3px solid var(--klass);
+  background:
+    linear-gradient(115deg, color-mix(in srgb, var(--klass) 14%, transparent) 0%, transparent 48%),
+    var(--hm-surface-1);
+}
 #deck-meta {
   display: flex;
   align-items: baseline;
@@ -481,6 +489,36 @@ h2 {
 /* 铺满整行后，.shade 的 --art-w 也要按行宽算，否则淡出仍咬在右侧 147px，左边又被盖白。 */
 .deck-row > .shade {
   --art-w: 100%;
+}
+
+/* 深色主窗卡组行同样提取原画主色柔化左侧名牌底。 */
+html:not([data-base='light']):not([data-tile-tone='light'])
+  .deck-row[data-card-id]:not(.depleted):not(.unknown)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: inherit;
+  background-repeat: no-repeat;
+  background-size: 185% 300%;
+  background-position: 96% 50%;
+  filter: blur(10px) saturate(1.62) brightness(0.58);
+  opacity: 0.62;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    rgba(0, 0, 0, 0.92) 0%,
+    rgba(0, 0, 0, 0.68) 42%,
+    rgba(0, 0, 0, 0.14) 64%,
+    transparent 76%
+  );
+  mask-image: linear-gradient(
+    to right,
+    rgba(0, 0, 0, 0.92) 0%,
+    rgba(0, 0, 0, 0.68) 42%,
+    rgba(0, 0, 0, 0.14) 64%,
+    transparent 76%
+  );
 }
 
 .deck-row.depleted .cnt {
@@ -653,6 +691,22 @@ select:focus {
   gap: 6px;
 }
 
+.builder-local-drafts {
+  margin-top: 8px;
+  color: var(--hm-text-2);
+  font: 500 var(--hm-fs-12)/1.5 var(--hm-font);
+}
+
+.builder-local-drafts summary {
+  cursor: pointer;
+}
+
+.builder-local-drafts select {
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
 /* 载入卡组码行：输入框吃掉剩余宽度，按钮与它底对齐（标签在输入框上方一行） */
 .builder-load-row {
   display: flex;
@@ -713,13 +767,25 @@ select:focus {
 }
 
 .bar-fill.wr-high {
-  background: var(--hm-wr-high);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--hm-wr-high) 78%, transparent),
+    var(--hm-wr-high)
+  );
 }
 .bar-fill.wr-mid {
-  background: var(--hm-wr-mid);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--hm-wr-mid) 78%, transparent),
+    var(--hm-wr-mid)
+  );
 }
 .bar-fill.wr-low {
-  background: var(--hm-wr-low);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--hm-wr-low) 78%, transparent),
+    var(--hm-wr-low)
+  );
 }
 
 .bar-stats .hint,
@@ -829,6 +895,10 @@ select:focus {
 }
 .matches-session .session-bucket {
   margin-top: 0;
+  padding: 12px 14px;
+  border-radius: var(--hm-radius-md);
+  background: var(--hm-base);
+  border: 1px solid var(--hm-line);
 }
 .matches-session .metric.mini {
   flex: 1 1 84px;
@@ -837,6 +907,7 @@ select:focus {
   border: 0;
   border-radius: 0;
   background: transparent;
+  box-shadow: none;
 }
 .matches-session .bg-overview {
   align-items: flex-start;
@@ -1036,6 +1107,29 @@ html[lang^='en'] #matches-table th:nth-child(1) {
 
 tr.match-row {
   cursor: pointer;
+  transition: background var(--hm-motion-fast) ease;
+}
+
+#matches-table tbody tr.match-row:nth-of-type(even):not(:hover):not(.expanded) {
+  background: color-mix(in srgb, var(--hm-surface-1) 52%, transparent);
+}
+
+#matches-table tr.match-row:not(:focus-visible):has(> td.res-win) > td:first-child {
+  box-shadow: inset 3px 0 0 var(--hm-ok);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--hm-ok) 15%, transparent),
+    transparent 74%
+  );
+}
+
+#matches-table tr.match-row:not(:focus-visible):has(> td.res-loss) > td:first-child {
+  box-shadow: inset 3px 0 0 var(--hm-err);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--hm-err) 15%, transparent),
+    transparent 74%
+  );
 }
 
 tr.match-row.expanded {
@@ -1067,7 +1161,8 @@ tr.match-row.expanded {
 
 tr.match-detail-row td {
   border-bottom: 1px solid var(--hm-line);
-  background: var(--hm-surface-1);
+  background: var(--hm-base);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.22);
 }
 
 /* .match-detail 是 td；这里覆盖 components-main.css 的表格单元格内边距。 */
@@ -1409,6 +1504,10 @@ tr.match-detail-row td {
 /* 三列明细的列本体：grid 子项默认 min-width:auto，长卡名会把整列撑出卡片 */
 .match-detail-col {
   min-width: 0;
+  padding: 12px 14px;
+  background: var(--hm-surface-1);
+  border: 1px solid var(--hm-line);
+  border-radius: var(--hm-radius-md);
 }
 /* 出牌两列可以很长，给一个视口相关的高度上限，笔记列不限 */
 .match-played-col {
@@ -1461,9 +1560,27 @@ tr.match-detail-row td {
   margin-bottom: 8px;
 }
 
-/* 卡组库条目的基础高度下限、边框和圆角在 components-main.css；这里补悬停与内部分栏。 */
+/* 卡组库条目的基础高度下限、边框和圆角在 components-main.css；这里补悬停、职业左缘色带与内部分栏。 */
+.decklib-item[data-klass]:not([data-klass='']) {
+  background:
+    linear-gradient(95deg, color-mix(in srgb, var(--klass) 12%, transparent) 0%, transparent 38%),
+    var(--hm-surface-1);
+  box-shadow:
+    inset 3px 0 0 var(--klass),
+    var(--hm-inset-top),
+    var(--hm-shadow-1);
+}
+
 .decklib-item:hover {
   background: var(--hm-surface-hover);
+  border-color: var(--hm-line-strong);
+}
+
+.decklib-item[data-klass]:not([data-klass='']):hover {
+  background:
+    linear-gradient(95deg, color-mix(in srgb, var(--klass) 18%, transparent) 0%, transparent 44%),
+    var(--hm-surface-hover);
+  border-color: color-mix(in srgb, var(--klass) 48%, var(--hm-line-strong));
 }
 
 .decklib-item {
@@ -1478,13 +1595,16 @@ tr.match-detail-row td {
 /* 职业头像加载前与缺图时，显示职业底色和卡组图标。 */
 .decklib-klass-bar {
   position: relative;
-  width: 28px;
-  height: 28px;
+  width: 36px;
+  height: 36px;
   flex: none;
   overflow: hidden;
   border-radius: var(--hm-radius-sm);
   background: var(--klass-soft);
   border: 1px solid var(--klass-line);
+  box-shadow:
+    var(--hm-inset-top),
+    0 2px 6px rgba(0, 0, 0, 0.24);
 }
 
 .decklib-klass-bar > img {
@@ -1503,8 +1623,10 @@ tr.match-detail-row td {
 
 .decklib-preview {
   margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--hm-line);
+  padding: 12px;
+  border-radius: var(--hm-radius-md);
+  background: var(--hm-base);
+  border: 1px solid var(--hm-line);
 }
 
 .decklib-head {
@@ -1612,8 +1734,10 @@ tr.match-detail-row td {
 /* ---------- 卡组分析（§5.4 法力曲线） ---------- */
 .deck-analysis {
   margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--hm-line);
+  padding: 12px;
+  border-radius: var(--hm-radius-md);
+  background: var(--hm-base);
+  border: 1px solid var(--hm-line);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1653,8 +1777,9 @@ tr.match-detail-row td {
 .deck-analysis-bar {
   width: 100%;
   min-height: 2px;
-  border-radius: 2px;
-  background: var(--hm-accent);
+  border-radius: 3px 3px 0 0;
+  background: linear-gradient(180deg, var(--hm-mana-bar-hi) 0%, var(--hm-accent) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
 
 .deck-analysis-bar-lab {
@@ -1763,6 +1888,14 @@ tr.match-detail-row td {
   flex-direction: column;
   gap: 4px;
   margin: 6px 0;
+}
+
+.counter-modes-bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 8px;
 }
 
 .counter-modes select {
@@ -2028,6 +2161,10 @@ tr.match-detail-row td {
   border-radius: var(--hm-radius-lg);
 }
 
+.arena-run :is(.arena-draft-meta, .arena-offer, .arena-ref) {
+  background: var(--hm-base);
+}
+
 .arena-season {
   display: flex;
   flex-wrap: wrap;
@@ -2090,11 +2227,20 @@ tr.match-detail-row td {
 }
 
 .arena-run {
-  transition: box-shadow var(--hm-motion-fast) ease;
+  transition:
+    border-color var(--hm-motion-fast) ease,
+    box-shadow var(--hm-motion-fast) ease;
+}
+
+.arena-run:hover {
+  border-color: var(--hm-line-strong);
 }
 
 .arena-run.in-progress {
-  box-shadow: inset 0 0 0 1px var(--hm-accent-line);
+  box-shadow:
+    inset 3px 0 0 var(--hm-accent),
+    inset 0 0 0 1px var(--hm-accent-line),
+    0 4px 16px color-mix(in srgb, var(--hm-accent) 12%, transparent);
 }
 
 .arena-run-head {
@@ -2223,7 +2369,9 @@ tr.match-detail-row td {
 
 /* 通道 ⑤：推荐项用 1px inset，不加外框 / 不发光 */
 .arena-offer-list .arena-offer-best {
-  box-shadow: inset 0 0 0 1px var(--hm-ok-line);
+  box-shadow:
+    inset 2px 0 0 var(--hm-ok),
+    inset 0 0 0 1px var(--hm-ok-line);
 }
 
 .arena-offer-list .arena-offer-package {
@@ -2619,6 +2767,44 @@ tr.match-detail-row td {
 .skin-thumb-card i:last-child, .skin-thumb-panel i:last-child { width: 65%; }
 .skin-card[data-preset='linked'] .skin-thumb-panel i { background: rgba(236,234,228,.22); }
 
+/* 可读的牌桌示意：背景明暗只属于预览，面板使用宿主同源 Overlay VM。 */
+.skin-preview-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 12px; }
+.skin-preview-toolbar strong { font-size: var(--hm-fs-13); }
+.skin-preview-backgrounds { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--hm-line); border-radius: var(--hm-radius-sm); }
+.skin-preview-backgrounds button { padding: 4px 7px; border: 0; border-radius: 4px; background: transparent; color: var(--hm-text-2); font: 500 var(--hm-fs-12)/1.4 var(--hm-font); cursor: pointer; }
+.skin-preview-backgrounds button[aria-pressed='true'] { color: var(--hm-accent); background: var(--hm-accent-soft); }
+.skin-preview-table { position: relative; display: grid; align-items: center; min-height: 260px; padding: 20px 12px; overflow: hidden; isolation: isolate; background: radial-gradient(ellipse at 65% 40%, #f1dfad 0, #d4bd89 48%, #8c6b4c 100%); }
+.skin-preview-table.dark { background: radial-gradient(ellipse at 65% 40%, #415056 0, #29353b 48%, #17202c 100%); }
+.skin-preview-board { position: absolute; inset: 24px -32px 24px 22%; border: 12px ridge #997552; border-radius: 45%; background: repeating-linear-gradient(15deg, #72523720 0 12px, #ead7af30 12px 24px); transform: rotate(-9deg); }
+.skin-preview-board::before, .skin-preview-board::after { content: ''; position: absolute; left: 58%; width: 44px; height: 52px; border: 5px double #c59c62; border-radius: 45%; background: #555c69; }
+.skin-preview-board::before { top: -24px; }
+.skin-preview-board::after { bottom: -24px; }
+.skin-preview-board span { position: absolute; top: 40%; width: 32px; height: 40px; border: 3px solid #bd9b68; border-radius: 45%; background: #8d7770; }
+.skin-preview-board span:nth-child(1) { left: 52%; }
+.skin-preview-board span:nth-child(2) { left: 68%; background: #6f8478; }
+.skin-preview-board span:nth-child(3) { left: 84%; background: #6d7a91; }
+.skin-preview-panel { position: relative; width: min(280px, 100%); isolation: isolate; overflow: hidden; border: 1px solid var(--hm-line-strong); border-radius: var(--hm-radius-panel); box-shadow: var(--hm-shadow-2); background: rgb(var(--hm-surface-rgb) / var(--panel-alpha, .94)); color: var(--hm-text); font: 500 calc(var(--hm-fs-12) * var(--preview-font-scale, 1))/1.5 var(--hm-font); }
+.skin-preview-image::before, .skin-preview-image::after { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+.skin-preview-image::before { background: var(--hm-panel-image) var(--hm-panel-position) / var(--hm-panel-size) no-repeat; filter: blur(var(--hm-panel-blur)); }
+.skin-preview-image::after { background: rgb(var(--hm-surface-rgb) / var(--hm-panel-mask)); }
+.skin-preview-heading { display: flex; justify-content: space-between; gap: 8px; padding: 9px 10px; border-bottom: 1px solid var(--hm-line); }
+.skin-preview-heading strong { color: var(--hm-accent); }
+.skin-preview-body { padding: 8px; }
+.skin-preview-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 7px; min-height: 28px; margin-bottom: 4px; padding: 2px 6px 2px 3px; border-radius: 4px; background: rgb(var(--hm-row-rgb) / .9); }
+.skin-preview-cost { display: grid; place-items: center; min-height: 22px; border-radius: 4px; color: var(--hm-text-on-accent); background: var(--hm-gem-common); font-variant-numeric: tabular-nums; }
+.skin-preview-name, .skin-preview-count { padding: 0 4px; border-radius: 3px; background: rgb(var(--hm-surface-rgb)); }
+/* 卡牌行可独立调色；文字按面板底色求值，底片必须在预览作用域内取同一底色。 */
+.skin-preview-name { min-width: 0; justify-self: start; overflow-wrap: anywhere; }
+.skin-preview-count { color: var(--hm-text-2); font-variant-numeric: tabular-nums; }
+.skin-preview-count:empty { display: none; }
+.skin-preview-row.drawn { color: var(--hm-text-2); background: rgb(var(--hm-row-rgb) / .45); }
+.skin-preview-row.drawn .skin-preview-name { text-decoration: line-through; }
+.skin-preview-states { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; font-size: max(var(--hm-fs-11), calc(var(--hm-fs-11) * var(--preview-font-scale, 1))); }
+.skin-preview-ready { color: var(--hm-ok); }
+.skin-preview-ready::before { content: '✓ '; }
+.skin-preview-halo { text-shadow: 0 1px 2px rgb(var(--hm-surface-rgb) / .9); }
+.skin-preview-caption { margin: 0; padding: 10px 12px; color: var(--hm-text-2); font: 400 var(--hm-fs-12)/1.5 var(--hm-font); }
+
 /* 底图缩略图：只有「哪张图」是动态的，其余尺寸与描边固定 */
 .skin-bg-thumb {
   display: none;
@@ -2848,6 +3034,14 @@ tr.match-detail-row td {
     overflow-wrap: anywhere;
   }
 
+  /* 56px 图标轨放不下悬浮层小卡；同样的预览 / 锁定在首页快捷操作里。页脚照旧贴底 */
+  .side-ovl {
+    display: none;
+  }
+
+  #sidebar .side-ovl + #sidebar-footer {
+    margin-top: auto;
+  }
 }
 
 /* ② 内容区 <480（最小 480 宽减 56 图标轨约 424，再减滚动条）：.tab 在 ≤640 档已收成 16 20 内边距、页头不粘顶。
@@ -2889,6 +3083,7 @@ tr.match-detail-row td {
 
   /* 多列卡片 / 网格改单列 */
   .stats-grid,
+  #status-session-strip,
   .arena-picks,
   #builder-results,
   .match-board-replay-grid {
@@ -2996,7 +3191,9 @@ tr.match-detail-row td {
 #tab-settings > .settings { grid-column: 2; min-width: 0; }
 #tab-settings > .settings.col-12 { grid-column: 1 / -1; }
 #tab-settings > .page-head { grid-column: 1 / -1; }
-.skin-editor-controls { min-width: 0; }
+.skin-editor-layout { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 20px; }
+.skin-editor-controls { flex: 1 1 360px; min-width: 0; }
+.skin-editor-layout .skin-preview { flex: 0 1 320px; width: min(320px, 100%); position: sticky; top: 88px; margin-top: 4px; box-shadow: var(--hm-shadow-1); }
 .skin-card[data-preset='alabaster'] .thumb,
 .skin-card[data-preset='dusk'] .thumb,
 .skin-card[data-preset='linked'] .thumb { border-color: var(--hm-accent-line); }

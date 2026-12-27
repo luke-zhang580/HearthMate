@@ -3,8 +3,11 @@
 //! 标题 / 职业点 / 职业色带 / DK 符文 / 副标题胶囊只在面板跟帧时更新（[`super::follow`]）；胶囊放不下时按保留优先级
 //! 从低到高摘掉（「赛制与先后手 > 战绩 > 职业」），量宽与删减在 [`super::super::sub_chips`]。
 
+use hm_contract::deck_panel::DeckVsClassVM;
 use hm_contract::types::{CoinPlay, DeckRunes};
 use leptos::prelude::*;
+
+use crate::state::AnyMemo as Memo;
 
 use super::super::ctx::{use_overlay, PanelName};
 use super::super::hud::{HeroHpPills, Side};
@@ -80,8 +83,13 @@ fn runes_model(tr: Tr, runes: &DeckRunes) -> Option<RunesModel> {
     })
 }
 
-/// 副标题依次显示职业、赛制与先后手、本机战绩。赛制和先后手一起参与溢出删减。
-fn sub_chips(tr: Tr, deck: Option<&DeckVM>, game: Option<&GameVM>) -> Vec<SubChip> {
+/// 副标题依次显示职业、赛制与先后手、对阵当前对手职业胜率、本机总战绩。
+fn sub_chips(
+    tr: Tr,
+    deck: Option<&DeckVM>,
+    game: Option<&GameVM>,
+    vs_class: Option<&DeckVsClassVM>,
+) -> Vec<SubChip> {
     let chip = |prio: i64, text: String| SubChip {
         class: "sub-chip",
         prio,
@@ -89,7 +97,7 @@ fn sub_chips(tr: Tr, deck: Option<&DeckVM>, game: Option<&GameVM>) -> Vec<SubChi
         icon: None,
         tip: None,
     };
-    let mut chips = Vec::with_capacity(3);
+    let mut chips = Vec::with_capacity(4);
     if let Some(c) = game.and_then(|g| non_empty(g.my_class.as_deref())) {
         let label = tr.enum_or_empty("class", Some(c));
         if !deck.is_some_and(|d| !label.is_empty() && d.name.contains(&label)) {
@@ -106,6 +114,32 @@ fn sub_chips(tr: Tr, deck: Option<&DeckVM>, game: Option<&GameVM>) -> Vec<SubChi
         (Some(format), Some(order)) => chips.push(chip(4, format!("{format} · {order}"))),
         (Some(label), None) | (None, Some(label)) => chips.push(chip(4, label)),
         (None, None) => {}
+    }
+    if let Some(vs) = vs_class.filter(|v| v.w + v.l > 0) {
+        let klass = tr.enum_or_empty("class", non_empty(Some(vs.opp_class.as_str())));
+        let (w, l, rate) = (vs.w.to_string(), vs.l.to_string(), js_number(vs.rate));
+        let text = tr.fmt(
+            "overlay.vsClassRecord",
+            &[
+                ("klass", klass.as_str()),
+                ("rate", rate.as_str()),
+                ("w", w.as_str()),
+                ("l", l.as_str()),
+            ],
+        );
+        if !text.is_empty() {
+            chips.push(SubChip {
+                class: if vs.rate >= 50.0 {
+                    "sub-chip wr-good"
+                } else {
+                    "sub-chip wr-bad"
+                },
+                prio: 5,
+                text,
+                icon: None,
+                tip: None,
+            });
+        }
     }
     if let Some(r) = deck.and_then(|d| d.record.as_ref()) {
         let (w, l, rate) = (r.w.to_string(), r.l.to_string(), js_number(r.rate));
@@ -153,32 +187,11 @@ pub(super) fn DeckTitleRow(header: Memo<Option<HeaderModel>>) -> impl IntoView {
                 title=klass_tip
             ></span>
             <span class="panel-title" id="deck-title">{title}</span>
-            <button
-                type="button"
-                class="lock-badge"
-                data-bound="1"
-                data-i18n-tip="overlay.lockBadge.tip"
-                data-i18n-aria="overlay.lockBadge.aria"
-                data-tip=tr.t("overlay.lockBadge.tip")
-                aria-label=tr.t("overlay.lockBadge.aria")
-            >
-                <svg class="ic xs" aria-hidden="true">
-                    <use href="#i-lock"></use>
-                </svg>
-            </button>
-            <span
-                class="unlock-badge"
-                data-i18n-tip="overlay.unlockedTip"
-                data-tip=tr.t("overlay.unlockedTip")
-                aria-hidden="true"
-            >
-                <svg class="ic xs" aria-hidden="true">
-                    <use href="#i-unlock"></use>
-                </svg>
-            </span>
+            {super::super::ctx::lock_badges(tr)}
             <span class="hud-pills panel-hp" id="deck-hp">
                 <HeroHpPills side=Side::Mine/>
             </span>
+            <super::super::ctx::PanelMinBtn panel=PanelName::Deck/>
         </div>
     }
 }
@@ -190,9 +203,16 @@ pub(super) fn DeckSubRow(env: DeckEnv, header: Memo<Option<HeaderModel>>) -> imp
     let tr = ctx.tr;
     let chips = follow(live, move || {
         ctx.frame.deck.with(|d| {
-            ctx.frame
-                .game
-                .with(|g| sub_chips(tr, d.as_ref(), g.as_ref()))
+            ctx.frame.game.with(|g| {
+                ctx.frame.deck_panel.with(|p| {
+                    sub_chips(
+                        tr,
+                        d.as_ref(),
+                        g.as_ref(),
+                        p.as_ref().and_then(|p| p.vs_class.as_ref()),
+                    )
+                })
+            })
         })
     });
     let runes_tip = move || {
@@ -256,7 +276,7 @@ mod tests {
             }),
             ..DeckVM::default()
         };
-        let chips = sub_chips(tr, Some(&deck), Some(&game));
+        let chips = sub_chips(tr, Some(&deck), Some(&game), None);
         let got: Vec<(&str, i64)> = chips.iter().map(|c| (c.text.as_str(), c.prio)).collect();
         assert_eq!(got, [("法师", 1), ("标准 · 后手", 4), ("5-3（63%）", 3)]);
         // 缺译回原文（tEnumOr），没有对局信息时一枚都不出
@@ -268,10 +288,27 @@ mod tests {
                 coin_play: Some(CoinPlay::Play),
                 ..GameVM::default()
             }),
+            None,
         );
         assert_eq!(raw[0].text, "DRUID");
         assert_eq!(raw[1].text, "先手");
-        assert!(sub_chips(tr, None, None).is_empty());
+        assert!(sub_chips(tr, None, None, None).is_empty());
+
+        let tr_vs = tr_with(&[
+            ("class.WARRIOR", "战士"),
+            ("overlay.vsClassRecord", "对阵{klass} {rate}% ({w}-{l})"),
+        ]);
+        let vs_good = DeckVsClassVM {
+            opp_class: "WARRIOR".to_owned(),
+            w: 4,
+            l: 2,
+            rate: 67.0,
+        };
+        let vs_chips = sub_chips(tr_vs, None, None, Some(&vs_good));
+        assert_eq!(vs_chips.len(), 1);
+        assert_eq!(vs_chips[0].text, "对阵战士 67% (4-2)");
+        assert_eq!(vs_chips[0].class, "sub-chip wr-good");
+        assert_eq!(vs_chips[0].prio, 5);
     }
 
     #[test]

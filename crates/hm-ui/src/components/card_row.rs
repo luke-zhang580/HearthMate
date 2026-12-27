@@ -37,6 +37,8 @@ pub struct RowMark {
 pub struct CardRowData {
     /// 宝石里的费用，负数表示未知。
     pub cost: i64,
+    /// 费用升降色阶：负数 = 减费（`.cost-down`），正数 = 加费（`.cost-up`），0 = 原费。
+    pub cost_delta: i8,
     /// 卡名（进 `.name > span`）
     pub name: String,
     /// `.cnt` 文案（张数 / 评分 / 回合…）
@@ -159,8 +161,8 @@ fn row_class(style_class: &str, extra: &str, d: &CardRowData) -> String {
     cls
 }
 
-/// `.gem` 的 class：`gem` + 稀有度类 `r-*` + `q-N`。
-fn gem_class(rarity: Option<&str>, premium: u8) -> String {
+/// `.gem` 的 class：`gem` + 稀有度类 `r-*` + `q-N` + 费用变化类。
+pub(crate) fn gem_class(rarity: Option<&str>, premium: u8, cost_delta: i8) -> String {
     let mut cls = String::from("gem");
     if let Some(r) = rarity.filter(|r| RARITIES.contains(r)) {
         cls.push_str(" r-");
@@ -168,6 +170,11 @@ fn gem_class(rarity: Option<&str>, premium: u8) -> String {
     }
     if premium > 0 {
         cls.push_str(&format!(" q-{premium}"));
+    }
+    if cost_delta < 0 {
+        cls.push_str(" cost-down");
+    } else if cost_delta > 0 {
+        cls.push_str(" cost-up");
     }
     cls
 }
@@ -267,25 +274,20 @@ fn native_title(kv_native: Option<String>, tip: Option<&str>) -> Option<String> 
 }
 
 fn row_tip(kv: &[(String, String)], title: Option<&str>) -> RowTip {
-    if kv.is_empty() {
+    let Some((json, native)) = crate::pages::tip_kv_attrs(kv) else {
         return RowTip::default();
-    }
+    };
     RowTip {
-        kv_json: serde_json::to_string(kv).ok(),
+        kv_json: Some(json),
         title: non_empty(title).map(str::to_owned),
-        native: Some(
-            kv.iter()
-                .map(|(k, v)| format!("{k} {v}"))
-                .collect::<Vec<_>>()
-                .join("\n"),
-        ),
+        native: Some(native),
     }
 }
 
 /* ───────────────────────── 视图 ───────────────────────── */
 
-/// marks 槽：`<div class="marks">` + ≤2 枚 `<svg class="ic…">` + 可选 `<span class="more">`。
-pub(crate) fn marks_slot(all: Vec<RowMark>) -> impl IntoView {
+/// marks 槽：`<div class="marks">` + ≤2 枚 `<svg class="ic…">` + 可选 `<span class="more">` + 悬浮层传说金星。
+pub(crate) fn marks_slot(all: Vec<RowMark>, legendary_star: bool) -> impl IntoView {
     let shown = marks_shown_count(all.len());
     let more = more_badge(&all, shown).map(|(text, tip)| {
         view! { <span class="more" data-tip=tip.clone() title=tip>{text}</span> }
@@ -302,7 +304,14 @@ pub(crate) fn marks_slot(all: Vec<RowMark>) -> impl IntoView {
             }
         })
         .map(IntoAny::into_any).collect_view();
-    view! { <div class="marks">{icons}{more}</div> }
+    let star = legendary_star.then(|| {
+        view! {
+            <svg class="ic q q-1" aria-hidden="true">
+                <use href="#i-star-f"></use>
+            </svg>
+        }
+    });
+    view! { <div class="marks">{icons}{more}{star}</div> }
 }
 
 /// 事后补的单枚标记：`<span class="marks">` 里一枚不带说明的图标；`href` 带 `#`。
@@ -322,6 +331,7 @@ pub(crate) struct RowAttrs {
     pub class: String,
     /// 有值才写 `data-card-id` 与卡图背景
     pub card_id: Option<String>,
+    pub klass: Option<String>,
     pub tabindex: Option<&'static str>,
     pub role: Option<&'static str>,
     pub tip_kv: Option<String>,
@@ -370,7 +380,8 @@ impl NodeRefContainer<leptos::html::Div> for RowRef {
 }
 
 /// 卡牌行骨架：四种行共用这一份 DOM 结构，差异只在 [`RowAttrs`] 与 [`RowSlots`]。
-pub(crate) fn row_shell(a: RowAttrs, s: RowSlots, row_ref: RowRef) -> impl IntoView {
+#[inline(never)]
+pub(crate) fn row_shell(a: RowAttrs, s: RowSlots, row_ref: RowRef) -> AnyView {
     let background = a.card_id.as_deref().map(card_art_tile_css);
     let cnt = s
         .cnt
@@ -379,6 +390,7 @@ pub(crate) fn row_shell(a: RowAttrs, s: RowSlots, row_ref: RowRef) -> impl IntoV
         <div
             class=a.class
             data-card-id=a.card_id
+            data-klass=a.klass
             tabindex=a.tabindex
             role=a.role
             data-tip-kv=a.tip_kv
@@ -401,7 +413,7 @@ pub(crate) fn row_shell(a: RowAttrs, s: RowSlots, row_ref: RowRef) -> impl IntoV
             <div class=s.gem_class>{s.gem}</div>
             {s.after_gem}
             <div class="name" data-tip=s.name_tip.clone() title=s.name_tip data-tip-overflow="">
-                <span>{s.name}</span>
+                {(!s.name.is_empty()).then(|| view! { <span>{s.name}</span> })}
             </div>
             {s.marks}
             {s.before_cnt}
@@ -409,6 +421,7 @@ pub(crate) fn row_shell(a: RowAttrs, s: RowSlots, row_ref: RowRef) -> impl IntoV
             {s.tail}
         </div>
     }
+    .into_any()
 }
 
 /// 原位重建时要不要经 tip 委托重写行根的原生 `title`（与 DOM 现值相同就不写，省一条 attributes 变更）。
@@ -433,6 +446,7 @@ struct RowParts {
     name: String,
     name_tip: Option<String>,
     marks: Vec<RowMark>,
+    legendary_star: bool,
     source_chip: Option<String>,
     cnt_class: String,
     right: String,
@@ -465,7 +479,7 @@ fn row_parts(data: CardRowData, style: CardRowStyle) -> RowParts {
         native,
     } = row_tip(&d.tip_kv, d.tip_title.as_deref());
     let native = native_title(native, d.tip.as_deref());
-    let gem = gem_class(d.rarity.as_deref(), p);
+    let gem = gem_class(d.rarity.as_deref(), p, d.cost_delta);
     // 组件体不在追踪上下文里（`untrack_with_diagnostics`）：字典按快照读（`now()`，不订阅），与改前取到的值相同，只是
     // 不再走追踪读——debug 构建里每次行重建都会打一条「outside a reactive tracking context」。
     let i18n = tr.now();
@@ -482,13 +496,19 @@ fn row_parts(data: CardRowData, style: CardRowStyle) -> RowParts {
         None => non_empty(Some(d.name.as_str())).map(str::to_owned),
     };
     let linked_label = d.linked.then(|| i18n.text("legend.mark.linked"));
-    // 品质由宝石内环与卡名说明表达，marks 只保留来源 / 关联标记。
+    // 品质由宝石内环与卡名说明表达；悬浮层非抽光传说牌在右侧徽章槽独立追加金星标（`[★]`），不受 `marks` 溢出折叠吞没且不依赖 `keyboard_focus`。
     let marks = merged_marks(0, None, linked_label, &d.marks);
+    let legendary_star =
+        style_class == "row" && !d.depleted && d.rarity.as_deref() == Some("LEGENDARY");
+    let right = if style_class == "row" && !d.depleted && d.right == "×1" {
+        String::new()
+    } else {
+        d.right
+    };
     let mut cnt = cnt_class(d.best);
-    if d.right == "×1" {
+    if right == "×1" {
         cnt.push_str(" cnt-single");
-    } else if d
-        .right
+    } else if right
         .strip_prefix('×')
         .and_then(|n| n.parse::<u32>().ok())
         .is_some_and(|n| n > 1)
@@ -515,9 +535,10 @@ fn row_parts(data: CardRowData, style: CardRowStyle) -> RowParts {
         name: d.name,
         name_tip,
         marks,
+        legendary_star,
         source_chip: d.source_chip,
         cnt_class: cnt,
-        right: d.right,
+        right,
         pct,
     }
 }
@@ -530,7 +551,7 @@ fn row_parts(data: CardRowData, style: CardRowStyle) -> RowParts {
 #[inline(always)]
 fn native_title_ref(native: Option<String>) -> NodeRef<leptos::html::Div> {
     let row_ref = NodeRef::<leptos::html::Div>::new();
-    Effect::new(move |_| {
+    crate::state::fx(move |_| {
         if let Some(el) = row_ref.get() {
             let hovered = crate::tip::is_tip_anchor(&el);
             if title_write_needed(
@@ -571,7 +592,8 @@ pub fn CardRow(
     let p = row_parts(data, style);
     let row_ref = native_title_ref(p.native);
     let background = p.card_id.as_deref().map(card_art_tile_css);
-    let marks_view = (!p.marks.is_empty()).then(|| marks_slot(p.marks));
+    let marks_view =
+        (!p.marks.is_empty() || p.legendary_star).then(|| marks_slot(p.marks, p.legendary_star));
     let source_view = p
         .source_chip
         .map(|text| view! { <span class="source-chip">{text}</span> });
@@ -616,7 +638,8 @@ pub fn OverlayCardRow(
 ) -> impl IntoView {
     let p = row_parts(data, style);
     let row_ref = native_title_ref(p.native);
-    let marks = (!p.marks.is_empty()).then(|| marks_slot(p.marks).into_any());
+    let marks = (!p.marks.is_empty() || p.legendary_star)
+        .then(|| marks_slot(p.marks, p.legendary_star).into_any());
     let source = p
         .source_chip
         .map(|text| view! { <span class="source-chip">{text}</span> }.into_any());
@@ -641,7 +664,7 @@ pub fn OverlayCardRow(
             name_tip: p.name_tip,
             marks,
             before_cnt: source,
-            cnt: Some((p.cnt_class, p.right)),
+            cnt: (!p.right.is_empty()).then_some((p.cnt_class, p.right)),
             tail: pct,
         },
         RowRef(Some(row_ref)),
@@ -693,12 +716,13 @@ mod tests {
 
     #[test]
     fn gem_class_whitelists_rarity_and_adds_quality() {
-        assert_eq!(gem_class(None, 0), "gem");
+        assert_eq!(gem_class(None, 0, 0), "gem");
         // 拼小写 r-legendary（传说宝石星标的 CSS 只认小写）
-        assert_eq!(gem_class(Some("LEGENDARY"), 0), "gem r-legendary");
-        assert_eq!(gem_class(Some("MYTHIC"), 0), "gem");
-        assert_eq!(gem_class(Some("legendary"), 0), "gem");
-        assert_eq!(gem_class(Some("EPIC"), 1), "gem r-epic q-1");
+        assert_eq!(gem_class(Some("LEGENDARY"), 0, 0), "gem r-legendary");
+        assert_eq!(gem_class(Some("MYTHIC"), 0, 0), "gem");
+        assert_eq!(gem_class(Some("legendary"), 0, 0), "gem");
+        assert_eq!(gem_class(Some("EPIC"), 1, -1), "gem r-epic q-1 cost-down");
+        assert_eq!(gem_class(Some("RARE"), 0, 1), "gem r-rare cost-up");
     }
 
     #[test]

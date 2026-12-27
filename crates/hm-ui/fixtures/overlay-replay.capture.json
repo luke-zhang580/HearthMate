@@ -53,6 +53,7 @@
       "settings": {
         "lang": "zh-CN",
         "overlayEnabled": true,
+        "overlayPreview": false,
         "overlayScale": 1,
         "overlayOpacity": 0.94,
         "overlayFontScale": 1,
@@ -421,7 +422,7 @@
         "skinSemanticScheme": "default",
         "skinAdvancedJson": "{}",
         "onboardingDone": true,
-        "onboardingModeSelected": true,
+        "onboardingStep": 5,
         "uiMode": "normal",
         "prevSettingsSnapshot": "{}",
         "overlayHintsSeen": 9,
@@ -453,6 +454,7 @@
       "settings": {
         "lang": "zh-CN",
         "overlayEnabled": true,
+        "overlayPreview": false,
         "overlayScale": 1,
         "overlayOpacity": 0.94,
         "overlayFontScale": 1,
@@ -821,7 +823,7 @@
         "skinSemanticScheme": "default",
         "skinAdvancedJson": "{}",
         "onboardingDone": true,
-        "onboardingModeSelected": true,
+        "onboardingStep": 5,
         "uiMode": "normal",
         "prevSettingsSnapshot": "{}",
         "overlayHintsSeen": 9,

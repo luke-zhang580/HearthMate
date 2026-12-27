@@ -6,7 +6,6 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use super::ctx::{use_overlay, PanelName};
-use crate::i18n::Tr;
 
 /// 落位的视口边距与按钮下方间距。
 const MARGIN: f64 = 8.0;
@@ -87,46 +86,56 @@ fn place_legend(pop: &web_sys::HtmlElement, anchor: &web_sys::DomRect) {
     let _t = style.set_property("top", &js_px(top));
 }
 
-fn legend_rows(tr: Tr) -> AnyView {
-    let channels = LEGEND_CHANNELS
-        .iter()
-        .map(|&(key, color)| {
-            view! {
-                <div class="legend-row">
-                    <span class="sw" style:background=color></span>
-                    <span>{tr.t(key)}</span>
-                </div>
+use super::dom::{append_svg_ic, append_text_span as append_span};
+
+#[inline(never)]
+fn render_legend_dom(host: &web_sys::Element, i18n: &crate::i18n::I18n) {
+    let Some(doc) = host.owner_document() else {
+        return;
+    };
+    host.set_inner_html("");
+    if let Ok(title) = doc.create_element("div") {
+        title.set_class_name("t");
+        title.set_text_content(Some(&i18n.text("legend.title")));
+        let _ = host.append_child(&title);
+    }
+    for &(key, color) in &LEGEND_CHANNELS {
+        let Ok(row) = doc.create_element("div") else {
+            continue;
+        };
+        row.set_class_name("legend-row");
+        if let Ok(sw) = doc.create_element("span") {
+            sw.set_class_name("sw");
+            if let Some(h) = sw.dyn_ref::<web_sys::HtmlElement>() {
+                let _ = h.style().set_property("background", color);
             }
-            .into_any()
-        })
-        .collect_view();
-    let marks = LEGEND_MARKS
-        .iter()
-        .map(|&(href, key)| {
-            view! {
-                <div class="legend-row">
-                    <svg class="ic" aria-hidden="true">
-                        <use href=href></use>
-                    </svg>
-                    <span>{tr.t(key)}</span>
-                </div>
-            }
-            .into_any()
-        })
-        .collect_view();
-    let shapes = LEGEND_SHAPES
-        .iter()
-        .map(|&(class, key)| {
-            view! {
-                <div class="legend-row">
-                    <span class=class aria-hidden="true"></span>
-                    <span>{tr.t(key)}</span>
-                </div>
-            }
-            .into_any()
-        })
-        .collect_view();
-    view! { {channels} {marks} {shapes} }.into_any()
+            let _ = row.append_child(&sw);
+        }
+        append_span(&doc, &row, &i18n.text(key));
+        let _ = host.append_child(&row);
+    }
+    for &(href, key) in &LEGEND_MARKS {
+        let Ok(row) = doc.create_element("div") else {
+            continue;
+        };
+        row.set_class_name("legend-row");
+        append_svg_ic(&doc, &row, href);
+        append_span(&doc, &row, &i18n.text(key));
+        let _ = host.append_child(&row);
+    }
+    for &(class, key) in &LEGEND_SHAPES {
+        let Ok(row) = doc.create_element("div") else {
+            continue;
+        };
+        row.set_class_name("legend-row");
+        if let Ok(sh) = doc.create_element("span") {
+            sh.set_class_name(class);
+            let _ = sh.set_attribute("aria-hidden", "true");
+            let _ = row.append_child(&sh);
+        }
+        append_span(&doc, &row, &i18n.text(key));
+        let _ = host.append_child(&row);
+    }
 }
 
 thread_local! {
@@ -135,24 +144,29 @@ thread_local! {
 }
 
 #[component]
-pub(super) fn LegendPop() -> impl IntoView {
+pub(super) fn LegendPop() -> AnyView {
     let ctx = use_overlay();
     let tr = ctx.tr;
     let open = RwSignal::new(None);
+    let inner = NodeRef::<leptos::html::Div>::new();
     OPEN.set(Some(open));
-    Effect::new(move |_| {
+    crate::state::fx(move |_| {
         if open.get().is_some_and(|panel| !ctx.panel_shown(panel)) {
             open.set(None);
         }
     });
+    crate::state::fx(move |_| {
+        let i18n = tr.tracked();
+        if let Some(el) = inner.get() {
+            render_legend_dom(&el, &i18n);
+        }
+    });
     view! {
         <div id="legend-pop" hidden=move || open.get().is_none()>
-            <div class="pop-text">
-                <div class="t">{tr.t("legend.title")}</div>
-                {legend_rows(tr)}
-            </div>
+            <div class="pop-text" node_ref=inner></div>
         </div>
     }
+    .into_any()
 }
 
 pub(crate) fn hide_legend() {

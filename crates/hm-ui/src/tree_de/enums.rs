@@ -8,14 +8,16 @@ use hm_contract::arena_draft::{
 use hm_contract::badges::CounterBadgeTone;
 use hm_contract::bg::{BgOfferKind, SessionBgBucket};
 use hm_contract::bg_panel::{BgCombatSide, BgPinKind, BgPlaceTone, BgSubChipKind};
-use hm_contract::counters::CounterSide;
-use hm_contract::deck_panel::MetaNoteKind;
+use hm_contract::counters::{CounterSide, SpecialCounterId};
+use hm_contract::deck_panel::{MetaNoteKind, MyOtherTag};
 use hm_contract::ipc::{
     ArchetypeOrigin, ArenaModeSetResult, ArenaRecordTone, DraftSkipReason, RestoreEntryKind,
     TwitchAuthPhase,
 };
 use hm_contract::match_views::PlaceTone;
-use hm_contract::opp_panel::OppSubChipKind;
+use hm_contract::opp_panel::{GravePoolKey, OppHandSource, OppHandTurnKind, OppSubChipKind};
+use hm_contract::overlay::{OverlayFoldKey, OverlayHotkeyAction, OverlayPhase, OverlayScene};
+use hm_contract::overlay_stage::OppHandMarkerBadge;
 use hm_contract::presentation::UiTextFormat;
 use hm_contract::settings_ui::{
     SettingButtonVariant, SettingGroup, SettingNormalWhen, SettingRowMode, SettingRowTag,
@@ -23,16 +25,46 @@ use hm_contract::settings_ui::{
 use hm_contract::skin::{SkinIssueCode, SkinTone};
 use hm_contract::types::{
     AffectKind, ArenaMode, ArenaOfferSource, ArenaStatContext, ArenaStatsMode, ArenaWrKind,
-    CardsDbStatus, CoinPlay, CounterVis, DeckSource, DynamicRelatedKind, HighlightTargetZone,
-    HotkeyFailureReason, MatchSide, MatchSummaryScope, MulliganAdvice, OracleKind,
-    OverlayAnchorEdge, PoolSource, RankTier, SkinBase, SkinBgFit, SkinBgMode, SkinClassScheme,
-    SkinSemanticScheme, StatusActionKind, StatusGroup, StatusHealthKind, StatusTone, StreakResult,
-    UiMode, WrTone,
+    AssemblePoolSort, CardDetailStats, CardsDbStatus, CoinPlay, CounterVis, DeckKnownSource,
+    DeckSource, DynamicRelatedKind, EffectKind, GraveKind, HighlightTargetZone,
+    HotkeyFailureReason, HttpOverlayErrorKind, IcebeltDrawHint, MatchSide, MatchSummaryScope,
+    MulliganAdvice, MulliganLingerMode, OppArenaLegendaryBucketsMode, OppHandCostKind,
+    OppHandOrigin, OracleKind, OverlayAnchorEdge, OverlayCountersLayout, PoolSource, RankTier,
+    SkinBase, SkinBgFit, SkinBgMode, SkinClassScheme, SkinSemanticScheme, StatusActionKind,
+    StatusGroup, StatusHealthKind, StatusTone, StreakResult, TrackedMechanic, UiMode, WrTone,
+    TRACKED_MECHANICS,
 };
 use serde::de::{Error as _, Unexpected};
 use serde_json::{Error, Value};
 
-use crate::value_de::invalid_type;
+use crate::value_de::{invalid_type, seq_with};
+
+/// 专用计数器编号：仅收线上名字符串，与手写 `Deserialize` 同口径。
+#[inline(never)]
+pub(crate) fn special_counter_id(v: &Value) -> Result<SpecialCounterId, Error> {
+    match v {
+        Value::String(s) => SpecialCounterId::from_key(s)
+            .ok_or_else(|| Error::invalid_value(Unexpected::Str(s), &"a special counter id")),
+        other => Err(invalid_type(other, &"a special counter id")),
+    }
+}
+
+/// 卡牌机制标记：仅收线上名字符串，与手写 `Deserialize` 同口径。
+#[inline(never)]
+pub(crate) fn tracked_mechanic(v: &Value) -> Result<TrackedMechanic, Error> {
+    match v {
+        Value::String(s) => TRACKED_MECHANICS
+            .into_iter()
+            .find(|m| m.as_str() == s)
+            .ok_or_else(|| Error::invalid_value(Unexpected::Str(s), &"a supported card mechanic")),
+        other => Err(invalid_type(other, &"a supported card mechanic")),
+    }
+}
+
+#[inline(never)]
+pub(crate) fn tracked_mechanics(v: &Value) -> Result<Vec<TrackedMechanic>, Error> {
+    seq_with(v, tracked_mechanic)
+}
 
 /// 单元变体在 `names` 里的下标，口径同 derive 经 `ObjDe::deserialize_enum`：字符串即变体名；对象须恰有一个键，键是变体名、
 /// 值须为 null；其余报错。先认变体名再看值，报错文案与 derive 相同。
@@ -101,6 +133,8 @@ unit_enums! {
     }
     arena_stat_tone: ArenaStatTone {
         "impact-pos" => ImpactPos, "impact-neg" => ImpactNeg, "impact-mid" => ImpactMid,
+        "tier-s" => TierS, "tier-a" => TierA, "tier-b" => TierB,
+        "tier-c" => TierC, "tier-d" => TierD, "tier-e" => TierE,
     }
     bg_combat_side: BgCombatSide {
         "mine" => Mine, "myTeammate" => MyTeammate, "opp" => Opp, "oppTeammate" => OppTeammate,
@@ -114,6 +148,9 @@ unit_enums! {
         "turn" => Turn, "tier" => Tier, "gold" => Gold, "deity" => Deity,
     }
     arena_mode: ArenaMode { "normal" => Normal, "underground" => Underground }
+    opp_arena_legendary_buckets_mode: OppArenaLegendaryBucketsMode {
+        "collapsed" => Collapsed, "expanded" => Expanded, "off" => Off,
+    }
     arena_mode_set_result: ArenaModeSetResult {
         "ok" => Ok, "unchanged" => Unchanged, "notFound" => NotFound,
     }
@@ -127,6 +164,7 @@ unit_enums! {
     }
     arena_stats_mode: ArenaStatsMode { "normal" => Normal, "underground" => Underground }
     arena_wr_kind: ArenaWrKind { "deck" => Deck, "drawn" => Drawn }
+    card_detail_stats: CardDetailStats { "onSummon" => OnSummon, "onTransform" => OnTransform }
     cards_db_status: CardsDbStatus {
         "idle" => Idle, "downloading" => Downloading, "ready" => Ready, "error" => Error,
     }
@@ -136,6 +174,10 @@ unit_enums! {
     }
     counter_side: CounterSide { "mine" => Mine, "opp" => Opp }
     counter_vis: CounterVis { "auto" => Auto, "always" => Always, "never" => Never }
+    deck_known_source: DeckKnownSource {
+        "reveal" => Reveal, "joust" => Joust, "copied" => Copied, "shuffledByMe" => ShuffledByMe,
+        "dredge" => Dredge, "placedByEffect" => PlacedByEffect,
+    }
     deck_source: DeckSource { "auto" => Auto, "manual" => Manual, "none" => None }
     draft_skip_reason: DraftSkipReason {
         "detail" => Detail, "class" => Class, "cores" => Cores, "invalid" => Invalid,
@@ -144,17 +186,46 @@ unit_enums! {
         "sideboard" => Sideboard, "affected" => Affected, "drawpool" => Drawpool,
         "oracle" => Oracle, "genpool" => Genpool,
     }
+    effect_kind: EffectKind {
+        "weapon" => Weapon, "quest" => Quest, "location" => Location, "permanent" => Permanent,
+        "conditional" => Conditional, "temporary" => Temporary, "objective" => Objective,
+    }
+    grave_kind: GraveKind { "died" => Died, "discarded" => Discarded, "milled" => Milled }
+    grave_pool_key: GravePoolKey {
+        "resurrect" => Resurrect, "deathrattle" => Deathrattle, "murloc" => Murloc,
+    }
     highlight_target_zone: HighlightTargetZone {
         "hand" => Hand, "deck" => Deck, "startingDeck" => StartingDeck,
         "addedDeck" => AddedDeck, "board" => Board, "graveyard" => Graveyard,
     }
     hotkey_failure_reason: HotkeyFailureReason { "duplicate" => Duplicate }
+    http_overlay_error_kind: HttpOverlayErrorKind { "portInUse" => PortInUse, "other" => Other }
+    icebelt_draw_hint: IcebeltDrawHint {
+        "pairContainsNonMinion" => PairContainsNonMinion, "nonMinion" => NonMinion,
+    }
     match_side: MatchSide { "me" => Me, "opp" => Opp }
     match_summary_scope: MatchSummaryScope { "active" => Active, "all" => All }
     meta_note_kind: MetaNoteKind {
         "sample" => Sample, "cloud" => Cloud, "cloudUnsliced" => CloudUnsliced,
     }
+    my_other_tag: MyOtherTag {
+        "played" => Played, "countered" => Countered, "burned" => Burned,
+        "discarded" => Discarded, "transformed" => Transformed, "stolen" => Stolen,
+    }
     mulligan_advice: MulliganAdvice { "keep" => Keep, "swap" => Swap, "mid" => Mid }
+    opp_hand_cost_kind: OppHandCostKind {
+        "preTransform" => PreTransform, "costTransform" => CostTransform,
+    }
+    opp_hand_marker_badge: OppHandMarkerBadge {
+        "stolen" => Stolen, "forged" => Forged, "gift" => Gift, "created" => Created,
+        "recovered" => Recovered, "dredged" => Dredged,
+    }
+    opp_hand_origin: OppHandOrigin { "start" => Start, "drawn" => Drawn, "created" => Created }
+    opp_hand_source: OppHandSource {
+        "start" => Start, "drawn" => Drawn, "created" => Created, "stolen" => Stolen,
+        "recovered" => Recovered,
+    }
+    opp_hand_turn_kind: OppHandTurnKind { "start" => Start, "turn" => Turn }
     opp_sub_chip_kind: OppSubChipKind {
         "klass" => Klass, "name" => Name, "archetype" => Archetype, "history" => History,
     }
@@ -163,6 +234,18 @@ unit_enums! {
         "macaw" => Macaw,
     }
     overlay_anchor_edge: OverlayAnchorEdge { "left" => Left, "right" => Right, "center" => Center }
+    overlay_fold_key: OverlayFoldKey {
+        "secrets" => Secrets, "fxMine" => FxMine, "fxOpp" => FxOpp, "voidMine" => VoidMine,
+        "voidOpp" => VoidOpp, "godfreyMine" => GodfreyMine, "godfreyOpp" => GodfreyOpp,
+        "poMine" => PoMine, "poOpp" => PoOpp, "myOther" => MyOther, "spare" => Spare,
+    }
+    overlay_hotkey_action: OverlayHotkeyAction {
+        "toggle-lock" => ToggleLock, "toggle-panel" => TogglePanel, "next-deck" => NextDeck,
+    }
+    overlay_phase: OverlayPhase { "waiting" => Waiting, "nodeck" => NoDeck }
+    overlay_scene: OverlayScene {
+        "wait" => Wait, "mull" => Mull, "mine" => Mine, "opp" => Opp,
+    }
     place_tone: PlaceTone { "good" => Good, "neutral" => Neutral, "bad" => Bad }
     pool_source: PoolSource {
         "secretsTriggered" => SecretsTriggered, "collectible" => Collectible, "deck" => Deck,
@@ -215,6 +298,7 @@ unit_enums! {
         "exportDiagnostics" => ExportDiagnostics, "openBackups" => OpenBackups,
         "openDataDir" => OpenDataDir, "openAbout" => OpenAbout,
         "openArchetypes" => OpenArchetypes, "retryMemoryReader" => RetryMemoryReader,
+        "togglePreview" => TogglePreview,
     }
     status_group: StatusGroup {
         "game" => Game, "data" => Data, "integrations" => Integrations, "system" => System,
@@ -229,6 +313,15 @@ unit_enums! {
         "denied" => Denied, "error" => Error,
     }
     ui_mode: UiMode { "normal" => Normal, "expert" => Expert }
+    overlay_counters_layout: OverlayCountersLayout {
+        "panel" => Panel, "hub" => Hub, "both" => Both,
+    }
+    assemble_pool_sort: AssemblePoolSort {
+        "appearance" => Appearance, "pickRate" => PickRate,
+    }
+    mulligan_linger_mode: MulliganLingerMode {
+        "off" => Off, "5" => Sec5, "10" => Sec10, "persist" => Persist,
+    }
     ui_text_format: UiTextFormat {
         "localTime" => LocalTime, "clock" => Clock, "bytes" => Bytes,
     }

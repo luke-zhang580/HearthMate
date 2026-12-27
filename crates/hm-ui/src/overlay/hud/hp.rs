@@ -193,127 +193,192 @@ fn host_attrs(pills: Option<&[Pill]>) -> HostAttrs {
     }
 }
 
-fn pill_view(p: Pill) -> impl IntoView {
-    let Pill {
-        cls,
-        icon,
-        text,
-        armor,
-        low,
-        tip,
-    } = p;
-    let (kv, title) = match tip_kv_attrs(&tip) {
-        Some((kv, title)) => (Some(kv), Some(title)),
-        None => (None, None),
+use super::super::dom::{dom_svg_use, sync_attr};
+
+#[inline(never)]
+fn sync_host_pills(host: &web_sys::Element, pills: Option<&[Pill]>) {
+    let a = host_attrs(pills);
+    sync_attr(host, "data-sig", a.sig.as_deref());
+    sync_attr(host, "data-tip-kv", a.kv.as_deref());
+    crate::tip::set_native_title(host, a.title.as_deref());
+    let Some(doc) = crate::bridge::document() else {
+        return;
     };
-    let class = format!("hud-pill {cls}");
-    let href = format!("#{icon}");
-    let armor = armor.map(|a| view! { <span class="armor">{a}</span> });
-    let low_shape = low.then(|| view! { <span class="shape bad" aria-hidden="true"></span> });
-    view! {
-        <span class=class data-tip-kv=kv title=title data-hp-low=low.then_some("1")>
-            <svg class="ic" aria-hidden="true">
-                <use href=href></use>
-            </svg>
-            <span>{text}</span>
-            {armor}
-            {low_shape}
-        </span>
+    let list = pills.unwrap_or_default();
+    let children = host.children();
+    while children.length() > list.len() as u32 {
+        if let Some(last) = host.last_element_child() {
+            last.remove();
+        } else {
+            break;
+        }
+    }
+    while children.length() < list.len() as u32 {
+        let Ok(span) = doc.create_element("span") else {
+            break;
+        };
+        if let Some(svg) = dom_svg_use(&doc, "ic", "") {
+            let _ = span.append_child(&svg);
+        }
+        if let Ok(txt) = doc.create_element("span") {
+            txt.set_class_name("pill-txt");
+            let _ = span.append_child(&txt);
+        }
+        if host.append_child(&span).is_err() {
+            break;
+        }
+    }
+    let children = host.children();
+    for (idx, p) in list.iter().enumerate() {
+        let Some(el) = children.item(idx as u32) else {
+            continue;
+        };
+        let cls = format!("hud-pill {}", p.cls);
+        if el.class_name() != cls {
+            el.set_class_name(&cls);
+        }
+        let (kv, title) = match tip_kv_attrs(&p.tip) {
+            Some((kv, title)) => (Some(kv), Some(title)),
+            None => (None, None),
+        };
+        sync_attr(&el, "data-tip-kv", kv.as_deref());
+        crate::tip::set_native_title(&el, title.as_deref());
+        sync_attr(&el, "data-hp-low", p.low.then_some("1"));
+        if let Some(use_el) = el.query_selector("svg > use").ok().flatten() {
+            let href = format!("#{}", p.icon);
+            sync_attr(&use_el, "href", Some(&href));
+        }
+        if let Some(txt) = el.query_selector(".pill-txt").ok().flatten() {
+            if txt.text_content().as_deref() != Some(p.text.as_str()) {
+                txt.set_text_content(Some(&p.text));
+            }
+        }
+        let cur_armor = el.query_selector(".armor").ok().flatten();
+        match (p.armor.as_deref(), cur_armor) {
+            (Some(arm), Some(node)) => {
+                if node.text_content().as_deref() != Some(arm) {
+                    node.set_text_content(Some(arm));
+                }
+            }
+            (Some(arm), None) => {
+                if let Ok(node) = doc.create_element("span") {
+                    node.set_class_name("armor");
+                    node.set_text_content(Some(arm));
+                    let bad = el.query_selector(".shape.bad").ok().flatten();
+                    let _ = el.insert_before(&node, bad.as_deref());
+                }
+            }
+            (None, Some(node)) => node.remove(),
+            (None, None) => {}
+        }
+        let cur_bad = el.query_selector(".shape.bad").ok().flatten();
+        match (p.low, cur_bad) {
+            (true, None) => {
+                if let Ok(node) = doc.create_element("span") {
+                    node.set_class_name("shape bad");
+                    let _ = node.set_attribute("aria-hidden", "true");
+                    let _ = el.append_child(&node);
+                }
+            }
+            (false, Some(node)) => node.remove(),
+            _ => {}
+        }
     }
 }
 
 /// 英雄胶囊组的**内容**（逐枚 `.hud-pill`）：放进面板包画的宿主 `<span class="hud-pills panel-hp" id="deck-hp|opp-hp">`
 /// 里（deck/header.rs / opp/header.rs）。宿主 data-sig / data-tip-kv / title 由本组件按 id
-/// 同步；胶囊按值比较，只更新变化的内容；数量变化时排一次所在面板的正文
-/// zoom 适配，因为头行换行会改变可用高度。
+/// 原地同步；胶囊按值比较，只更新变化的内容；数量变化时排一次所在面板的正文 zoom 适配。
 #[component]
 pub(crate) fn HeroHpPills(side: Side) -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
-    // 胶囊的输入是生命、资源与关键词（`HpInput`），先按值记忆——`game` / `counters` / `opp` / `secrets`
-    // 数值没变时不重拼胶囊文案与键值表。
-    let input = Memo::new(move |_| -> Option<HpInput> {
-        let input: Option<HpInput> = ctx.frame.game.with(|g| {
-            g.as_ref().filter(|g| g.in_game).map(|g| match side {
-                Side::Mine => HpInput {
-                    hp: g.my_hero_hp,
-                    keywords: g.my_hero_keywords.clone(),
-                    max_hp: g.my_hero_max_hp,
-                    armor: g.my_hero_armor,
-                    atk: g.my_hero_atk,
-                    spell_power: g.my_spell_power,
-                    spell_power_double: g.my_spell_power_double,
-                    mana: g.my_mana,
-                    mana_max: g.my_mana_max,
-                    ..HpInput::default()
-                },
-                Side::Opp => HpInput {
-                    hp: g.opp_hero_hp,
-                    keywords: g.opp_hero_keywords.clone(),
-                    max_hp: g.opp_hero_max_hp,
-                    armor: g.opp_hero_armor,
-                    atk: g.opp_hero_atk,
-                    spell_power: g.opp_spell_power,
-                    spell_power_double: g.opp_spell_power_double,
-                    mana: g.opp_mana,
-                    mana_max: g.opp_mana_max,
-                    ..HpInput::default()
-                },
-            })
-        });
-        let mut input = input?;
-        if input.mana_max.is_none() {
-            input.mana_max = ctx.frame.counters.with(|c| {
-                c.as_ref().map(|c| match side {
-                    Side::Mine => c.my_max_resources,
-                    Side::Opp => c.opp_max_resources,
+    let host_key = host_id(side);
+    let panel = side.refit();
+    crate::state::fx(move |prev: Option<(Option<Vec<Pill>>, bool)>| {
+        ctx.frame.lang.track();
+        let input: Option<HpInput> = ctx
+            .frame
+            .game
+            .with(|g| {
+                g.as_ref().filter(|g| g.in_game).map(|g| match side {
+                    Side::Mine => HpInput {
+                        hp: g.my_hero_hp,
+                        keywords: g.my_hero_keywords.clone(),
+                        max_hp: g.my_hero_max_hp,
+                        armor: g.my_hero_armor,
+                        atk: g.my_hero_atk,
+                        spell_power: g.my_spell_power,
+                        spell_power_double: g.my_spell_power_double,
+                        mana: g.my_mana,
+                        mana_max: g.my_mana_max,
+                        ..HpInput::default()
+                    },
+                    Side::Opp => HpInput {
+                        hp: g.opp_hero_hp,
+                        keywords: g.opp_hero_keywords.clone(),
+                        max_hp: g.opp_hero_max_hp,
+                        armor: g.opp_hero_armor,
+                        atk: g.opp_hero_atk,
+                        spell_power: g.opp_spell_power,
+                        spell_power_double: g.opp_spell_power_double,
+                        mana: g.opp_mana,
+                        mana_max: g.opp_mana_max,
+                        ..HpInput::default()
+                    },
                 })
+            })
+            .map(|mut inp| {
+                if inp.mana_max.is_none() {
+                    inp.mana_max = ctx.frame.counters.with(|c| {
+                        c.as_ref().map(|c| match side {
+                            Side::Mine => c.my_max_resources,
+                            Side::Opp => c.opp_max_resources,
+                        })
+                    });
+                }
+                if side == Side::Opp {
+                    let (hand, deck) = ctx
+                        .frame
+                        .opp
+                        .with(|o| o.as_ref().map(|o| (o.hand_size, o.deck_count)))
+                        .unzip();
+                    inp.hand_size = hand;
+                    inp.deck_count = deck;
+                    inp.secret_count = ctx.frame.secrets.with(|s| s.as_ref().map(|s| s.count));
+                }
+                inp
+            });
+        // 先经 `build_pills(tr, ..)` 生成最新胶囊并持续订阅 `tr`，确保 i18n 字典晚到时不会命中文案早退
+        let pills = input.as_ref().map(|i| build_pills(tr, i));
+        let host = crate::bridge::document().and_then(|d| d.get_element_by_id(host_key));
+        let attached = host.is_some();
+        if let Some((prev_pills, prev_att)) = &prev {
+            if prev_att == &attached && prev_pills == &pills {
+                return (pills, attached);
+            }
+        }
+        let len = pills.as_ref().map_or(0, Vec::len);
+        let prev_len = prev.as_ref().map(|(p, _)| p.as_ref().map_or(0, Vec::len));
+        if let Some(ref el) = host {
+            sync_host_pills(el, pills.as_deref());
+        } else if pills.is_some() {
+            let pills_deferred = pills.clone();
+            crate::overlay::layout::on_frame(move || {
+                if let Some(el) =
+                    crate::bridge::document().and_then(|d| d.get_element_by_id(host_key))
+                {
+                    sync_host_pills(&el, pills_deferred.as_deref());
+                }
             });
         }
-        if side == Side::Opp {
-            let (hand, deck) = ctx
-                .frame
-                .opp
-                .with(|o| o.as_ref().map(|o| (o.hand_size, o.deck_count)))
-                .unzip();
-            input.hand_size = hand;
-            input.deck_count = deck;
-            input.secret_count = ctx.frame.secrets.with(|s| s.as_ref().map(|s| s.count));
+        if prev_len != Some(len) {
+            for p in panel {
+                request_refit(*p);
+            }
         }
-        Some(input)
+        (pills, attached)
     });
-    let pills = Memo::new(move |_| input.get().map(|i| build_pills(tr, &i)));
-    let attrs = Memo::new(move |_| pills.with(|p| host_attrs(p.as_deref())));
-    let count = Memo::new(move |_| pills.with(|p| p.as_ref().map_or(0, Vec::len)));
-    let panel = side.refit();
-    Effect::new(move |_| {
-        crate::state::track_value(&count);
-        for p in panel {
-            request_refit(*p);
-        }
-    });
-    // 面板包绘制 hud-pills panel-hp 外壳，HUD 只画内部胶囊；
-    // 按 id 找到外壳同步三项属性，同值不写，避免无效 attributes 变更。
-    let host_key = host_id(side);
-    Effect::new(move |_| {
-        let a = attrs.get();
-        let host = web_sys::window()
-            .and_then(|w| w.document())
-            .and_then(|d| d.get_element_by_id(host_key));
-        if let Some(host) = host {
-            sync_attr(&host, "data-sig", a.sig.as_deref());
-            sync_attr(&host, "data-tip-kv", a.kv.as_deref());
-            sync_attr(&host, "title", a.title.as_deref());
-        }
-    });
-    move || {
-        pills
-            .get()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|p| pill_view(p).into_any())
-            .collect_view()
-    }
 }
 
 /// 胶囊组宿主的 id（面板头行里那枚 `.hud-pills.panel-hp`）。
@@ -322,18 +387,6 @@ const fn host_id(side: Side) -> &'static str {
         Side::Mine => "deck-hp",
         Side::Opp => "opp-hp",
     }
-}
-
-/// 属性值不同才写；None 表示摘掉。
-fn sync_attr(el: &web_sys::Element, name: &str, value: Option<&str>) {
-    if el.get_attribute(name).as_deref() == value {
-        return;
-    }
-    // 属性名均为固定合法字面量；不向用户暴露属性写入错误。
-    let _ = match value {
-        Some(v) => el.set_attribute(name, v),
-        None => el.remove_attribute(name),
-    };
 }
 
 #[cfg(test)]

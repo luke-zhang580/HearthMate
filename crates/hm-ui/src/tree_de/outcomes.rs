@@ -2,9 +2,9 @@
 //! 切界面模式、重查 log.config、导出诊断包）的树读取器；字段平铺，缺省规则照契约。
 
 use hm_contract::ipc::{
-    BackupDataReply, ClearMatchesReply, DiagnosticsExportReply, IpcOpenResult, IpcSavedPath,
-    PickHsInstallDirReply, RecheckLogConfigReply, RotateHttpOverlayTokenReply, SetUiModeReply,
-    SkinPickImageReply, StateStreamSubscribed, TwitchAuthReply,
+    BackupDataReply, ClearMatchesReply, DiagnosticsExportReply, IpcOpenResult, IpcResult,
+    IpcSavedPath, PickHsInstallDirReply, RecheckLogConfigReply, RotateHttpOverlayTokenReply,
+    SetUiModeReply, SkinPickImageReply, StateStreamSubscribed, TwitchAuthReply,
 };
 
 use crate::value_de::struct_readers;
@@ -98,6 +98,12 @@ struct_readers! {
         opt files,
         opt error,
     }
+
+    pub(crate) fn ipc_result -> IpcResult {
+        req ok,
+        opt error,
+        opt reason: |v| super::overlay_frame::ui_text(v).map(Box::new),
+    }
 }
 
 #[cfg(test)]
@@ -127,6 +133,15 @@ mod tests {
                 "{v}"
             );
         }
+    }
+
+    #[test]
+    fn ipc_result_keeps_error_and_optional_reason() {
+        check_tree_with(json!({"ok": true, "error": null}), ipc_result);
+        check_tree_with(
+            json!({"ok": false, "error": "download", "reason": {"key": "err.kind.network", "vars": {"a": {"raw": "1"}}}}),
+            ipc_result,
+        );
     }
 
     #[test]

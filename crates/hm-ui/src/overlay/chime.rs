@@ -82,7 +82,7 @@ fn audio_context() -> Option<JsValue> {
         .or_else(|| get(&win, "webkitAudioContext"))
         .and_then(|c| c.dyn_into::<Function>().ok())
     else {
-        leptos::logging::warn!("[hm-ui] 回合提示音：WebView 没有 AudioContext");
+        dev_warn!("[hm-ui] 回合提示音：WebView 没有 AudioContext");
         return None;
     };
     match Reflect::construct(&ctor, &Array::new()) {
@@ -91,7 +91,7 @@ fn audio_context() -> Option<JsValue> {
             Some(ctx)
         }
         Err(err) => {
-            leptos::logging::warn!("[hm-ui] 回合提示音：AudioContext 建不了：{err:?}");
+            dev_warn!("[hm-ui] 回合提示音：AudioContext 建不了：{err:?}");
             None
         }
     }
@@ -139,18 +139,18 @@ fn play_turn_chime(volume: f64) {
             first.and(second)
         });
     if played.is_none() {
-        leptos::logging::warn!("[hm-ui] 回合提示音：WebAudio 播放失败");
+        dev_warn!("[hm-ui] 回合提示音：WebAudio 播放失败");
     }
 }
 
 /// 回合提示音的接线（壳根上调用一次）。
 pub(crate) fn install(ctx: OverlayCtx) {
-    let my_turn = Memo::new(move |_| {
+    let my_turn = crate::state::memo(move |_| {
         ctx.frame
             .game
             .with(|g| g.as_ref().map(|g| g.in_game && g.my_turn))
     });
-    Effect::new(move |prev: Option<Option<bool>>| {
+    crate::state::fx(move |prev: Option<Option<bool>>| {
         let now = my_turn.get();
         if turn_started(prev.flatten(), now) {
             let volume = ctx.state.with_untracked(|s| {

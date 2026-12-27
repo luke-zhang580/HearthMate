@@ -28,9 +28,13 @@ mod tiles;
 
 use std::time::Duration;
 
-use hm_contract::bg_panel::{BgHeroRowVM, BgKvTipVM, BgPanelVM, BgSubChipKind};
+#[cfg(test)]
+use hm_contract::bg_panel::BgHeroRowVM;
+use hm_contract::bg_panel::{BgKvTipVM, BgPanelVM, BgSubChipKind};
 use hm_contract::types::{BgBoardCardVM, UiText};
 use leptos::prelude::*;
+
+use crate::state::AnyMemo as Memo;
 use wasm_bindgen::JsCast;
 
 use super::ctx::{panel_root_class, use_overlay, OverlayCtx, PanelName};
@@ -39,23 +43,15 @@ use super::layout::bind_panel;
 use super::sub_chips::{SubChip, SubChipRow};
 use super::tools::{PanelToolPops, PanelTools};
 use crate::components::card_row::CardRowData;
-use crate::i18n::Tr;
-use crate::overlay::frame::{OvlBg as BgVM, OvlBgHero as BgHeroVM};
+#[cfg(test)]
+use crate::overlay::frame::OvlBgHero as BgHeroVM;
 
 /// 指针移出英雄行后，交手阵容保留 150 ms 的 `.linger` 宽限。
 const LINGER: Duration = Duration::from_millis(150);
 
-const SVG_NS: &str = "http://www.w3.org/2000/svg";
-
 #[inline(never)]
 fn append_shop_mark(doc: &web_sys::Document, marks_el: &web_sys::Element, cls: &str, href: &str) {
-    if let (Ok(svg), Ok(use_el)) = (
-        doc.create_element_ns(Some(SVG_NS), "svg"),
-        doc.create_element_ns(Some(SVG_NS), "use"),
-    ) {
-        let _ = svg.set_attribute("class", cls);
-        let _ = use_el.set_attribute("href", href);
-        let _ = svg.append_child(&use_el);
+    if let Some(svg) = super::dom::dom_svg_use(doc, cls, href) {
         let _ = marks_el.append_child(&svg);
     }
 }
@@ -137,7 +133,7 @@ pub(crate) fn BgShopStage() -> AnyView {
     if ctx.solo.is_some() {
         return ().into_any();
     }
-    Effect::new(
+    crate::state::fx(
         move |prev: Option<Option<Vec<hm_contract::bg_panel::BgShopMarkVM>>>| {
             let next = if ctx.panel_shown(PanelName::Bg) {
                 ctx.frame
@@ -188,7 +184,7 @@ pub(crate) fn BgPanel() -> AnyView {
     let tr = ctx.tr;
     let root = NodeRef::<leptos::html::Div>::new();
     bind_panel(PanelName::Bg, root, false);
-    let show = Memo::new(move |_| {
+    let show = crate::state::memo(move |_| {
         ctx.panel_live(PanelName::Bg) && ctx.frame.bg_panel.with(Option::is_some)
     });
     let sub = sub_chip_memo(ctx, show);
@@ -202,7 +198,7 @@ pub(crate) fn BgPanel() -> AnyView {
     };
     // 告警行：三条已由宿主排好，形状同卡组面板告警行。用 Memo：
     // 重新求值会克隆宿主告警列表；Memo 比较结果，相等时不通知下游告警行。
-    let alerts = Memo::new(move |_| {
+    let alerts = crate::state::memo(move |_| {
         if !show.get() {
             return Vec::new();
         }
@@ -219,7 +215,8 @@ pub(crate) fn BgPanel() -> AnyView {
                     <span class="panel-title" id="bg-title">
                         {move || show.get().then(|| tr.get("overlay.bgTitle"))}
                     </span>
-                    {lock_badges(tr)}
+                    {super::ctx::lock_badges(tr)}
+                    <super::ctx::PanelMinBtn panel=PanelName::Bg/>
                 </div>
                 <div class="panel-sub-row">
                     <SubChipRow id="bg-sub" panel=PanelName::Bg chips=sub live=show />
@@ -257,35 +254,6 @@ fn main_view(st: BgView) -> impl IntoView {
     }
 }
 
-/// 标题行的锁定与解锁角标；点击由工具条全局委托处理，提示属性随字典更新。
-fn lock_badges(tr: Tr) -> impl IntoView {
-    view! {
-        <button
-            type="button"
-            class="lock-badge"
-            data-bound="1"
-            data-i18n-tip="overlay.lockBadge.tip"
-            data-i18n-aria="overlay.lockBadge.aria"
-            data-tip=tr.t("overlay.lockBadge.tip")
-            aria-label=tr.t("overlay.lockBadge.aria")
-        >
-            <svg class="ic xs" aria-hidden="true">
-                <use href="#i-lock"></use>
-            </svg>
-        </button>
-        <span
-            class="unlock-badge"
-            data-i18n-tip="overlay.unlockedTip"
-            aria-hidden="true"
-            data-tip=tr.t("overlay.unlockedTip")
-        >
-            <svg class="ic xs" aria-hidden="true">
-                <use href="#i-unlock"></use>
-            </svg>
-        </span>
-    }
-}
-
 /* ───────────────────────── 头部胶囊 ───────────────────────── */
 
 /// 胶囊 class：`sub-chip` 加种类类名。
@@ -300,7 +268,7 @@ const fn sub_chip_class(kind: BgSubChipKind) -> &'static str {
 
 /// `#bg-sub` 的胶囊：回合 · 酒馆 · 金币（宿主给好文案与优先级），金币胶囊挂说明（金币 · 下回合 · 血宝石）。
 fn sub_chip_memo(ctx: OverlayCtx, show: Memo<bool>) -> Memo<Vec<SubChip>> {
-    Memo::new(move |_| {
+    crate::state::memo(move |_| {
         if !show.get() {
             return Vec::new();
         }
@@ -410,6 +378,29 @@ fn kv_tip(ctx: OverlayCtx, vm: &BgKvTipVM) -> Tip {
     Tip::kv(&rows, &title)
 }
 
+/// 将 [`Tip`] 四个属性同步到节点（不变不写，None 摘除）。
+#[inline(never)]
+fn apply_tip(el: &web_sys::Element, tip: &Tip) {
+    super::dom::sync_attr(el, "data-tip", tip.tip.as_deref());
+    super::dom::sync_attr(el, "data-tip-kv", tip.kv.as_deref());
+    super::dom::sync_attr(el, "data-tip-title", tip.kv_title.as_deref());
+    super::dom::sync_attr(el, "title", tip.title.as_deref());
+}
+
+/// 命令式构建一张阵容卡牌行（同 `OverlayCardRow` + `overlay_row_style()`）。
+#[inline(never)]
+fn dom_board_row(doc: &web_sys::Document, card: &BoardCard) -> Option<web_sys::Element> {
+    let cid = (!card.card_id.is_empty()).then_some(card.card_id.as_str());
+    let cost = card.cost.to_string();
+    let row = super::stage::dom_card_row(doc, "row", cid, "gem", &cost, &card.name, None)?;
+    if !card.right.is_empty() {
+        if let Some(cnt) = super::dom::dom_text(doc, "div", "cnt", &card.right) {
+            let _ = row.append_child(&cnt);
+        }
+    }
+    Some(row)
+}
+
 /// 折叠箭头：用 SVG 图标，不用 ▸ / ▾ 字符。
 const fn chev_href(collapsed: bool) -> &'static str {
     if collapsed {
@@ -471,7 +462,7 @@ fn toggle_head(
     }
 }
 
-/// 阵容里的一张（`.row` 卡牌行的数据：交手阵容 `right` 为空，「上次战斗」是身材）。
+/// 阵容里的一张（`.row` 卡牌行的数据：双人交手阵容与对手上次阵容均在右端展示身材）。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct BoardCard {
     cost: i64,
@@ -481,7 +472,7 @@ struct BoardCard {
 }
 
 impl BoardCard {
-    /// 交手阵容行：显示费用、卡名与卡图，右端为空。
+    /// 基础阵容行：显示费用、卡名与卡图，右端为空。
     fn plain(c: &BgBoardCardVM) -> Self {
         Self {
             cost: c.cost,
@@ -491,7 +482,7 @@ impl BoardCard {
         }
     }
 
-    /// 「上次战斗」列里的行：右侧是身材。
+    /// 带身材的阵容行：右侧显示「攻/血」（已知时）。
     fn with_stats(c: &BgBoardCardVM) -> Self {
         Self {
             right: atk_hp(c.atk, c.health),
@@ -526,30 +517,19 @@ fn panel_memo<T>(ctx: OverlayCtx, f: impl Fn(&BgPanelVM) -> T + Send + Sync + 's
 where
     T: Default + PartialEq + Send + Sync + 'static,
 {
-    Memo::new(move |_| {
+    crate::state::memo(move |_| {
         ctx.frame
             .bg_panel
             .with(|p| p.as_ref().map(&f).unwrap_or_default())
     })
 }
 
-/// 原样战棋数据 `bg` 的一部分（没有时取缺省）。
-fn bg_memo<T>(ctx: OverlayCtx, f: impl Fn(&BgVM) -> T + Send + Sync + 'static) -> Memo<T>
-where
-    T: Default + PartialEq + Send + Sync + 'static,
-{
-    Memo::new(move |_| {
-        ctx.frame
-            .bg
-            .with(|b| b.as_ref().map(&f).unwrap_or_default())
-    })
-}
-
 /// 一行英雄的宿主数据：原样行 `bg.heroes[ix]` + 派生行 `bgPanel.heroes[ix]`（逐下标对齐）。
+#[cfg(test)]
 type HeroSrc = (BgHeroVM, BgHeroRowVM);
 
-/// 英雄行与交手阵容分别消费本行的一部分：[`hero_src`] 只比较并克隆选中的部分，另一部分留缺省。
-/// 两部分共同覆盖原始行与派生行的全部字段。
+/// 英雄行与交手阵容分别消费本行的一部分：两半共同覆盖原始行与派生行的全部字段。
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum HeroPart {
     /// 英雄行（身份 / 名次 / 等级 / 血量 / 场均 / 饰品）：不含阵容
@@ -560,6 +540,7 @@ enum HeroPart {
 
 /// 上一份的这一半与本帧相同（借用上比较，不克隆）。本帧两份行穷尽解构（不带 `..`）：两份行加了字段这里编不过，逼着
 /// 决定新字段归哪一半、并写进比较（[`take_part`] 同）。
+#[cfg(test)]
 fn same_part(part: HeroPart, (ph, pr): &HeroSrc, h: &BgHeroVM, r: &BgHeroRowVM) -> bool {
     let BgHeroVM {
         hero_card_id,
@@ -606,6 +587,7 @@ fn same_part(part: HeroPart, (ph, pr): &HeroSrc, h: &BgHeroVM, r: &BgHeroRowVM) 
 }
 
 /// 克隆这一半（另一半缺省）。两份行穷尽解构，理由同 [`same_part`]。
+#[cfg(test)]
 fn take_part(part: HeroPart, h: &BgHeroVM, r: &BgHeroRowVM) -> HeroSrc {
     let BgHeroVM {
         hero_card_id,
@@ -665,7 +647,8 @@ fn take_part(part: HeroPart, h: &BgHeroVM, r: &BgHeroRowVM) -> HeroSrc {
     }
 }
 
-/// [`hero_src`] 的一步：这一半在借用上与上一份比较，相等就原样留下（不克隆、不通知），不等才克隆。
+/// 这一半在借用上与上一份比较，相等就原样留下（不克隆、不通知），不等才克隆。
+#[cfg(test)]
 fn hero_step(
     part: HeroPart,
     prev: Option<Option<HeroSrc>>,
@@ -676,33 +659,6 @@ fn hero_step(
         (Some(None), None) => (None, false),
         (_, next) => (next.map(|(h, r)| take_part(part, h, r)), true),
     }
-}
-
-/// 本帧下标 `at`（行键找到的位置，见 `heroes::row_at`）处的英雄的两份行的一半（[`HeroSrc`] / [`HeroPart`]）；行已移出
-/// 或越界时返回 None。块组件共享这一份来源记忆，各字段再由 [`hero_memo`] 读取；选中部分未变时复用原值。
-fn hero_src(ctx: OverlayCtx, at: Memo<Option<usize>>, part: HeroPart) -> Memo<Option<HeroSrc>> {
-    Memo::new_owning(move |prev| {
-        let ix = at.get();
-        ctx.frame.bg.with(|bg| {
-            ctx.frame.bg_panel.with(|p| {
-                let next = ix.and_then(|ix| {
-                    Some((bg.as_ref()?.heroes.get(ix)?, p.as_ref()?.heroes.get(ix)?))
-                });
-                hero_step(part, prev, next)
-            })
-        })
-    })
-}
-
-/// 本行英雄（[`hero_src`]）的一部分；行已移出或越界时 `None`。重排只改 `at`，内容没变则不通知。
-fn hero_memo<T>(
-    src: Memo<Option<HeroSrc>>,
-    f: impl Fn(&BgHeroVM, &BgHeroRowVM) -> T + Send + Sync + 'static,
-) -> Memo<Option<T>>
-where
-    T: PartialEq + Send + Sync + 'static,
-{
-    Memo::new(move |_| src.with(|s| s.as_ref().map(|(h, r)| f(h, r))))
 }
 
 #[cfg(test)]

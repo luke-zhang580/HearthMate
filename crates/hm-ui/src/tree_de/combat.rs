@@ -19,7 +19,7 @@ pub(super) fn counter_badges(v: &Value) -> Result<Vec<CounterBadgeVM>, Error> {
 
 struct_readers! {
     fn counter_badge -> CounterBadgeVM {
-        req id,
+        req id: super::enums::special_counter_id,
         req side: super::enums::counter_side,
         req tone: super::enums::counter_badge_tone,
         req label: super::overlay_frame::ui_text,
@@ -28,6 +28,7 @@ struct_readers! {
         req visible,
         opt danger,
         opt zero,
+        opt icon_card_id,
     }
 
     pub(super) fn discover -> DiscoverVM {
@@ -60,6 +61,8 @@ struct_readers! {
         opt wr_n,
         opt arena_drawn_delta,
         opt arena_drawn_global,
+        opt condition_ready: super::overlay_frame::ui_text,
+        opt wr_delta,
     }
 
 }
@@ -110,19 +113,23 @@ fn grave_cards(v: &Value) -> Result<Vec<GraveCardVM>, Error> {
     seq_with(v, grave_card)
 }
 
+fn grave_pool_keys(v: &Value) -> Result<Vec<hm_contract::opp_panel::GravePoolKey>, Error> {
+    seq_with(v, super::enums::grave_pool_key)
+}
+
 struct_readers! {
     fn grave_card -> GraveCardVM {
         (card_id, name, cost) = card_head,
         req count,
-        req kind,
-        opt pool_marks,
+        req kind: super::enums::grave_kind,
+        opt pool_marks: grave_pool_keys,
     }
 
     fn grave_pools -> GravePoolsVM {
         req resurrect: grave_badge,
         req deathrattle: grave_badge,
         req murloc: grave_badge,
-        opt badges,
+        opt badges: grave_pool_keys,
     }
 
     fn grave_badge -> GravePoolBadgeVM {
@@ -176,7 +183,7 @@ struct_readers! {
         opt entity_id,
         opt assemble: super::cards::assemble_component,
         (card_id, name, cost) = card_head,
-        req kind,
+        req kind: super::enums::effect_kind,
         opt stacks,
         opt progress,
         opt total,
@@ -187,6 +194,7 @@ struct_readers! {
         opt uses,
         opt atk_durability: super::overlay_frame::ui_text,
         opt done,
+        opt danger,
         opt keywords: super::overlay_frame::ui_texts,
     }
 }

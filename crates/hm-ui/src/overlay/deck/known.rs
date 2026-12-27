@@ -7,11 +7,23 @@
 use hm_contract::types::DeckKnownCardVM;
 use leptos::prelude::*;
 
-use super::super::ctx::{overlay_card_row, overlay_row_style, RowExtra};
+use crate::state::AnyMemo as Memo;
+
+use super::super::ctx::{overlay_card_row, overlay_row_style, FoldHead, RowExtra};
 use super::{follow, DeckEnv};
 use crate::components::card_row::{card_id_opt, CardRowData};
 use crate::i18n::Tr;
 use crate::ui_text;
+
+pub(super) fn known_order_tag(tr: Tr, group: KnownGroup, idx: usize, total: usize) -> String {
+    match group {
+        KnownGroup::Top => format!("#{}", idx + 1),
+        KnownGroup::Bottom => {
+            let n = total.saturating_sub(idx).max(1);
+            tr.fmt("overlay.deckBottomOrder", &[("n", &n.to_string())])
+        }
+    }
+}
 
 /// 已知牌行的键值提示总有来源，位置已知时再补位置；右端内容按 `prefer_source` 决定：
 /// `prefer_source`（卡组面板，位置已由分节标题说明）恒写来源；否则（对手面板）位置可知时写位置（这一行最硬的信息），
@@ -58,44 +70,54 @@ pub(in crate::overlay) fn known_row(
 pub(in crate::overlay) enum KnownGroup {
     Top,
     Bottom,
-    Other,
 }
 
 impl KnownGroup {
-    fn labels(self) -> (&'static str, &'static str) {
+    fn labels(self) -> (&'static str, &'static str, &'static str) {
         match self {
-            Self::Top => ("top", "overlay.deckTopKnown"),
-            Self::Bottom => ("bottom", "overlay.deckBottomKnown"),
-            Self::Other => ("other", "overlay.deckOtherKnown"),
+            Self::Top => ("top", "overlay.deckTopKnown", "deckTop"),
+            Self::Bottom => ("bottom", "overlay.deckBottomKnown", "deckBottom"),
         }
     }
 }
 
-/// 一段已知牌（DECK_ORDER.known = 1，紧跟主列表）：`.sep.deck-known-head` 标题（「牌库顶 ×n」）+ 逐行。
-/// `top` = 牌库顶（`data-deck-known="top"`），否则牌库底（`"bottom"`）。
-///
-/// 段只在出没时建 / 卸；张数变化更新标题里的 `×n` 与按下标索引的行。换语言时标题及行内来源 / 位置文案各自更新，
-/// 无需替换整个分节。
+/// 一段已知牌（DECK_ORDER.known = 1，紧跟主列表）：可折叠分节（`deckTop` / `deckBottom`，跨局复位展开）+ 逐行
+/// （右端显示 `#1`/`#2`/`底1` 顺位，完整来源留在键值提示中）。
 #[component]
 pub(super) fn KnownSection(env: DeckEnv, group: KnownGroup, count: Memo<usize>) -> impl IntoView {
     let DeckEnv { ctx, live, .. } = env;
     let tr = ctx.tr;
-    let (flag, title_key) = group.labels();
-    let present = Memo::new(move |_| count.get() > 0);
+    let (flag, title_key, fold_key) = group.labels();
+    let present = crate::state::memo(move |_| count.get() > 0);
     let rows = follow(live, move || {
+        let live_costs = ctx
+            .frame
+            .deck_panel
+            .with(|p| p.as_ref().map(|p| p.live_costs.clone()).unwrap_or_default());
         ctx.frame.lang.with(|lang| {
             ctx.frame.deck.with(|d| {
                 let slice: &[DeckKnownCardVM] = match d.as_ref() {
                     Some(d) => match group {
                         KnownGroup::Top => &d.top_known,
                         KnownGroup::Bottom => &d.bottom_known,
-                        KnownGroup::Other => d.other_known.as_deref().unwrap_or(&[]),
                     },
                     None => &[],
                 };
+                let total = slice.len();
                 slice
                     .iter()
-                    .map(|c| (known_row(tr, lang, c, true), c.entity_id))
+                    .enumerate()
+                    .map(|(idx, c)| {
+                        let mut data = known_row(tr, lang, c, true);
+                        data.right = known_order_tag(tr, group, idx, total);
+                        if let Some(lc) = live_costs.iter().find(|l| l.card_id == c.card_id) {
+                            if lc.cost != lc.base_cost {
+                                data.cost = lc.cost;
+                                data.cost_delta = if lc.cost < lc.base_cost { -1 } else { 1 };
+                            }
+                        }
+                        (data, c.entity_id)
+                    })
                     .collect::<Vec<_>>()
             })
         })
@@ -103,30 +125,38 @@ pub(super) fn KnownSection(env: DeckEnv, group: KnownGroup, count: Memo<usize>) 
     move || {
         present.get().then(|| {
             view! {
-                <div class="sep deck-known-head" data-deck-known=flag style:order="1">
-                    <span class="sep-label">{tr.t(title_key)}</span>
-                    <span class="sep-count">{move || format!("×{}", count.get())}</span>
+                <div class="known-block" data-deck-known=flag style:order="1">
+                    <FoldHead key=fold_key.into() class="sep zone-head deck-known-head">
+                        <span class="sep-label">{tr.t(title_key)}</span>
+                        <span class="sep-count">{move || format!("×{}", count.get())}</span>
+                    </FoldHead>
+                    {move || {
+                        let _dict = tr.tracked();
+                        if ctx.ui.collapsed(fold_key) {
+                            return Vec::new();
+                        }
+                        rows.get()
+                            .into_iter()
+                            .map(|(data, entity_id)| {
+                                overlay_card_row(
+                                    data,
+                                    overlay_row_style(),
+                                    RowExtra {
+                                        flag: (
+                                            crate::overlay::synergy::attrs::DECK_KNOWN,
+                                            Some(flag),
+                                        ),
+                                        entity_id,
+                                        order: "1",
+                                        tip: None,
+                                        ..RowExtra::default()
+                                    },
+                                )
+                                .into_any()
+                            })
+                            .collect::<Vec<AnyView>>()
+                    }}
                 </div>
-                {move || {
-                    let _dict = tr.tracked();
-                    rows.get()
-                        .into_iter()
-                        .map(|(data, entity_id)| {
-                            overlay_card_row(
-                                data,
-                                overlay_row_style(),
-                                RowExtra {
-                                    flag: (crate::overlay::synergy::attrs::DECK_KNOWN, Some(flag)),
-                                    entity_id,
-                                    order: "1",
-                                    tip: None,
-                                    ..RowExtra::default()
-                                },
-                            )
-                            .into_any()
-                        })
-                        .collect::<Vec<AnyView>>()
-                }}
             }
         })
     }
@@ -206,5 +236,22 @@ mod tests {
                 ("位置".to_owned(), "牌库顶".to_owned()),
             ]
         );
+    }
+
+    #[test]
+    fn known_order_tags_and_cross_match_fold_reset() {
+        let tr = tr_with(&[("overlay.deckBottomOrder", "底{n}")]);
+        assert_eq!(known_order_tag(tr, KnownGroup::Top, 0, 2), "#1");
+        assert_eq!(known_order_tag(tr, KnownGroup::Top, 1, 2), "#2");
+        assert_eq!(known_order_tag(tr, KnownGroup::Bottom, 0, 2), "底2");
+        assert_eq!(known_order_tag(tr, KnownGroup::Bottom, 1, 2), "底1");
+
+        let mut folds = std::collections::HashMap::from([
+            ("deckTop".to_owned(), true),
+            ("deckBottom".to_owned(), true),
+        ]);
+        crate::overlay::phase::reset_folds(&mut folds);
+        assert_eq!(folds.get("deckTop"), Some(&false));
+        assert_eq!(folds.get("deckBottom"), Some(&false));
     }
 }

@@ -31,6 +31,7 @@ use hm_contract::opp_panel::OppPanelVM;
 use hm_contract::overlay::OverlayVM;
 use hm_contract::skin::SkinFrameVM;
 use hm_contract::types::{BgPoolVM, DiscoverVM, EffectsVM, GraveVM, SecretVM};
+#[cfg(test)]
 use serde::Deserialize;
 
 mod slim;
@@ -68,10 +69,10 @@ pub(crate) const OVERLAY_FRAME_KEYS: [&str; 23] = [
 
 /// 悬浮层投影：字段名 / serde 口径与 `AppState` 同名字段相同（`counters` 是瘦身结构）。字段文档见
 /// `AppState` 同名字段。
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-// 单测要按线上名列出投影字段（`every_app_state_field_is_classified`）；产品代码不序列化整帧
-#[cfg_attr(test, derive(serde::Serialize))]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Default)]
+// 单测要按线上名列出投影字段（`every_app_state_field_is_classified`）；产品代码不序列化/反序列化整帧（走手写 tree_de）
+#[cfg_attr(test, derive(serde::Serialize, Deserialize))]
+#[cfg_attr(test, serde(rename_all = "camelCase"))]
 pub struct OverlayState {
     pub seq: i64,
     pub lang: String,
@@ -97,20 +98,23 @@ pub struct OverlayState {
     pub opp_panel: Option<OppPanelVM>,
     pub deck_panel: Option<DeckPanelVM>,
     pub bg_panel: Option<BgPanelVM>,
+    /// 计数器模式原始映射（供右键快捷菜单按需读写，避免把 `IndexMap<SpecialCounterId, CounterSideModes>` 链入悬浮层包）。
+    #[cfg_attr(test, serde(skip))]
+    pub counter_modes_raw: std::sync::Arc<serde_json::Map<String, serde_json::Value>>,
 }
 
 /// 卡牌详情只依赖卡库内容修订，不解码下载状态与其它卡库元数据。
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
-#[serde(default)]
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(test, derive(serde::Serialize, Deserialize))]
+#[cfg_attr(test, serde(default))]
 pub struct CardsRevision {
     pub revision: u64,
 }
 
 /// CountersVM 的瘦身：GameVM.myManaMax / oppManaMax 缺省时，血量胶囊回退到这两项。
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
-#[serde(rename_all = "camelCase", default)]
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(test, derive(serde::Serialize, Deserialize))]
+#[cfg_attr(test, serde(rename_all = "camelCase", default))]
 pub struct CountersLite {
     pub my_max_resources: i64,
     pub opp_max_resources: i64,
@@ -126,6 +130,16 @@ impl crate::state::Frame for OverlayState {
 
     fn decode(frame: &serde_json::Value) -> Result<Self, serde_json::Error> {
         crate::tree_de::overlay_state(frame)
+    }
+
+    fn keep_raw(&mut self, frame: serde_json::Value) {
+        if let serde_json::Value::Object(mut frame) = frame {
+            if let Some(serde_json::Value::Object(mut settings)) = frame.remove("settings") {
+                if let Some(serde_json::Value::Object(modes)) = settings.remove("counterModes") {
+                    self.counter_modes_raw = std::sync::Arc::new(modes);
+                }
+            }
+        }
     }
 }
 
@@ -186,6 +200,8 @@ mod tests {
     fn settings_of(s: AppSettings) -> OvlSettings {
         same_name!(s => OvlSettings {
             click_through_locked,
+            overlay_counters_layout,
+            overlay_counters_hub_scale,
             extra_windows,
             hotkey_toggle_overlay,
             overlay_enabled,
@@ -194,6 +210,9 @@ mod tests {
             overlay_opacity,
             overlay_pos_arena,
             overlay_pos_arena_deck,
+            overlay_pos_counters_hub,
+            overlay_pos_secret_cands,
+            overlay_pos_discover,
             overlay_pos_bg,
             overlay_pos_deck,
             overlay_pos_mulligan,
@@ -201,6 +220,7 @@ mod tests {
             overlay_pos_opp_hand_markers,
             overlay_pos_streamer_mask,
             overlay_pos_streamer_mask_bg,
+            overlay_preview,
             overlay_scale,
             overlay_size_deck,
             overlay_size_opp,
@@ -212,6 +232,14 @@ mod tests {
             turn_sound_volume,
             ui_mode,
             pool_scroll_binding,
+            assemble_pool_sort,
+            mulligan_linger_mode,
+            arena_show_current_options,
+            show_board_play_order,
+            overlay_show_stats_change,
+            overlay_show_plagues_on_top,
+            sort_hand_by_zone_order,
+            opp_show_arena_legendary_buckets,
         })
     }
 
@@ -257,7 +285,7 @@ mod tests {
     }
 
     fn redraft_card_of(c: ArenaRedraftCardVM) -> OvlRedraftCard {
-        same_name!(c => OvlRedraftCard { card_id, name, cost, replace_count })
+        same_name!(c => OvlRedraftCard { card_id, name, cost, replace_count, rarity, wr_tone, unredraftable })
     }
 
     fn board_of(b: BoardVM) -> OvlBoard {
@@ -342,6 +370,7 @@ mod tests {
             guess,
             deck_known,
             arena_package_hints,
+            arena_legendary_buckets,
             odds_column,
         })
     }
@@ -360,7 +389,6 @@ mod tests {
             record,
             top_known,
             bottom_known,
-            other_known,
             model_tainted,
             odds_column,
             meta_notes,
@@ -407,6 +435,7 @@ mod tests {
             opp_panel: a.opp_panel.clone(),
             deck_panel: a.deck_panel.clone(),
             bg_panel: a.bg_panel.clone(),
+            counter_modes_raw: std::sync::Arc::default(),
         }
     }
 
@@ -565,9 +594,6 @@ mod tests {
         // 补齐样例中的可选字段，核对它们在生产契约里的键名和形状。
         v["opp"]["oddsColumn"] = Value::Bool(true);
         v["deck"]["libDeckId"] = Value::String("lib-1".to_owned());
-        v["deck"]["otherKnown"] = serde_json::json!([{
-            "entityId": 74, "cardId": "CS2_032", "name": "暴风雪", "cost": 6, "source": "reveal"
-        }]);
         v["cardsDb"]["revision"] = Value::from(7);
         v["hs"]["memReader"]["hoverContext"] = serde_json::json!({
             "side": "me",
@@ -580,6 +606,9 @@ mod tests {
         v["board"]["mine"][0]["keywords"] = serde_json::json!([{"key": "marker.RUSH"}]);
         v["board"]["mine"][0]["assemble"] =
             serde_json::json!({"en":["Combo:","Draw a card."],"zh":["连击：","抽一张牌。"]});
+        v["hs"]["arenaRedraft"]["cards"][0]["rarity"] = Value::String("RARE".to_owned());
+        v["hs"]["arenaRedraft"]["cards"][0]["wrTone"] = Value::String("wr-low".to_owned());
+        v["hs"]["arenaRedraft"]["cards"][0]["unredraftable"] = Value::Bool(true);
         check_slim::<CardsDbVM, CardsRevision>(&v, "/cardsDb", |c| CardsRevision {
             revision: c.revision,
         });

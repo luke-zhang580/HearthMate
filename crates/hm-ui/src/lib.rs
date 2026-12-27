@@ -20,6 +20,38 @@
 //! `replay`）与原生单测里编译，出货包不带。URL 参数见 `boot::Params`。
 //! `fatal` 是全局致命兜底（window error / unhandledrejection / panic → 顶部致命横幅 + `renderer-log`）。
 
+/// 仅在 debug / replay 构建输出前端告警，正式出货包裁掉日志格式化与中文字符串。
+#[cfg(any(debug_assertions, feature = "replay"))]
+macro_rules! dev_warn {
+    ($($arg:tt)*) => {
+        leptos::logging::warn!($($arg)*)
+    };
+}
+#[cfg(not(any(debug_assertions, feature = "replay")))]
+macro_rules! dev_warn {
+    ($($arg:tt)*) => {{
+        if false {
+            let _ = format_args!($($arg)*);
+        }
+    }};
+}
+
+/// 仅在 debug / replay 构建输出普通诊断日志。
+#[cfg(any(debug_assertions, feature = "replay"))]
+macro_rules! dev_log {
+    ($($arg:tt)*) => {
+        leptos::logging::log!($($arg)*)
+    };
+}
+#[cfg(not(any(debug_assertions, feature = "replay")))]
+macro_rules! dev_log {
+    ($($arg:tt)*) => {{
+        if false {
+            let _ = format_args!($($arg)*);
+        }
+    }};
+}
+
 mod app;
 mod boot;
 mod bridge;
@@ -80,6 +112,13 @@ pub fn run_main_window() {
 
 /// 悬浮层包入口（bin `hm-ui-overlay`）：悬浮层；测量包（feature `replay`）里 `?page=status` 时是状态页 PoC。
 pub fn run_overlay_window() {
+    #[cfg(not(any(test, feature = "replay")))]
+    let params = {
+        console_error_panic_hook::set_once();
+        fatal::install_overlay();
+        boot::Params::from_location(boot::Entry::Overlay)
+    };
+    #[cfg(any(test, feature = "replay"))]
     let params = start(boot::Entry::Overlay);
     let ready = boot::prepare_document(&params);
     leptos::mount::mount_to_body(move || overlay_window_page(params, ready));
@@ -96,6 +135,6 @@ fn overlay_window_page(params: boot::Params, ready: Rc<boot::Ready>) -> AnyView 
 
 /// 悬浮层包挂哪一页（出货包）：没有状态页 PoC，一律悬浮层（[`boot::Entry::page`] 已把 `?page=status` 收口成悬浮层）。
 #[cfg(not(any(test, feature = "replay")))]
-fn overlay_window_page(params: boot::Params, ready: Rc<boot::Ready>) -> AnyView {
-    overlay::page(params, ready).into_any()
+fn overlay_window_page(params: boot::Params, ready: Rc<boot::Ready>) -> impl IntoView {
+    overlay::page(params, ready)
 }

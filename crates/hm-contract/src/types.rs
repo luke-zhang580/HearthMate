@@ -84,9 +84,10 @@ pub use deck::{
 
 mod opp;
 pub use opp::{
-    CardBuffVM, DeckKnownCardVM, DeckKnownSource, DeckPosition, DeckPositionNamed, IcebeltDrawHint,
-    OppArchetypeVM, OppCardVM, OppGuessCardVM, OppHandCardVM, OppHandOrigin, OppHistoryVM,
-    OppSummonedVM, OppVM, PossibleCardVM,
+    ArenaLegendaryBucketCardVM, ArenaLegendaryBucketVM, CardBuffVM, DeckKnownCardVM,
+    DeckKnownSource, DeckPosition, DeckPositionNamed, IcebeltDrawHint, OppArchetypeVM, OppCardVM,
+    OppGuessCardVM, OppHandCardVM, OppHandCostKind, OppHandOrigin, OppHistoryVM, OppSummonedVM,
+    OppVM, PossibleCardVM,
 };
 
 mod board;
@@ -98,9 +99,10 @@ pub use board::{
 
 mod card_detail;
 pub use card_detail::{
-    AffectKind, AssembleComponentVM, AssemblePoolVM, CardDetailVM, CardDynamicPartVM,
-    CardQueryContext, DynamicRelatedBranchVM, DynamicRelatedKind, DynamicRelatedVM,
-    HighlightTargetVM, HighlightTargetZone, HighlightVM, OracleKind, PoolSource, ORACLE_KINDS,
+    AffectKind, AssembleComponentVM, AssembleOptionRateVM, AssemblePoolVM, CardDetailGroupVM,
+    CardDetailStats, CardDetailVM, CardDynamicPartVM, CardQueryContext, DynamicRelatedBranchVM,
+    DynamicRelatedKind, DynamicRelatedVM, HighlightTargetVM, HighlightTargetZone, HighlightVM,
+    OracleKind, PoolSource, ORACLE_KINDS,
 };
 
 mod counters_vm;
@@ -125,10 +127,11 @@ pub use host::{
 
 mod settings;
 pub use settings::{
-    AppSettings, ArenaTimeSlice, BgMmrSlice, BgTimeSlice, ConstructedRankSlice,
-    ConstructedTimeSlice, ExtraWinBounds, Lang, OverlayAnchor, OverlayAnchorEdge, OverlayPixelPos,
-    OverlayRatioPos, OverlaySize, ProxyMode, UiMode, CURRENT_SETTINGS_VERSION,
-    TURN_CHIME_VOLUME_MAX, TURN_CHIME_VOLUME_MIN,
+    AppSettings, ArenaTimeSlice, AssemblePoolSort, BgMmrSlice, BgTimeSlice, ConstructedRankSlice,
+    ConstructedTimeSlice, ExtraWinBounds, Lang, MulliganCoinFilter, MulliganDataSource,
+    MulliganLingerMode, MulliganOppFilter, OppArenaLegendaryBucketsMode, OverlayAnchor,
+    OverlayAnchorEdge, OverlayCountersLayout, OverlayPixelPos, OverlayRatioPos, OverlaySize,
+    ProxyMode, UiMode, CURRENT_SETTINGS_VERSION, TURN_CHIME_VOLUME_MAX, TURN_CHIME_VOLUME_MIN,
 };
 
 mod matches;
@@ -161,7 +164,7 @@ mod status;
 pub use status::{
     OnboardStepVM, OnboardToggleVM, OnboardingVM, StatusActionKind, StatusActionVM, StatusGroup,
     StatusGroupHealthVM, StatusHealthKind, StatusHealthRowVM, StatusHealthVM, StatusHeroVM,
-    StatusPageGroupVM, StatusPageRowVM, StatusPageVM, StatusPillVM, StatusRowKind,
+    StatusPageGroupVM, StatusPageRowVM, StatusPageVM, StatusPillVM, StatusPreviewVM, StatusRowKind,
     StatusSessionMetricVM, StatusSessionVM, StatusToastVM, StatusVM,
 };
 

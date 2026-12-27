@@ -253,13 +253,23 @@ fn d2_06_bg_hero_name_reads_on_098_shade() {
 /* ───────────────────────── 悬浮层面板面色 ───────────────────────── */
 
 /// 不进皮肤内联表、画在面板面上的令牌（tokens.css 悬浮层宿主两块逐一列出的那张表）。
-const PANEL_TOKENS: [&str; 14] = [
+const PANEL_TOKENS: [&str; 24] = [
     "--hm-surface-1",
     "--hm-surface-hover",
     "--hm-surface-active",
     "--hm-surface-3",
     "--hm-scroll-thumb",
     "--hm-skel",
+    "--hm-syn-1",
+    "--hm-syn-1-soft",
+    "--hm-syn-2",
+    "--hm-syn-2-soft",
+    "--hm-syn-3",
+    "--hm-syn-3-soft",
+    "--hm-syn-4",
+    "--hm-syn-4-soft",
+    "--hm-syn-5",
+    "--hm-syn-5-soft",
     "--hm-grid",
     "--hm-track",
     "--hm-on-tile-halo",

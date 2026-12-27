@@ -33,7 +33,7 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use hm_contract::ipc::{
-    commands, decode_stream_message, events, ArchetypeRefreshReply, IpcReply, IpcResult,
+    commands, decode_stream_message, events, ArchetypeRefreshReply, IpcReply,
     StateStreamSubscribed, StreamKind, STATE_STREAM_FORMAT,
 };
 use js_sys::{Array, Function, Object, Promise, Reflect};
@@ -159,15 +159,39 @@ pub fn command_name(channel: &str) -> String {
     channel.replace('-', "_")
 }
 
+/// JSON 树直接转为 JS 值，避免悬浮层因 `encode_args` 链入 `serde_json::ser` 与 `zmij` 浮点表。
+#[inline(never)]
+fn value_to_js(v: &Value) -> JsValue {
+    match v {
+        Value::Null => JsValue::NULL,
+        Value::Bool(b) => JsValue::from_bool(*b),
+        Value::Number(n) => JsValue::from_f64(n.as_f64().unwrap_or(0.0)),
+        Value::String(s) => JsValue::from_str(s),
+        Value::Array(items) => {
+            let arr = Array::new_with_length(u32::try_from(items.len()).unwrap_or(u32::MAX));
+            for (i, elem) in items.iter().enumerate() {
+                if let Ok(idx) = u32::try_from(i) {
+                    arr.set(idx, value_to_js(elem));
+                }
+            }
+            arr.into()
+        }
+        Value::Object(map) => {
+            let obj = Object::new();
+            for (k, val) in map {
+                let _ = Reflect::set(&obj, &JsValue::from_str(k), &value_to_js(val));
+            }
+            obj.into()
+        }
+    }
+}
+
 /// 已序列化 JSON 请求转为 Tauri 具名参数；null（() / None）表示不传参数对象。
 fn encode_args(value: &Value) -> Result<Option<JsValue>, BridgeError> {
     if value.is_null() {
         return Ok(None);
     }
-    let text = serde_json::to_string(value).map_err(|e| BridgeError::Encode(e.to_string()))?;
-    js_sys::JSON::parse(&text)
-        .map(Some)
-        .map_err(|e| BridgeError::Encode(js_error_text(&e)))
+    Ok(Some(value_to_js(value)))
 }
 
 /// 回包 JS 值 → JSON 文本；`undefined`（命令返回 `()`）按 `null` 处理。
@@ -317,7 +341,7 @@ pub(crate) fn ipc_reply_from_tree_with<T>(
     if let Ok(data) = data(reply) {
         return Ok(IpcReply::Data(data));
     }
-    <IpcResult as serde::Deserialize>::deserialize(ObjDe(reply))
+    crate::tree_de::ipc_result(reply)
         .map(IpcReply::Failed)
         .map_err(|_| IPC_REPLY_MISMATCH)
 }
@@ -335,8 +359,6 @@ const ARCHETYPE_REFRESH_MISMATCH: &str =
 pub(crate) fn archetype_refresh_from_tree(
     reply: &Value,
 ) -> Result<ArchetypeRefreshReply, &'static str> {
-    use serde::Deserialize;
-
     if let Ok(report) = crate::tree_de::archetype_report(reply) {
         return Ok(ArchetypeRefreshReply::Report(report));
     }
@@ -346,7 +368,7 @@ pub(crate) fn archetype_refresh_from_tree(
     if let Ok(reverted) = crate::tree_de::archetype_reverted(reply) {
         return Ok(ArchetypeRefreshReply::Reverted(reverted));
     }
-    IpcResult::deserialize(ObjDe(reply))
+    crate::tree_de::ipc_result(reply)
         .map(ArchetypeRefreshReply::Failed)
         .map_err(|_| ARCHETYPE_REFRESH_MISMATCH)
 }
@@ -414,7 +436,7 @@ fn decode_text<T: DeserializeOwned>(text: &str) -> Result<T, BridgeError> {
 pub fn fire(name: &'static str) {
     leptos::task::spawn_local(async move {
         if let Err(err) = call(name, Value::Null).await {
-            leptos::logging::warn!("[hm-ui] {name} 失败：{err}");
+            dev_warn!("[hm-ui] {name} 失败：{err}");
         }
     });
 }
@@ -584,10 +606,11 @@ fn own_target_options() -> Option<JsValue> {
     Some(options.into())
 }
 
-fn listen_with(
+#[inline(never)]
+fn listen_with_boxed(
     event: &str,
     options: Option<JsValue>,
-    mut on_payload: impl FnMut(JsValue) + 'static,
+    mut on_payload: Box<dyn FnMut(JsValue)>,
 ) -> Result<Promise, JsValue> {
     let handler = Closure::<dyn FnMut(JsValue)>::new(move |ev: JsValue| {
         let payload =
@@ -614,7 +637,7 @@ pub fn listen_raw(
     if !has_tauri() {
         return Err(BridgeError::NoHost);
     }
-    listen_with(event, own_target_options(), on_payload)
+    listen_with_boxed(event, own_target_options(), Box::new(on_payload))
         .map_err(|e| BridgeError::Rejected(js_error_text(&e)))
 }
 
@@ -625,7 +648,7 @@ pub fn listen_event<T: DeserializeOwned + 'static>(
 ) -> Result<Promise, BridgeError> {
     listen_raw(event, move |payload| match decode_value::<T>(&payload) {
         Ok(value) => on_value(value),
-        Err(err) => leptos::logging::warn!("[hm-ui] 事件 {event} 载荷不符：{err}"),
+        Err(err) => dev_warn!("[hm-ui] 事件 {event} 载荷不符：{err}"),
     })
 }
 
@@ -641,7 +664,7 @@ pub(crate) fn listen_event_with<T: 'static>(
             .map_err(|e| BridgeError::Decode(e.to_string()));
         match value {
             Ok(value) => on_value(value),
-            Err(err) => leptos::logging::warn!("[hm-ui] 事件 {event} 载荷不符：{err}"),
+            Err(err) => dev_warn!("[hm-ui] 事件 {event} 载荷不符：{err}"),
         }
     })
 }
@@ -677,7 +700,7 @@ type FrameSink = Rc<RefCell<Box<dyn FnMut(FrameMsg)>>>;
 fn deliver(sink: &FrameSink, msg: FrameMsg) {
     match sink.try_borrow_mut() {
         Ok(mut cb) => cb(msg),
-        Err(_) => leptos::logging::warn!("[hm-ui] 状态流回调重入，丢弃一条"),
+        Err(_) => dev_warn!("[hm-ui] 状态流回调重入，丢弃一条"),
     }
 }
 
@@ -692,7 +715,7 @@ fn frame_listener(
         };
         match serde_json::from_str::<Value>(&text) {
             Ok(value) => deliver(&sink, wrap(value)),
-            Err(err) => leptos::logging::warn!("[hm-ui] {event} 载荷解析失败：{err}"),
+            Err(err) => dev_warn!("[hm-ui] {event} 载荷解析失败：{err}"),
         }
     })
 }
@@ -820,7 +843,7 @@ fn send_ack(ack: Option<StreamAck>) {
         }
         if let Err(err) = call(STATE_STREAM_ACK, args).await {
             if cfg!(debug_assertions) {
-                leptos::logging::warn!("[hm-ui] {STATE_STREAM_ACK} 失败（不重试）：{err}");
+                dev_warn!("[hm-ui] {STATE_STREAM_ACK} 失败（不重试）：{err}");
             }
         }
     });
@@ -978,7 +1001,7 @@ async fn subscribe_channel(sink: &FrameSink, audience: Option<&str>) -> bool {
                     true
                 }
                 None => {
-                    leptos::logging::warn!(
+                    dev_warn!(
                         "[hm-ui] 状态流 Channel 收到坏帧，丢弃（随下一次回执请求整份重同步）"
                     );
                     false
@@ -1007,7 +1030,7 @@ async fn subscribe_channel(sink: &FrameSink, audience: Option<&str>) -> bool {
         )
         .is_err()
         {
-            leptos::logging::warn!("[hm-ui] 状态流订阅没能声明受众，按全量收帧");
+            dev_warn!("[hm-ui] 状态流订阅没能声明受众，按全量收帧");
         }
     }
     let args: JsValue = args.into();
@@ -1463,7 +1486,6 @@ mod tests {
                 card: Some(lite("A")),
                 parents: vec![lite("P")],
                 related: vec![lite("R1"), lite("R2")],
-                gold_image: Some("g.png".to_owned()),
                 dynamic: Some(DynamicRelatedVM {
                     cards: vec![lite("D")],
                     unknown_count: Some(2),

@@ -115,25 +115,31 @@ fn handle_hotkey(ctx: OverlayCtx, payload: &OverlayHotkeyPayload) {
 fn handle_peek(ctx: OverlayCtx, active: bool) {
     ctx.ui.peek.set(active);
     if !active {
-        super::tip::hide_tip();
+        super::tip::end_alt_peek(super::hit::last_pointer());
     }
 }
 
 /// 热键 / 窥视的接线（壳根上调用一次）：订阅两路宿主事件，新一局放回热键收起的面板。
 pub(crate) fn install(ctx: OverlayCtx) {
-    let input = Memo::new(move |_| {
+    let input = crate::state::memo(move |_| {
         ctx.frame
             .game
             .with(|g| g.as_ref().map(|g| (g.in_game, g.match_started_at)))
     });
     let book = Rc::new(RefCell::new(HotkeyBook::default()));
-    Effect::new(move |_| {
+    crate::state::fx(move |_| {
         let Some((in_game, key)) = input.get() else {
             return;
         };
         let hidden = ctx.ui.hotkey_hidden;
-        if book.borrow_mut().step(in_game, key) && hidden.with_untracked(|h| h.contains(&true)) {
-            hidden.set([false; 4]);
+        let minimized = ctx.ui.minimized;
+        if book.borrow_mut().step(in_game, key) {
+            if hidden.with_untracked(|h| h.contains(&true)) {
+                hidden.set([false; 4]);
+            }
+            if minimized.with_untracked(|m| m.contains(&true)) {
+                minimized.set([false; 4]);
+            }
         }
     });
     host::on_overlay_hotkey(move |payload| handle_hotkey(ctx, &payload));

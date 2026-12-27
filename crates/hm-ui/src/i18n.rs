@@ -13,8 +13,32 @@
 
 use hm_contract::types::Lang;
 use leptos::prelude::*;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::Arc;
+
+thread_local! {
+    /// 当前页面根组件登记的取词句柄：当动态列表或延迟重建脱离 Leptos `Owner` 链时兜底，避免 `expect_context::<Tr>()` 崩溃。
+    static ROOT_TR: Cell<Option<Tr>> = const { Cell::new(None) };
+}
+
+/// 登记当前窗口根组件创建的 [`Tr`]，供 [`crate::components::use_tr`] 在缺少上下文时回退。
+pub(crate) fn register_root_tr(tr: Tr) {
+    ROOT_TR.with(|slot| slot.set(Some(tr)));
+}
+
+/// 读取仍然存活的根 [`Tr`]；若对应 `Owner` 已释放则自动清空槽位并返回 `None`。
+pub(crate) fn root_tr() -> Option<Tr> {
+    ROOT_TR.with(|slot| {
+        let tr = slot.get()?;
+        if tr.is_alive() {
+            Some(tr)
+        } else {
+            slot.set(None);
+            None
+        }
+    })
+}
 
 /// 一份字典（语言 + 键值）。`Arc` 让信号里的克隆是 O(1)。
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -164,6 +188,11 @@ impl Tr {
         Self(RwSignal::new(I18n::boot()))
     }
 
+    /// 底层信号是否仍存活（所属 `Owner` 未释放）。
+    pub(crate) fn is_alive(self) -> bool {
+        self.0.try_with_untracked(|_| ()).is_some()
+    }
+
     /// 换字典（宿主推新字典 / 样例模式读到 locales 文件时）。
     pub fn set(self, i18n: I18n) {
         self.0.set(i18n);
@@ -252,7 +281,7 @@ impl Tr {
     /// 那里不在追踪上下文，追踪读（`get` / `fmt` / `t` …）取值相同，但 debug 构建每次都打 reactive_graph
     /// 会产生追踪上下文告警，因此此类读取使用不订阅快照。
     pub fn now(self) -> I18n {
-        self.0.get_untracked()
+        self.0.try_get_untracked().unwrap_or_default()
     }
 
     /// 当前字典的快照（**订阅**字典：放进 `Effect` 里随换字典重跑，如把字典抄给 `fatal.rs`）。

@@ -29,7 +29,7 @@ type PoolBadge = (String, Option<String>);
 /// 墓地区块里的一行：卡牌行，或「被弃 / 被磨」分隔。
 #[derive(Clone, Debug, PartialEq)]
 enum GraveLine {
-    Row(HudRowData),
+    Row(Box<HudRowData>),
     Sub(String),
 }
 
@@ -93,8 +93,8 @@ fn grave_row(c: &GraveCardVM, marks: RowMarks, counted: bool) -> HudRowData {
     HudRowData {
         cost: c.cost,
         name: c.name.clone(),
-        // 阵亡、被弃和被磨行共用 ×N；历史缺口下数量只是下界，不写
-        right: if counted {
+        // 阵亡、被弃和被磨行仅在数量 > 1 时显示 ×N；单张不标冗余 ×1，历史缺口下数量只是下界也不写
+        right: if counted && c.count > 1 {
             format!("×{}", c.count)
         } else {
             String::new()
@@ -112,7 +112,7 @@ fn grave_lines(tr: Tr, cards: &[GraveCardVM], counted: bool) -> Vec<GraveLine> {
     let mut out: Vec<GraveLine> = cards
         .iter()
         .filter(|c| c.kind == GraveKind::Died)
-        .map(|c| GraveLine::Row(grave_row(c, row_marks(tr, c), counted)))
+        .map(|c| GraveLine::Row(Box::new(grave_row(c, row_marks(tr, c), counted))))
         .collect();
     for (kind, label) in [
         (GraveKind::Discarded, "grave.discarded"),
@@ -121,7 +121,7 @@ fn grave_lines(tr: Tr, cards: &[GraveCardVM], counted: bool) -> Vec<GraveLine> {
         let mut rows = cards
             .iter()
             .filter(|c| c.kind == kind)
-            .map(|c| GraveLine::Row(grave_row(c, RowMarks::None, counted)))
+            .map(|c| GraveLine::Row(Box::new(grave_row(c, RowMarks::None, counted))))
             .peekable();
         if rows.peek().is_some() {
             out.push(GraveLine::Sub(tr.get(label)));
@@ -211,7 +211,7 @@ fn grave_view(m: GraveModel, side: Side) -> AnyView {
     let lines = lines
         .into_iter()
         .map(|line| match line {
-            GraveLine::Row(r) => hud_row(r).into_any(),
+            GraveLine::Row(r) => hud_row(*r).into_any(),
             GraveLine::Sub(text) => view! { <div class="sep grave-sub">{text}</div> }.into_any(),
         })
         .collect_view();
@@ -229,6 +229,9 @@ fn grave_view(m: GraveModel, side: Side) -> AnyView {
                     toggle(side);
                 }
                 on:keydown=move |ev| {
+                    if ev.repeat() {
+                        return;
+                    }
                     let key = ev.key();
                     if key == "Enter" || key == " " {
                         ev.prevent_default();
@@ -255,7 +258,7 @@ fn grave_reset_due(prev: Option<&str>, now: &str) -> bool {
 /// 由常驻的卡组面板根组件调用一次（每个窗口恰好一份，独立窗里同样常驻）。
 pub(crate) fn install_grave_reset() {
     let ctx = use_overlay();
-    Effect::new(move |prev: Option<String>| {
+    crate::state::fx(move |prev: Option<String>| {
         let key = ctx.frame.match_key.get();
         if grave_reset_due(prev.as_deref(), &key) {
             set_grave_collapsed(Side::Mine, false);
@@ -272,7 +275,7 @@ pub(crate) fn GraveSection(side: Side) -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
     // 新一局回到展开：不在这里（区块可能跨局未挂），见 [`install_grave_reset`]
-    let model = Memo::new(move |_| -> Option<GraveModel> {
+    let model = crate::state::memo(move |_| -> Option<GraveModel> {
         let on = ctx
             .frame
             .opp_panel
@@ -364,7 +367,7 @@ mod tests {
             .lines
             .iter()
             .filter_map(|l| match l {
-                GraveLine::Row(r) => Some(r),
+                GraveLine::Row(r) => Some(r.as_ref()),
                 GraveLine::Sub(_) => None,
             })
             .collect();
@@ -474,9 +477,9 @@ mod tests {
             m.lines,
             vec![
                 GraveLine::Sub(tr.get("grave.discarded")),
-                GraveLine::Row(grave_row(&vm.mine[1], RowMarks::None, true)),
+                GraveLine::Row(Box::new(grave_row(&vm.mine[1], RowMarks::None, true))),
                 GraveLine::Sub(tr.get("grave.milled")),
-                GraveLine::Row(grave_row(&vm.mine[0], RowMarks::None, true)),
+                GraveLine::Row(Box::new(grave_row(&vm.mine[0], RowMarks::None, true))),
             ]
         );
         assert!(m.badges.is_empty(), "没有池数据不出徽章");
@@ -542,13 +545,18 @@ mod tests {
             grave_head(&dict, None),
             tr.get("overlay.graveyardUncounted")
         );
-        // 对照：合计在就照旧
+        // 对照：合计在时单张不标 ×1，多张标 ×N
         let full = grave_model(tr, &fixture(), Side::Mine, false).expect("我方有墓地");
         assert_eq!(full.head, tr.fmt("overlay.graveyard", &[("n", "4")]));
-        assert!(full
+        let full_rights: Vec<&str> = full
             .lines
             .iter()
-            .all(|l| !matches!(l, GraveLine::Row(r) if r.right.is_empty())));
+            .filter_map(|l| match l {
+                GraveLine::Row(r) => Some(r.right.as_str()),
+                GraveLine::Sub(_) => None,
+            })
+            .collect();
+        assert_eq!(full_rights, ["×2", "", ""]);
     }
 
     /// 首次观察只记对局键，同键不复位，键变化时展开墓地。

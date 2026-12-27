@@ -19,6 +19,8 @@ use std::time::Duration;
 
 use hm_contract::types::SavedDeck;
 use leptos::prelude::*;
+
+use crate::state::AnyMemo as Memo;
 use serde_json::{Map, Value};
 use wasm_bindgen::JsCast;
 
@@ -267,6 +269,8 @@ pub(crate) fn collapse_floating_pops() {
         close_tool_pops(ctx);
     }
     legend::hide_legend();
+    super::synergy::pool_tooltip::close_played();
+    super::synergy::pool_tooltip::close_hover();
     tip::hide_tip();
 }
 
@@ -434,17 +438,36 @@ pub(crate) fn PanelTools(panel: PanelName) -> impl IntoView {
 pub(crate) fn PanelToolPops(panel: PanelName) -> impl IntoView {
     let ctx = use_overlay();
     remember(ctx);
-    let open = Memo::new(move |_| ctx.ui.tool_pop.with(|t| t.is_some_and(|(p, _)| p == panel)));
+    let open =
+        crate::state::memo(move |_| ctx.ui.tool_pop.with(|t| t.is_some_and(|(p, _)| p == panel)));
+    let pop_ref = NodeRef::<leptos::html::Div>::new();
+    tools_pop::mount_pop_body(ctx, panel, pop_ref);
+    // 面板最小化或隐藏时自动关闭工具弹层，避免裁成细条或浮空残留；开合时立即刷新命中矩形。
+    crate::state::fx(move |_| {
+        let is_open = open.get();
+        let hidden_or_min = !ctx.panel_shown(panel) || ctx.ui.is_minimized(panel);
+        if is_open && hidden_or_min {
+            close_tool_pops(ctx);
+            return;
+        }
+        if is_open {
+            super::layout::on_frame(super::hit::flush_rects_now);
+        }
+    });
     let tip_state = tip_once_signal();
     let tip_shown = {
         let tip_state = tip_state.clone();
-        Memo::new(move |_| tip_state.with(|t| t.shown == Some(panel)))
+        crate::state::memo(move |_| tip_state.with(|t| t.shown == Some(panel)))
     };
-    let tip_text = Memo::new(move |_| tip_state.with(|t| t.text[panel as usize].clone()));
+    let tip_text = crate::state::memo(move |_| tip_state.with(|t| t.text[panel as usize].clone()));
     view! {
-        <div class=move || if open.get() { "tools-pop" } else { "tools-pop hidden" } id=pop_id(panel)>
-            {tools_pop::pop_body(ctx, panel)}
-        </div>
+        <div
+            class=move || if open.get() { "tools-pop" } else { "tools-pop hidden" }
+            id=pop_id(panel)
+            node_ref=pop_ref
+            on:click=move |ev: web_sys::MouseEvent| tools_pop::on_pop_click(ctx, panel, ev)
+            on:keydown=tools_pop::kbd_click
+        ></div>
         <div
             class=move || if tip_shown.get() { "tip-once" } else { "tip-once hidden" }
             id=tip_once_id(panel)
@@ -459,7 +482,7 @@ pub(crate) fn PanelToolPops(panel: PanelName) -> impl IntoView {
 /// 面板外任意按下即收起弹层与图例（弹层自身与工具条按钮除外；捕获阶段）。
 fn on_outside_pointerdown(ev: web_sys::Event) {
     let inside = target_element(ev.target())
-        .is_some_and(|el| closest(&el, ".tools-pop, .panel-tools").is_some());
+        .is_some_and(|el| closest(&el, ".tools-pop, .panel-tools, #legend-pop").is_some());
     if inside {
         return;
     }
@@ -472,9 +495,49 @@ fn on_outside_pointerdown(ev: web_sys::Event) {
 /// 锁定角标即解锁键：按住 Alt 时宿主临时取消穿透，点标题行这枚锁即写
 /// `clickThroughLocked: false`；没锁时什么也不做（角标本就不显示，防误触）。
 fn on_lock_badge_click(ev: web_sys::Event) {
-    let on_badge =
-        target_element(ev.target()).is_some_and(|el| closest(&el, ".panel .lock-badge").is_some());
-    if !on_badge {
+    let Some(el) = target_element(ev.target()) else {
+        return;
+    };
+    if let Some(copy_btn) = closest(&el, ".panel .foot-copy-btn[data-copy-deck]") {
+        ev.stop_propagation();
+        if let Some(ctx) = CTX.get() {
+            let side = match copy_btn.get_attribute("data-copy-deck").as_deref() {
+                Some("opp") => "opp",
+                _ => "mine",
+            };
+            let panel = if side == "opp" {
+                PanelName::Opp
+            } else {
+                PanelName::Deck
+            };
+            let tr = ctx.tr;
+            tip::hide_tip();
+            leptos::task::spawn_local(async move {
+                let key = match host::copy_overlay_deck(side).await {
+                    Ok(res) if res.ok => "decklib.copied",
+                    _ => "decklib.err.copy",
+                };
+                let msg = tr.now().text(key);
+                show_tip_once(panel, msg, 1800);
+            });
+        }
+        return;
+    }
+    if let Some(min_btn) = closest(&el, ".panel .panel-min-btn[data-panel-min]") {
+        ev.stop_propagation();
+        if let Some((ctx, p)) = CTX.get().zip(
+            min_btn
+                .get_attribute("data-panel-min")
+                .as_deref()
+                .and_then(PanelName::parse),
+        ) {
+            close_tool_pops(ctx);
+            tip::hide_tip();
+            ctx.ui.toggle_minimized(p);
+        }
+        return;
+    }
+    if closest(&el, ".panel .lock-badge").is_none() {
         return;
     }
     ev.stop_propagation();
@@ -543,7 +606,7 @@ fn add_doc_listener(doc: &web_sys::Document, event: &str, handler: fn(web_sys::E
     match res {
         // 委托伴随窗口整个生命周期，回调交给 JS GC
         Ok(()) => cb.forget(),
-        Err(err) => leptos::logging::warn!("[hm-ui] overlay 绑定 {event} 失败：{err:?}"),
+        Err(err) => dev_warn!("[hm-ui] overlay 绑定 {event} 失败：{err:?}"),
     }
 }
 
@@ -562,7 +625,7 @@ pub(crate) fn install_tool_delegates() {
     }
     // 帧内容纪元或热键收起变了时，在面板渲染之后判一次：rAF 晚于本帧全部 render effect（微任务）。只换 seq 的
     // 同内容帧不判（等待卡 / 卡组面板 / `body[data-phase]` 都随段变）
-    Effect::new(move |prev| {
+    crate::state::fx(move |prev| {
         coach_step(prev, ctx.frame.seq, ctx.ui.hotkey_hidden, || {
             request_animation_frame(report_coach_hint_if_shown);
         })
@@ -682,7 +745,7 @@ mod tests {
             frame.counters.with_untracked(|_| ());
             let hidden = RwSignal::new([false; 4]);
             let seq = frame.seq;
-            let probe = Memo::new(move |prev: Option<&(u32, [bool; 4])>| {
+            let probe = crate::state::memo(move |prev: Option<&(u32, [bool; 4])>| {
                 coach_step(prev.copied(), seq, hidden, || {
                     CHECKS.fetch_add(1, Ordering::Relaxed);
                 })

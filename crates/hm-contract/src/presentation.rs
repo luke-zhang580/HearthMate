@@ -5,6 +5,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::macros::contract;
 
+contract! {
+    /// 死亡骑士符文槽（`DeckVM.runes` / `DeckAnalysis.runes` / `ArenaDraftVM.runes` 的内联对象）。
+    #[derive(Eq)]
+    pub struct DeckRunes {
+        pub blood: i64,
+        pub frost: i64,
+        pub unholy: i64,
+    }
+}
+
 /// 状态页一行的色档（`.kv` 行类；`sample` 不用于状态行）。
 ///
 /// 缺省 `info`（无状态的说明行）。只有 `err` / `warn` / `unknown` 计入健康汇总。

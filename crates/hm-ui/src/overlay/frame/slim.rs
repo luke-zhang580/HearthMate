@@ -24,11 +24,12 @@
 
 use hm_contract::deck_panel::MetaNotesVM;
 use hm_contract::types::{
-    AppSettings, ArenaPackageHintVM, BgBoardCardVM, BgBoardSnapVM, BgCardRefVM, BgDuoBoardsVM,
-    CardVM, CoinPlay, CreatedCardVM, DeckKnownCardVM, DeckRecord, DeckRunes, OppCardVM,
-    OppGuessCardVM, OppHandCardVM, OppSummonedVM, OverlayPixelPos, OverlayRatioPos, OverlaySize,
-    SideboardGroupVM, UiMode, WrTone,
+    AppSettings, ArenaLegendaryBucketVM, ArenaPackageHintVM, BgBoardCardVM, BgBoardSnapVM,
+    BgCardRefVM, BgDuoBoardsVM, CardVM, CoinPlay, CreatedCardVM, DeckKnownCardVM, DeckRecord,
+    DeckRunes, OppCardVM, OppGuessCardVM, OppHandCardVM, OppSummonedVM, OverlayPixelPos,
+    OverlayRatioPos, OverlaySize, SideboardGroupVM, UiMode, WrTone,
 };
+#[cfg(test)]
 use serde::Deserialize;
 
 crate::slim_schema::slim_schema!(OvlSettings, define []);
@@ -40,6 +41,16 @@ impl Default for OvlSettings {
         Self {
             click_through_locked: d.click_through_locked,
             pool_scroll_binding: d.pool_scroll_binding,
+            assemble_pool_sort: d.assemble_pool_sort,
+            mulligan_linger_mode: d.mulligan_linger_mode,
+            arena_show_current_options: d.arena_show_current_options,
+            show_board_play_order: d.show_board_play_order,
+            overlay_show_stats_change: d.overlay_show_stats_change,
+            overlay_show_plagues_on_top: d.overlay_show_plagues_on_top,
+            sort_hand_by_zone_order: d.sort_hand_by_zone_order,
+            opp_show_arena_legendary_buckets: d.opp_show_arena_legendary_buckets,
+            overlay_counters_layout: d.overlay_counters_layout,
+            overlay_counters_hub_scale: d.overlay_counters_hub_scale,
             extra_windows: d.extra_windows,
             hotkey_toggle_overlay: d.hotkey_toggle_overlay,
             overlay_enabled: d.overlay_enabled,
@@ -48,6 +59,9 @@ impl Default for OvlSettings {
             overlay_opacity: d.overlay_opacity,
             overlay_pos_arena: d.overlay_pos_arena,
             overlay_pos_arena_deck: d.overlay_pos_arena_deck,
+            overlay_pos_counters_hub: d.overlay_pos_counters_hub,
+            overlay_pos_secret_cands: d.overlay_pos_secret_cands,
+            overlay_pos_discover: d.overlay_pos_discover,
             overlay_pos_bg: d.overlay_pos_bg,
             overlay_pos_deck: d.overlay_pos_deck,
             overlay_pos_mulligan: d.overlay_pos_mulligan,
@@ -55,6 +69,7 @@ impl Default for OvlSettings {
             overlay_pos_opp_hand_markers: d.overlay_pos_opp_hand_markers,
             overlay_pos_streamer_mask: d.overlay_pos_streamer_mask,
             overlay_pos_streamer_mask_bg: d.overlay_pos_streamer_mask_bg,
+            overlay_preview: d.overlay_preview,
             overlay_scale: d.overlay_scale,
             overlay_size_deck: d.overlay_size_deck,
             overlay_size_opp: d.overlay_size_opp,

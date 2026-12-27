@@ -14,17 +14,17 @@ pub mod card_row;
 
 use std::cell::OnceCell;
 
-use leptos::prelude::{expect_context, use_context};
+use leptos::prelude::use_context;
 use wasm_bindgen::{JsCast, JsValue};
 
 use crate::i18n::Tr;
 
-/// 两窗通用的取词句柄：悬浮层壳在根组件 `provide_context(tr)`；主窗没有单独提供，
-/// 退回 `AppCtx.tr`（同一个句柄，主窗行为不变）。两者都没有时按 `expect_context::<Tr>()` 报错。
+/// 两窗通用的取词句柄：优先读 Leptos 上下文，脱离 `Owner` 链时回退到根组件登记的存活 [`Tr`]，绝不 panic。
 pub(crate) fn use_tr() -> Tr {
     use_context::<Tr>()
-        .or_else(|| use_context::<crate::app::AppCtx>().map(|app| app.tr))
-        .unwrap_or_else(expect_context::<Tr>)
+        .filter(|tr| tr.is_alive())
+        .or_else(crate::i18n::root_tr)
+        .unwrap_or_default()
 }
 
 /// JS `String(n)`，供 WASM 格式化 CSS 数字。
@@ -109,24 +109,56 @@ fn tile_css_with(origin: &str, card_id: &str) -> String {
     }
 }
 
-/// 小图由宿主回源；非法 id 不发请求。
-fn tile_urls_with(origin: &str, card_id: &str) -> Vec<String> {
-    card_art_id(card_id).map_or_else(Vec::new, |id| vec![format!("{origin}tile/{id}.png")])
+/// 小图地址由宿主回源；非法 id 不发请求。
+fn tile_url_with(origin: &str, card_id: &str) -> Option<String> {
+    card_art_id(card_id).map(|id| format!("{origin}tile/{id}.png"))
 }
 
-pub(crate) fn card_art_pool_face(card_id: &str, lang: &str) -> Option<String> {
+/// 小图回退链由宿主回源；非法 id 不发请求。
+fn tile_urls_with(origin: &str, card_id: &str) -> Vec<String> {
+    tile_url_with(origin, card_id).into_iter().collect()
+}
+
+fn pool_face_with(
+    origin: &str,
+    card_id: &str,
+    lang: &str,
+    hi_res: bool,
+    premium: Option<i64>,
+) -> Option<String> {
     let id = card_art_id(card_id)?;
     let locale = if lang.starts_with("zh") {
         "zhCN"
     } else {
         "enUS"
     };
-    Some(format!("{}render/{locale}/256/{id}.png", art_origin()))
+    let size = if hi_res { 512 } else { 256 };
+    let suffix = match premium.map(premium_tier).unwrap_or(0) {
+        1 => "_golden",
+        2 => "_diamond",
+        3 => "_signature",
+        _ => "",
+    };
+    Some(format!("{origin}render/{locale}/{size}/{id}{suffix}.png"))
+}
+
+pub(crate) fn card_art_pool_face(
+    card_id: &str,
+    lang: &str,
+    hi_res: bool,
+    premium: Option<i64>,
+) -> Option<String> {
+    pool_face_with(&art_origin(), card_id, lang, hi_res, premium)
 }
 
 /// `tile_css_with`，协议根取宿主注入值（行背景）。
 pub(crate) fn card_art_tile_css(card_id: &str) -> String {
     tile_css_with(&art_origin(), card_id)
+}
+
+/// 单张小图地址（圆形计数器肖像等 `<img>` 直接取 `src`）。
+pub(crate) fn card_art_tile_url(card_id: &str) -> Option<String> {
+    tile_url_with(&art_origin(), card_id)
 }
 
 /// `tile_urls_with`，协议根取宿主注入值（`<img>` 的 onerror 回退链）。
@@ -157,6 +189,11 @@ mod tests {
         );
         assert_eq!(tile_css_with(O, "a)b;background:red;url(x"), "none");
         assert_eq!(tile_css_with(O, "A B"), "none");
+        assert_eq!(
+            tile_url_with(O, "CS2_029").as_deref(),
+            Some("card-art://localhost/tile/CS2_029.png")
+        );
+        assert_eq!(tile_url_with(O, ""), None);
     }
 
     #[test]
@@ -165,5 +202,51 @@ mod tests {
         assert_eq!(card_art_id(""), None);
         assert_eq!(card_art_id("a-b"), None);
         assert_eq!(card_art_id(&"x".repeat(65)), None);
+    }
+
+    #[test]
+    fn pool_face_encodes_premium_suffix() {
+        assert_eq!(
+            pool_face_with(O, "CS2_029", "zh-CN", true, None).as_deref(),
+            Some("card-art://localhost/render/zhCN/512/CS2_029.png")
+        );
+        assert_eq!(
+            pool_face_with(O, "CS2_029", "zh-CN", true, Some(1)).as_deref(),
+            Some("card-art://localhost/render/zhCN/512/CS2_029_golden.png")
+        );
+        assert_eq!(
+            pool_face_with(O, "CS2_029", "en-US", false, Some(2)).as_deref(),
+            Some("card-art://localhost/render/enUS/256/CS2_029_diamond.png")
+        );
+        assert_eq!(
+            pool_face_with(O, "CS2_029", "zh-CN", false, Some(3)).as_deref(),
+            Some("card-art://localhost/render/zhCN/256/CS2_029_signature.png")
+        );
+        assert_eq!(
+            pool_face_with(O, "CS2_029", "zh-CN", false, Some(9)).as_deref(),
+            Some("card-art://localhost/render/zhCN/256/CS2_029.png")
+        );
+    }
+
+    #[test]
+    fn use_tr_falls_back_to_root_and_never_panics_when_owner_missing_or_disposed() {
+        use leptos::prelude::Owner;
+        use std::collections::HashMap;
+
+        let owner = Owner::new();
+        owner.with(|| {
+            let tr = Tr::boot();
+            let mut dict = HashMap::new();
+            dict.insert("quality.1".to_owned(), "金色".to_owned());
+            tr.set_dict(dict);
+            crate::i18n::register_root_tr(tr);
+            assert_eq!(use_tr().now().text("quality.1"), "金色");
+        });
+        // 脱离 Owner 链后仍可命中存活的根 Tr，不触发 expect_context 崩溃
+        assert_eq!(use_tr().now().text("quality.1"), "金色");
+        // 释放 Owner 后自动失效并回退到默认空词典，不 panic
+        drop(owner);
+        let fallback = use_tr();
+        assert_eq!(fallback.now().text("quality.1"), "quality.1");
     }
 }

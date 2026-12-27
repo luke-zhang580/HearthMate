@@ -58,7 +58,7 @@ thread_local! {
 fn set_tile(row: &web_sys::HtmlElement, card_id: &str) {
     let css = card_art_tile_css(card_id);
     if let Err(err) = web_sys::HtmlElement::style(row).set_property("background-image", &css) {
-        leptos::logging::warn!("[hm-ui] 随从池卡图写入失败：{err:?}");
+        dev_warn!("[hm-ui] 随从池卡图写入失败：{err:?}");
     }
 }
 
@@ -85,7 +85,7 @@ fn new_observer() -> ObserverParts {
     match Reflect::construct(&ctor, &args) {
         Ok(observer) => (Some(observer), Some(callback)),
         Err(err) => {
-            leptos::logging::warn!("[hm-ui] 随从池卡图观察器创建失败：{err:?}");
+            dev_warn!("[hm-ui] 随从池卡图观察器创建失败：{err:?}");
             (None, None)
         }
     }

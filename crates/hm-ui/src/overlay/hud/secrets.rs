@@ -4,14 +4,17 @@
 //! 行构建与交互单源：已确认行 / 候选行的数据（[`known_row`] / [`candidate_row`]）、点击 / 回车排除与恢复
 //! （[`SecretToggle`]）在这里，贴屏浮窗（`secret_cands.rs`）共用同一套，只多一个右键大图。
 //!
-//! 奥秘与候选列表来自宿主。宿主按「仍可能在前、已排除沉底」排序
-//! （`hm_core::game_view::sort_secret_candidates`），本组件沿用该顺序。
+//! 只读宿主：标题「奥秘 ×N（竞技场池 / 预览示例）」、「可能 x/y」、用不用演示数据都在 `OppPanelVM.secrets`；候选已按
+//! 「仍可能在前、已排除沉底」排好（`hm_core::game_view::sort_secret_candidates`），不在这里再排。
 
 use std::time::Duration;
 
+use hm_contract::opp_panel::{SecretCandMetaVM, DEMO_SECRETS};
 use hm_contract::overlay::OverlayFoldKey;
 use hm_contract::types::{CardLiteVM, SecretCardVM, SecretVM};
 use leptos::prelude::*;
+
+use crate::state::AnyMemo as Memo;
 use wasm_bindgen::JsCast;
 
 use super::{
@@ -27,8 +30,8 @@ use crate::ui_text;
 /// 折叠键（`overlayFold.secrets`）。
 const FOLD_KEY: &str = OverlayFoldKey::Secrets.as_str();
 
-/// 候选行（可点掉 / 恢复的那种）：只有它们挂 `role="button"`（已确认行没有），点击 / 回车委托按它找行。
-const CANDIDATE_SEL: &str = ".secret-row[role=\"button\"]";
+/// 候选行右侧的排除/恢复切换按钮选择器（与行体点击钉住 `#hm-pool-tooltip` 解耦，兄弟节点排布）。
+const EXCL_BTN_SEL: &str = "button[data-secret-toggle=\"1\"]";
 
 /// 乐观切换的回滚时限：点击即本地翻转排除态，宿主回推（排除态真变了）后以宿主为准；`toggle-secret` 是不等回包的命令
 /// （host::toggle_secret）；失败时无回推，到期撤掉本地翻转，恢复宿主口径。
@@ -42,23 +45,92 @@ const SECRET_ECHO_TIMEOUT: Duration = Duration::from_millis(PENDING_ECHO_TIMEOUT
 pub(super) struct SecretSource {
     pub(super) known: Vec<CardLiteVM>,
     pub(super) candidates: Vec<SecretCardVM>,
+    pub(super) active_slots: i64,
+    pub(super) meta: Vec<SecretCandMetaVM>,
 }
 
 impl SecretSource {
-    pub(super) fn live(vm: &SecretVM) -> Self {
+    pub(super) fn live(
+        vm: &SecretVM,
+        active_slots: Option<i64>,
+        meta: Vec<SecretCandMetaVM>,
+    ) -> Self {
         Self {
             known: vm.known.clone().unwrap_or_default(),
             candidates: vm.candidates.clone(),
+            active_slots: active_slots.unwrap_or(vm.count),
+            meta,
         }
     }
 
-    /// 全部行（已确认在前）；候选的排除态叠上本处的乐观翻转（[`SecretToggle::excluded`]，订阅）。
+    /// 预览演示候选取自宿主 DEMO_SECRETS，名字经字典渲染。
+    fn demo(tr: Tr, meta: Vec<SecretCandMetaVM>) -> Self {
+        Self {
+            known: Vec::new(),
+            candidates: DEMO_SECRETS
+                .iter()
+                .map(|d| SecretCardVM {
+                    card_id: d.card_id.to_owned(),
+                    name: tr.get(d.name_key),
+                    cost: d.cost,
+                    possible: d.possible,
+                    ..SecretCardVM::default()
+                })
+                .collect(),
+            active_slots: 1,
+            meta,
+        }
+    }
+
+    fn meta_of(&self, card_id: &str) -> Option<&SecretCandMetaVM> {
+        self.meta.iter().find(|m| m.card_id == card_id)
+    }
+
+    /// 全部行（已确认在前）；多奥秘在场时仍可能的候选按所属最窄候选池升序前置，随后是已排除行。
     pub(super) fn rows(&self, tr: Tr, toggle: SecretToggle) -> Vec<HudRowData> {
-        let known = self.known.iter().map(|k| known_row(tr, k));
-        let candidates = self
+        let known = self.known.iter().map(|k| {
+            let klass = self.meta_of(&k.card_id).and_then(|m| m.card_class.clone());
+            known_row_with_class(tr, k, klass)
+        });
+        let multi = self.active_slots >= 2;
+        let mut indexed: Vec<(usize, &SecretCardVM, bool, i64, Option<&SecretCandMetaVM>)> = self
             .candidates
             .iter()
-            .map(|c| candidate_row(tr, c, toggle.excluded(c)));
+            .enumerate()
+            .map(|(idx, c)| {
+                let excluded = toggle.excluded(c);
+                let meta = self.meta_of(&c.card_id);
+                let narrow = meta.map_or(999, |m| m.narrowest_pool);
+                (idx, c, excluded, narrow, meta)
+            })
+            .collect();
+        if multi {
+            crate::pages::sort_by(&mut indexed, |a, b| {
+                a.2.cmp(&b.2)
+                    .then_with(|| if a.2 { a.0.cmp(&b.0) } else { a.3.cmp(&b.3) })
+                    .then_with(|| a.0.cmp(&b.0))
+            });
+        }
+        let candidates = indexed.into_iter().map(|(_, c, excluded, _, meta)| {
+            let mut row = candidate_row(tr, c, excluded);
+            if let Some(m) = meta {
+                row.klass = m.card_class.clone();
+                let locked = !excluded && m.narrowest_pool == 1;
+                if locked {
+                    row.class.push_str(" secret-locked");
+                    row.marks = RowMarks::Added("i-ok-f");
+                    let locked_tip = tr.get("overlay.secretLocked");
+                    row.tip = Some(match row.tip {
+                        Some(existing) => format!("{locked_tip} · {existing}"),
+                        None => locked_tip,
+                    });
+                }
+                if multi && !excluded && m.slot_hits >= 2 {
+                    row.right = format!("×{}", m.slot_hits);
+                }
+            }
+            row
+        });
         known.chain(candidates).collect()
     }
 
@@ -74,11 +146,17 @@ impl SecretSource {
 /* ───────────────────────── 行数据 ───────────────────────── */
 
 /// 身份已确认的奥秘：左缘 ok 线（CSS）+ marks 槽 `i-ok-f`；只读，不能被点掉。
+#[cfg(test)]
 pub(super) fn known_row(tr: Tr, k: &CardLiteVM) -> HudRowData {
+    known_row_with_class(tr, k, None)
+}
+
+fn known_row_with_class(tr: Tr, k: &CardLiteVM, klass: Option<String>) -> HudRowData {
     HudRowData {
         cost: k.cost,
         name: k.name.clone(),
         card_id: k.card_id.clone(),
+        klass,
         class: row_class(false, &["secret-row", "secret-known"]),
         tip: non_empty(tr.get("overlay.secretConfirmed")),
         marks: RowMarks::Added("i-ok-f"),
@@ -97,6 +175,11 @@ pub(super) fn candidate_row(tr: Tr, c: &SecretCardVM, excluded: bool) -> HudRowD
     if c.manual_only == Some(true) {
         extra.push("manual-only");
     }
+    let excl_lbl = tr.get(if excluded {
+        "overlay.secretRestore"
+    } else {
+        "overlay.secretExclude"
+    });
     HudRowData {
         cost: c.cost,
         name: c.name.clone(),
@@ -105,16 +188,24 @@ pub(super) fn candidate_row(tr: Tr, c: &SecretCardVM, excluded: bool) -> HudRowD
         tip: non_empty(candidate_tip(tr, c)),
         button: true,
         trigs: trig_chips(tr, c),
+        secret_excl_btn: Some((excluded, excl_lbl)),
         ..HudRowData::default()
     }
 }
 
-/// 触发动作的显示名（`tOr('secretTrig.<id>', id)`）。
+/// 触发动作的显示名（`tOr('secretTrig.<id>', id)`；兼容简写 `ATTACK` → `ATTACK_ANY`）。
 fn trigger_names(tr: Tr, c: &SecretCardVM) -> Vec<String> {
     c.triggers
         .iter()
         .flatten()
-        .map(|t| t_or(tr, &format!("secretTrig.{t}"), t.clone()))
+        .map(|t| {
+            let key = if t == "ATTACK" {
+                "ATTACK_ANY"
+            } else {
+                t.as_str()
+            };
+            t_or(tr, &format!("secretTrig.{key}"), t.clone())
+        })
         .collect()
 }
 
@@ -248,28 +339,53 @@ impl SecretToggle {
 
 /* ───────────────────────── 列表容器事件委托 ───────────────────────── */
 
-fn candidate_id(target: Option<web_sys::EventTarget>) -> Option<String> {
+fn toggle_btn_card_id(target: Option<web_sys::EventTarget>) -> Option<String> {
     let el = target?.dyn_into::<web_sys::Element>().ok()?;
-    el.closest(CANDIDATE_SEL)
-        .ok()
-        .flatten()?
-        .get_attribute("data-card-id")
+    let btn = el.closest(EXCL_BTN_SEL).ok().flatten()?;
+    btn.get_attribute("data-secret-card-id")
+        .filter(|s| !s.is_empty())
 }
 
-/// 候选行左键排除或恢复，并截住冒泡，避免触发面板的大图点击钉住。
+/// 仅点击候选行右侧 `.secret-excl-btn` 时切换手动排除/恢复并阻止冒泡；点击卡体本身放行到 `#hm-pool-tooltip` 钉住详情。
 pub(super) fn on_row_click(
     ev: &web_sys::MouseEvent,
     toggle: SecretToggle,
     source: Memo<Option<SecretSource>>,
 ) {
-    let Some(card_id) = candidate_id(ev.target()) else {
+    let Some(card_id) = toggle_btn_card_id(ev.target()) else {
         return;
     };
     ev.stop_propagation();
     toggle.click(&card_id, source);
 }
 
-/// 候选行回车 / 空格。
+/// 候选奥秘整行右键快捷切换手动排除/恢复（已确认的 `.secret-known` 行只读放行）。
+pub(super) fn on_row_contextmenu(
+    ev: &web_sys::MouseEvent,
+    toggle: SecretToggle,
+    source: Memo<Option<SecretSource>>,
+) {
+    let Some(row) = ev
+        .target()
+        .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+        .and_then(|el| {
+            el.closest(".secret-row:not(.secret-known)[data-card-id]")
+                .ok()
+                .flatten()
+        })
+    else {
+        return;
+    };
+    let Some(card_id) = row.get_attribute("data-card-id").filter(|s| !s.is_empty()) else {
+        return;
+    };
+    ev.prevent_default();
+    ev.stop_propagation();
+    crate::tip::hide_tip();
+    toggle.click(&card_id, source);
+}
+
+/// 仅焦点在 `.secret-excl-btn` 上按回车 / 空格时切换排除；焦点在卡体本身时放行到全局键盘钉住。
 pub(super) fn on_row_key(
     ev: &web_sys::KeyboardEvent,
     toggle: SecretToggle,
@@ -279,10 +395,14 @@ pub(super) fn on_row_key(
     if key != "Enter" && key != " " {
         return;
     }
-    let Some(card_id) = candidate_id(ev.target()) else {
+    let Some(card_id) = toggle_btn_card_id(ev.target()) else {
         return;
     };
     ev.prevent_default();
+    ev.stop_propagation();
+    if ev.repeat() {
+        return;
+    }
     toggle.click(&card_id, source);
 }
 
@@ -292,6 +412,7 @@ pub(super) fn on_row_key(
 struct SecretsModel {
     title: String,
     possible: Option<String>,
+    filter_hint: Option<String>,
     hint: String,
     collapsed: bool,
     rows: Vec<HudRowData>,
@@ -306,6 +427,7 @@ fn secrets_view(
     let SecretsModel {
         title,
         possible,
+        filter_hint,
         hint,
         collapsed: _,
         rows,
@@ -315,11 +437,14 @@ fn secrets_view(
         .map(|r| hud_row(r).into_any())
         .collect_view();
     let pill = possible.map(|p| view! { <span class="sep-count pill">{p}</span> });
+    let focus_banner =
+        filter_hint.map(|text| view! { <div class="secret-filter-hint">{text}</div> });
     view! {
         <div
             class="secret-block"
             data-card-side="opp"
             on:click=move |ev| on_row_click(&ev, toggle, source)
+            on:contextmenu=move |ev| on_row_contextmenu(&ev, toggle, source)
             on:keydown=move |ev| on_row_key(&ev, toggle, source)
         >
             <FoldHead
@@ -331,35 +456,48 @@ fn secrets_view(
                 <span class="sep-label">{title}</span>
                 {pill}
             </FoldHead>
+            {focus_banner}
             {rows}
         </div>
     }
     .into_any()
 }
 
-/// 奥秘助手区块（`.secret-block`）读取宿主帧的奥秘数据。
-/// 对手面板与卡组面板分别用宿主的显示标记决定是否嵌入此区块。
+/// 奥秘助手区块（`.secret-block`）。门：`OppPanelVM.sections.secrets`（专家模式且开了 showSecrets）且宿主给了
+/// `OppPanelVM.secrets`；门关着不留节点。**卡组面板里嵌它时由卡组面板再判 `OverlayPanelsVM.secretsInDeck`**
+/// （对手面板关着才退到卡组面板；本组件不知道自己在哪块面板里）。
 /// 区块根 order 由调用方通过属性展开传入。
 #[component]
 pub(crate) fn SecretsSection() -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
     let toggle = SecretToggle::new();
-    let head = Memo::new(move |_| {
+    let head = crate::state::memo(move |_| {
         ctx.frame.opp_panel.with(|p| {
             p.as_ref()
                 .filter(|p| p.sections.secrets)
                 .and_then(|p| p.secrets.clone())
         })
     });
-    let source = Memo::new(move |_| {
-        ctx.frame
-            .secrets
-            .with(|s| s.as_ref().map(SecretSource::live))
+    let source = crate::state::memo(move |_| -> Option<SecretSource> {
+        let (demo, active_slots, meta) = head.with(|h| {
+            let h = h.as_ref()?;
+            Some((h.demo, h.active_slots, h.cand_meta.clone()))
+        })?;
+        if demo {
+            Some(SecretSource::demo(tr, meta))
+        } else {
+            ctx.frame.secrets.with(|s| {
+                s.as_ref()
+                    .map(|vm| SecretSource::live(vm, active_slots, meta))
+            })
+        }
     });
-    let model = Memo::new(move |_| -> Option<SecretsModel> {
-        let (title, possible) =
-            head.with(|h| h.as_ref().map(|h| (h.title.clone(), h.possible.clone())))?;
+    let model = crate::state::memo(move |_| -> Option<SecretsModel> {
+        let (title, possible, filter_hint) = head.with(|h| {
+            h.as_ref()
+                .map(|h| (h.title.clone(), h.possible.clone(), h.filter_hint.clone()))
+        })?;
         let lang = ctx.frame.lang.get();
         let collapsed = ctx.ui.collapsed(FOLD_KEY);
         let rows = if collapsed {
@@ -370,6 +508,9 @@ pub(crate) fn SecretsSection() -> impl IntoView {
         Some(SecretsModel {
             title: ui_text::render(tr, &title, &lang),
             possible: possible.map(|p| ui_text::render(tr, &p, &lang)),
+            filter_hint: (!collapsed)
+                .then(|| filter_hint.map(|f| ui_text::render(tr, &f, &lang)))
+                .flatten(),
             hint: tr.get("overlay.secretHint"),
             collapsed,
             rows,
@@ -377,7 +518,13 @@ pub(crate) fn SecretsSection() -> impl IntoView {
     });
     swap_block(
         model,
-        |m: &SecretsModel| rows_shape(m.collapsed, m.rows.iter().map(|r| r.card_id.as_str())),
+        |m: &SecretsModel| {
+            format!(
+                "{}|{}",
+                u8::from(m.filter_hint.is_some()),
+                rows_shape(m.collapsed, m.rows.iter().map(|r| r.card_id.as_str()))
+            )
+        },
         move |m| secrets_view(m, toggle, source),
         &[PanelName::Opp, PanelName::Deck],
     )
@@ -520,6 +667,18 @@ mod tests {
         assert!(!shown_excluded(&pending, &c2));
     }
 
+    #[test]
+    fn demo_source_follows_host_demo_table() {
+        let tr = zh();
+        let demo = SecretSource::demo(tr, Vec::new());
+        assert!(demo.known.is_empty());
+        let ids: Vec<&str> = demo.candidates.iter().map(|c| c.card_id.as_str()).collect();
+        assert_eq!(ids, ["CORE_EX1_294", "CORE_EX1_289", "CORE_LOOT_101"]);
+        assert_eq!(demo.candidates[0].name, tr.get("overlay.secretsDemoMirror"));
+        assert_eq!(demo.vm_excluded("CORE_LOOT_101"), Some(true));
+        assert_eq!(demo.vm_excluded("nope"), None);
+    }
+
     /// 已确认在前、候选照宿主顺序（宿主已把已排除的沉底，这里不再排）。
     #[test]
     fn live_rows_known_first_then_host_order() {
@@ -533,7 +692,7 @@ mod tests {
             candidates: vec![cand("C2", true), cand("C1", false)],
             ..SecretVM::default()
         };
-        let src = SecretSource::live(&vm);
+        let src = SecretSource::live(&vm, None, Vec::new());
         let rows: Vec<HudRowData> = src
             .known
             .iter()
@@ -547,6 +706,51 @@ mod tests {
         let ids: Vec<&str> = rows.iter().map(|r| r.card_id.as_str()).collect();
         assert_eq!(ids, ["K1", "C2", "C1"]);
         assert!(rows[2].class.contains("excluded"));
+    }
+
+    #[test]
+    fn locked_one_of_one_candidate_gets_green_check_and_multi_hits_only_at_two_plus() {
+        let owner = Owner::new();
+        owner.with(|| {
+            let tr = zh();
+            let toggle = SecretToggle::new();
+            let vm = SecretVM {
+                count: 2,
+                candidates: vec![
+                    cand("LOCKED", true),
+                    cand("SHARED", true),
+                    cand("SINGLE", true),
+                ],
+                ..SecretVM::default()
+            };
+            let meta = vec![
+                SecretCandMetaVM {
+                    card_id: "LOCKED".to_owned(),
+                    card_class: Some("MAGE".to_owned()),
+                    slot_hits: 1,
+                    narrowest_pool: 1,
+                },
+                SecretCandMetaVM {
+                    card_id: "SHARED".to_owned(),
+                    card_class: Some("MAGE".to_owned()),
+                    slot_hits: 2,
+                    narrowest_pool: 2,
+                },
+                SecretCandMetaVM {
+                    card_id: "SINGLE".to_owned(),
+                    card_class: Some("MAGE".to_owned()),
+                    slot_hits: 1,
+                    narrowest_pool: 2,
+                },
+            ];
+            let src = SecretSource::live(&vm, Some(2), meta);
+            let rows = src.rows(tr, toggle);
+            assert!(rows[0].class.contains("secret-locked"));
+            assert_eq!(rows[0].marks, RowMarks::Added("i-ok-f"));
+            assert_eq!(rows[0].right, "", "锁定 1/1 不显示多余 ×1");
+            assert_eq!(rows[1].right, "×2", "跨 2 槽共享的候选显示 ×2");
+            assert_eq!(rows[2].right, "", "仅命中 1 槽不显示 ×1");
+        });
     }
 
     /// 竞技场奥秘标题使用竞技场池措辞：宿主

@@ -29,15 +29,15 @@ const PREPARED_ICON: &str = "i-bolt";
 pub(super) fn HandSection() -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
-    let len = Memo::new(move |_| {
+    let len = crate::state::memo(move |_| {
         ctx.frame
             .opp
             .with(|o| o.as_ref().map_or(0, |o| o.hand.len()))
     });
-    let has = Memo::new(move |_| len.get() > 0);
+    let has = crate::state::memo(move |_| len.get() > 0);
     // 整行与压缩行胶囊各一份行键：按实体编号移动；同名牌或未知牌离手时，不把旧行复用给下一张。
     let keys_for = move |side: bool| {
-        Memo::new(move |_| {
+        crate::state::memo(move |_| {
             ctx.frame.opp.with(|o| {
                 let Some(o) = o else { return Vec::new() };
                 let cards: Vec<&OppHandCardVM> =
@@ -52,32 +52,47 @@ pub(super) fn HandSection() -> impl IntoView {
     };
     let row_keys = keys_for(false);
     let chip_keys = keys_for(true);
-    let pick_from = move |side: bool| {
-        move |i: usize| {
-            ctx.frame.opp.with(|o| {
-                o.as_ref()?
-                    .hand
-                    .iter()
-                    .filter(|c| packed(c) == side)
-                    .nth(i)
-                    .cloned()
-            })
-        }
+    let show_stats_change = crate::state::memo(move |_| {
+        ctx.frame
+            .settings
+            .with(|s| s.as_ref().is_none_or(|x| x.overlay_show_stats_change))
+    });
+    let pick_row = move |i: usize| {
+        let show = show_stats_change.get();
+        ctx.frame.opp.with(|o| {
+            o.as_ref()?
+                .hand
+                .iter()
+                .filter(|c| !packed(c))
+                .nth(i)
+                .cloned()
+                .map(|c| (c, show))
+        })
     };
-    let pack_len = Memo::new(move |_| chip_keys.with(Vec::len));
-    let has_pack = Memo::new(move |_| pack_len.get() > 0);
+    let pick_chip = move |i: usize| {
+        ctx.frame.opp.with(|o| {
+            o.as_ref()?
+                .hand
+                .iter()
+                .filter(|c| packed(c))
+                .nth(i)
+                .cloned()
+        })
+    };
+    let pack_len = crate::state::memo(move |_| chip_keys.with(Vec::len));
+    let has_pack = crate::state::memo(move |_| pack_len.get() > 0);
     // 「共 N 张」：逐张列表漏了牌才有；「调度换 N 张」：真换过才有
-    let count = Memo::new(move |_| {
+    let count = crate::state::memo(move |_| {
         ctx.frame
             .opp_panel
             .with(|p| p.as_ref()?.hand_count.as_ref().map(|t| ui(tr, t)))
     });
-    let mulligan = Memo::new(move |_| {
+    let mulligan = crate::state::memo(move |_| {
         ctx.frame
             .opp_panel
             .with(|p| p.as_ref()?.mulligan.as_ref().map(|t| ui(tr, t)))
     });
-    let tip = Memo::new(move |_| {
+    let tip = crate::state::memo(move |_| {
         tip_kv_attrs(&[(tr.get("overlay.oppHand"), tr.get("overlay.oppHandTip"))])
     });
     let tip_kv = move || tip.with(|t| t.as_ref().map(|(kv, _)| kv.clone()));
@@ -103,7 +118,7 @@ pub(super) fn HandSection() -> impl IntoView {
                         <span>{move || format!("×{}", pack_len.get())}</span>
                     </div>
                     <div class="chips">
-                        {keyed_rows(tr, chip_keys, pick_from(true), hand_chip_view)}
+                        {keyed_rows(tr, chip_keys, pick_chip, hand_chip_view)}
                     </div>
                 </div>
             }
@@ -112,18 +127,18 @@ pub(super) fn HandSection() -> impl IntoView {
     move || {
         has.get().then(|| {
             view! {
-                <div
-                    class="sep"
-                    data-opp-hand-head="1"
-                    data-tip-kv=tip_kv
-                    title=tip_title
-                    style:order={order::HAND}
+                <super::super::ctx::FoldHead
+                    key="oppHand".into()
+                    class="sep zone-head"
+                    attr:data-opp-hand-head="1"
+                    attr:data-tip-kv=tip_kv
+                    attr:title=tip_title
                 >
                     <span class="sep-label">{tr.t("overlay.oppHand")}</span>
                     {count_view}
                     {mulligan_view}
-                </div>
-                {keyed_rows(tr, row_keys, pick_from(false), hand_row_view)}
+                </super::super::ctx::FoldHead>
+                {keyed_rows(tr, row_keys, pick_row, hand_row_view)}
                 {pack_view}
             }
         })
@@ -139,6 +154,8 @@ pub(super) fn packed(c: &OppHandCardVM) -> bool {
         && c.known_card_type.is_none()
         && c.known_rarity.is_none()
         && c.icebelt_draw.is_none()
+        && c.scion_runes.is_none()
+        && c.cheese_summon_cost.is_none()
         && c.health_payment != Some(true)
         && c.temporary != Some(true)
         && c.live_creator_pool != Some(true)
@@ -150,39 +167,32 @@ pub(super) fn packed(c: &OppHandCardVM) -> bool {
         && c.transformed_printed_cost.is_none()
         && c.selected_dark_gifts.as_ref().is_none_or(Vec::is_empty)
         && c.unchosen_options.as_ref().is_none_or(Vec::is_empty)
+        && c.creator_card_id.as_deref().is_none_or(str::is_empty)
+        && c.drawer_card_id.as_deref().is_none_or(str::is_empty)
         && c.possible_cards.as_ref().is_none_or(Vec::is_empty)
         && c.pool_key.as_deref().is_none_or(str::is_empty)
 }
 
-pub(in crate::overlay) fn hidden_hand_cost(tr: Tr, card: &OppHandCardVM) -> Option<String> {
+pub(in crate::overlay) fn hidden_hand_cost(_tr: Tr, card: &OppHandCardVM) -> Option<String> {
     if let Some(cost) = card.visible_cost().or(card.generation_cost) {
         return Some(cost.to_string());
     }
     if let Some(minimum) = card.minimum_discovered_cost {
         return Some(format!("≥{minimum}"));
     }
-    if let Some(cost) = card
-        .discovered_printed_cost
+    card.discovered_printed_cost
         .or(card.generated_printed_cost)
         .or(card.transformed_printed_cost)
-    {
-        return Some(cost.to_string());
-    }
-    card.previous_printed_cost
-        .map(|n| tr.fmt("overlay.previousPrintedCostShort", &[("n", &n.to_string())]))
+        .map(|cost| cost.to_string())
 }
 
 pub(in crate::overlay) fn hand_cost_tip(tr: Tr, card: &OppHandCardVM) -> Vec<(String, String)> {
-    let cost_transform = matches!(
-        card.shifting_source_card_id.as_deref(),
-        Some("TTN_485" | "RLK_545")
-    );
-    let cost_label = if cost_transform || card.creator_card_id.as_deref() == Some("BE_009t3") {
+    let cost_label = if card.cost_kind.is_some() {
         "overlay.preTransformHandCost"
     } else {
         "overlay.oppHandGenerationCost"
     };
-    let mut rows: Vec<_> = [
+    [
         (
             "overlay.discoveredPrintedCost",
             card.discovered_printed_cost,
@@ -201,11 +211,7 @@ pub(in crate::overlay) fn hand_cost_tip(tr: Tr, card: &OppHandCardVM) -> Vec<(St
     ]
     .into_iter()
     .filter_map(|(key, cost)| Some((tr.get(key), cost?.to_string())))
-    .collect();
-    if cost_transform && card.generation_cost.is_none() {
-        rows.push((tr.get(cost_label), tr.get("overlay.missingTransformCost")));
-    }
-    rows
+    .collect()
 }
 
 pub(in crate::overlay) fn hand_generation_stats_tip(
@@ -284,6 +290,10 @@ fn hand_chip_view(tr: Tr, c: &OppHandCardVM) -> AnyView {
     view! {
         <span
             class=class
+            tabindex="0"
+            role="button"
+            aria-controls="hm-pool-tooltip"
+            aria-expanded="false"
             data-opp-hand="1"
             data-entity-id=Some(c.entity_id.to_string())
             data-tip-kv=kv_json
@@ -315,6 +325,10 @@ pub(super) struct HandRow {
     pub marks: Vec<(&'static str, String)>,
     /// 具名生成池的池名（`.pool-tag`）
     pub pool: Option<String>,
+    /// 献祭（Immolate）倒计时短签
+    pub immolate: Option<String>,
+    /// 手牌相对印刷身材的变化量 `(文本, class)`
+    pub stat_change: Option<(String, &'static str)>,
     /// `.cnt`：入手回合 / 「起手」
     pub right: String,
     /// 行级键值提示
@@ -360,17 +374,42 @@ pub(super) fn hand_row(tr: Tr, c: &OppHandCardVM) -> HandRow {
         .pool_key
         .as_deref()
         .filter(|k| !k.is_empty())
-        .map(|k| pool_label(tr, k));
+        .map(|k| pool_label(tr, k))
+        .or_else(|| {
+            (!known).then_some(())?;
+            c.previous_printed_cost
+                .map(|n| tr.fmt("overlay.previousPrintedCostShort", &[("n", &n.to_string())]))
+        });
     let kv = hand_tip_rows(tr, c, turn.kind, pool.as_deref());
 
     let mut class = String::from(if known { "row known" } else { "row unknown" });
     if aged {
         class.push_str(" age-old");
     }
+    if c.immolate_turns.is_some() {
+        class.push_str(" hand-immolate");
+    }
     let (card_id, gem_class, gem, name) = if known {
+        let gem_cls = match (c.known_rarity.as_deref(), c.cost_delta.unwrap_or(0)) {
+            (Some("COMMON" | "FREE"), d) if d < 0 => "gem r-common cost-down",
+            (Some("COMMON" | "FREE"), d) if d > 0 => "gem r-common cost-up",
+            (Some("COMMON" | "FREE"), _) => "gem r-common",
+            (Some("RARE"), d) if d < 0 => "gem r-rare cost-down",
+            (Some("RARE"), d) if d > 0 => "gem r-rare cost-up",
+            (Some("RARE"), _) => "gem r-rare",
+            (Some("EPIC"), d) if d < 0 => "gem r-epic cost-down",
+            (Some("EPIC"), d) if d > 0 => "gem r-epic cost-up",
+            (Some("EPIC"), _) => "gem r-epic",
+            (Some("LEGENDARY"), d) if d < 0 => "gem r-legendary cost-down",
+            (Some("LEGENDARY"), d) if d > 0 => "gem r-legendary cost-up",
+            (Some("LEGENDARY"), _) => "gem r-legendary",
+            (_, d) if d < 0 => "gem cost-down",
+            (_, d) if d > 0 => "gem cost-up",
+            _ => "gem",
+        };
         (
             c.card_id.clone().filter(|id| !id.is_empty()),
-            "gem",
+            gem_cls,
             c.cost.map(|n| n.to_string()).unwrap_or_default(),
             c.name.clone().unwrap_or_default(),
         )
@@ -399,11 +438,35 @@ pub(super) fn hand_row(tr: Tr, c: &OppHandCardVM) -> HandRow {
                 tr.get("overlay.oppHandCoin")
             } else {
                 super::unknown_hand_card_name(tr, c)
+                    .or_else(|| {
+                        c.creator_card_id.as_deref().filter(|s| !s.is_empty())?;
+                        let creator = c.creator_name.as_deref().filter(|s| !s.is_empty());
+                        creator.map(|n| super::hand_creator_tip(tr, c, n).1)
+                    })
+                    .or_else(|| {
+                        c.drawer_card_id.as_deref().filter(|s| !s.is_empty())?;
+                        c.drawer_name
+                            .as_deref()
+                            .filter(|s| !s.is_empty())
+                            .and_then(|_| super::hand_drawer_tip(tr, c).map(|(_, v)| v))
+                    })
                     .or_else(|| c.visible_cost().map(|_| tr.get("overlay.myHandUnknown")))
                     .unwrap_or_default()
             },
         )
     };
+    let immolate = c
+        .immolate_turns
+        .map(|n| tr.fmt("overlay.handImmolateShort", &[("n", &n.to_string())]));
+    let stat_change = c.stat_change.map(|[da, dh]| {
+        let neg = da < 0 || dh < 0;
+        let cls = if neg && da <= 0 && dh <= 0 {
+            "hand-stat-delta neg"
+        } else {
+            "hand-stat-delta"
+        };
+        (format!("{da:+}/{dh:+}"), cls)
+    });
     HandRow {
         class,
         card_id,
@@ -413,6 +476,8 @@ pub(super) fn hand_row(tr: Tr, c: &OppHandCardVM) -> HandRow {
         name,
         marks: hand_marks(tr, c),
         pool,
+        immolate,
+        stat_change,
         right,
         kv,
     }
@@ -475,6 +540,7 @@ fn hand_marks(tr: Tr, c: &OppHandCardVM) -> Vec<(&'static str, String)> {
             "i-heart-f",
             "overlay.oppHandHealthPayment",
         ),
+        (on(c.dredged), "i-dredge", "overlay.oppHandDredged"),
         (on(c.forged), "i-forge", "legend.mark.forged"),
         (on(c.prepared), PREPARED_ICON, "legend.mark.prepared"),
         (on(c.gift), "i-gift", "legend.mark.gift"),
@@ -492,6 +558,23 @@ fn hand_marks(tr: Tr, c: &OppHandCardVM) -> Vec<(&'static str, String)> {
     marks
 }
 
+/// 供统一池浮层（`#hm-pool-tooltip`）直接读取结构化对手手牌附魔 / 减费 / 推算 / 拼装信息，避免抑制 `#hm-tip` 后数据静默丢失。
+pub(in crate::overlay) fn hand_intel_rows(tr: Tr, c: &OppHandCardVM) -> Vec<(String, String)> {
+    let turn = c.turn_label.clone().unwrap_or_default();
+    let known = c.known == Some(true);
+    let pool = c
+        .pool_key
+        .as_deref()
+        .filter(|k| !k.is_empty())
+        .map(|k| pool_label(tr, k))
+        .or_else(|| {
+            (!known).then_some(())?;
+            c.previous_printed_cost
+                .map(|n| tr.fmt("overlay.previousPrintedCostShort", &[("n", &n.to_string())]))
+        });
+    hand_tip_rows(tr, c, turn.kind, pool.as_deref())
+}
+
 /// 行级键值提示先放来源，再依次追加入手回合、久持、具名池、预备、创建者、附魔名与机制标记，
 /// 有才给。久持写成「在手 · 已在手 N 回合」：键值表的值才是会被读出来的那一格。
 fn hand_tip_rows(
@@ -507,7 +590,7 @@ fn hand_tip_rows(
         source_key(source)
     };
     let mut kv = vec![(tr.get("overlay.oppHandSource"), tr.get(source_key))];
-    kv.extend(super::icebelt_draw_tip(tr, c));
+    super::hand_effect_tips(tr, c, &mut kv);
     if let Some(rarity) = super::hand_rarity_label(tr, c) {
         kv.push((tr.get("builder.rarity"), rarity));
     }
@@ -525,6 +608,16 @@ fn hand_tip_rows(
             tr.get("overlay.handTemporaryExpiry"),
         ));
     }
+    if let Some(turns) = c.immolate_turns {
+        let n = turns.to_string();
+        kv.push((
+            tr.get("overlay.handImmolateTitle"),
+            tr.fmt("overlay.handImmolate", &[("n", n.as_str())]),
+        ));
+    }
+    if let Some([da, dh]) = c.stat_change {
+        kv.push((tr.get("overlay.handStatChange"), format!("{da:+}/{dh:+}")));
+    }
     if let Some((d, _)) = cost_delta_badge(c.cost_delta) {
         kv.push((tr.get("overlay.oppHandCostDelta"), d));
     }
@@ -537,6 +630,15 @@ fn hand_tip_rows(
     }
     if let Some(p) = pool {
         kv.push((tr.get("pop.possiblePool"), p.to_owned()));
+    }
+    if c.dredged == Some(true) {
+        kv.push((
+            tr.get("overlay.oppHandDredged"),
+            tr.get("overlay.deckKnown.dredge"),
+        ));
+    }
+    if let Some(seq) = c.sequence_info.as_deref().filter(|s| !s.is_empty()) {
+        kv.push((tr.get("overlay.oppHandSeq"), seq.to_owned()));
     }
     if c.prepared == Some(true) {
         kv.push((
@@ -599,7 +701,7 @@ pub(in crate::overlay) fn hand_buff_tips(
 }
 
 /// 一行对手手牌（按值建；行数据变了由行级闭包原位重建，tachys 只写变了的文本 / 属性）。
-fn hand_row_view(tr: Tr, c: &OppHandCardVM) -> AnyView {
+fn hand_row_view(tr: Tr, &(ref c, show_stats_change): &(OppHandCardVM, bool)) -> AnyView {
     let HandRow {
         class,
         card_id,
@@ -609,12 +711,16 @@ fn hand_row_view(tr: Tr, c: &OppHandCardVM) -> AnyView {
         name,
         marks,
         pool,
+        immolate,
+        stat_change,
         right,
         kv,
     } = hand_row(tr, c);
+    let stat_change = stat_change.filter(|_| show_stats_change);
     let (kv_json, kv_title) = tip_kv_attrs(&kv).unzip();
     let name_tip = (!name.is_empty()).then(|| name.clone());
-    let marks = (!marks.is_empty()).then(|| {
+    let legendary_star = c.known == Some(true) && c.known_rarity.as_deref() == Some("LEGENDARY");
+    let marks = (!marks.is_empty() || legendary_star).then(|| {
         card_row::marks_slot(
             marks
                 .into_iter()
@@ -624,6 +730,7 @@ fn hand_row_view(tr: Tr, c: &OppHandCardVM) -> AnyView {
                     label: Some(label),
                 })
                 .collect(),
+            legendary_star,
         )
         .into_any()
     });
@@ -638,6 +745,8 @@ fn hand_row_view(tr: Tr, c: &OppHandCardVM) -> AnyView {
             tip_kv: kv_json,
             title: kv_title,
             entity_id: Some(c.entity_id.to_string()),
+            tabindex: Some("0"),
+            role: Some("button"),
             opp_hand: true,
             hand_position: c.pos,
             opening_coin: c.opening_coin == Some(true),
@@ -664,7 +773,18 @@ fn hand_row_view(tr: Tr, c: &OppHandCardVM) -> AnyView {
             name,
             name_tip,
             marks,
-            before_cnt: pool.map(|p| view! { <span class="pool-tag">{p}</span> }.into_any()),
+            before_cnt: (pool.is_some() || immolate.is_some() || stat_change.is_some()).then(
+                || {
+                    view! {
+                    <>
+                        {immolate.map(|s| view! { <span class="hand-immolate-badge">{s}</span> })}
+                        {stat_change.map(|(s, cls)| view! { <span class=cls>{s}</span> })}
+                        {pool.map(|p| view! { <span class="pool-tag">{p}</span> })}
+                    </>
+                }
+                .into_any()
+                },
+            ),
             cnt: (!right.is_empty()).then(|| ("cnt".to_owned(), right)),
             tail: None,
         },
@@ -707,6 +827,37 @@ mod tests {
             ("marker.DEATHRATTLE", "亡语"),
             ("overlay.oppHandCostDelta", "费用修正"),
         ])
+    }
+
+    #[test]
+    fn hand_effect_tips_only_show_observed_runes_and_summon_cost() {
+        for (runes, frost, unholy, label) in [
+            ("符文", "冰霜", "邪恶", "召唤随从费用"),
+            ("Runes", "Frost", "Unholy", "Summoned minion cost"),
+        ] {
+            let tr = tr_with(&[
+                ("deck.runes", runes),
+                ("pop.pool_frost", frost),
+                ("pop.pool_unholy", unholy),
+                ("overlay.cheeseSummonCost", label),
+            ]);
+            let mut card = OppHandCardVM {
+                scion_runes: Some(6),
+                ..Default::default()
+            };
+            assert!(!packed(&card));
+            assert!(
+                hand_intel_rows(tr, &card).contains(&(runes.into(), format!("{frost} + {unholy}")))
+            );
+            card.scion_runes = None;
+            card.cheese_summon_cost = Some(7);
+            assert!(hand_intel_rows(tr, &card).contains(&(label.into(), "7".into())));
+            card.scion_runes = Some(0);
+            card.cheese_summon_cost = Some(0);
+            assert!(!hand_intel_rows(tr, &card)
+                .iter()
+                .any(|(key, _)| key == runes || key == label));
+        }
     }
 
     /// 宿主给的费用修正在宝石后画「−n」/「+n」角标，键值表第二格写修正值；未知牌（整行或压缩胶囊）同样画；
@@ -1032,6 +1183,7 @@ mod tests {
                 card_id: "X".to_owned(),
                 name: "某牌".to_owned(),
                 cost: 2,
+                ..PossibleCardVM::default()
             }]),
             ..unknown.clone()
         };
@@ -1092,15 +1244,16 @@ mod tests {
                 card_id: "X".to_owned(),
                 name: "某牌".to_owned(),
                 cost: 2,
+                ..PossibleCardVM::default()
             }]),
             ..OppHandCardVM::default()
         };
         assert_eq!(pool_flag(card.possible_cards.as_ref()), Some("1"));
     }
 
-    /// 生成/变形后的牌面费用直接显示数字（不误标「原n」）；变形前牌面费用才标「原n」，超 2 字符时挂 `gem-wide`。
+    /// 生成/变形后的牌面费用直接显示数字，极短阈值（`≥5`）挂 `gem-wide`；变形前牌面费用走右侧 `.pool-tag` 与悬停键值表，不撑破左侧费用列宽度。
     #[test]
-    fn hidden_printed_costs_keep_accurate_label_and_wide_gem() {
+    fn hidden_printed_costs_keep_gem_aligned_and_move_base_cost_to_tag() {
         let tr = tr_with(&[
             ("overlay.previousPrintedCostShort", "原{n}"),
             ("overlay.generatedPrintedCost", "生成牌的牌面费用"),
@@ -1121,16 +1274,6 @@ mod tests {
         let tr_row = hand_row(tr, &transformed);
         assert_eq!((tr_row.gem_class, tr_row.gem.as_str()), ("gem", "8"));
 
-        let prev_short = OppHandCardVM {
-            previous_printed_cost: Some(5),
-            ..OppHandCardVM::default()
-        };
-        let prev_short_row = hand_row(tr, &prev_short);
-        assert_eq!(
-            (prev_short_row.gem_class, prev_short_row.gem.as_str()),
-            ("gem gem-wide", "原5")
-        );
-
         let min_cost = OppHandCardVM {
             minimum_discovered_cost: Some(5),
             ..OppHandCardVM::default()
@@ -1148,7 +1291,11 @@ mod tests {
         let prev_row = hand_row(tr, &previous);
         assert_eq!(
             (prev_row.gem_class, prev_row.gem.as_str()),
-            ("gem gem-wide", "原10")
+            ("gem r-unknown back", "")
         );
+        assert_eq!(prev_row.pool.as_deref(), Some("原10"));
+        assert!(prev_row
+            .kv
+            .contains(&("变形前牌面费用".to_owned(), "10".to_owned())));
     }
 }

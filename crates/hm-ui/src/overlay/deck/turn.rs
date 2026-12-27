@@ -12,6 +12,8 @@ use hm_contract::jsfmt::format_mm_ss;
 use hm_contract::types::UiText;
 use leptos::prelude::*;
 
+use crate::state::AnyMemo as Memo;
+
 use super::super::ctx::PanelName;
 use super::super::geometry::turn_progress_scale;
 use super::super::layout::request_refit;
@@ -225,173 +227,284 @@ const fn progress_class(tone: TimerTone) -> &'static str {
     }
 }
 
-/// `#turn-line`：结果 / 回合两段 + 秒表。节点常驻（`overlay.html` 里就有）；面板不跟帧时停在最后一次。
+use super::super::dom::{append_svg_ic, sync_attr, sync_text};
+
+#[inline(never)]
+fn sync_turn_head(line: &web_sys::Element, doc: &web_sys::Document, m: &TurnModel) {
+    let cls = if m.mine {
+        "panel-turn mine"
+    } else {
+        "panel-turn"
+    };
+    if line.class_name() != cls {
+        line.set_class_name(cls);
+    }
+    let before = line.query_selector("#turn-elapsed").ok().flatten();
+    match &m.head {
+        TurnHead::Idle => {
+            for sel in [".turn-result", ".turn-no", ".turn-who"] {
+                if let Some(n) = line.query_selector(sel).ok().flatten() {
+                    n.remove();
+                }
+            }
+        }
+        TurnHead::Result { tone, text } => {
+            for sel in [".turn-no", ".turn-who"] {
+                if let Some(n) = line.query_selector(sel).ok().flatten() {
+                    n.remove();
+                }
+            }
+            let r_cls = format!("turn-result {tone}");
+            let res_el = line
+                .query_selector(".turn-result")
+                .ok()
+                .flatten()
+                .or_else(|| {
+                    let el = doc.create_element("span").ok()?;
+                    let _ = line.insert_before(&el, before.as_deref());
+                    Some(el)
+                });
+            if let Some(el) = res_el {
+                if el.class_name() != r_cls {
+                    el.set_class_name(&r_cls);
+                }
+                sync_text(&el, text);
+            }
+        }
+        TurnHead::Turn { no, who, mine } => {
+            if let Some(n) = line.query_selector(".turn-result").ok().flatten() {
+                n.remove();
+            }
+            let no_el = line.query_selector(".turn-no").ok().flatten().or_else(|| {
+                let el = doc.create_element("span").ok()?;
+                el.set_class_name("turn-no");
+                let _ = line.insert_before(&el, before.as_deref());
+                Some(el)
+            });
+            if let Some(el) = no_el {
+                sync_text(&el, no);
+            }
+            let w_cls = if *mine { "turn-who mine" } else { "turn-who" };
+            let who_el = line.query_selector(".turn-who").ok().flatten().or_else(|| {
+                let el = doc.create_element("span").ok()?;
+                let _ = line.insert_before(&el, before.as_deref());
+                Some(el)
+            });
+            if let Some(el) = who_el {
+                if el.class_name() != w_cls {
+                    el.set_class_name(w_cls);
+                }
+                sync_text(&el, who);
+            }
+        }
+    }
+}
+
+#[inline(never)]
+fn sync_turn_clock(
+    line: &web_sys::Element,
+    doc: &web_sys::Document,
+    tr: Tr,
+    lang: &str,
+    clock_on: bool,
+    c: &ClockModel,
+) {
+    use wasm_bindgen::JsCast;
+    if !clock_on {
+        if let Some(el) = line.query_selector("#turn-elapsed").ok().flatten() {
+            el.remove();
+        }
+        if let Some(el) = line.query_selector(".turn-progress").ok().flatten() {
+            el.remove();
+        }
+        return;
+    }
+    let elapsed_el = line
+        .query_selector("#turn-elapsed")
+        .ok()
+        .flatten()
+        .or_else(|| {
+            let el = doc.create_element("span").ok()?;
+            el.set_id("turn-elapsed");
+            let _ = line.append_child(&el);
+            Some(el)
+        });
+    let prog_wrap = line
+        .query_selector(".turn-progress")
+        .ok()
+        .flatten()
+        .or_else(|| {
+            let wrap = doc.create_element("div").ok()?;
+            wrap.set_class_name("turn-progress");
+            if let Ok(bar) = doc.create_element("i") {
+                bar.set_id("turn-progress");
+                let _ = wrap.append_child(&bar);
+            }
+            let _ = line.append_child(&wrap);
+            Some(wrap)
+        });
+    if let Some(el) = elapsed_el {
+        let e_cls = elapsed_class(c.tone);
+        if el.class_name() != e_cls {
+            el.set_class_name(e_cls);
+        }
+        let shape = format!(
+            "{}{}|{lang}",
+            if c.match_text.is_some() { "m" } else { "" },
+            if c.turn_text.is_some() { "t" } else { "" }
+        );
+        let sig = format!("{}|{lang}", c.match_text.as_deref().unwrap_or(""));
+        sync_attr(&el, "data-shape", Some(&shape));
+        sync_attr(&el, "data-sig", Some(&sig));
+        let mut rows = Vec::with_capacity(2);
+        if let Some(ref m) = c.match_text {
+            rows.push((t_label(&tr.get("overlay.matchClock"), "t"), m.clone()));
+        }
+        rows.push((
+            tr.get("overlay.turnRope"),
+            format!("{}s", TURN_BUDGET_SEC as i64),
+        ));
+        let (kv, title) = tip_kv_attrs(&rows).unwrap_or_default();
+        sync_attr(&el, "data-tip-kv", Some(&kv));
+        let budget_tip = tr.get("overlay.turnBudgetTip");
+        sync_attr(&el, "data-tip-title", Some(&budget_tip));
+        crate::tip::set_native_title(&el, Some(&title));
+
+        let cur_match = el.query_selector("[data-part='match']").ok().flatten();
+        match (c.match_text.as_deref(), cur_match) {
+            (Some(txt), Some(node)) => sync_text(&node, txt),
+            (Some(txt), None) => {
+                if let Ok(node) = doc.create_element("span") {
+                    let _ = node.set_attribute("data-part", "match");
+                    node.set_text_content(Some(txt));
+                    let _ = el.insert_before(&node, el.first_child().as_ref());
+                }
+            }
+            (None, Some(node)) => node.remove(),
+            (None, None) => {}
+        }
+        let cur_turn = el.query_selector("[data-part='turn']").ok().flatten();
+        let cur_svg = el.query_selector(":scope > svg.ic").ok().flatten();
+        match (c.turn_text.as_deref(), cur_turn) {
+            (Some(txt), Some(node)) => sync_text(&node, txt),
+            (Some(txt), None) => {
+                if cur_svg.is_none() {
+                    append_svg_ic(doc, &el, "#i-timer");
+                }
+                if let Ok(node) = doc.create_element("span") {
+                    let _ = node.set_attribute("data-part", "turn");
+                    node.set_text_content(Some(txt));
+                    let _ = el.append_child(&node);
+                }
+            }
+            (None, Some(node)) => {
+                node.remove();
+                if let Some(svg) = cur_svg {
+                    svg.remove();
+                }
+            }
+            (None, None) => {}
+        }
+    }
+    if let Some(wrap) = prog_wrap {
+        let p_cls = progress_class(c.tone);
+        if wrap.class_name() != p_cls {
+            wrap.set_class_name(p_cls);
+        }
+        if let Some(bar) = wrap
+            .query_selector("#turn-progress")
+            .ok()
+            .flatten()
+            .and_then(|n| n.dyn_into::<web_sys::HtmlElement>().ok())
+        {
+            let p = to_fixed4(c.bar);
+            if bar.style().get_property_value("--p").ok().as_deref() != Some(p.as_str()) {
+                let _ = bar.style().set_property("--p", &p);
+            }
+        }
+    }
+}
+
+/// `#turn-line`：结果 / 回合两段 + 秒表。节点常驻；面板不跟帧时停在最后一次。
 #[component]
 pub(super) fn TurnLine(env: DeckEnv) -> impl IntoView {
     let DeckEnv { ctx, live, .. } = env;
     let tr = ctx.tr;
-    let model = follow(live, move || {
+    let line_ref = NodeRef::<leptos::html::Div>::new();
+    let now = RwSignal::new(js_sys::Date::now());
+    let handle = StoredValue::new(None::<crate::timers::Timer>);
+    let anchor_stamp = StoredValue::new(None::<i64>);
+
+    let state = follow(live, move || {
         let show_timer = ctx
             .frame
             .settings
             .with(|s| s.as_ref().is_some_and(|s| s.show_timer));
-        ctx.frame.lang.with(|lang| {
-            ctx.frame.deck_panel.with(|p| {
-                let turn_no = p.as_ref().and_then(|p| p.turn_no.as_ref());
-                ctx.frame.game.with(|g| {
-                    g.as_ref()
-                        .map(|g| turn_model(tr, lang, g, turn_no, show_timer, js_sys::Date::now()))
-                        .unwrap_or_default()
-                })
+        let lang = ctx.frame.lang.get();
+        let (model, turn_at, match_at) = ctx.frame.deck_panel.with(|p| {
+            let turn_no = p.as_ref().and_then(|p| p.turn_no.as_ref());
+            ctx.frame.game.with(|g| {
+                g.as_ref()
+                    .map(|g| {
+                        (
+                            turn_model(tr, &lang, g, turn_no, show_timer, js_sys::Date::now()),
+                            stamp(g.turn_started_at),
+                            stamp(g.match_started_at),
+                        )
+                    })
+                    .unwrap_or_default()
             })
-        })
+        });
+        (model, lang, turn_at, match_at)
     });
-    let clock_on = Memo::new(move |_| model.with(|m| m.clock));
-    // 回合行或秒表显隐会改变正文可用高度：排一次正文 zoom 适配，
-    // 避免固定高度面板裁掉末行或留下空白。
-    let line_shape = Memo::new(move |_| model.with(TurnModel::shape));
-    Effect::new(move |_| {
-        crate::state::track_value(&line_shape);
-        request_refit(PanelName::Deck);
-    });
-    let class = move || {
-        if model.with(|m| m.mine) {
-            "panel-turn mine"
-        } else {
-            "panel-turn"
-        }
-    };
-    let head = move || {
-        model.with(|m| match &m.head {
-            TurnHead::Idle => ().into_any(),
-            TurnHead::Result { tone, text } => {
-                let cls = format!("turn-result {tone}");
-                view! { <span class=cls>{text.clone()}</span> }.into_any()
-            }
-            TurnHead::Turn { no, who, mine } => {
-                let who_cls = if *mine { "turn-who mine" } else { "turn-who" };
-                view! {
-                    <span class="turn-no">{no.clone()}</span>
-                    <span class=who_cls>{who.clone()}</span>
+
+    crate::state::fx(
+        move |prev_stamps: Option<(Option<i64>, Option<i64>, bool)>| {
+            let (ref model, _, turn_at, match_at) = state.get();
+            let active = live.get() && model.clock;
+            let cur = (turn_at, match_at, active);
+            if prev_stamps.as_ref() != Some(&cur) {
+                anchor_stamp.set_value(turn_at.or(match_at));
+                if let Some(h) = handle.try_get_value().flatten() {
+                    h.clear();
+                    handle.set_value(None);
                 }
-                .into_any()
+                if active {
+                    now.set(js_sys::Date::now());
+                    schedule_tick(now, anchor_stamp, live, handle);
+                }
             }
-        })
-    };
-    let clock = move || clock_on.get().then(|| view! { <TurnClock env=env/> });
-    view! { <div class=class id="turn-line">{head}{clock}</div> }
-}
+            cur
+        },
+    );
 
-/// 秒表 `#turn-elapsed` + 进度条 `.turn-progress > #turn-progress`（只在回合行有秒表时挂上）。
-#[component]
-fn TurnClock(env: DeckEnv) -> impl IntoView {
-    let DeckEnv { ctx, live, .. } = env;
-    let tr = ctx.tr;
-    let stamps = follow(live, move || {
-        ctx.frame.game.with(|g| {
-            g.as_ref()
-                .map(|g| (stamp(g.turn_started_at), stamp(g.match_started_at)))
-                .unwrap_or_default()
-        })
-    });
-    let now = RwSignal::new(js_sys::Date::now());
-    let clock = Memo::new(move |_| {
-        let (turn_at, match_at) = stamps.get();
-        clock_model(now.get(), turn_at, match_at)
-    });
-
-    // 起点改变时立刻刷一次并重对齐；面板不跟帧时停止逐跳定时器。
-    let handle = StoredValue::new(None::<crate::timers::Timer>);
-    let anchor = Memo::new(move |_| stamps.with(|(t, m)| t.or(*m)));
-    Effect::new(move |_| {
-        stamps.track();
-        let on = live.get();
-        if let Some(h) = handle.try_get_value().flatten() {
-            h.clear();
-            handle.set_value(None);
-        }
-        if on {
-            now.set(js_sys::Date::now());
-            schedule_tick(now, anchor, live, handle);
-        }
-    });
     on_cleanup(move || {
         if let Some(h) = handle.try_get_value().flatten() {
             h.clear();
         }
     });
 
-    // 进度条只写 --p，避免内联 transform 覆盖 CSS；值没变不写。
-    let bar = NodeRef::<leptos::html::I>::new();
-    Effect::new(move |prev: Option<Option<String>>| {
-        let p = to_fixed4(clock.with(|c| c.bar));
-        // 节点还没挂上：不记账，挂上后（NodeRef 通知）照常写第一次
-        let el = bar.get()?;
-        if prev.flatten().as_deref() != Some(p.as_str()) {
-            let _set = el.style().set_property("--p", &p);
+    crate::state::fx(move |prev_shape: Option<(bool, bool)>| {
+        let (model, lang, turn_at, match_at) = state.get();
+        let tick_now = if model.clock {
+            now.get()
+        } else {
+            js_sys::Date::now()
+        };
+        let shape = model.shape();
+        if prev_shape != Some(shape) {
+            request_refit(PanelName::Deck);
         }
-        Some(p)
+        if let (Some(el), Some(doc)) = (line_ref.get(), crate::bridge::document()) {
+            let el: web_sys::Element = el.into();
+            sync_turn_head(&el, &doc, &model);
+            let cm = clock_model(tick_now, turn_at, match_at);
+            sync_turn_clock(&el, &doc, tr, &lang, model.clock, &cm);
+        }
+        shape
     });
 
-    let lang = ctx.frame.lang;
-    let shape = Memo::new(move |_| clock.with(|c| (c.match_text.is_some(), c.turn_text.is_some())));
-    let data_shape = move || {
-        let (m, t) = shape.get();
-        lang.with(|l| {
-            format!(
-                "{}{}|{l}",
-                if m { "m" } else { "" },
-                if t { "t" } else { "" }
-            )
-        })
-    };
-    let data_sig = move || {
-        clock.with(|c| lang.with(|l| format!("{}|{l}", c.match_text.as_deref().unwrap_or(""))))
-    };
-    // 键值表：对局钟一行（有才给）+ 回合预算一行，标题是预算说明（三条孤儿键）
-    let tip = Memo::new(move |_| {
-        let mut rows = Vec::with_capacity(2);
-        if let Some(m) = clock.with(|c| c.match_text.clone()) {
-            rows.push((t_label(&tr.get("overlay.matchClock"), "t"), m));
-        }
-        rows.push((
-            tr.get("overlay.turnRope"),
-            format!("{}s", TURN_BUDGET_SEC as i64),
-        ));
-        tip_kv_attrs(&rows).unwrap_or_default()
-    });
-    let tone = Memo::new(move |_| clock.with(|c| c.tone));
-    let parts = move || {
-        let (m, t) = shape.get();
-        let match_part = m.then(|| {
-            view! { <span data-part="match">{move || clock.with(|c| c.match_text.clone().unwrap_or_default())}</span> }
-        });
-        let turn_part = t.then(|| {
-            view! {
-                <svg class="ic" aria-hidden="true">
-                    <use href="#i-timer"></use>
-                </svg>
-                <span data-part="turn">{move || clock.with(|c| c.turn_text.clone().unwrap_or_default())}</span>
-            }
-        });
-        (match_part, turn_part)
-    };
-    view! {
-        <span
-            id="turn-elapsed"
-            class=move || elapsed_class(tone.get())
-            data-shape=data_shape
-            data-sig=data_sig
-            data-tip-kv=move || tip.with(|t| t.0.clone())
-            data-tip-title=tr.t("overlay.turnBudgetTip")
-            title=move || tip.with(|t| t.1.clone())
-        >
-            {parts}
-        </span>
-        <div class=move || progress_class(tone.get())>
-            <i id="turn-progress" node_ref=bar></i>
-        </div>
-    }
+    view! { <div class="panel-turn" id="turn-line" node_ref=line_ref></div> }
 }
 
 /// 进度条值的 `toFixed(4)`（走 JS `Number#toFixed`，不链 Rust 浮点格式化）。
@@ -405,16 +518,16 @@ fn to_fixed4(x: f64) -> String {
 /// 排下一跳：到点记一次墙钟；仍该走就接着排。窗口 / 组件已销毁时信号读写都是 `try_*`，不 panic。
 fn schedule_tick(
     now: RwSignal<f64>,
-    anchor: Memo<Option<i64>>,
+    anchor: StoredValue<Option<i64>>,
     live: Memo<bool>,
     handle: StoredValue<Option<crate::timers::Timer>>,
 ) {
-    let Some(start) = anchor.try_get_untracked() else {
+    let Some(start) = anchor.try_get_value() else {
         return;
     };
     let delay = turn_tick_delay_ms(js_sys::Date::now(), start);
     let tick = move || {
-        handle.set_value(None);
+        handle.try_set_value(None);
         if now.try_set(js_sys::Date::now()).is_some() {
             return;
         }
@@ -423,7 +536,7 @@ fn schedule_tick(
         }
     };
     if let Some(h) = crate::timers::timeout(tick, Duration::from_millis(delay as u64)) {
-        handle.set_value(Some(h));
+        handle.try_set_value(Some(h));
     }
 }
 

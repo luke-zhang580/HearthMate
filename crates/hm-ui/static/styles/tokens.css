@@ -47,6 +47,15 @@
   --hm-stage-unknown: #8a93a8;
   --hm-stage-unknown-text: color-mix(in srgb, #8a93a8 78%, #fff);
   --hm-stage-unknown-line: color-mix(in srgb, #8a93a8 45%, transparent);
+  --hm-stage-accent: #3b8de0;
+  --hm-stage-accent-text: #8fbfef;
+  --hm-stage-accent-line: color-mix(in srgb, #3b8de0 45%, transparent);
+  --hm-stage-tier-s: #f5b83d;
+  --hm-stage-tier-a: #6fb07a;
+  --hm-stage-tier-b: #5aa0e8;
+  --hm-stage-tier-c: #b9b0d0;
+  --hm-stage-tier-d: #d98241;
+  --hm-stage-tier-e: #d05a4e;
   --hm-mask-bg: #1a1c22; /* 主播遮罩，alpha 恒 1，任何层不可改 */
   --hm-panel-image: none; /* 皮肤底图层 */
   --hm-panel-size: cover;
@@ -76,7 +85,11 @@
   --hm-scrim: rgba(0, 0, 0, 0.5); /* 模态遮罩 */
   --hm-swatch-ring: color-mix(in srgb, var(--hm-text) 35%, transparent); /* 色点描边，随字色翻转明暗 */
   --hm-text-shadow:
-    0 1px 1px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.6); /* 卡图文字的双层阴影。 */
+    0 1px 1px rgba(0, 0, 0, 0.95),
+    0 -1px 1px rgba(0, 0, 0, 0.82),
+    1px 0 1px rgba(0, 0, 0, 0.82),
+    -1px 0 1px rgba(0, 0, 0, 0.82),
+    0 0 3px rgba(0, 0, 0, 0.72); /* 卡图文字多向锐利黑描边 + 柔晕。 */
   --hm-on-tile-halo: rgba(0, 0, 0, 0.85); /* 压在卡图上的单色图标描边（marks / trig） */
   /* 悬浮层面板底不透明度 < .7 时的文字光晕（html[data-halo='on']）：面板底透出亮色游戏画面时
      把浅字托住；浅色皮肤（深字）在 B 段换成亮晕 */
@@ -225,9 +238,12 @@
   --hm-q-diamond: #7fd0ff; /* 钻石 i-diamond-f 10.7:1 */
   --hm-q-signature: #ff8fb8; /* 异画 i-brush-f 8.6:1 */
 
-  /* ---- 费用变化 ---- */
+  /* ---- 费用变化与悬浮层费用格 ---- */
+  --hm-overlay-gem-bg: linear-gradient(180deg, #212b3d, #18202e);
   --hm-cost-down: #7ee2a0; /* 11.5:1 对手面板手牌的费用修正「−n」（`.cost-delta.down`）与图例通道 ③ 色块 */
   --hm-cost-up: #ff8a80; /* 8.0:1 对手面板手牌的费用修正「+n」（`.cost-delta.up`） */
+  --hm-cost-down-gem: #7ee2a0; /* 悬浮层深色费用格内减费数字（8.98:1） */
+  --hm-cost-up-gem: #ff8a80; /* 悬浮层深色费用格内加费数字（6.18:1） */
 
   /* ---- DK 符文（不随 accent 变） ---- */
   --hm-rune-blood: #d32f2f;
@@ -243,6 +259,18 @@
   --hm-school-fire: #ff926b;
   --hm-school-fel: #bef04e;
 
+  /* ---- 多条件协同高亮五色通道（金 / 青 / 玫红 / 紫罗兰 / 翡翠） ---- */
+  --hm-syn-1: #f5b83d;
+  --hm-syn-1-soft: rgba(245, 184, 61, 0.16);
+  --hm-syn-2: #38bdf8;
+  --hm-syn-2-soft: rgba(56, 189, 248, 0.16);
+  --hm-syn-3: #fb7185;
+  --hm-syn-3-soft: rgba(251, 113, 133, 0.16);
+  --hm-syn-4: #c084fc;
+  --hm-syn-4-soft: rgba(192, 132, 252, 0.16);
+  --hm-syn-5: #34d399;
+  --hm-syn-5-soft: rgba(52, 211, 153, 0.16);
+
   /* ---- 悬浮层候选池 / 已打出关联面板与记牌器行底令牌（UI-04） ---- */
   --hm-pool-header-bg: #101621;
   --hm-pool-head-bg: #17233a;
@@ -252,10 +280,85 @@
   --hm-pool-border: #4c5c76;
   --hm-pool-text: #f5f6f8;
   --hm-pool-text-muted: #d9e1ec;
-  --hm-pool-card-glow: rgb(155 180 214 / 0.65);
+  --hm-pool-card-glow: rgba(135, 175, 230, 0.55);
+  --hm-pool-card-shadow: rgba(0, 0, 0, 0.78);
   --hm-pool-back-border: #a48759;
   --hm-pool-back-inner: #594965;
   --hm-pool-back-outer: #292337;
+  --hm-gem-bevel-top: rgba(255, 255, 255, 0.24);
+  --hm-gem-bevel-bot: rgba(0, 0, 0, 0.42);
+  --hm-badge-rim: color-mix(in srgb, var(--hm-accent-text) 46%, var(--hm-line-strong));
+  --hm-badge-inner-rim: rgba(255, 255, 255, 0.08);
+  --hm-zone-bg: linear-gradient(180deg, rgba(var(--hm-surface-rgb) / 0.95), rgba(var(--hm-row-rgb) / 0.72));
+  --hm-zone-border: color-mix(in srgb, var(--hm-accent) 30%, var(--hm-line-strong));
+  --hm-pool-cf-bg: linear-gradient(165deg, #1b2436, #0f1522 65%, #161d2d);
+  --hm-pool-cf-art-bg: radial-gradient(ellipse at 50% 42%, #2c3e5e, #121928 76%);
+  --hm-pool-cf-banner-bg: linear-gradient(180deg, #3c3022, #241c14);
+  --hm-pool-cf-banner-border: #b8924a;
+  --hm-pool-cf-box-bg: linear-gradient(180deg, #25201b, #181512);
+  --hm-bg-tier-gem: linear-gradient(180deg, #5c3a6e, #3b2248);
+  --hm-secret-gem: linear-gradient(180deg, #5d439c, #3e296e);
+  --hm-legendary-row-line: color-mix(in srgb, var(--hm-q-gold) 30%, var(--hm-line));
+  --hm-stat-atk-bg: linear-gradient(155deg, #e5a838 0%, #b57214 62%, #7d4708 100%);
+  --hm-stat-hp-bg: linear-gradient(155deg, #df4c4c 0%, #a52424 62%, #6e1212 100%);
+  --hm-mana-bar-hi: #6ec4ff;
+  --hm-cf-border-common: #596070;
+  --hm-cf-bg-common: linear-gradient(180deg, #272d3d 0%, #171b26 52%, #12151e 100%);
+  --hm-cf-ink: #f4efe4;
+  --hm-cf-border-rare: #4678b8;
+  --hm-cf-bg-rare: linear-gradient(180deg, #1d2b44 0%, #141c2c 54%, #101521 100%);
+  --hm-cf-border-epic: #8858be;
+  --hm-cf-bg-epic: linear-gradient(180deg, #2b1d42 0%, #1a1429 54%, #130f1e 100%);
+  --hm-cf-border-legendary: #c79a44;
+  --hm-cf-bg-legendary: linear-gradient(180deg, #382c1d 0%, #221b15 54%, #171310 100%);
+  --hm-cf-gem-bg: linear-gradient(155deg, #3d8ef0 0%, #1d57a8 60%, #113570 100%);
+  --hm-cf-gem-border: #e6f0ff;
+  --hm-cf-gem-common: linear-gradient(155deg, #3b88e8 0%, #1b51a0 62%, #113268 100%);
+  --hm-cf-gem-rare: linear-gradient(155deg, #4393f5 0%, #1c58b0 62%, #113672 100%);
+  --hm-cf-gem-legendary: linear-gradient(155deg, #4899fa 0%, #1e5cb8 62%, #123978 100%);
+  --hm-cf-gem-legendary-border: #f6df9e;
+  --hm-cf-banner-bg: linear-gradient(180deg, #322c26 0%, #1c1918 100%);
+  --hm-cf-banner-ink: #f8f2e4;
+  --hm-cf-type-ink: rgba(236, 222, 196, 0.78);
+  --hm-cf-diamond-common: #d8dee8;
+  --hm-cf-diamond-rare: #48a2ff;
+  --hm-cf-diamond-epic: #b96bff;
+  --hm-cf-diamond-legendary: #ffb838;
+  --hm-cf-box-ink: #efe5d0;
+  --hm-cf-stat-border: #f4ead6;
+  --hm-pool-col-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 18px 46px rgba(0, 0, 0, 0.62),
+    0 4px 12px rgba(0, 0, 0, 0.36);
+  --hm-pool-light-col-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 14px 36px rgba(15, 23, 42, 0.22),
+    0 3px 10px rgba(15, 23, 42, 0.14);
+  --hm-tier-s: #f5b83d;
+  --hm-tier-a: #6fb07a;
+  --hm-tier-b: #5aa0e8;
+  --hm-tier-c: #b9b0d0;
+  --hm-tier-d: #d98241;
+  --hm-tier-e: #d05a4e;
+  --hm-bpo-mine-bg: linear-gradient(155deg, #3c92f0 0%, #1d57a8 65%, #12366e 100%);
+  --hm-bpo-mine-border: #a8d4ff;
+  --hm-bpo-opp-bg: linear-gradient(155deg, #df5c4c 0%, #9f2920 65%, #69140e 100%);
+  --hm-bpo-opp-border: #f6c28e;
+  --hm-pool-light-header-bg: #ebedf4;
+  --hm-pool-light-head-bg: #e2e7f3;
+  --hm-pool-light-surface: #f5f6fa;
+  --hm-pool-light-btn-bg: #dce2ef;
+  --hm-pool-light-btn-border: #9ba8be;
+  --hm-pool-light-border: #b4bfd2;
+  --hm-pool-light-text: #181c24;
+  --hm-pool-light-text-muted: #3c4659;
+  --hm-pool-light-card-glow: rgba(36, 104, 196, 0.34);
+  --hm-pool-light-card-shadow: rgba(15, 23, 42, 0.28);
+  --hm-pool-light-cf-bg: linear-gradient(165deg, #f8f3e8, #ece1cb 65%, #e3d5ba);
+  --hm-pool-light-cf-art-bg: radial-gradient(ellipse at 50% 42%, #dfd6c3, #bfb199 76%);
+  --hm-pool-light-cf-banner-bg: linear-gradient(180deg, #fffbf2, #efe3cc);
+  --hm-pool-light-cf-banner-border: #9c7630;
+  --hm-pool-light-cf-box-bg: linear-gradient(180deg, #fcf8ee, #f1e7d3);
 }
 
 /* 依赖 --hm-surface-rgb / --panel-alpha 的面积色公式：在这些宿主元素上重算，
@@ -267,7 +370,6 @@ body.solo-panel,
 .tools-pop,
 #hm-tip,
 #hm-pool-tooltip,
-#hm-played-pool,
 #arena-draft-stage,
 .arena-draft-stage,
 #mulligan-stage,
@@ -328,6 +430,16 @@ html[data-base='light'] {
   --hm-line-strong: rgba(0, 0, 0, 0.16);
   --hm-scroll-thumb: rgba(0, 0, 0, 0.22);
   --hm-skel: rgba(0, 0, 0, 0.07);
+  --hm-syn-1: #b7791f;
+  --hm-syn-1-soft: rgba(183, 121, 31, 0.15);
+  --hm-syn-2: #0284c7;
+  --hm-syn-2-soft: rgba(2, 132, 199, 0.15);
+  --hm-syn-3: #e11d48;
+  --hm-syn-3-soft: rgba(225, 29, 72, 0.14);
+  --hm-syn-4: #7e22ce;
+  --hm-syn-4-soft: rgba(126, 34, 206, 0.14);
+  --hm-syn-5: #059669;
+  --hm-syn-5-soft: rgba(5, 150, 105, 0.15);
   --hm-grid: rgba(0, 0, 0, 0.07);
   --hm-track: rgba(0, 0, 0, 0.08);
   --hm-text: #1c1c1e; /* 15.2:1 */
@@ -385,6 +497,16 @@ html[data-host='overlay']:not([data-tile-tone='light']) {
   --hm-surface-3: rgba(0, 0, 0, 0.28);
   --hm-scroll-thumb: rgba(255, 255, 255, 0.22);
   --hm-skel: rgba(255, 255, 255, 0.06);
+  --hm-syn-1: #f5b83d;
+  --hm-syn-1-soft: rgba(245, 184, 61, 0.16);
+  --hm-syn-2: #38bdf8;
+  --hm-syn-2-soft: rgba(56, 189, 248, 0.16);
+  --hm-syn-3: #fb7185;
+  --hm-syn-3-soft: rgba(251, 113, 133, 0.16);
+  --hm-syn-4: #c084fc;
+  --hm-syn-4-soft: rgba(192, 132, 252, 0.16);
+  --hm-syn-5: #34d399;
+  --hm-syn-5-soft: rgba(52, 211, 153, 0.16);
   --hm-grid: rgba(255, 255, 255, 0.06);
   --hm-track: rgba(255, 255, 255, 0.08);
   --hm-on-tile-halo: rgba(0, 0, 0, 0.85);
@@ -401,6 +523,16 @@ html[data-host='overlay'][data-tile-tone='light'] {
   --hm-surface-3: rgba(0, 0, 0, 0.05);
   --hm-scroll-thumb: rgba(0, 0, 0, 0.22);
   --hm-skel: rgba(0, 0, 0, 0.07);
+  --hm-syn-1: #b7791f;
+  --hm-syn-1-soft: rgba(183, 121, 31, 0.15);
+  --hm-syn-2: #0284c7;
+  --hm-syn-2-soft: rgba(2, 132, 199, 0.15);
+  --hm-syn-3: #e11d48;
+  --hm-syn-3-soft: rgba(225, 29, 72, 0.14);
+  --hm-syn-4: #7e22ce;
+  --hm-syn-4-soft: rgba(126, 34, 206, 0.14);
+  --hm-syn-5: #059669;
+  --hm-syn-5-soft: rgba(5, 150, 105, 0.15);
   --hm-grid: rgba(0, 0, 0, 0.07);
   --hm-track: rgba(0, 0, 0, 0.08);
   --hm-on-tile-halo: rgba(255, 255, 255, 0.92);
@@ -417,6 +549,43 @@ html[data-host='overlay']:not([data-tile-tone='light']) body {
 html[data-host='overlay'][data-tile-tone='light'],
 html[data-host='overlay'][data-tile-tone='light'] body {
   color-scheme: light;
+}
+html[data-tile-tone='light'],
+html[data-base='light']:not([data-host='overlay']) {
+  --hm-pool-header-bg: var(--hm-pool-light-header-bg);
+  --hm-pool-head-bg: var(--hm-pool-light-head-bg);
+  --hm-pool-surface: var(--hm-pool-light-surface);
+  --hm-pool-btn-bg: var(--hm-pool-light-btn-bg);
+  --hm-pool-btn-border: var(--hm-pool-light-btn-border);
+  --hm-pool-border: var(--hm-pool-light-border);
+  --hm-pool-text: var(--hm-pool-light-text);
+  --hm-pool-text-muted: var(--hm-pool-light-text-muted);
+  --hm-pool-card-glow: var(--hm-pool-light-card-glow);
+  --hm-pool-card-shadow: var(--hm-pool-light-card-shadow);
+  --hm-pool-cf-bg: var(--hm-pool-light-cf-bg);
+  --hm-pool-cf-art-bg: var(--hm-pool-light-cf-art-bg);
+  --hm-pool-cf-banner-bg: var(--hm-pool-light-cf-banner-bg);
+  --hm-pool-cf-banner-border: var(--hm-pool-light-cf-banner-border);
+  --hm-pool-cf-box-bg: var(--hm-pool-light-cf-box-bg);
+  --hm-pool-col-shadow: var(--hm-pool-light-col-shadow);
+  --hm-cf-bg-common: var(--hm-pool-light-cf-bg);
+  --hm-cf-bg-rare: var(--hm-pool-light-cf-bg);
+  --hm-cf-bg-epic: var(--hm-pool-light-cf-bg);
+  --hm-cf-bg-legendary: var(--hm-pool-light-cf-bg);
+  --hm-cf-banner-bg: var(--hm-pool-light-cf-banner-bg);
+  --hm-cf-ink: var(--hm-pool-light-text);
+  --hm-cf-banner-ink: var(--hm-pool-light-text);
+  --hm-cf-type-ink: var(--hm-pool-light-text-muted);
+  --hm-cf-box-ink: var(--hm-pool-light-text);
+  --hm-tier-s: #b7791f;
+  --hm-tier-a: #256535;
+  --hm-tier-b: #1a4f99;
+  --hm-tier-c: #5e5380;
+  --hm-tier-d: #a65216;
+  --hm-tier-e: #9c3a30;
+  --hm-q-gold: #9a6500;
+  --hm-q-diamond: #0b66a3;
+  --hm-q-signature: #a8245d;
 }
 
 /* C 段保留为空的历史分区索引；当前样式使用 --hm-* 令牌，不提供旧名别名。 */
@@ -754,7 +923,7 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
     inset 0 0 0 2px var(--klass),
     0 0 0 1px rgba(0, 0, 0, 0.45);
 }
-/* 职业 tile 24 / 20 / 16，radius 6，底 klass-soft + 1px klass-line，内 12px 图标；无图标时纯色（不放首字） */
+/* 职业 tile 24 / 20 / 16，radius 6，底 klass-soft + 1px klass-line，内 12px 图标；空容器由 ::before 绘制职业徽记剪影 */
 .klass-tile {
   display: inline-flex;
   align-items: center;
@@ -765,7 +934,60 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   border-radius: var(--hm-radius-sm);
   background: var(--klass-soft);
   border: 1px solid var(--klass-line);
+  box-shadow: var(--hm-inset-top);
   color: var(--klass);
+}
+.klass-tile:empty::before {
+  content: '';
+  width: 13px;
+  height: 13px;
+  background: currentColor;
+  -webkit-mask: var(--klass-mask) center / contain no-repeat;
+  mask: var(--klass-mask) center / contain no-repeat;
+}
+.klass-tile.md:empty::before {
+  width: 11px;
+  height: 11px;
+}
+.klass-tile.sm:empty::before {
+  width: 10px;
+  height: 10px;
+}
+.klass-tile {
+  --klass-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M10 2l6 3v5c0 4.2-2.6 6.8-6 8-3.4-1.2-6-3.8-6-8V5z' fill='black'/%3E%3C/svg%3E");
+}
+.klass-tile[data-klass='MAGE'] {
+  --klass-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M10 1.5l2.3 5.5 5.7 2.2-5.7 2.3L10 17l-2.3-5.5L2 9.2 7.7 7zM10 6.8a2.4 2.4 0 100 4.8 2.4 2.4 0 000-4.8z' fill='black' fill-rule='evenodd'/%3E%3C/svg%3E");
+}
+.klass-tile[data-klass='WARRIOR'] {
+  --klass-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M10 2l6.5 2.6v5.2c0 4.4-2.8 7.2-6.5 8.7-3.7-1.5-6.5-4.3-6.5-8.7V4.6zm0 2.8v10.8c2.3-1.2 4-3.2 4-5.8V6.3z' fill='black' fill-rule='evenodd'/%3E%3C/svg%3E");
+}
+.klass-tile[data-klass='HUNTER'] {
+  --klass-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M15.5 3.5L13 11l-1.8-1.8-5.7 5.7-1.4-1.4 5.7-5.7L8 6zM5 4c4.5 0 11 6.5 11 11h-2c0-3.5-5.5-9-9-9z' fill='black'/%3E%3C/svg%3E");
+}
+.klass-tile[data-klass='PALADIN'] {
+  --klass-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M5 3h10l1.5 4.5-5 2.5v7.5h-3V10l-5-2.5z' fill='black'/%3E%3C/svg%3E");
+}
+.klass-tile[data-klass='DRUID'] {
+  --klass-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M15.5 3.5C9.5 3.5 5 7.5 5 13c0 1.4.4 2.6 1.1 3.6l4.9-4.9 1.4 1.4-4.7 4.7c1 .4 2.1.7 3.3.7 4.5 0 6.5-5.5 4.5-15z' fill='black'/%3E%3C/svg%3E");
+}
+.klass-tile[data-klass='PRIEST'] {
+  --klass-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M8.5 2h3v5.5H17v3h-5.5V18h-3v-7.5H3v-3h5.5z' fill='black'/%3E%3C/svg%3E");
+}
+.klass-tile[data-klass='ROGUE'] {
+  --klass-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M16.5 2.5l-4.2 9.2 1.7 1.7-1.4 1.4-1.7-1.7-5.4 4.4-1.5-1.5 4.4-5.4-1.7-1.7L8.1 7.5l1.7 1.7z' fill='black'/%3E%3C/svg%3E");
+}
+.klass-tile[data-klass='SHAMAN'] {
+  --klass-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M11.8 2L5 11h4.6L8.2 18 15 9h-4.6z' fill='black'/%3E%3C/svg%3E");
+}
+.klass-tile[data-klass='WARLOCK'] {
+  --klass-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M10 2c3.5 3.2 5.5 6.1 5.5 9.2a5.5 5.5 0 01-11 0c0-2.1 1-4.1 2.6-6-.2 1.8.6 3.1 1.9 3.6C8.6 6.4 9.1 4.2 10 2z' fill='black'/%3E%3C/svg%3E");
+}
+.klass-tile[data-klass='DEMONHUNTER'] {
+  --klass-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M3 5c3.5-2.5 10.5-2.5 14 0-2.5 1.2-4.5 3-5.2 5 2 .5 3.8 1.8 5.2 4-4 2.5-10 2.5-14 0 1.4-2.2 3.2-3.5 5.2-4C7.5 8 5.5 6.2 3 5z' fill='black'/%3E%3C/svg%3E");
+}
+.klass-tile[data-klass='DEATHKNIGHT'] {
+  --klass-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M10 1.5L14.5 6 12 8.5l3.5 3.5-5.5 6.5L4.5 12 8 8.5 5.5 6zm0 4.2L8.2 7.5 10 9.3l1.8-1.8z' fill='black' fill-rule='evenodd'/%3E%3C/svg%3E");
 }
 .klass-tile .ic {
   width: 12px;
@@ -940,6 +1162,9 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   background: var(--hm-accent-fill);
   color: var(--hm-text-on-accent);
   border-color: transparent;
+  box-shadow:
+    var(--hm-inset-top),
+    var(--hm-shadow-1);
 }
 .btn.primary:hover {
   background: var(--hm-accent-fill-hover);
@@ -1204,7 +1429,10 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
 }
 .tip .tip-title {
   font-weight: 600;
-  margin-bottom: 4px;
+  color: var(--hm-accent-text);
+  padding-bottom: 4px;
+  margin-bottom: 5px;
+  border-bottom: 1px solid var(--hm-line);
 }
 .tip .kv-tbl {
   display: grid;
@@ -1217,6 +1445,8 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
 }
 .tip .kv-tbl .val {
   text-align: right;
+  font-weight: 600;
+  color: var(--hm-text);
   font-variant-numeric: tabular-nums;
 }
 #hm-tip:has(.tip-multiline) {
@@ -1297,13 +1527,13 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
      淡出位置始终咬住 art 左缘（用百分比站点会脱靶，宽面板压掉画面、窄面板露出硬缝）。 */
   --art-w: calc(var(--row-h) * var(--body-zoom, 1) * 256 / 59);
   /* 由右向左：HearthstoneJSON 256×59 瓦片仅右侧 73.4%（188/256）有卡画，左侧 26.6% 为透明空区且在 73.4% 处有硬切边。
-     art 右 36% 透出画面供认牌，56% 处过渡到 .68，72% 处（卡画硬边之前）已压到 .96，彻底消除行中段竖缝与灰阶断层。 */
+     保留 36% / 72% / --art-w / 100% 锁定站点；art 右 36% 几乎无遮罩高清透出，56% 柔化至 .24，72% 过渡至 .82，--art-w 起收至 .96。 */
   background: linear-gradient(
     to left,
     rgba(var(--hm-row-rgb) / 0) 0,
-    rgba(var(--hm-row-rgb) / 0.14) calc(var(--art-w) * 0.36),
-    rgba(var(--hm-row-rgb) / 0.68) calc(var(--art-w) * 0.56),
-    rgba(var(--hm-row-rgb) / 0.96) calc(var(--art-w) * 0.72),
+    rgba(var(--hm-row-rgb) / 0.02) calc(var(--art-w) * 0.36),
+    rgba(var(--hm-row-rgb) / 0.24) calc(var(--art-w) * 0.56),
+    rgba(var(--hm-row-rgb) / 0.82) calc(var(--art-w) * 0.72),
     rgba(var(--hm-row-rgb) / 0.96) var(--art-w),
     rgba(var(--hm-row-rgb) / 0.96) 100%
   );
@@ -1345,6 +1575,10 @@ html[data-tile-tone='light'] .secret-row .name > span {
   background: var(--hm-tile-text-bg);
   padding: 0 4px;
   border-radius: 3px;
+}
+html[data-base='light'] .row .name > span:empty,
+html[data-tile-tone='light'] .row .name > span:empty {
+  display: none;
 }
 /* 行态卡名（关联 / 已知取 --hm-accent-text、身份未知 --hm-text-2、已用尽 --hm-text-3）
    不是白字，压在上面那张 55% 黑底片上「象牙」下只有 1.5–2.4:1；换成深色主题那套浅色字也只到
@@ -1543,11 +1777,11 @@ html[data-tile-tone='light'] .hm-cardrow.unknown .gem {
 #legend-pop {
   position: fixed;
   z-index: var(--z-legend-pop);
-  pointer-events: none;
+  pointer-events: auto;
   width: 220px;
   max-width: calc(100vw - 16px);
   max-height: calc(100vh - 16px);
-  overflow: hidden;
+  overflow-y: auto;
   padding: 8px;
   border-radius: var(--hm-radius-md);
   background: var(--hm-pop-bg);
@@ -1559,14 +1793,18 @@ html[data-tile-tone='light'] .hm-cardrow.unknown .gem {
 }
 .pop-text .t {
   font-weight: 600;
+  color: var(--hm-accent-text);
   font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-12) * var(--hm-type-scale)));
-  margin-bottom: 4px;
+  padding-bottom: 4px;
+  margin-bottom: 5px;
+  border-bottom: 1px solid var(--hm-line);
 }
 .pop-text .legend-row {
   display: flex;
   align-items: center;
   gap: 6px;
   min-height: 20px;
+  padding: 1px 0;
   font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
 }
 .pop-text .legend-row .ic {
@@ -1577,6 +1815,7 @@ html[data-tile-tone='light'] .hm-cardrow.unknown .gem {
   width: 14px;
   height: 14px;
   border-radius: 3px;
+  box-shadow: inset 0 0 0 1px var(--hm-line-strong);
   flex: none;
 }
 
@@ -1654,11 +1893,17 @@ body.has-bg-image::after {
 /* 行内池名标签（对手未知手牌：身份不知道，但「出自哪个池」知道）。
    与 .sep .sample-tag 同一档次级字，贴在右端计数之前，不抢卡名的位置。 */
 .row .pool-tag {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  max-width: 6.5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin-left: auto;
-  padding-right: 4px;
+  padding: 0 4px;
+  border-radius: var(--hm-radius-xs);
+  background: var(--hm-chip-bg-strong);
+  border: 1px solid var(--hm-line);
   font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
-  color: var(--hm-text-3);
+  color: var(--hm-text-2);
   white-space: nowrap;
 }
 .row .marks + .pool-tag {

@@ -823,9 +823,29 @@ fn raise(kind: FatalKind, detail: &str, log: &str) {
     }
 }
 
+/// 悬浮层专用致命出口：不引用主窗通栏横幅与主窗自动重载子树，供链接期彻底剥离主窗死代码。
+fn raise_overlay(kind: FatalKind, detail: &str, log: &str) {
+    if kind != FatalKind::Panic {
+        if panicked() {
+            return;
+        }
+        leptos::logging::error!("[hm-ui] fatal {}: {detail}", kind.label());
+    }
+    report(&log_text(kind, log));
+    let dict = dict_snapshot();
+    if let Some(mode) = overlay_mode() {
+        (mode.paint)(&dict, kind, &error_text(detail, DETAIL_MAX_CHARS));
+    }
+}
+
 /// 页面主动报致命错误（壳的入口初始化失败等）。
 pub fn show_fatal(kind: FatalKind, detail: &str) {
     raise(kind, detail, detail);
+}
+
+/// 悬浮层主动报致命错误（入口初始化失败等）。
+pub fn show_overlay_fatal(kind: FatalKind, detail: &str) {
+    raise_overlay(kind, detail, detail);
 }
 
 /* ───────────────────────── 事件与 panic hook ───────────────────────── */
@@ -853,8 +873,14 @@ fn js_log(value: &JsValue, detail: &str) -> String {
     }
 }
 
-/// 窗口 error 优先读取非 null/undefined 的 error，缺少时回退 message。
-fn on_error(ev: web_sys::Event) {
+/// 浏览器规范定义的良性 `ResizeObserver` 同帧未投递完通知警告，不代表应用崩溃，不弹红条也不记 ERROR。
+fn is_benign_resize_observer_error(detail: &str) -> bool {
+    detail.contains("ResizeObserver loop completed with undelivered notifications")
+        || detail.contains("ResizeObserver loop limit exceeded")
+}
+
+#[inline(never)]
+fn error_event_payload(ev: &web_sys::Event) -> Option<(JsValue, String)> {
     let ev_js: &JsValue = ev.as_ref();
     let error = Reflect::get(ev_js, &JsValue::from_str("error"))
         .ok()
@@ -863,7 +889,14 @@ fn on_error(ev: web_sys::Event) {
         Reflect::get(ev_js, &JsValue::from_str("message")).unwrap_or(JsValue::UNDEFINED)
     });
     let detail = js_detail(&value);
-    raise(FatalKind::Unhandled, &detail, &js_log(&value, &detail));
+    (!is_benign_resize_observer_error(&detail)).then_some((value, detail))
+}
+
+/// 窗口 error 优先读取非 null/undefined 的 error，缺少时回退 message。
+fn on_error(ev: web_sys::Event) {
+    if let Some((value, detail)) = error_event_payload(&ev) {
+        raise(FatalKind::Unhandled, &detail, &js_log(&value, &detail));
+    }
 }
 
 /// 窗口 unhandledrejection 使用事件的 reason。
@@ -919,6 +952,55 @@ pub fn install() {
     };
     add_window_listener(&win, "unhandledrejection", on_rejection);
     add_window_listener(&win, "error", on_error);
+}
+
+#[cfg(not(any(test, feature = "replay")))]
+fn on_error_overlay(ev: web_sys::Event) {
+    if let Some((value, detail)) = error_event_payload(&ev) {
+        raise_overlay(FatalKind::Unhandled, &detail, &js_log(&value, &detail));
+    }
+}
+
+#[cfg(not(any(test, feature = "replay")))]
+fn on_rejection_overlay(ev: web_sys::Event) {
+    let ev_js: &JsValue = ev.as_ref();
+    let reason = Reflect::get(ev_js, &JsValue::from_str("reason")).unwrap_or(JsValue::UNDEFINED);
+    let detail = js_detail(&reason);
+    raise_overlay(FatalKind::Unhandled, &detail, &js_log(&reason, &detail));
+}
+
+#[cfg(not(any(test, feature = "replay")))]
+fn on_panic_overlay(info: &std::panic::PanicHookInfo<'_>) {
+    if PANICKED.try_with(|p| p.replace(true)).unwrap_or(true) {
+        return;
+    }
+    if let Some(mode) = overlay_mode() {
+        if mode.click_through {
+            (mode.release)();
+        }
+        (mode.conceal)();
+    }
+    let detail = panic_message(info.payload());
+    raise_overlay(FatalKind::Panic, &detail, &info.to_string());
+}
+
+/// 悬浮层出货包专用兜底入口：预置悬浮层模式并走 [`raise_overlay`]，不拉入主窗横幅代码。
+#[cfg(not(any(test, feature = "replay")))]
+pub fn install_overlay() {
+    if INSTALLED.replace(true) {
+        return;
+    }
+    set_overlay_host(true);
+    let console_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        console_hook(info);
+        on_panic_overlay(info);
+    }));
+    let Some(win) = web_sys::window() else {
+        return;
+    };
+    add_window_listener(&win, "unhandledrejection", on_rejection_overlay);
+    add_window_listener(&win, "error", on_error_overlay);
 }
 
 #[cfg(test)]
@@ -1565,5 +1647,19 @@ mod tests {
         assert_eq!(panic_message(&*f), "idx 3");
         let other: Box<dyn std::any::Any + Send> = Box::new(42_u8);
         assert_eq!(panic_message(&*other), "panic");
+    }
+
+    #[test]
+    fn benign_resize_observer_loop_warnings_are_filtered() {
+        assert!(is_benign_resize_observer_error(
+            "ResizeObserver loop completed with undelivered notifications."
+        ));
+        assert!(is_benign_resize_observer_error(
+            "Error: ResizeObserver loop limit exceeded"
+        ));
+        assert!(!is_benign_resize_observer_error(
+            "TypeError: Cannot read properties of null"
+        ));
+        assert!(!is_benign_resize_observer_error("unreachable executed"));
     }
 }

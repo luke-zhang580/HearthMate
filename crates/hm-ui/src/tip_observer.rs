@@ -64,7 +64,7 @@ impl TipObserver {
         }
         init.set_attribute_filter(&JsValue::from(filter));
         if let Err(err) = observer.observe_with_options(target, &init) {
-            leptos::logging::warn!("[hm-ui] tip 锚点观察失败：{err:?}");
+            dev_warn!("[hm-ui] tip 锚点观察失败：{err:?}");
         }
     }
 

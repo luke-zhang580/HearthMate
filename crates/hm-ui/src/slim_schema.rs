@@ -4,6 +4,14 @@
 //! derive-only 投影只生成定义，既有 ObjDe/derive 入口不变；手写 null 包装也不改。
 //! 字段文档、serde 属性、类型与读取策略一并记录，独立契约对拍不从此表生成期望。
 
+pub(crate) const fn default_one() -> f64 {
+    1.0
+}
+
+pub(crate) const fn default_true() -> bool {
+    true
+}
+
 macro_rules! slim_fields {
     (@define [] [$($attrs:tt)*] [$vis:vis struct $ty:ident] {$($rows:tt)*}) => {
         $crate::slim_schema::slim_fields!(@defs [$($attrs)*] [$vis struct $ty] [] $($rows)*);
@@ -261,6 +269,7 @@ macro_rules! slim_schema {
             [pub struct MainSettings]
             {
             pub overlay_enabled: bool => [req];
+            pub overlay_preview: bool => [req];
             pub overlay_opacity: f64 => [req];
             pub counter_modes: CounterModes => [req: counter_modes];
             pub show_session: bool => [req];
@@ -410,16 +419,46 @@ macro_rules! slim_schema {
         $crate::slim_schema::slim_fields!(@$mode [$($args)*]
             [
                 /// `settings` 的悬浮层精简结构（契约 `AppSettings` 里悬浮层读的字段）。
-                #[derive(Debug, Clone, PartialEq, Deserialize)]
-                #[cfg_attr(test, derive(serde::Serialize))]
-                #[serde(rename_all = "camelCase")]
+                #[derive(Debug, Clone, PartialEq)]
+                #[cfg_attr(test, derive(serde::Serialize, Deserialize))]
+                #[cfg_attr(test, serde(rename_all = "camelCase"))]
             ]
             [pub struct OvlSettings]
             {
             /// 锁定态：`ctx`（`frame.locked`）、`hotkey`、`phase`
             pub click_through_locked: bool => [req];
-            #[serde(default = "hm_contract::hotkey::default_pool_hold")]
+            #[cfg_attr(test, serde(default = "hm_contract::hotkey::default_pool_hold"))]
             pub pool_scroll_binding: String => [default_or: hm_contract::hotkey::default_pool_hold];
+            /// 37.2 拼装浮窗排序口径：`pool_tooltip`
+            #[cfg_attr(test, serde(default))]
+            pub assemble_pool_sort: hm_contract::types::AssemblePoolSort => [default_or_with: (super::enums::assemble_pool_sort, hm_contract::types::AssemblePoolSort::default)];
+            /// 留牌确认后驻留时长：`stage/mulligan`
+            #[cfg_attr(test, serde(default))]
+            pub mulligan_linger_mode: hm_contract::types::MulliganLingerMode => [default_or_with: (super::enums::mulligan_linger_mode, hm_contract::types::MulliganLingerMode::default)];
+            /// 竞技场侧栏常显当前候选：`arena/list`
+            #[cfg_attr(test, serde(default = "crate::slim_schema::default_true"))]
+            pub arena_show_current_options: bool => [default_or: crate::slim_schema::default_true];
+            /// 战场上叠加随从登场顺序徽章：`stage/play_order`
+            #[cfg_attr(test, serde(default = "crate::slim_schema::default_true"))]
+            pub show_board_play_order: bool => [default_or: crate::slim_schema::default_true];
+            /// 手牌攻防增益/减益提示：`deck/hand`、`opp/hand`
+            #[cfg_attr(test, serde(default = "crate::slim_schema::default_true"))]
+            pub overlay_show_stats_change: bool => [default_or: crate::slim_schema::default_true];
+            /// 疫病 / 抽到时施放牌浮置牌库顶部：`deck/rows`
+            #[cfg_attr(test, serde(default = "crate::slim_schema::default_true"))]
+            pub overlay_show_plagues_on_top: bool => [default_or: crate::slim_schema::default_true];
+            /// 我方手牌按区域顺序排列还是按费用排序：`deck/hand`
+            #[cfg_attr(test, serde(default = "crate::slim_schema::default_true"))]
+            pub sort_hand_by_zone_order: bool => [default_or: crate::slim_schema::default_true];
+            /// 竞技场对手推测传说卡牌包展示方式：`opp/lists`、`opp`
+            #[cfg_attr(test, serde(default))]
+            pub opp_show_arena_legendary_buckets: hm_contract::types::OppArenaLegendaryBucketsMode => [default_or_with: (super::enums::opp_arena_legendary_buckets_mode, hm_contract::types::OppArenaLegendaryBucketsMode::default)];
+            /// 计数器布局：`badges`、`tools_pop`
+            #[cfg_attr(test, serde(default))]
+            pub overlay_counters_layout: hm_contract::types::OverlayCountersLayout => [default_or_with: (super::enums::overlay_counters_layout, hm_contract::types::OverlayCountersLayout::default)];
+            /// 独立计数器中枢缩放倍率：`badges`、`tools_pop`
+            #[cfg_attr(test, serde(default = "crate::slim_schema::default_one"))]
+            pub overlay_counters_hub_scale: f64 => [default_or: crate::slim_schema::default_one];
             /// 独立面板窗开关：`chime`（谁放回合提示音）、`phase`
             pub extra_windows: bool => [req];
             /// 等待卡的热键提示：`deck/waiting`
@@ -434,8 +473,17 @@ macro_rules! slim_schema {
             pub overlay_opacity: f64 => [req];
             /// 落位：`layout`、`arena/stage`
             pub overlay_pos_arena: OverlayPixelPos => [req: overlay_pixel_pos];
-            #[serde(default = "hm_contract::types::OverlayPixelPos::unset")]
+            #[cfg_attr(test, serde(default = "hm_contract::types::OverlayPixelPos::unset"))]
             pub overlay_pos_arena_deck: OverlayPixelPos => [default_or_with: (overlay_pixel_pos, hm_contract::types::OverlayPixelPos::unset)];
+            /// 独立双列计数器中枢落位：`badges`、`drag`
+            #[cfg_attr(test, serde(default = "hm_contract::types::OverlayPixelPos::unset"))]
+            pub overlay_pos_counters_hub: OverlayPixelPos => [default_or_with: (overlay_pixel_pos, hm_contract::types::OverlayPixelPos::unset)];
+            /// 贴屏奥秘候选浮窗落位：`layout`、`drag`
+            #[cfg_attr(test, serde(default = "hm_contract::types::OverlayPixelPos::unset"))]
+            pub overlay_pos_secret_cands: OverlayPixelPos => [default_or_with: (overlay_pixel_pos, hm_contract::types::OverlayPixelPos::unset)];
+            /// 局内发现贴牌舞台落位：`stage/discover`、`drag`
+            #[cfg_attr(test, serde(default = "hm_contract::types::OverlayPixelPos::unset"))]
+            pub overlay_pos_discover: OverlayPixelPos => [default_or_with: (overlay_pixel_pos, hm_contract::types::OverlayPixelPos::unset)];
             /// 落位：`layout`
             pub overlay_pos_bg: OverlayPixelPos => [req: overlay_pixel_pos];
             /// 落位：`layout`
@@ -450,6 +498,8 @@ macro_rules! slim_schema {
             pub overlay_pos_streamer_mask: OverlayRatioPos => [req: overlay_ratio_pos];
             /// 主播遮罩（战棋）位置：`streamer`
             pub overlay_pos_streamer_mask_bg: OverlayRatioPos => [req: overlay_ratio_pos];
+            /// 预览模式：`layout`、`phase`、`streamer`
+            pub overlay_preview: bool => [req];
             /// 缩放：`layout`、`phase`、`arena/stage`、`stage/{mulligan, hand_markers}`
             pub overlay_scale: f64 => [req];
             /// 卡组面板尺寸：`layout`、`tools_pop`、`deck/header`
@@ -477,9 +527,9 @@ macro_rules! slim_schema {
         $crate::slim_schema::slim_fields!(@$mode [$($args)*]
             [
                 /// `hs` 的悬浮层精简结构（契约 `HsVM` 里悬浮层读的字段）。
-                #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-                #[cfg_attr(test, derive(serde::Serialize))]
-                #[serde(rename_all = "camelCase")]
+                #[derive(Debug, Clone, PartialEq, Default)]
+                #[cfg_attr(test, derive(serde::Serialize, Deserialize))]
+                #[cfg_attr(test, serde(rename_all = "camelCase"))]
             ]
             [pub struct OvlHs]
             {
@@ -504,9 +554,9 @@ macro_rules! slim_schema {
         $crate::slim_schema::slim_fields!(@$mode [$($args)*]
             [
                 /// `hs.memReader` 的悬浮层精简结构（悬停卡与竞技场当前可见候选）。
-                #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-                #[cfg_attr(test, derive(serde::Serialize))]
-                #[serde(rename_all = "camelCase")]
+                #[derive(Debug, Clone, PartialEq, Default)]
+                #[cfg_attr(test, derive(serde::Serialize, Deserialize))]
+                #[cfg_attr(test, serde(rename_all = "camelCase"))]
             ]
             [pub struct OvlMemReader]
             {
@@ -524,9 +574,9 @@ macro_rules! slim_schema {
             [
                 /// `hs.hsWindow` 的悬浮层精简结构：悬浮层只看有无（`stage/hand_markers`），不读任何字段。对象照收、`null` / 缺键为
                 /// `None`，与契约 `Option<HsWindowVM>` 的「有无」相同。
-                #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-                #[cfg_attr(test, derive(serde::Serialize))]
-                #[serde(rename_all = "camelCase")]
+                #[derive(Debug, Clone, PartialEq, Default)]
+                #[cfg_attr(test, derive(serde::Serialize, Deserialize))]
+                #[cfg_attr(test, serde(rename_all = "camelCase"))]
             ]
             [pub struct OvlHsWindow]
             {
@@ -538,9 +588,9 @@ macro_rules! slim_schema {
         $crate::slim_schema::slim_fields!(@$mode [$($args)*]
             [
                 /// `game` 的悬浮层精简结构（契约 `GameVM` 里悬浮层读的字段）。
-                #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-                #[cfg_attr(test, derive(serde::Serialize))]
-                #[serde(rename_all = "camelCase")]
+                #[derive(Debug, Clone, PartialEq, Default)]
+                #[cfg_attr(test, derive(serde::Serialize, Deserialize))]
+                #[cfg_attr(test, serde(rename_all = "camelCase"))]
             ]
             [pub struct OvlGame]
             {
@@ -595,9 +645,9 @@ macro_rules! slim_schema {
         $crate::slim_schema::slim_fields!(@$mode [$($args)*]
             [
                 /// `opp` 的悬浮层精简结构（契约 `OppVM` 里悬浮层读的字段）。
-                #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-                #[cfg_attr(test, derive(serde::Serialize))]
-                #[serde(rename_all = "camelCase")]
+                #[derive(Debug, Clone, PartialEq, Default)]
+                #[cfg_attr(test, derive(serde::Serialize, Deserialize))]
+                #[cfg_attr(test, serde(rename_all = "camelCase"))]
             ]
             [pub struct OvlOpp]
             {
@@ -625,8 +675,11 @@ macro_rules! slim_schema {
             pub deck_known: Vec<DeckKnownCardVM> => [req: super::cards::deck_known_cards];
             /// 竞技场卡包提示：`opp/lists`、`opp`
             pub arena_package_hints: Option<Vec<ArenaPackageHintVM>> => [opt: super::cards::arena_packages];
+            /// 竞技场云端推测传说卡牌包：`opp/lists`、`opp`
+            #[cfg_attr(test, serde(default))]
+            pub arena_legendary_buckets: Option<Vec<ArenaLegendaryBucketVM>> => [opt: super::cards::arena_legendary_buckets];
             /// 导入卡组行的概率列：`opp/guess`
-            #[serde(default)]
+            #[cfg_attr(test, serde(default))]
             pub odds_column: Option<bool> => [opt];
             }
         );
@@ -635,9 +688,9 @@ macro_rules! slim_schema {
         $crate::slim_schema::slim_fields!(@$mode [$($args)*]
             [
                 /// `deck` 的悬浮层精简结构（包含底栏的牌库与手牌汇总）。
-                #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-                #[cfg_attr(test, derive(serde::Serialize))]
-                #[serde(rename_all = "camelCase")]
+                #[derive(Debug, Clone, PartialEq, Default)]
+                #[cfg_attr(test, derive(serde::Serialize, Deserialize))]
+                #[cfg_attr(test, serde(rename_all = "camelCase"))]
             ]
             [pub struct OvlDeck]
             {
@@ -664,7 +717,6 @@ macro_rules! slim_schema {
             pub top_known: Vec<DeckKnownCardVM> => [req: super::cards::deck_known_cards];
             /// 牌库底已知：`deck`、`deck/known`
             pub bottom_known: Vec<DeckKnownCardVM> => [req: super::cards::deck_known_cards];
-            pub other_known: Option<Vec<DeckKnownCardVM>> => [opt: super::cards::deck_known_cards];
             /// 模型失真（撤概率列）：`deck/rows`
             pub model_tainted: Option<bool> => [opt];
             /// 概率列：`deck/rows`
@@ -672,7 +724,7 @@ macro_rules! slim_schema {
             /// meta 提示：`deck/rows`
             pub meta_notes: Option<MetaNotesVM> => [opt: meta_notes];
             /// 选卡组弹层「当前那套」：`tools_pop`
-            #[serde(default)]
+            #[cfg_attr(test, serde(default))]
             pub lib_deck_id: Option<String> => [opt];
             }
         );
@@ -681,9 +733,9 @@ macro_rules! slim_schema {
         $crate::slim_schema::slim_fields!(@$mode [$($args)*]
             [
                 /// `bg` 的悬浮层精简结构（契约 `BgVM` 里悬浮层读的字段；战棋面板其余内容读宿主 `BgPanelVM`）。
-                #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-                #[cfg_attr(test, derive(serde::Serialize))]
-                #[serde(rename_all = "camelCase")]
+                #[derive(Debug, Clone, PartialEq, Default)]
+                #[cfg_attr(test, derive(serde::Serialize, Deserialize))]
+                #[cfg_attr(test, serde(rename_all = "camelCase"))]
             ]
             [pub struct OvlBg]
             {
@@ -706,9 +758,9 @@ macro_rules! slim_schema {
         $crate::slim_schema::slim_fields!(@$mode [$($args)*]
             [
                 /// `hs.arenaOffer` 的悬浮层精简结构：独立竞技场窗只读三选一候选卡表（`arena/list`）。
-                #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-                #[cfg_attr(test, derive(serde::Serialize))]
-                #[serde(rename_all = "camelCase")]
+                #[derive(Debug, Clone, PartialEq, Default)]
+                #[cfg_attr(test, derive(serde::Serialize, Deserialize))]
+                #[cfg_attr(test, serde(rename_all = "camelCase"))]
             ]
             [pub struct OvlArenaOffer]
             {
@@ -720,9 +772,9 @@ macro_rules! slim_schema {
         $crate::slim_schema::slim_fields!(@$mode [$($args)*]
             [
                 /// `hs.arenaOffer.cards[]` 的悬浮层精简结构（契约 `ArenaOfferCard` 里 `arena/list` 候选行读的字段）。
-                #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-                #[cfg_attr(test, derive(serde::Serialize))]
-                #[serde(rename_all = "camelCase")]
+                #[derive(Debug, Clone, PartialEq, Default)]
+                #[cfg_attr(test, derive(serde::Serialize, Deserialize))]
+                #[cfg_attr(test, serde(rename_all = "camelCase"))]
             ]
             [pub struct OvlOfferCard]
             {
@@ -741,9 +793,9 @@ macro_rules! slim_schema {
         $crate::slim_schema::slim_fields!(@$mode [$($args)*]
             [
                 /// `hs.arenaRedraft` 的悬浮层精简结构：独立竞技场窗只读重抽参考卡表（`arena/list`）。
-                #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-                #[cfg_attr(test, derive(serde::Serialize))]
-                #[serde(rename_all = "camelCase")]
+                #[derive(Debug, Clone, PartialEq, Default)]
+                #[cfg_attr(test, derive(serde::Serialize, Deserialize))]
+                #[cfg_attr(test, serde(rename_all = "camelCase"))]
             ]
             [pub struct OvlArenaRedraft]
             {
@@ -755,9 +807,9 @@ macro_rules! slim_schema {
         $crate::slim_schema::slim_fields!(@$mode [$($args)*]
             [
                 /// `hs.arenaRedraft.cards[]` 的悬浮层精简结构（契约 `ArenaRedraftCardVM` 里 `arena/list` 重抽行读的字段）。
-                #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-                #[cfg_attr(test, derive(serde::Serialize))]
-                #[serde(rename_all = "camelCase")]
+                #[derive(Debug, Clone, PartialEq, Default)]
+                #[cfg_attr(test, derive(serde::Serialize, Deserialize))]
+                #[cfg_attr(test, serde(rename_all = "camelCase"))]
             ]
             [pub struct OvlRedraftCard]
             {
@@ -765,6 +817,9 @@ macro_rules! slim_schema {
             pub name: String => [req];
             pub cost: i64 => [req];
             pub replace_count: Option<i64> => [opt];
+            pub rarity: Option<String> => [opt];
+            pub wr_tone: Option<hm_contract::types::WrTone> => [opt: super::enums::wr_tone];
+            pub unredraftable: Option<bool> => [opt];
             }
         );
     };
@@ -773,9 +828,9 @@ macro_rules! slim_schema {
             [
                 /// `bg.heroes[]` 的悬浮层精简结构（契约 `BgHeroVM` 里英雄行 / 盘面提示在宿主 `BgPanelVM` 之外还读的几项：
                 /// `bg`、`bg/heroes`）。
-                #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-                #[cfg_attr(test, derive(serde::Serialize))]
-                #[serde(rename_all = "camelCase")]
+                #[derive(Debug, Clone, PartialEq, Default)]
+                #[cfg_attr(test, derive(serde::Serialize, Deserialize))]
+                #[cfg_attr(test, serde(rename_all = "camelCase"))]
             ]
             [pub struct OvlBgHero]
             {
@@ -795,9 +850,9 @@ macro_rules! slim_schema {
         $crate::slim_schema::slim_fields!(@$mode [$($args)*]
             [
                 /// `board` 的悬浮层精简结构（随从入场序：`hud/play_order`）。
-                #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-                #[cfg_attr(test, derive(serde::Serialize))]
-                #[serde(rename_all = "camelCase")]
+                #[derive(Debug, Clone, PartialEq, Default)]
+                #[cfg_attr(test, derive(serde::Serialize, Deserialize))]
+                #[cfg_attr(test, serde(rename_all = "camelCase"))]
             ]
             [pub struct OvlBoard]
             {
@@ -811,9 +866,9 @@ macro_rules! slim_schema {
             [
                 /// `board.mine[]` / `board.opp[]` 的悬浮层精简结构（契约 `BoardMinionVM` 里随从入场序读的字段：关键词读宿主拼好的
                 /// 文案、身材读 `atkHp`，逐项布尔不读：`hud/play_order`）。
-                #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-                #[cfg_attr(test, derive(serde::Serialize))]
-                #[serde(rename_all = "camelCase")]
+                #[derive(Debug, Clone, PartialEq, Default)]
+                #[cfg_attr(test, derive(serde::Serialize, Deserialize))]
+                #[cfg_attr(test, serde(rename_all = "camelCase"))]
             ]
             [pub struct OvlBoardMinion]
             {
@@ -827,11 +882,11 @@ macro_rules! slim_schema {
             pub play_index: i64 => [req];
             pub titan_used: Option<i64> => [opt];
             /// 技能总数（古神 4；缺省按泰坦 3）
-            #[serde(default)]
+            #[cfg_attr(test, serde(default))]
             pub titan_max: Option<i64> => [opt];
-            #[serde(default)]
+            #[cfg_attr(test, serde(default))]
             pub atk_hp: Option<String> => [opt];
-            #[serde(default)]
+            #[cfg_attr(test, serde(default))]
             pub keywords: Option<Vec<hm_contract::types::UiText>> => [opt: super::overlay_frame::ui_texts];
             }
         );

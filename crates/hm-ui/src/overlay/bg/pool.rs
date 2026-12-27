@@ -1,59 +1,36 @@
-//! 战棋随从池：`#bg-pool-host` 里的 `.bg-pool-block`——种族筛选 chips、置顶操作条、
-//! 「已置顶」分组、按酒馆等级的手风琴（默认全收起，展开的等级才建行）。
-//!
-//! 池本体（等级档 / 随从 / 「余 n」的份数）原样读低频分片 `bgPool`；种族 chips（含置顶标记）、「已置顶」分组、哪些行挂
-//! `.pinned`、图钉按下态读宿主派生 `bgPanel.pool`。种族筛选的生效值与「这只随从留不留」直接调契约里的两条纯规则
-//! （`hm_contract::bg_panel::bg_pool_effective_race` / `bg_pool_race_matches`），不重写。折叠 / 手风琴 / 选中种族是渲染层的
-//! [`BgView`]，面板生命期内跨局保留。
-//!
-//! 区块结构（档位与行集合）和行内数值（「余 n」、置顶标记）
-//! 分开更新。卡图经 IntersectionObserver 懒加载（[`super::tiles`]）：视口外的行先挂 `data-tile-src`，
-//! 背景留空，本窗口回填过的同一张直接写。
+//! 战棋随从池 `#bg-pool-host`（命令式 DOM 渲染，保卡图懒加载与右键/点击置顶完全等价）。
 
 use hm_contract::bg::BG_POOL_MECHANICS;
 use hm_contract::bg_panel::{
-    bg_pool_effective_race, bg_pool_race_matches, BgPoolPanelVM, BgPoolPinnedVM, BgRaceChipVM,
+    bg_pool_effective_race, bg_pool_race_matches, BgPanelVM, BgPinKind, BgPoolPanelVM, BgRaceChipVM,
 };
 use hm_contract::types::{BgPoolMinionVM, BgPoolVM};
 use leptos::prelude::*;
+use wasm_bindgen::JsCast;
+use web_sys::{Document, Element, HtmlElement};
 
-use super::{opt, pins, pressed, tiles, toggle_head, ui, BgView};
+use super::{chev_href, key_activate, opt, pins, pressed, tiles, ui, BgView};
 use crate::i18n::Tr;
 use crate::overlay::ctx::{use_overlay, OverlayCtx, PanelName};
+use crate::overlay::dom::{dom_el, dom_svg_use, dom_text, dom_tip};
 
-/// 本帧同时有 `bgPool` 与宿主池派生数据时才建随从池区块，否则卸下。
-#[component]
-pub(super) fn PoolHost(st: BgView) -> impl IntoView {
-    let ctx = use_overlay();
-    let present = Memo::new(move |_| {
-        ctx.frame.bg_pool.with(Option::is_some)
-            && ctx
-                .frame
-                .bg_panel
-                .with(|p| p.as_ref().is_some_and(|p| p.pool.is_some()))
-    });
-    move || present.get().then(|| pool_block(ctx, st))
-}
-
-/// 宿主随从池派生的一部分（没有时取缺省）。
-fn pool_memo<T>(ctx: OverlayCtx, f: impl Fn(&BgPoolPanelVM) -> T + Send + Sync + 'static) -> Memo<T>
-where
-    T: Default + PartialEq + Send + Sync + 'static,
-{
-    Memo::new(move |_| {
-        ctx.frame.bg_panel.with(|p| {
-            p.as_ref()
-                .and_then(|p| p.pool.as_ref())
-                .map(&f)
-                .unwrap_or_default()
-        })
-    })
-}
-
-/// 筛选跨局保留，但已选种族在当前池列表中失效时清空选择，随后再出现也不自动选回。
 fn race_is_stale(selected: Option<&str>, races: &[BgRaceChipVM]) -> bool {
     selected.is_some_and(|r| !r.is_empty() && r != "ALL")
         && bg_pool_effective_race(selected, races).is_none()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn lower_case(text: &str) -> String {
+    if text.is_ascii() {
+        text.to_ascii_lowercase()
+    } else {
+        js_sys::JsString::from(text).to_lower_case().into()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn lower_case(text: &str) -> String {
+    text.to_lowercase()
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -70,12 +47,11 @@ impl PoolFilter {
                 .mechanic
                 .is_none_or(|key| card.mechanics.iter().any(|tag| tag == key))
             && (self.query.is_empty()
-                || card.name.to_lowercase().contains(&self.query)
+                || lower_case(&card.name).contains(&self.query)
                 || card.card_id.to_ascii_lowercase().contains(&self.query))
     }
 }
 
-/// 筛选后仍有随从的等级档，返回池下标、等级与留下的只数；空档省略。
 fn visible_tiers(pool: &BgPoolVM, filter: &PoolFilter) -> Vec<(usize, i64, usize)> {
     pool.tiers
         .iter()
@@ -87,7 +63,6 @@ fn visible_tiers(pool: &BgPoolVM, filter: &PoolFilter) -> Vec<(usize, i64, usize
         .collect()
 }
 
-/// 某一档筛选后的随从 cardId（池序）。
 fn tier_card_ids(pool: Option<&BgPoolVM>, index: usize, filter: &PoolFilter) -> Vec<String> {
     pool.and_then(|p| p.tiers.get(index))
         .map(|t| {
@@ -100,7 +75,6 @@ fn tier_card_ids(pool: Option<&BgPoolVM>, index: usize, filter: &PoolFilter) -> 
         .unwrap_or_default()
 }
 
-/// 种族 chip 的 class：`bg-pool-chip`，按选择与置顶状态追加 `active` / `pinned`。
 const fn chip_class(active: bool, pinned: bool) -> &'static str {
     match (active, pinned) {
         (false, false) => "bg-pool-chip",
@@ -110,296 +84,6 @@ const fn chip_class(active: bool, pinned: bool) -> &'static str {
     }
 }
 
-fn pool_block(ctx: OverlayCtx, st: BgView) -> impl IntoView {
-    let tr = ctx.tr;
-    let races = pool_memo(ctx, |p| p.races.clone());
-    Effect::new(move |_| {
-        let stale = races.with(|r| st.race.with(|sel| race_is_stale(sel.as_deref(), r)));
-        if stale {
-            st.race.set(None);
-        }
-    });
-    let collapsed = st.pool_collapsed;
-    // 「余 n」是我方占用口径的上界，标签上说清楚
-    let basis = move || opt(tr.get("overlay.bgPoolBasis"));
-    let label = view! {
-        <span class="sep-label" data-tip=basis title=basis>
-            {tr.t("overlay.bgPool")}
-        </span>
-    }
-    .into_any();
-    view! {
-        <div class="bg-pool-block" on:click=pins::row_pin_click>
-            {toggle_head(
-                "sep bg-pool-head",
-                collapsed.into(),
-                Box::new(move || collapsed.update(|c| *c = !*c)),
-                label,
-            )}
-            {move || (!collapsed.get()).then(|| pool_body(ctx, st, races))}
-        </div>
-    }
-}
-
-/// 展开后的区块：种族 chips → 置顶操作条 → 「已置顶」分组 → 等级手风琴。
-fn pool_body(ctx: OverlayCtx, st: BgView, races: Memo<Vec<BgRaceChipVM>>) -> impl IntoView {
-    let tr = ctx.tr;
-    let effective = Memo::new(move |_| {
-        races.with(|r| {
-            st.race
-                .with(|sel| bg_pool_effective_race(sel.as_deref(), r).map(str::to_owned))
-        })
-    });
-    let mechanics = Memo::new(move |_| {
-        ctx.frame.bg_pool.with(|p| {
-            let available: std::collections::HashSet<_> = p
-                .iter()
-                .flat_map(|pool| &pool.tiers)
-                .flat_map(|tier| &tier.minions)
-                .flat_map(|card| card.mechanics.iter().map(String::as_str))
-                .collect();
-            BG_POOL_MECHANICS
-                .iter()
-                .copied()
-                .filter(|(key, _)| available.contains(key))
-                .collect::<Vec<_>>()
-        })
-    });
-    Effect::new(move |_| {
-        if st.pool_mechanic.get().is_some_and(|key| {
-            mechanics.with(|options| !options.iter().any(|(tag, _)| *tag == key))
-        }) {
-            st.pool_mechanic.set(None);
-        }
-    });
-    let filter = Memo::new(move |_| PoolFilter {
-        race: effective.get(),
-        mechanic: st.pool_mechanic.get(),
-        query: st.pool_query.with(|query| query.trim().to_lowercase()),
-    });
-    let pinned = pool_memo(ctx, |p| p.pinned.clone());
-    let tiers = Memo::new(move |_| {
-        filter.with(|filter| {
-            ctx.frame.bg_pool.with(|p| {
-                p.as_ref()
-                    .map(|p| visible_tiers(p, filter))
-                    .unwrap_or_default()
-            })
-        })
-    });
-    Effect::new(move |_| {
-        if filter.with(|f| f.mechanic.is_some() || !f.query.is_empty()) {
-            st.open_tiers
-                .set(tiers.with(|tiers| tiers.iter().map(|(_, tier, _)| *tier).collect()));
-        }
-    });
-    view! {
-        <div class="bg-pool-chips">
-            <button
-                type="button"
-                class=move || chip_class(effective.with(Option::is_none), false)
-                on:click=move |ev: web_sys::MouseEvent| {
-                    ev.stop_propagation();
-                    st.race.set(Some("ALL".to_owned()));
-                }
-            >
-                {tr.t("race.ALL")}
-            </button>
-            {move || {
-                races.get().into_iter().map(|chip| race_chip(ctx, st, effective, chip)).collect_view()
-            }}
-        </div>
-        {mechanic_picker(tr, st, mechanics)}
-        {if ctx.solo == Some(PanelName::Bg) {
-            Some(view! {
-                <input
-                    class="bg-pool-search"
-                    type="search"
-                    placeholder=tr.t("bg.pool.search")
-                    aria-label=tr.t("bg.pool.search")
-                    prop:value=move || st.pool_query.get()
-                    on:input=move |event| st.pool_query.set(event_target_value(&event))
-                />
-            })
-        } else {
-            None
-        }}
-        {pins::pin_bar(ctx, races, effective, st.pool_mechanic)}
-        {move || {
-            let list = pinned.get();
-            (!list.is_empty()).then(|| pinned_group(tr, list))
-        }}
-        {move || {
-            tiers
-                .get()
-                .into_iter()
-                .map(|(index, tier, n)| tier_group(ctx, st, filter, index, tier, n))
-                .collect_view()
-        }}
-        {move || tiers.with(Vec::is_empty).then(|| view! {
-            <div class="bg-pool-empty" role="status">{tr.t("bg.pool.noMatches")}</div>
-        })}
-    }
-}
-
-#[inline(never)]
-fn mechanic_picker(
-    tr: Tr,
-    st: BgView,
-    options: Memo<Vec<(&'static str, &'static str)>>,
-) -> AnyView {
-    let expanded = RwSignal::new(false);
-    let selected_label = move || {
-        let label = st.pool_mechanic.get().and_then(|selected| {
-            options.with(|options| {
-                options
-                    .iter()
-                    .find(|(key, _)| *key == selected)
-                    .map(|(_, label)| *label)
-            })
-        });
-        tr.get(label.unwrap_or("bg.pool.mechanics"))
-    };
-    (move || {
-        (!options.with(Vec::is_empty)).then(|| {
-            view! {
-                <button
-                    type="button"
-                    class=move || chip_class(st.pool_mechanic.with(Option::is_some), false)
-                    aria-expanded=move || pressed(expanded.get())
-                    on:click=move |_| expanded.update(|open| *open = !*open)
-                >
-                    {selected_label}
-                </button>
-                {move || expanded.get().then(|| {
-                    let chips = std::iter::once((None, "race.ALL"))
-                        .chain(options.get().into_iter().map(|(key, label)| (Some(key), label)))
-                        .map(|(key, label)| view! {
-                            <button
-                                type="button"
-                                class=move || chip_class(st.pool_mechanic.get() == key, false)
-                                aria-pressed=move || pressed(st.pool_mechanic.get() == key)
-                                on:click=move |_| {
-                                    st.pool_mechanic.set(key);
-                                    expanded.set(false);
-                                }
-                            >
-                                {tr.t(label)}
-                            </button>
-                        })
-                        .collect_view();
-                    view! { <div class="bg-pool-chips">{chips}</div> }
-                })}
-            }
-        })
-    })
-    .into_any()
-}
-
-/// 一枚种族筛选 chip（文字是宿主取好的种族名，置顶的挂 `.pinned`）。
-fn race_chip(
-    ctx: OverlayCtx,
-    st: BgView,
-    effective: Memo<Option<String>>,
-    chip: BgRaceChipVM,
-) -> AnyView {
-    let text = ui(ctx, &chip.text);
-    let pinned = chip.pinned;
-    let race = chip.race;
-    let me = race.clone();
-    view! {
-        <button
-            type="button"
-            class=move || chip_class(effective.with(|e| e.as_deref() == Some(me.as_str())), pinned)
-            on:click=move |ev: web_sys::MouseEvent| {
-                ev.stop_propagation();
-                st.race.set(Some(race.clone()));
-            }
-        >
-            {text}
-        </button>
-    }
-    .into_any()
-}
-
-/// 「已置顶」分组单列在等级列表之前，不受种族筛选与等级折叠影响；按宿主给定的置顶顺序显示。
-#[inline(never)]
-fn pinned_group(tr: Tr, list: Vec<BgPoolPinnedVM>) -> AnyView {
-    let label = format!("{} ×{}", tr.get("bg.pin.pinned"), list.len());
-    let rows = list
-        .into_iter()
-        .map(|p| view! { <PoolRow tier=p.tier card_id=p.card_id/> }.into_any())
-        .collect_view();
-    view! {
-        <div class="sep bg-pool-pinned-head">
-            <svg class="ic xs" aria-hidden="true">
-                <use href="#i-pin"></use>
-            </svg>
-            <span class="sep-label">{label}</span>
-        </div>
-        {rows}
-    }
-    .into_any()
-}
-
-/// 一个等级档：头（「N 本 ×只数」，点一下展开 / 收起）+ 展开时的随从行。
-fn tier_group(
-    ctx: OverlayCtx,
-    st: BgView,
-    filter: Memo<PoolFilter>,
-    index: usize,
-    tier: i64,
-    n: usize,
-) -> AnyView {
-    let tr = ctx.tr;
-    let open = Memo::new(move |_| st.open_tiers.with(|t| t.contains(&tier)));
-    let ids = Memo::new(move |_| {
-        filter.with(|filter| {
-            ctx.frame
-                .bg_pool
-                .with(|p| tier_card_ids(p.as_ref(), index, filter))
-        })
-    });
-    let label = view! {
-        <span class="sep-label">
-            {move || format!("{} ×{n}", tr.fmt("bg.tier", &[("n", tier.to_string().as_str())]))}
-        </span>
-    }
-    .into_any();
-    let toggle = Box::new(move || {
-        st.open_tiers
-            .update(|t| match t.iter().position(|x| *x == tier) {
-                Some(i) => {
-                    t.remove(i);
-                }
-                None => t.push(tier),
-            });
-    });
-    view! {
-        <div class="bg-pool-tier-controls">
-            {toggle_head(
-                "sep bg-pool-tier tier-head",
-                Signal::derive(move || !open.get()),
-                toggle,
-                label,
-            )}
-            {pins::shop_pin_button(ctx, hm_contract::bg_panel::BgPinKind::Tier,
-                tier.to_string(), "bg.tier", true)}
-        </div>
-        {move || {
-            open.get()
-                .then(|| {
-                    ids.get()
-                        .into_iter()
-                        .map(|id| view! { <PoolRow tier=tier card_id=id/> }.into_any())
-                        .collect_view()
-                })
-        }}
-    }
-    .into_any()
-}
-
-/// 随从行的数据：名字、剩余、我方占用（原样读 `bgPool`）。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct PoolMinion {
     name: String,
@@ -407,7 +91,6 @@ struct PoolMinion {
     seen: Option<i64>,
 }
 
-/// 按等级 + cardId 在池里找一只（先找同等级档，找不到再全池找）。
 fn find_minion(pool: Option<&BgPoolVM>, tier: i64, card_id: &str) -> Option<PoolMinion> {
     let pool = pool?;
     let in_tier = pool
@@ -426,7 +109,6 @@ fn find_minion(pool: Option<&BgPoolVM>, tier: i64, card_id: &str) -> Option<Pool
         })
 }
 
-/// 行的置顶标记：[挂 `.pinned`（随从本身或它的种族被置顶）, 图钉按下（随从本身被置顶）]。
 fn pin_flags(pool: Option<&BgPoolPanelVM>, card_id: &str) -> (bool, bool) {
     pool.map_or((false, false), |p| {
         (
@@ -436,8 +118,6 @@ fn pin_flags(pool: Option<&BgPoolPanelVM>, card_id: &str) -> (bool, bool) {
     })
 }
 
-/// 份数格（`overlay.bgPoolLeft`）：`{k}` 该等级每张的总份数、`{seen}` 我方占用（缺省 0）、`{n}` = k − seen；
-/// 份数未知时空串。宿主的 `remaining` 是 k − seen 夹到 ≥ 0，我方占用不会超过总份数，所以 k 按两者相加还原。
 fn pool_left(tr: Tr, m: &PoolMinion) -> String {
     m.remaining
         .map(|n| {
@@ -470,75 +150,713 @@ const fn pin_class(on: bool) -> &'static str {
     }
 }
 
-/// 随从池一行：悬浮层卡牌行（宝石写酒馆等级——战棋随从 cost 多为 0，卡图背景懒加载）+ 行尾图钉按钮。
-///
-/// DOM 与 `OverlayCardRow`（`overlay_row_style()`，`.row`）这一档完全相同——`[.shade][.gem][.name > span][.cnt]`，没有品质 /
-/// 稀有度 / 标记 / pct 槽，末尾另加 `button.bg-pin`；行类、卡名、「余 n」和图钉文案随信号原位更新，
-/// 共用骨架 `card_row::row_shell` 是按值建的，所以这一种行照它的 DOM 另写一份。
-#[component]
-fn PoolRow(tier: i64, card_id: String) -> impl IntoView {
-    let ctx = use_overlay();
-    let tr = ctx.tr;
-    let find_id = card_id.clone();
-    let minion = Memo::new(move |_| {
-        ctx.frame
-            .bg_pool
-            .with(|p| find_minion(p.as_ref(), tier, &find_id))
-    });
-    let flag_id = card_id.clone();
-    let flags = Memo::new(move |_| {
-        ctx.frame
-            .bg_panel
-            .with(|p| pin_flags(p.as_ref().and_then(|p| p.pool.as_ref()), &flag_id))
-    });
-    let name = move || minion.with(|m| m.as_ref().map(|m| m.name.clone()).unwrap_or_default());
-    let name_tip = move || opt(name());
-    let right = move || minion.with(|m| m.as_ref().map(|m| pool_left(tr, m)).unwrap_or_default());
-    let label = move || {
-        tr.get(if flags.get().1 {
-            "bg.pin.unpin"
-        } else {
-            "bg.pin.pin"
-        })
-    };
-    let row_ref = NodeRef::<leptos::html::Div>::new();
-    if !card_id.is_empty() {
-        // 挂载后交给卡图懒加载器，卸载时停止观察。
-        let tile_id = card_id.clone();
-        Effect::new(move |_| {
-            if let Some(row) = row_ref.get() {
-                tiles::prepare(&row, &tile_id);
+/// 卸下旧随从池行前先注销 IntersectionObserver，确保不残留已脱离文档的观察目标。
+#[inline(never)]
+fn forget_pool_rows(root: &Element) {
+    if let Ok(list) = root.query_selector_all(".row[data-card-id]") {
+        for i in 0..list.length() {
+            if let Some(el) = list.item(i).and_then(|n| n.dyn_into::<HtmlElement>().ok()) {
+                tiles::forget(&el);
             }
-        });
-        on_cleanup(move || {
-            if let Some(Some(row)) = row_ref.try_get_untracked() {
-                tiles::forget(&row);
-            }
-        });
+        }
     }
-    let data_id = (!card_id.is_empty()).then_some(card_id);
+}
+
+#[inline(never)]
+fn append_toggle_head(
+    doc: &Document,
+    parent: &Element,
+    cls: &str,
+    collapsed: bool,
+    label_text: &str,
+    tip: Option<&str>,
+    tier_toggle: Option<i64>,
+) {
+    let Some(el) = dom_el(doc, "div", cls) else {
+        return;
+    };
+    let _ = el.set_attribute("style", "cursor:pointer");
+    let _ = el.set_attribute("tabindex", "0");
+    let _ = el.set_attribute("role", "button");
+    if let Some(t) = tier_toggle {
+        let _ = el.set_attribute("data-tier-toggle", &t.to_string());
+    }
+    if let Some(svg) = dom_svg_use(doc, "ic chev", chev_href(collapsed)) {
+        let _ = el.append_child(&svg);
+    }
+    if let Some(lbl) = dom_text(doc, "span", "sep-label", label_text) {
+        dom_tip(&lbl, tip);
+        let _ = el.append_child(&lbl);
+    }
+    let _ = parent.append_child(&el);
+}
+
+#[inline(never)]
+fn append_pool_row(
+    doc: &Document,
+    parent: &Element,
+    tr: Tr,
+    pool: &BgPoolVM,
+    pool_panel: &BgPoolPanelVM,
+    tier: i64,
+    card_id: &str,
+) {
+    let minion = find_minion(Some(pool), tier, card_id);
+    let (row_pinned, btn_pinned) = pin_flags(Some(pool_panel), card_id);
+    let Some(row) = dom_el(doc, "div", row_class(row_pinned)) else {
+        return;
+    };
+    if !card_id.is_empty() {
+        let _ = row.set_attribute("data-card-id", card_id);
+    }
+    if let Some(shade) = dom_el(doc, "div", "shade") {
+        let _ = row.append_child(&shade);
+    }
+    if let Some(gem) = dom_text(doc, "div", "gem", &tier.to_string()) {
+        let _ = row.append_child(&gem);
+    }
+    let name_str = minion.as_ref().map(|m| m.name.as_str()).unwrap_or("");
+    if let Some(name_el) = dom_el(doc, "div", "name") {
+        if !name_str.is_empty() {
+            dom_tip(&name_el, Some(name_str));
+        }
+        let _ = name_el.set_attribute("data-tip-overflow", "");
+        if let Some(sp) = dom_text(doc, "span", "", name_str) {
+            let _ = name_el.append_child(&sp);
+        }
+        let _ = row.append_child(&name_el);
+    }
+    let right = minion
+        .as_ref()
+        .map(|m| pool_left(tr, m))
+        .unwrap_or_default();
+    if let Some(cnt) = dom_text(doc, "div", "cnt", &right) {
+        let _ = row.append_child(&cnt);
+    }
+    let pin_label = tr.get(if btn_pinned {
+        "bg.pin.unpin"
+    } else {
+        "bg.pin.pin"
+    });
+    if let Some(btn) = dom_el(doc, "button", pin_class(btn_pinned)) {
+        let _ = btn.set_attribute("type", "button");
+        let _ = btn.set_attribute("aria-pressed", pressed(btn_pinned));
+        let _ = btn.set_attribute("aria-label", &pin_label);
+        dom_tip(&btn, Some(&pin_label));
+        if let Some(svg) = dom_svg_use(doc, "ic xs", "#i-pin") {
+            let _ = btn.append_child(&svg);
+        }
+        let _ = row.append_child(&btn);
+    }
+    let _ = parent.append_child(&row);
+    if !card_id.is_empty() {
+        if let Ok(he) = row.dyn_into::<HtmlElement>() {
+            tiles::prepare(&he, card_id);
+        }
+    }
+}
+
+#[inline(never)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "命令式随从池顶栏与控制区聚合当前池、筛选与折叠状态"
+)]
+fn render_pool_top(
+    doc: &Document,
+    top_el: &Element,
+    ctx: OverlayCtx,
+    st: BgView,
+    pool: &BgPoolVM,
+    panel: &BgPanelVM,
+    pool_panel: &BgPoolPanelVM,
+    effective: Option<&str>,
+    mech_options: &[(&'static str, &'static str)],
+    mech_expanded: bool,
+    collapsed: bool,
+    peek_tier: Option<i64>,
+    open_tiers: &[i64],
+) {
+    top_el.set_text_content(None);
+    let tr = ctx.tr;
+    let basis = opt(tr.get("overlay.bgPoolBasis"));
+    append_toggle_head(
+        doc,
+        top_el,
+        "sep bg-pool-head",
+        collapsed,
+        &tr.get("overlay.bgPool"),
+        basis.as_deref(),
+        None,
+    );
+
+    // 快捷等级条
+    if let Some(bar) = dom_el(doc, "div", "bg-quick-tiers") {
+        let cur = ctx.frame.bg.with(|b| {
+            b.as_ref()?
+                .heroes
+                .iter()
+                .find(|h| h.is_mine == Some(true))
+                .and_then(|h| h.tech_level)
+        });
+        for t in pool.tiers.iter().map(|t| t.tier) {
+            let active = if collapsed {
+                peek_tier == Some(t)
+            } else {
+                open_tiers.contains(&t)
+            };
+            if let Some(btn) = dom_text(
+                doc,
+                "button",
+                chip_class(active, cur == Some(t)),
+                &format!("T{t}"),
+            ) {
+                let _ = btn.set_attribute("type", "button");
+                let _ = btn.set_attribute("data-bg-tier", &t.to_string());
+                let _ = bar.append_child(&btn);
+            }
+        }
+        let _ = top_el.append_child(&bar);
+    }
+
+    if collapsed {
+        return;
+    }
+
+    // 种族 chips
+    if let Some(chips) = dom_el(doc, "div", "bg-pool-chips") {
+        if let Some(all_btn) = dom_text(
+            doc,
+            "button",
+            chip_class(effective.is_none(), false),
+            &tr.get("race.ALL"),
+        ) {
+            let _ = all_btn.set_attribute("type", "button");
+            let _ = all_btn.set_attribute("data-bg-race", "ALL");
+            let _ = chips.append_child(&all_btn);
+        }
+        for chip in &pool_panel.races {
+            let active = effective == Some(chip.race.as_str());
+            if let Some(btn) = dom_text(
+                doc,
+                "button",
+                chip_class(active, chip.pinned),
+                &ui(ctx, &chip.text),
+            ) {
+                let _ = btn.set_attribute("type", "button");
+                let _ = btn.set_attribute("data-bg-race", &chip.race);
+                let _ = chips.append_child(&btn);
+            }
+        }
+        let _ = top_el.append_child(&chips);
+    }
+
+    // 机制筛选
+    if !mech_options.is_empty() {
+        let selected = st.pool_mechanic.get_untracked();
+        let label_key = selected
+            .and_then(|sel| {
+                mech_options
+                    .iter()
+                    .find(|(k, _)| *k == sel)
+                    .map(|(_, l)| *l)
+            })
+            .unwrap_or("bg.pool.mechanics");
+        if let Some(btn) = dom_text(
+            doc,
+            "button",
+            chip_class(selected.is_some(), false),
+            &tr.get(label_key),
+        ) {
+            let _ = btn.set_attribute("type", "button");
+            let _ = btn.set_attribute("aria-expanded", pressed(mech_expanded));
+            let _ = btn.set_attribute("data-bg-mech-toggle", "1");
+            let _ = top_el.append_child(&btn);
+        }
+        if mech_expanded {
+            if let Some(chips) = dom_el(doc, "div", "bg-pool-chips") {
+                for (key, lbl) in std::iter::once((None, "race.ALL"))
+                    .chain(mech_options.iter().map(|&(k, l)| (Some(k), l)))
+                {
+                    let on = selected == key;
+                    if let Some(btn) = dom_text(doc, "button", chip_class(on, false), &tr.get(lbl))
+                    {
+                        let _ = btn.set_attribute("type", "button");
+                        let _ = btn.set_attribute("aria-pressed", pressed(on));
+                        let _ = btn.set_attribute("data-bg-mech", key.unwrap_or(""));
+                        let _ = chips.append_child(&btn);
+                    }
+                }
+                let _ = top_el.append_child(&chips);
+            }
+        }
+    }
+
+    let _ = panel;
+}
+
+#[inline(never)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "命令式随从池列表区聚合置顶条、置顶分组、等级手风琴与悬停预览"
+)]
+fn render_pool_rows(
+    doc: &Document,
+    rows_el: &Element,
+    ctx: OverlayCtx,
+    pool: &BgPoolVM,
+    panel: &BgPanelVM,
+    pool_panel: &BgPoolPanelVM,
+    filter: &PoolFilter,
+    effective: Option<&str>,
+    mechanic: Option<&'static str>,
+    collapsed: bool,
+    peek_tier: Option<i64>,
+    open_tiers: &[i64],
+) {
+    forget_pool_rows(rows_el);
+    rows_el.set_text_content(None);
+    let tr = ctx.tr;
+    if collapsed {
+        if let Some(tier) = peek_tier {
+            if let Some(g) = pool.tiers.iter().find(|g| g.tier == tier) {
+                for m in &g.minions {
+                    append_pool_row(doc, rows_el, tr, pool, pool_panel, tier, &m.card_id);
+                }
+            }
+        }
+        return;
+    }
+
+    pins::append_pin_bar(
+        doc,
+        rows_el,
+        ctx,
+        Some(panel),
+        &pool_panel.races,
+        effective,
+        mechanic,
+    );
+
+    if !pool_panel.pinned.is_empty() {
+        if let Some(head) = dom_el(doc, "div", "sep bg-pool-pinned-head") {
+            if let Some(svg) = dom_svg_use(doc, "ic xs", "#i-pin") {
+                let _ = head.append_child(&svg);
+            }
+            let lbl = format!("{} ×{}", tr.get("bg.pin.pinned"), pool_panel.pinned.len());
+            if let Some(sp) = dom_text(doc, "span", "sep-label", &lbl) {
+                let _ = head.append_child(&sp);
+            }
+            let _ = rows_el.append_child(&head);
+        }
+        for p in &pool_panel.pinned {
+            append_pool_row(doc, rows_el, tr, pool, pool_panel, p.tier, &p.card_id);
+        }
+    }
+
+    let tiers = visible_tiers(pool, filter);
+    if tiers.is_empty() {
+        if let Some(empty) = dom_text(doc, "div", "bg-pool-empty", &tr.get("bg.pool.noMatches")) {
+            let _ = empty.set_attribute("role", "status");
+            let _ = rows_el.append_child(&empty);
+        }
+        return;
+    }
+    for (index, tier, n) in tiers {
+        let open = open_tiers.contains(&tier);
+        if let Some(ctrl) = dom_el(doc, "div", "bg-pool-tier-controls") {
+            let lbl = format!(
+                "{} ×{n}",
+                tr.fmt("bg.tier", &[("n", tier.to_string().as_str())])
+            );
+            append_toggle_head(
+                doc,
+                &ctrl,
+                "sep bg-pool-tier tier-head",
+                !open,
+                &lbl,
+                None,
+                Some(tier),
+            );
+            pins::append_shop_pin_button(
+                &ctrl,
+                ctx,
+                Some(panel),
+                BgPinKind::Tier,
+                &tier.to_string(),
+                "bg.tier",
+                true,
+            );
+            let _ = rows_el.append_child(&ctrl);
+        }
+        if open {
+            for id in tier_card_ids(Some(pool), index, filter) {
+                append_pool_row(doc, rows_el, tr, pool, pool_panel, tier, &id);
+            }
+        }
+    }
+}
+
+/// 本帧同时有 `bgPool` 与宿主池派生数据时才建随从池区块，否则卸下。
+#[component]
+pub(super) fn PoolHost(st: BgView) -> AnyView {
+    let ctx = use_overlay();
+    let present = crate::state::memo(move |_| {
+        ctx.frame.bg_pool.with(Option::is_some)
+            && ctx
+                .frame
+                .bg_panel
+                .with(|p| p.as_ref().is_some_and(|p| p.pool.is_some()))
+    });
+    let peek_tier = RwSignal::new(None::<i64>);
+    let mech_expanded = RwSignal::new(false);
+    let top_ref = NodeRef::<leptos::html::Div>::new();
+    let rows_ref = NodeRef::<leptos::html::Div>::new();
+
+    on_cleanup(move || {
+        if let Some(Some(rows)) = rows_ref.try_get_untracked() {
+            forget_pool_rows(rows.as_ref());
+        }
+    });
+
+    // 过期种族 / 机制自动清零，筛选非空时自动展开命中等级
+    crate::state::fx(move |_| {
+        if !present.get() {
+            return;
+        }
+        ctx.frame.bg_panel.with(|p| {
+            if let Some(pool_panel) = p.as_ref().and_then(|p| p.pool.as_ref()) {
+                let stale = st
+                    .race
+                    .with(|sel| race_is_stale(sel.as_deref(), &pool_panel.races));
+                if stale {
+                    st.race.set(None);
+                }
+            }
+        });
+        let avail_mech = ctx.frame.bg_pool.with(|p| {
+            let mut has = [false; BG_POOL_MECHANICS.len()];
+            if let Some(pool) = p.as_ref() {
+                for tier in &pool.tiers {
+                    for card in &tier.minions {
+                        for tag in &card.mechanics {
+                            if let Some(i) = BG_POOL_MECHANICS.iter().position(|(k, _)| k == tag) {
+                                has[i] = true;
+                            }
+                        }
+                    }
+                }
+            }
+            has
+        });
+        if let Some(sel) = st.pool_mechanic.get() {
+            let ok = BG_POOL_MECHANICS
+                .iter()
+                .position(|(k, _)| *k == sel)
+                .is_some_and(|i| avail_mech[i]);
+            if !ok {
+                st.pool_mechanic.set(None);
+            }
+        }
+    });
+
+    crate::state::fx(move |_| {
+        if !present.get() {
+            return;
+        }
+        let mech = st.pool_mechanic.get();
+        let query = st.pool_query.with(|q| lower_case(q.trim()));
+        if mech.is_none() && query.is_empty() {
+            return;
+        }
+        let race = ctx.frame.bg_panel.with(|p| {
+            let races = p
+                .as_ref()
+                .and_then(|p| p.pool.as_ref())
+                .map(|p| p.races.as_slice())
+                .unwrap_or(&[]);
+            st.race
+                .with(|sel| bg_pool_effective_race(sel.as_deref(), races).map(str::to_owned))
+        });
+        let filter = PoolFilter {
+            race,
+            mechanic: mech,
+            query,
+        };
+        let tiers = ctx.frame.bg_pool.with(|p| {
+            p.as_ref()
+                .map(|p| visible_tiers(p, &filter))
+                .unwrap_or_default()
+        });
+        let next: Vec<i64> = tiers.into_iter().map(|(_, t, _)| t).collect();
+        if st.open_tiers.with_untracked(|cur| *cur != next) {
+            st.open_tiers.set(next);
+        }
+    });
+
+    // 顶栏（头 / 快捷本 / 种族 / 机制）独立渲染，不干扰搜索框焦点
+    crate::state::fx(move |_| {
+        let _dict = ctx.tr.tracked();
+        let Some(top_el) = top_ref.get() else { return };
+        let top_el: &Element = top_el.as_ref();
+        if !present.get() {
+            top_el.set_text_content(None);
+            return;
+        }
+        let Some(doc) = top_el.owner_document() else {
+            return;
+        };
+        let collapsed = st.pool_collapsed.get();
+        let peek = peek_tier.get();
+        let open_tiers = st.open_tiers.get();
+        let expanded = mech_expanded.get();
+        let _mech = st.pool_mechanic.get();
+        let _race = st.race.get();
+        ctx.frame.bg_pool.with(|p| {
+            ctx.frame.bg_panel.with(|panel| {
+                let (Some(pool), Some(panel)) = (p.as_ref(), panel.as_ref()) else {
+                    return;
+                };
+                let Some(pool_panel) = panel.pool.as_ref() else {
+                    return;
+                };
+                let effective = st.race.with_untracked(|sel| {
+                    bg_pool_effective_race(sel.as_deref(), &pool_panel.races).map(str::to_owned)
+                });
+                let mech_options: Vec<_> = BG_POOL_MECHANICS
+                    .iter()
+                    .copied()
+                    .filter(|(key, _)| {
+                        pool.tiers.iter().any(|t| {
+                            t.minions
+                                .iter()
+                                .any(|m| m.mechanics.iter().any(|tag| tag == key))
+                        })
+                    })
+                    .collect();
+                render_pool_top(
+                    &doc,
+                    top_el,
+                    ctx,
+                    st,
+                    pool,
+                    panel,
+                    pool_panel,
+                    effective.as_deref(),
+                    &mech_options,
+                    expanded,
+                    collapsed,
+                    peek,
+                    &open_tiers,
+                );
+            });
+        });
+    });
+
+    // 列表区（置顶条 / 已置顶 / 等级手风琴 / 行）独立渲染
+    crate::state::fx(move |_| {
+        let _dict = ctx.tr.tracked();
+        let Some(rows_el) = rows_ref.get() else {
+            return;
+        };
+        let rows_el: &Element = rows_el.as_ref();
+        if !present.get() {
+            forget_pool_rows(rows_el);
+            rows_el.set_text_content(None);
+            return;
+        }
+        let Some(doc) = rows_el.owner_document() else {
+            return;
+        };
+        let collapsed = st.pool_collapsed.get();
+        let peek = peek_tier.get();
+        let open_tiers = st.open_tiers.get();
+        let mech = st.pool_mechanic.get();
+        let query = st.pool_query.with(|q| lower_case(q.trim()));
+        let _race = st.race.get();
+        ctx.frame.bg_pool.with(|p| {
+            ctx.frame.bg_panel.with(|panel| {
+                let (Some(pool), Some(panel)) = (p.as_ref(), panel.as_ref()) else {
+                    return;
+                };
+                let Some(pool_panel) = panel.pool.as_ref() else {
+                    return;
+                };
+                let effective = st.race.with_untracked(|sel| {
+                    bg_pool_effective_race(sel.as_deref(), &pool_panel.races).map(str::to_owned)
+                });
+                let filter = PoolFilter {
+                    race: effective.clone(),
+                    mechanic: mech,
+                    query: query.clone(),
+                };
+                render_pool_rows(
+                    &doc,
+                    rows_el,
+                    ctx,
+                    pool,
+                    panel,
+                    pool_panel,
+                    &filter,
+                    effective.as_deref(),
+                    mech,
+                    collapsed,
+                    peek,
+                    &open_tiers,
+                );
+            });
+        });
+    });
+
+    let on_over = move |ev: web_sys::MouseEvent| {
+        if !st.pool_collapsed.get_untracked() {
+            return;
+        }
+        let tier = ev
+            .target()
+            .and_then(|t| t.dyn_into::<Element>().ok())
+            .and_then(|el| el.closest("[data-bg-tier]").ok().flatten())
+            .and_then(|btn| btn.get_attribute("data-bg-tier"))
+            .and_then(|s| s.parse::<i64>().ok());
+        if let Some(t) = tier {
+            if peek_tier.get_untracked() != Some(t) {
+                peek_tier.set(Some(t));
+            }
+        }
+    };
+
+    let on_leave = move |_: web_sys::MouseEvent| {
+        let in_pool = crate::bridge::document()
+            .and_then(|d| d.query_selector("#hm-pool-tooltip:hover").ok().flatten())
+            .is_some();
+        if !in_pool && peek_tier.get_untracked().is_some() {
+            peek_tier.set(None);
+        }
+    };
+
+    let on_click = move |ev: web_sys::MouseEvent| {
+        if pins::handle_pin_click(&ev) {
+            return;
+        }
+        let Some(target) = ev.target().and_then(|t| t.dyn_into::<Element>().ok()) else {
+            return;
+        };
+        if target.closest(".bg-pool-head").ok().flatten().is_some() {
+            ev.stop_propagation();
+            peek_tier.set(None);
+            st.pool_collapsed.update(|c| *c = !*c);
+            return;
+        }
+        if let Some(btn) = target.closest("[data-bg-tier]").ok().flatten() {
+            if let Some(t) = btn
+                .get_attribute("data-bg-tier")
+                .and_then(|s| s.parse::<i64>().ok())
+            {
+                ev.stop_propagation();
+                peek_tier.set(None);
+                let sole_open = !st.pool_collapsed.get_untracked()
+                    && st.open_tiers.with_untracked(|v| v.as_slice() == [t]);
+                if sole_open {
+                    st.open_tiers.set(Vec::new());
+                    st.pool_collapsed.set(true);
+                } else {
+                    st.pool_collapsed.set(false);
+                    st.open_tiers.set(vec![t]);
+                }
+            }
+            return;
+        }
+        if let Some(btn) = target.closest("[data-bg-race]").ok().flatten() {
+            if let Some(race) = btn.get_attribute("data-bg-race") {
+                ev.stop_propagation();
+                st.race.set(Some(race));
+            }
+            return;
+        }
+        if target
+            .closest("[data-bg-mech-toggle]")
+            .ok()
+            .flatten()
+            .is_some()
+        {
+            ev.stop_propagation();
+            mech_expanded.update(|open| *open = !*open);
+            return;
+        }
+        if let Some(btn) = target.closest("[data-bg-mech]").ok().flatten() {
+            ev.stop_propagation();
+            let raw = btn.get_attribute("data-bg-mech").unwrap_or_default();
+            let chosen = BG_POOL_MECHANICS
+                .iter()
+                .find(|(k, _)| *k == raw)
+                .map(|(k, _)| *k);
+            st.pool_mechanic.set(chosen);
+            mech_expanded.set(false);
+            return;
+        }
+        if let Some(hd) = target.closest("[data-tier-toggle]").ok().flatten() {
+            if let Some(t) = hd
+                .get_attribute("data-tier-toggle")
+                .and_then(|s| s.parse::<i64>().ok())
+            {
+                ev.stop_propagation();
+                st.open_tiers
+                    .update(|list| match list.iter().position(|x| *x == t) {
+                        Some(i) => {
+                            list.remove(i);
+                        }
+                        None => list.push(t),
+                    });
+            }
+        }
+    };
+
+    let on_keydown = move |ev: web_sys::KeyboardEvent| {
+        if let Some(el) = ev
+            .target()
+            .and_then(|t| t.dyn_into::<Element>().ok())
+            .and_then(|el| el.closest("[role='button']").ok().flatten())
+        {
+            if ev.key() == "Enter" || ev.key() == " " {
+                ev.prevent_default();
+                if let Ok(he) = el.dyn_into::<HtmlElement>() {
+                    he.click();
+                }
+            }
+        } else {
+            key_activate(ev);
+        }
+    };
+
+    let show_search = move || {
+        present.get()
+            && !st.pool_collapsed.get()
+            && (ctx.solo == Some(PanelName::Bg) || !ctx.frame.locked.get())
+    };
+
     view! {
-        <div class=move || row_class(flags.get().0) data-card-id=data_id node_ref=row_ref>
-            <div class="shade"></div>
-            <div class="gem">{tier.to_string()}</div>
-            <div class="name" data-tip=name_tip title=name_tip data-tip-overflow="">
-                <span>{name}</span>
-            </div>
-            <div class="cnt">{right}</div>
-            <button
-                type="button"
-                class=move || pin_class(flags.get().1)
-                aria-pressed=move || pressed(flags.get().1)
-                aria-label=label
-                data-tip=label
-                title=label
-            >
-                <svg class="ic xs" aria-hidden="true">
-                    <use href="#i-pin"></use>
-                </svg>
-            </button>
+        <div
+            class="bg-pool-block"
+            hidden=move || !present.get()
+            on:click=on_click
+            on:contextmenu=pins::pool_context_pin
+            on:mouseover=on_over
+            on:mouseleave=on_leave
+            on:keydown=on_keydown
+        >
+            <div style="display:contents" node_ref=top_ref></div>
+            <input
+                class="bg-pool-search"
+                type="search"
+                hidden=move || !show_search()
+                placeholder=ctx.tr.t("bg.pool.search")
+                aria-label=ctx.tr.t("bg.pool.search")
+                prop:value=move || st.pool_query.get()
+                on:input=move |event| st.pool_query.set(event_target_value(&event))
+            />
+            <div style="display:contents" node_ref=rows_ref></div>
         </div>
     }
+    .into_any()
 }
 
 #[cfg(test)]
@@ -583,7 +901,6 @@ mod tests {
         }
     }
 
-    /// 已选种族不在当前宿主种族列表时判为失效，供筛选状态回落全部；仍在时保持，`ALL` / 空值不算失效。
     #[test]
     fn stale_race_falls_back() {
         let races = [chip("BEAST"), chip("DEMON")];
@@ -594,7 +911,6 @@ mod tests {
         assert!(!race_is_stale(Some(""), &races));
     }
 
-    /// 等级手风琴：筛完为空的档不出；头上的只数是筛选后的只数；行按池序。
     #[test]
     fn tiers_follow_the_race_filter() {
         let p = pool();
@@ -619,7 +935,6 @@ mod tests {
         assert!(tier_card_ids(None, 0, &all).is_empty());
     }
 
-    /// 置顶行挂 `.pinned`，图钉按下态只看随从本身；余量已知时才显示「余 n」。
     #[test]
     fn row_flags_and_left_text() {
         let vm = BgPoolPanelVM {
@@ -650,7 +965,6 @@ mod tests {
         assert_eq!(find_minion(Some(&p), 1, "BG_NONE"), None);
     }
 
-    /// `overlay.bgPoolLeft`：`{k}` 总份数、`{seen}` 我方占用（缺省 0）、`{n}` 剩余；份数未知时空串。
     #[test]
     fn pool_left_formats_copies_seen_and_remaining() {
         let with =

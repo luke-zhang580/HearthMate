@@ -16,7 +16,7 @@ use web_sys::Element;
 
 use super::ctx::OverlayCtx;
 use crate::bridge::document;
-use crate::components::card_details::fetch_details;
+use crate::components::card_details::{fetch_details, peek_cached_details};
 
 /// 协同高亮与悬浮层行 DOM 契约的共享 `data-*` 属性与选择器常量（UI-03）。
 pub(super) mod attrs {
@@ -32,11 +32,11 @@ pub(super) mod attrs {
     pub(crate) const DECK_GAINED: &str = "data-deck-gained";
     pub(crate) const HAND_POSITION: &str = "data-hand-position";
     pub(crate) const SYNERGY_SCHOOL: &str = "data-synergy-school";
+    pub(crate) const SYNERGY_CHANNEL: &str = "data-synergy-channel";
 
     pub(crate) const SYNERGY_ROW_SEL: &str =
         "[data-card-id], [data-possible-pool='1'], [data-opp-hand='1'][data-entity-id]";
     pub(crate) const CARD_SIDE_SEL: &str = "[data-card-side]";
-    pub(crate) const EFFECT_ROW_SEL: &str = ".effects-block [data-card-id][data-entity-id]";
 }
 
 /// 协同高亮 class。
@@ -60,23 +60,38 @@ fn pool_ids(pool: &[PossibleCardVM]) -> impl Iterator<Item = &str> {
 
 /// 衍生物、母卡和非生成关联的卡号键。悬停来源由实体单独匹配。
 fn synergy_key_set(card_id: &str, det: &CardDetailVM) -> HashSet<String> {
-    if det
+    let scoped_only = det
         .highlight
         .as_ref()
-        .is_some_and(|highlight| highlight.scoped_only)
-    {
-        return HashSet::new();
-    }
+        .is_some_and(|highlight| highlight.scoped_only);
+    let suppress_drawpool = det.suppress_drawpool_synergy;
     let dynamic = det
         .dynamic
         .iter()
-        .filter(|_| det.dynamic_parts.is_none())
-        .chain(det.dynamic_parts.iter().flatten().map(|p| &p.dynamic))
-        .filter(|d| d.kind != DynamicRelatedKind::Genpool);
+        .filter(|_| !scoped_only && det.dynamic_parts.is_none())
+        .filter(|d| {
+            d.kind != DynamicRelatedKind::Genpool
+                && !(suppress_drawpool && d.kind == DynamicRelatedKind::Drawpool)
+        })
+        .chain(
+            det.dynamic_parts
+                .iter()
+                .flatten()
+                .filter(|p| {
+                    p.dynamic.kind != DynamicRelatedKind::Genpool
+                        && !(p.suppress_drawpool_synergy
+                            && matches!(
+                                p.dynamic.kind,
+                                DynamicRelatedKind::Drawpool | DynamicRelatedKind::Affected
+                            ))
+                })
+                .map(|p| &p.dynamic),
+        );
     det.related
         .iter()
         .map(|c| c.card_id.as_str())
         .chain(det.parents.iter().map(|c| c.card_id.as_str()))
+        .filter(|_| !scoped_only)
         .chain(dynamic.flat_map(|d| {
             d.cards
                 .iter()
@@ -156,6 +171,14 @@ struct SynergyKeys {
     query_side: Option<MatchSide>,
 }
 
+impl SynergyKeys {
+    fn is_empty(&self) -> bool {
+        self.dynamic.is_empty()
+            && self.highlights.is_empty()
+            && self.secondary_highlights.is_empty()
+    }
+}
+
 fn synergy_keys(card_id: &str, det: &CardDetailVM) -> SynergyKeys {
     let generated = generation_pool_targets(det);
     let (secondary, primary): (Vec<_>, Vec<_>) = det
@@ -198,7 +221,7 @@ fn deck_target_zone(
     if gained == Some("1") {
         return Some(HighlightTargetZone::AddedDeck);
     }
-    matches!(known, Some("top" | "bottom" | "other")).then_some(HighlightTargetZone::Deck)
+    matches!(known, Some("top" | "bottom")).then_some(HighlightTargetZone::Deck)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -269,6 +292,36 @@ fn pool_contains(pool: &[PossibleCardVM], hover_key: &str) -> bool {
     pool_ids(pool).any(|id| strip_set_prefix(id) == hover_key)
 }
 
+/// 检查当前对手候选池行是否包含被悬停卡，避免无协同关系时清掉外部或已钉住的协同描边。
+fn has_pool_match(ctx: OverlayCtx, card_id: &str) -> bool {
+    let hover_key = strip_set_prefix(card_id);
+    if hover_key.is_empty() {
+        return false;
+    }
+    let Some(list) = document().and_then(|d| d.query_selector_all(attrs::SYNERGY_ROW_SEL).ok())
+    else {
+        return false;
+    };
+    ctx.state
+        .try_with_untracked(|state| {
+            let state = state.as_ref()?;
+            Some((0..list.length()).any(|i| {
+                let Some(el) = list.item(i).and_then(|n| n.dyn_into::<Element>().ok()) else {
+                    return false;
+                };
+                el.get_attribute(attrs::POSSIBLE_POOL).as_deref() == Some("1")
+                    && super::opp::anchor_pool(
+                        &state.opp,
+                        el.get_attribute(attrs::ENTITY_ID).as_deref(),
+                        el.get_attribute(attrs::CARD_ID).as_deref(),
+                    )
+                    .is_some_and(|pool| pool_contains(pool, hover_key))
+            }))
+        })
+        .flatten()
+        .unwrap_or(false)
+}
+
 /// 按当前来源实体与候选键标记联动描边。`toggle` 写同值不产生 DOM 变更，
 /// 所以每帧重涂只改真变了的行。
 fn apply_synergy_keys(ctx: OverlayCtx, hover: &MemoryHover, keys: &SynergyKeys) {
@@ -312,7 +365,7 @@ fn apply_synergy_keys(ctx: OverlayCtx, hover: &MemoryHover, keys: &SynergyKeys) 
         } else {
             (None, None, false)
         };
-        // An anonymous row can carry its creator's artwork as a tooltip anchor.
+        // 匿名行可将创建者卡图作为悬停锚点，不能视作该行自身的已知卡号。
         let card_id = if opp_hand { opponent_card } else { anchor_id };
         let card_key = card_id
             .as_deref()
@@ -380,15 +433,26 @@ fn apply_synergy_keys(ctx: OverlayCtx, hover: &MemoryHover, keys: &SynergyKeys) 
             matching_highlight(&candidate, &keys.secondary_highlights)
         };
         let secondary = !primary && !src && (pool_match || secondary_hit.is_some());
-        let school = primary_hit
-            .or(secondary_hit)
-            .and_then(|hit| hit.spell_school.as_deref());
+        let hit = primary_hit.or(secondary_hit);
+        let school = hit.and_then(|h| h.spell_school.as_deref());
         if let Some(school) = school {
             if el.get_attribute(attrs::SYNERGY_SCHOOL).as_deref() != Some(school) {
                 let _ = el.set_attribute(attrs::SYNERGY_SCHOOL, school);
             }
         } else if el.has_attribute(attrs::SYNERGY_SCHOOL) {
             let _ = el.remove_attribute(attrs::SYNERGY_SCHOOL);
+        }
+        let channel = hit
+            .filter(|_| school.is_none())
+            .and_then(|h| h.channel)
+            .filter(|c| (1..=5).contains(c));
+        if let Some(ch) = channel {
+            let ch_s = ch.to_string();
+            if el.get_attribute(attrs::SYNERGY_CHANNEL).as_deref() != Some(ch_s.as_str()) {
+                let _ = el.set_attribute(attrs::SYNERGY_CHANNEL, &ch_s);
+            }
+        } else if el.has_attribute(attrs::SYNERGY_CHANNEL) {
+            let _ = el.remove_attribute(attrs::SYNERGY_CHANNEL);
         }
         let linked = primary || secondary;
         let classes = el.class_list();
@@ -413,6 +477,7 @@ fn clear_synergy() {
             let _removed = classes.remove_2(SYNERGY, SYNERGY_SRC);
             let _removed_secondary = classes.remove_1(SYNERGY_SECONDARY);
             let _ = el.remove_attribute(attrs::SYNERGY_SCHOOL);
+            let _ = el.remove_attribute(attrs::SYNERGY_CHANNEL);
         }
     }
 }
@@ -420,7 +485,9 @@ fn clear_synergy() {
 /// 本窗口的内存悬停高亮缓存（单飞合并 + 失败指数退避，见 UI-01 / UI-02 / RV-11）。
 #[derive(Default)]
 struct HoverState {
-    effect_row: Option<MemoryHover>,
+    ui_hover: Option<(MemoryHover, SynergyKeys)>,
+    /// 局内内存悬停对手已知手牌的协同键（独立于 `ui_hover`，绝不阻塞 `repaint()` 轮询内存悬停状态）。
+    mem_opp_hover: Option<(MemoryHover, SynergyKeys)>,
     /// 内存读卡悬停：当前卡与键集合
     mem_hover: Option<MemoryHover>,
     mem_keys: Option<SynergyKeys>,
@@ -440,6 +507,35 @@ struct HoverState {
 }
 
 impl HoverState {
+    fn set_ui_hover(&mut self, next: Option<(MemoryHover, SynergyKeys)>) -> bool {
+        if next.is_some() {
+            self.mem_opp_hover = None;
+        }
+        let had = self.ui_hover.is_some();
+        self.ui_hover = next;
+        had
+    }
+
+    fn set_mem_opp_hover(&mut self, next: Option<(MemoryHover, SynergyKeys)>) -> bool {
+        let had = self.mem_opp_hover.is_some();
+        self.mem_opp_hover = next;
+        had
+    }
+
+    fn promote_mem_opp_to_ui(&mut self) -> bool {
+        if let Some(entry) = self.mem_opp_hover.take() {
+            self.ui_hover = Some(entry);
+            true
+        } else {
+            false
+        }
+    }
+
+    #[cfg(test)]
+    fn blocks_memory_repaint(&self) -> bool {
+        self.ui_hover.is_some()
+    }
+
     /// 记录悬停目标变更（含 `cards_revision` 变更）：清空旧缓存与负缓存；在途请求保持单飞并记脏。
     fn set_hover(&mut self, hover: Option<MemoryHover>) -> bool {
         if self.mem_hover == hover {
@@ -560,89 +656,128 @@ fn mem_hover_card(ctx: OverlayCtx) -> Option<MemoryHover> {
         .flatten()
 }
 
-fn active_hover_card(ctx: OverlayCtx) -> Option<MemoryHover> {
-    let effect = HOVER.with_borrow(|state| state.effect_row.clone());
-    if let Some(mut hover) = effect {
-        let live_revision = ctx.state.with_untracked(|state| {
-            let state = state.as_ref()?;
-            let query = hover.context.as_ref()?;
-            if state.game.match_started_at != Some(query.match_started_at) {
-                return None;
-            }
-            let effects = state.effects.as_ref()?;
-            let rows = match query.side {
-                MatchSide::Me => &effects.mine,
-                MatchSide::Opp => &effects.opp,
+pub(super) fn apply_ui_hover(
+    ctx: OverlayCtx,
+    active: Option<(&str, Option<CardQueryContext>, &CardDetailVM)>,
+) {
+    if let Some((card_id, context, det)) = active {
+        let keys = synergy_keys(card_id, det);
+        if !keys.is_empty() || has_pool_match(ctx, card_id) {
+            let hover = MemoryHover {
+                cards_revision: 0,
+                card_id: card_id.to_owned(),
+                context,
+                anchor: None,
             };
-            rows.iter()
-                .any(|row| row.entity_id == query.entity_id && row.card_id == hover.card_id)
-                .then_some(state.cards_db.revision)
-        });
-        if let Some(revision) = live_revision {
-            hover.cards_revision = revision;
-            return Some(hover);
+            clear_synergy();
+            apply_synergy_keys(ctx, &hover, &keys);
+            HOVER.with_borrow_mut(|z| {
+                let _ = z.set_ui_hover(Some((hover, keys)));
+            });
+            return;
         }
-        HOVER.with_borrow_mut(|state| state.effect_row = None);
     }
-    mem_hover_card(ctx)
-}
-
-pub(super) fn hover_effect_row(ctx: OverlayCtx, node: Option<&Element>) {
-    let effect = node.and_then(|node| {
-        let row = node.closest(attrs::EFFECT_ROW_SEL).ok()??;
-        let side = match row
-            .closest(attrs::CARD_SIDE_SEL)
-            .ok()??
-            .get_attribute(attrs::CARD_SIDE)?
-            .as_str()
-        {
-            "me" => MatchSide::Me,
-            "opp" => MatchSide::Opp,
-            _ => return None,
-        };
-        let rect = row.get_bounding_client_rect();
-        let root = document()?.document_element()?;
-        let (width, height) = (root.client_width(), root.client_height());
-        if width <= 0 || height <= 0 || rect.width() <= 0.0 || rect.height() <= 0.0 {
-            return None;
-        }
-        Some(MemoryHover {
-            cards_revision: 0,
-            card_id: row.get_attribute(attrs::CARD_ID)?,
-            context: Some(CardQueryContext {
-                side,
-                entity_id: Some(row.get_attribute(attrs::ENTITY_ID)?.parse().ok()?),
-                match_started_at: ctx
-                    .frame
-                    .game
-                    .with_untracked(|g| g.as_ref()?.match_started_at)?,
-            }),
-            anchor: Some([
-                (rect.x() + rect.width() / 2.0) / f64::from(width),
-                (rect.y() + rect.height() / 2.0) / f64::from(height),
-            ]),
-        })
-    });
-    let changed = HOVER.with_borrow_mut(|state| {
-        if state.effect_row == effect {
-            return false;
-        }
-        state.effect_row = effect;
-        true
-    });
-    if changed {
+    let had = HOVER.with_borrow_mut(|z| z.set_ui_hover(None));
+    if had {
+        clear_synergy();
         repaint(ctx);
     }
+}
+
+/// 局内内存悬停对手已知手牌时绘制协同高亮：绝不写入 `ui_hover`，避免锁死 `repaint()` 对内存悬停离开的轮询。
+pub(super) fn apply_mem_opp_hover(
+    ctx: OverlayCtx,
+    active: Option<(&str, Option<CardQueryContext>, &CardDetailVM)>,
+) {
+    if let Some((card_id, context, det)) = active {
+        let keys = synergy_keys(card_id, det);
+        if !keys.is_empty() || has_pool_match(ctx, card_id) {
+            let hover = MemoryHover {
+                cards_revision: 0,
+                card_id: card_id.to_owned(),
+                context,
+                anchor: None,
+            };
+            clear_synergy();
+            apply_synergy_keys(ctx, &hover, &keys);
+            HOVER.with_borrow_mut(|z| {
+                let _ = z.set_mem_opp_hover(Some((hover, keys)));
+            });
+            return;
+        }
+    }
+    clear_mem_opp_hover();
+}
+
+pub(super) fn clear_mem_opp_hover() {
+    let had = HOVER.with_borrow_mut(|z| z.set_mem_opp_hover(None));
+    if had {
+        clear_synergy();
+    }
+}
+
+/// 从局内内存悬停对手手牌无缝滑入同一实体的悬浮层 UI（`.ohm-chip` / `#opp-panel`）时，将内存协同键平滑交接给 `ui_hover`。
+pub(super) fn promote_mem_opp_hover_to_ui() {
+    HOVER.with_borrow_mut(|z| {
+        let _ = z.promote_mem_opp_to_ui();
+    });
+}
+
+/// 局内内存读卡悬停对手手牌实体（含暗牌与明牌，通过 `opp.hand` 的 `entity_id` 精确识别）。
+fn mem_hover_opp_hand(ctx: OverlayCtx) -> Option<(i64, String, i64, Option<[f64; 2]>)> {
+    ctx.state
+        .try_with_untracked(|s| {
+            let s = s.as_ref()?;
+            let mem = s.hs.mem_reader.as_ref()?;
+            let q = mem.hover_context.as_ref()?;
+            if q.side != hm_contract::types::MatchSide::Opp {
+                return None;
+            }
+            let eid = q.entity_id?;
+            let in_hand = s.opp.hand.iter().any(|c| c.entity_id == eid);
+            if !in_hand {
+                return None;
+            }
+            let cid = mem.hover_card_id.clone().unwrap_or_default();
+            Some((eid, cid, q.match_started_at, mem.hover_anchor))
+        })
+        .flatten()
 }
 
 /// 同一张牌按缓存键重涂；换了牌先摘旧高亮、
 /// 取详情后再涂，来源描边只匹配当前实体。
 pub(super) fn repaint(ctx: OverlayCtx) {
-    let hover = active_hover_card(ctx);
+    let has_ui = HOVER.with_borrow(|z| {
+        if let Some((hover, keys)) = &z.ui_hover {
+            apply_synergy_keys(ctx, hover, keys);
+            return true;
+        }
+        false
+    });
+    if has_ui {
+        return;
+    }
+    let opp_hand_hover = mem_hover_opp_hand(ctx);
+    pool_tooltip::hover_opp_hand_from_memory(opp_hand_hover.clone());
+    if opp_hand_hover.is_some() {
+        let changed = HOVER.with_borrow_mut(|z| z.set_hover(None));
+        if changed {
+            clear_synergy();
+            pool_tooltip::native(None, None, None);
+        }
+        HOVER.with_borrow(|z| {
+            if let Some((hover, keys)) = &z.mem_opp_hover {
+                apply_synergy_keys(ctx, hover, keys);
+            }
+        });
+        return;
+    }
+    clear_mem_opp_hover();
+    let hover = mem_hover_card(ctx);
     let changed = HOVER.with_borrow_mut(|z| z.set_hover(hover.clone()));
     if changed {
         clear_synergy();
-        pool_tooltip::native(None, None);
+        pool_tooltip::native(None, None, None);
     }
     let Some(hover) = hover else { return };
     let cached = HOVER.with_borrow(|z| z.mem_keys.is_some());
@@ -654,20 +789,58 @@ pub(super) fn repaint(ctx: OverlayCtx) {
         });
         return;
     }
+    let revision = ctx
+        .state
+        .try_with_untracked(|s| {
+            s.as_ref().map_or((None, 0), |s| {
+                (
+                    s.overlay.as_ref().and_then(|vm| vm.power_revision),
+                    s.cards_db.revision,
+                )
+            })
+        })
+        .unwrap_or((None, 0));
+    if let Some(det) =
+        peek_cached_details(revision, &hover.card_id, 0, hover.context.as_ref(), false)
+    {
+        let keys = synergy_keys(&hover.card_id, &det);
+        if HOVER.with_borrow(|z| z.ui_hover.is_none()) {
+            apply_synergy_keys(ctx, &hover, &keys);
+            let eid = hover.context.as_ref().and_then(|c| c.entity_id);
+            pool_tooltip::native(Some(&det), hover.anchor, Some((&hover.card_id, eid)));
+        }
+        HOVER.with_borrow_mut(|z| {
+            z.failed_hover = None;
+            z.fail_count = 0;
+            z.retry_after_ms = 0.0;
+            z.mem_keys = Some(keys);
+        });
+        return;
+    }
     let now_ms = js_sys::Date::now();
     let Some(generation) = HOVER.with_borrow_mut(|z| z.begin_fetch(&hover, now_ms)) else {
         return;
     };
     leptos::task::spawn_local(async move {
-        let det = fetch_details(hover.card_id.clone(), 0, hover.context.clone(), false).await;
+        let det = fetch_details(
+            revision,
+            hover.card_id.clone(),
+            0,
+            hover.context.clone(),
+            false,
+        )
+        .await;
         let done_ms = js_sys::Date::now();
         let (apply, followup) =
             HOVER.with_borrow_mut(|z| z.finish_fetch(generation, &hover, det.is_some(), done_ms));
-        if apply && active_hover_card(ctx).as_ref() == Some(&hover) {
+        if apply && mem_hover_card(ctx).as_ref() == Some(&hover) {
             if let Some(det) = det {
                 let keys = synergy_keys(&hover.card_id, &det);
-                apply_synergy_keys(ctx, &hover, &keys);
-                pool_tooltip::native(Some(&det), hover.anchor);
+                if HOVER.with_borrow(|z| z.ui_hover.is_none()) {
+                    apply_synergy_keys(ctx, &hover, &keys);
+                    let eid = hover.context.as_ref().and_then(|c| c.entity_id);
+                    pool_tooltip::native(Some(&det), hover.anchor, Some((&hover.card_id, eid)));
+                }
                 HOVER.with_borrow_mut(|z| z.mem_keys = Some(keys));
             }
         }
@@ -920,6 +1093,7 @@ mod tests {
                 cards: vec![lite("EX1_259")],
                 targets: vec![HighlightTargetVM {
                     spell_school: None,
+                    channel: None,
                     known_deck_only: false,
                     side: hm_contract::types::MatchSide::Me,
                     hand_position: None,
@@ -1043,6 +1217,7 @@ mod tests {
                     .into_iter()
                     .map(|zone| HighlightTargetVM {
                         spell_school: None,
+                        channel: None,
                         known_deck_only: false,
                         side: hm_contract::types::MatchSide::Me,
                         hand_position: None,
@@ -1087,7 +1262,7 @@ mod tests {
             deck_target_zone(None, Some("1"), None, false),
             Some(HighlightTargetZone::AddedDeck)
         );
-        for known in ["top", "bottom", "other"] {
+        for known in ["top", "bottom"] {
             assert_eq!(
                 deck_target_zone(None, None, Some(known), false),
                 Some(HighlightTargetZone::Deck)
@@ -1277,6 +1452,360 @@ mod tests {
         assert_eq!(
             source_identity(&with_ctx, &keys),
             SourceMatch::Entity("me", 42)
+        );
+    }
+
+    #[test]
+    fn explicit_highlight_prevents_unscoped_drawpool_leak_into_dynamic_keys() {
+        use hm_contract::types::{
+            CardLiteVM, DynamicRelatedBranchVM, DynamicRelatedVM, HighlightTargetVM, HighlightVM,
+        };
+        let card = |id: &str| CardLiteVM {
+            card_id: id.into(),
+            name: id.into(),
+            cost: 1,
+            ..CardLiteVM::default()
+        };
+        let det = CardDetailVM {
+            query_side: Some(MatchSide::Me),
+            suppress_drawpool_synergy: true,
+            highlight: Some(HighlightVM {
+                scoped_only: false,
+                targets: vec![
+                    HighlightTargetVM {
+                        side: MatchSide::Me,
+                        card_id: "SPELL_OK".into(),
+                        zone: HighlightTargetZone::Deck,
+                        secondary: false,
+                        ..HighlightTargetVM::default()
+                    },
+                    HighlightTargetVM {
+                        side: MatchSide::Me,
+                        card_id: "BRANCH_SEC".into(),
+                        zone: HighlightTargetZone::Deck,
+                        secondary: true,
+                        ..HighlightTargetVM::default()
+                    },
+                ],
+                ..HighlightVM::default()
+            }),
+            dynamic: Some(DynamicRelatedVM {
+                kind: DynamicRelatedKind::Drawpool,
+                cards: vec![card("SPELL_OK"), card("EXCLUDED_MINION")],
+                branches: Some(vec![DynamicRelatedBranchVM {
+                    label: "pop.related".into(),
+                    cards: vec![card("BRANCH_SEC")],
+                    ..DynamicRelatedBranchVM::default()
+                }]),
+                ..DynamicRelatedVM::default()
+            }),
+            ..CardDetailVM::default()
+        };
+        let keys = synergy_keys("TUTOR_SRC", &det);
+        assert!(
+            !keys.dynamic.contains("EXCLUDED_MINION"),
+            "带显式高亮规则时 Drawpool 绝不得灌入无区域限定的 keys.dynamic 误亮被排除随从"
+        );
+        assert!(
+            !keys.dynamic.contains("BRANCH_SEC"),
+            "多分支次要高亮不得被 Drawpool 提升为主亮"
+        );
+        assert_eq!(keys.highlights.len(), 1);
+        assert_eq!(keys.highlights[0].card_id, "SPELL_OK");
+        assert_eq!(keys.secondary_highlights.len(), 1);
+        assert_eq!(keys.secondary_highlights[0].card_id, "BRANCH_SEC");
+    }
+
+    #[test]
+    fn zero_match_explicit_forward_rule_still_suppresses_drawpool_and_pure_drawpool_keeps_synergy_under_reverse_hand(
+    ) {
+        use hm_contract::types::{CardLiteVM, DynamicRelatedVM, HighlightTargetVM, HighlightVM};
+        let card = |id: &str| CardLiteVM {
+            card_id: id.into(),
+            name: id.into(),
+            cost: 2,
+            ..CardLiteVM::default()
+        };
+        // A: BE_270 牌库 0 命中（highlight == None），但后端置 suppress_drawpool_synergy = true，绝不把排除随从灌进 keys.dynamic
+        let be270_zero = CardDetailVM {
+            query_side: Some(MatchSide::Me),
+            highlight: None,
+            suppress_drawpool_synergy: true,
+            dynamic: Some(DynamicRelatedVM {
+                kind: DynamicRelatedKind::Drawpool,
+                cards: vec![card("CS2_182")],
+                ..DynamicRelatedVM::default()
+            }),
+            ..CardDetailVM::default()
+        };
+        let keys_zero = synergy_keys("BE_270", &be270_zero);
+        assert!(
+            !keys_zero.dynamic.contains("CS2_182"),
+            "0 命中显式正向规则绝不得把 Drawpool 排除随从灌入无区域 keys.dynamic"
+        );
+
+        // B: 纯 drawPool 抽牌器（无 highlights.json 正向规则，suppress_drawpool_synergy == false），
+        // 即便命中 reverseHand 使 highlight == Some(...)，仍保留自身 Drawpool 协同高亮。
+        let pure_tutor = CardDetailVM {
+            query_side: Some(MatchSide::Me),
+            suppress_drawpool_synergy: false,
+            highlight: Some(HighlightVM {
+                scoped_only: false,
+                targets: vec![HighlightTargetVM {
+                    side: MatchSide::Me,
+                    card_id: "REVERSE_HAND_CARD".into(),
+                    zone: HighlightTargetZone::Hand,
+                    ..HighlightTargetVM::default()
+                }],
+                ..HighlightVM::default()
+            }),
+            dynamic: Some(DynamicRelatedVM {
+                kind: DynamicRelatedKind::Drawpool,
+                cards: vec![card("TUTOR_TARGET_1"), card("TUTOR_TARGET_2")],
+                ..DynamicRelatedVM::default()
+            }),
+            ..CardDetailVM::default()
+        };
+        let keys_tutor = synergy_keys("BE_208", &pure_tutor);
+        assert!(
+            keys_tutor.dynamic.contains("TUTOR_TARGET_1")
+                && keys_tutor.dynamic.contains("TUTOR_TARGET_2"),
+            "纯 drawPool 抽牌器叠加 reverseHand 仍必须高亮全部目标牌：{:?}",
+            keys_tutor.dynamic
+        );
+        assert_eq!(keys_tutor.highlights.len(), 1);
+        assert_eq!(keys_tutor.highlights[0].card_id, "REVERSE_HAND_CARD");
+    }
+
+    #[test]
+    fn mixed_assembled_dynamic_parts_gate_drawpool_synergy_per_part() {
+        use hm_contract::types::{CardDynamicPartVM, CardLiteVM, DynamicRelatedVM};
+        let card = |id: &str| CardLiteVM {
+            card_id: id.into(),
+            name: id.into(),
+            cost: 2,
+            ..CardLiteVM::default()
+        };
+        // 混合拼装牌：半边 1（如 BE_270）有显式高亮规则 -> suppress_drawpool_synergy=true；
+        // 半边 2（如 BT_014）为纯 drawPool 抽牌器 -> suppress_drawpool_synergy=false。
+        // 即使顶层 det.suppress_drawpool_synergy = true，也只能抑制半边 1，绝不得抹掉半边 2 的 Drawpool 协同高亮。
+        let det = CardDetailVM {
+            query_side: Some(MatchSide::Me),
+            suppress_drawpool_synergy: true,
+            dynamic_parts: Some(vec![
+                CardDynamicPartVM {
+                    source: card("BE_270"),
+                    half: 1,
+                    label: ["First".into(), "上半".into()],
+                    suppress_drawpool_synergy: true,
+                    dynamic: DynamicRelatedVM {
+                        kind: DynamicRelatedKind::Drawpool,
+                        cards: vec![card("EXCLUDED_MINION")],
+                        ..DynamicRelatedVM::default()
+                    },
+                },
+                CardDynamicPartVM {
+                    source: card("BT_014"),
+                    half: 2,
+                    label: ["Second".into(), "下半".into()],
+                    suppress_drawpool_synergy: false,
+                    dynamic: DynamicRelatedVM {
+                        kind: DynamicRelatedKind::Drawpool,
+                        cards: vec![card("TUTOR_SPELL")],
+                        ..DynamicRelatedVM::default()
+                    },
+                },
+            ]),
+            ..CardDetailVM::default()
+        };
+        let keys = synergy_keys("ASSEMBLED_CARRIER", &det);
+        assert!(
+            !keys.dynamic.contains("EXCLUDED_MINION"),
+            "半边 1 标记 suppress_drawpool_synergy=true 时其 Drawpool 排除牌不得灌入 keys.dynamic"
+        );
+        assert!(
+            keys.dynamic.contains("TUTOR_SPELL"),
+            "半边 2 为纯 drawPool（suppress_drawpool_synergy=false）时必须保留协同高亮：{:?}",
+            keys.dynamic
+        );
+    }
+
+    #[test]
+    fn mem_opp_hover_never_blocks_memory_repaint_and_promotes_cleanly_to_ui() {
+        let mut st = HoverState::default();
+        let opp_known = hover_item("CS2_029", 1);
+        let make_keys = || SynergyKeys {
+            dynamic: ["TARGET_A".to_owned()].into_iter().collect(),
+            ..SynergyKeys::default()
+        };
+
+        // R16-D25-01：局内内存悬停对手已知手牌不得写入 ui_hover，绝不能阻塞 repaint() 轮询离开事件。
+        assert!(!st.set_mem_opp_hover(Some((opp_known.clone(), make_keys()))));
+        assert!(
+            !st.blocks_memory_repaint(),
+            "mem_opp_hover 绝不得阻塞 repaint() 轮询 mem_hover_opp_hand / mem_hover_card"
+        );
+        assert!(st.ui_hover.is_none());
+        assert!(st.mem_opp_hover.is_some());
+
+        // 鼠标离开对手手牌：清空 mem_opp_hover 后无任何残留阻塞。
+        assert!(st.set_mem_opp_hover(None));
+        assert!(!st.blocks_memory_repaint());
+        assert!(st.mem_opp_hover.is_none());
+
+        // 若从局内悬停无缝滑入同实体的 .ohm-chip：平滑交接给 ui_hover，离开 UI 后解除阻塞。
+        let _ = st.set_mem_opp_hover(Some((opp_known, make_keys())));
+        assert!(st.promote_mem_opp_to_ui());
+        assert!(st.blocks_memory_repaint());
+        assert!(st.mem_opp_hover.is_none());
+        assert!(st.set_ui_hover(None));
+        assert!(!st.blocks_memory_repaint());
+    }
+
+    #[test]
+    fn scoped_only_assembled_half1_still_preserves_unsuppressed_half2_drawpool_and_affected() {
+        use hm_contract::types::{
+            CardDynamicPartVM, CardLiteVM, DynamicRelatedVM, HighlightTargetVM, HighlightVM,
+        };
+        let card = |id: &str| CardLiteVM {
+            card_id: id.into(),
+            name: id.into(),
+            cost: 2,
+            ..CardLiteVM::default()
+        };
+        // R16-D2-01：前半段为 scoped_only（如 FIR_955 / EDR_457）而活跃后半段为纯 Drawpool（BT_014）或 Affected 时，
+        // synergy_key_set 跳过静态 related/parents 与顶层 dynamic，但仍保留未抑制的 dynamic_parts 协同高亮。
+        let det = CardDetailVM {
+            query_side: Some(MatchSide::Me),
+            related: vec![card("STATIC_RELATED")],
+            parents: vec![card("STATIC_PARENT")],
+            highlight: Some(HighlightVM {
+                scoped_only: true,
+                targets: vec![HighlightTargetVM {
+                    side: MatchSide::Me,
+                    card_id: "DRAGON_IN_HAND".into(),
+                    zone: HighlightTargetZone::Hand,
+                    ..HighlightTargetVM::default()
+                }],
+                ..HighlightVM::default()
+            }),
+            dynamic: Some(DynamicRelatedVM {
+                kind: DynamicRelatedKind::Affected,
+                cards: vec![card("TOP_LEVEL_SKIPPED")],
+                ..DynamicRelatedVM::default()
+            }),
+            dynamic_parts: Some(vec![
+                CardDynamicPartVM {
+                    source: card("BT_014"),
+                    half: 2,
+                    label: ["Second".into(), "下半".into()],
+                    suppress_drawpool_synergy: false,
+                    dynamic: DynamicRelatedVM {
+                        kind: DynamicRelatedKind::Drawpool,
+                        cards: vec![card("DECK_SPELL_HIT")],
+                        ..DynamicRelatedVM::default()
+                    },
+                },
+                CardDynamicPartVM {
+                    source: card("BE_008"),
+                    half: 2,
+                    label: ["Second".into(), "下半".into()],
+                    suppress_drawpool_synergy: false,
+                    dynamic: DynamicRelatedVM {
+                        kind: DynamicRelatedKind::Affected,
+                        cards: vec![card("AFFECTED_MINION_HIT")],
+                        ..DynamicRelatedVM::default()
+                    },
+                },
+                CardDynamicPartVM {
+                    source: card("TIME_037"),
+                    half: 2,
+                    label: ["Second".into(), "下半".into()],
+                    suppress_drawpool_synergy: true,
+                    dynamic: DynamicRelatedVM {
+                        kind: DynamicRelatedKind::Affected,
+                        cards: vec![card("SUPPRESSED_TIME_037_HAND_MINION")],
+                        ..DynamicRelatedVM::default()
+                    },
+                },
+                CardDynamicPartVM {
+                    source: card("BE_270"),
+                    half: 1,
+                    label: ["First".into(), "上半".into()],
+                    suppress_drawpool_synergy: true,
+                    dynamic: DynamicRelatedVM {
+                        kind: DynamicRelatedKind::Drawpool,
+                        cards: vec![card("SUPPRESSED_DRAWPOOL")],
+                        ..DynamicRelatedVM::default()
+                    },
+                },
+                CardDynamicPartVM {
+                    source: card("GEN_HALF"),
+                    half: 2,
+                    label: ["Second".into(), "下半".into()],
+                    suppress_drawpool_synergy: false,
+                    dynamic: DynamicRelatedVM {
+                        kind: DynamicRelatedKind::Genpool,
+                        cards: vec![card("GENPOOL_NEVER_SYNERGY")],
+                        ..DynamicRelatedVM::default()
+                    },
+                },
+            ]),
+            ..CardDetailVM::default()
+        };
+        let keys = synergy_keys("FIR_955", &det);
+        assert!(keys.dynamic.contains("DECK_SPELL_HIT"));
+        assert!(keys.dynamic.contains("AFFECTED_MINION_HIT"));
+        assert!(
+            !keys.dynamic.contains("SUPPRESSED_TIME_037_HAND_MINION"),
+            "TIME_037/FIR_952 标记 suppress_drawpool_synergy=true 时其 Affected 不得绕过 scoped_only/beforePlay 透出手牌随从"
+        );
+        assert!(!keys.dynamic.contains("STATIC_RELATED"));
+        assert!(!keys.dynamic.contains("STATIC_PARENT"));
+        assert!(!keys.dynamic.contains("TOP_LEVEL_SKIPPED"));
+        assert!(!keys.dynamic.contains("SUPPRESSED_DRAWPOOL"));
+        assert!(!keys.dynamic.contains("GENPOOL_NEVER_SYNERGY"));
+        assert_eq!(keys.highlights.len(), 1);
+        assert_eq!(keys.highlights[0].card_id, "DRAGON_IN_HAND");
+    }
+
+    #[test]
+    fn time_037_in_play_suppressed_affected_part_never_lights_hand_minions() {
+        use hm_contract::types::{CardDynamicPartVM, CardLiteVM, DynamicRelatedVM, HighlightVM};
+        let card = |id: &str| CardLiteVM {
+            card_id: id.into(),
+            name: id.into(),
+            cost: 3,
+            ..CardLiteVM::default()
+        };
+        // TIME_037 落场后 beforePlay 高亮不再命中（highlight.targets 为空且 scoped_only = true），
+        // 其半段 2 的 Affected 手牌随从池带 suppress_drawpool_synergy = true，绝不能把所有手牌随从误亮。
+        let det = CardDetailVM {
+            query_side: Some(MatchSide::Me),
+            suppress_drawpool_synergy: true,
+            highlight: Some(HighlightVM {
+                scoped_only: true,
+                targets: Vec::new(),
+                ..HighlightVM::default()
+            }),
+            dynamic_parts: Some(vec![CardDynamicPartVM {
+                source: card("TIME_037"),
+                half: 2,
+                label: ["Second".into(), "下半".into()],
+                suppress_drawpool_synergy: true,
+                dynamic: DynamicRelatedVM {
+                    kind: DynamicRelatedKind::Affected,
+                    cards: vec![card("HAND_MINION_IN_PLAY")],
+                    ..DynamicRelatedVM::default()
+                },
+            }]),
+            ..CardDetailVM::default()
+        };
+        let keys = synergy_keys("TIME_037", &det);
+        assert!(
+            keys.dynamic.is_empty() && keys.highlights.is_empty(),
+            "TIME_037 落场后不得透亮手牌随从：{:?}",
+            keys.dynamic
         );
     }
 }

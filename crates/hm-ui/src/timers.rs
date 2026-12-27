@@ -79,7 +79,7 @@ fn arm(method: &str, cb: &JsValue, ms: f64, repeat: bool) -> Result<Timer, JsVal
 
 /// 挂计时失败落一条带调用点的控制台告警（调用方不再各记一遍）。
 fn warn_failed(method: &str, at: &Location<'_>, err: &JsValue) {
-    leptos::logging::warn!("[hm-ui] {method} 失败（{at}）：{err:?}");
+    dev_warn!("[hm-ui] {method} 失败（{at}）：{err:?}");
 }
 
 /// `setTimeout(cb, delay)`，返回原样 id 的句柄（替代 leptos `set_timeout_with_handle`）；挂不上时在这里记日志（带调用点）

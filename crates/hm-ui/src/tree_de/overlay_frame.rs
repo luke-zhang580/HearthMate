@@ -17,14 +17,16 @@ use hm_contract::bg_panel::{
     BgSessionLineVM, BgSessionMetricVM, BgShopChipVM, BgShopMarkVM, BgSubChipVM, BgTribesVM,
 };
 use hm_contract::deck_panel::{
-    DeckPanelVM, MetaNotesVM, PanelAlertVM, SessionPillRowVM, SessionPillVM,
+    BoardStageSlotVM, BoardStageVM, DeckLiveCostVM, DeckPanelVM, DeckVsClassVM, MetaNotesVM,
+    MyOtherCardVM, PanelAlertVM, SessionPillRowVM, SessionPillVM,
 };
 use hm_contract::opp_panel::{
-    OppKvRowVM, OppPanelSectionsVM, OppPanelVM, OppSecretsVM, OppSubChipVM,
+    OppKvRowVM, OppPanelSectionsVM, OppPanelVM, OppSecretsVM, OppSubChipVM, SecretCandMetaVM,
 };
-use hm_contract::overlay::{OverlayPanelsVM, OverlaySoloVM, OverlayVM};
+use hm_contract::overlay::{OverlayHotkeyPayload, OverlayPanelsVM, OverlaySoloVM, OverlayVM};
 use hm_contract::overlay_stage::{
-    MulliganStageCardVM, MulliganStageVM, OppHandMarkerChipVM, OppHandMarkersVM,
+    MulliganDeckRowVM, MulliganFilterPillVM, MulliganStageCardVM, MulliganStageVM,
+    OppHandMarkerChipVM, OppHandMarkersVM,
 };
 use hm_contract::presentation::UiText;
 use hm_contract::types::{
@@ -38,19 +40,21 @@ use crate::overlay::{
     OvlDeck, OvlGame, OvlHs, OvlHsWindow, OvlMemReader, OvlOfferCard, OvlOpp, OvlRedraftCard,
     OvlSettings,
 };
-use crate::value_de::{invalid_type, seq_with, struct_readers, Fields};
+use crate::value_de::{expect_map, seq_with, struct_readers, Fields};
 
 /// 手写 `UiText` 树上解码，避免 4 KB serde `UiText::__Visitor` 在各面板解码器里反复展开。
 #[inline(never)]
-pub(super) fn ui_text(v: &Value) -> Result<UiText, Error> {
+pub(crate) fn ui_text(v: &Value) -> Result<UiText, Error> {
     let f = Fields::of(v, "UiText")?;
     let key = f.opt("key")?;
-    let vars = f.opt_with("vars", |val| match val {
-        Value::Object(map) => map
-            .iter()
-            .map(|(k, v)| Ok((k.clone(), ui_text(v)?)))
-            .collect::<Result<_, Error>>(),
-        other => Err(invalid_type(other, &"a map")),
+    let vars = f.opt_with("vars", |val| {
+        let map = expect_map(val)?;
+        let mut out = UiText::default().vars.unwrap_or_default();
+        out.reserve(map.len());
+        for (k, v) in map {
+            out.insert(k.clone(), ui_text(v)?);
+        }
+        Ok(out)
     })?;
     let plural = f.opt("plural")?;
     let fallback = f.opt_with("fallback", ui_text)?.map(Box::new);
@@ -154,6 +158,7 @@ struct_readers! {
         opt opp_panel: opp_panel,
         opt deck_panel: deck_panel,
         opt bg_panel: bg_panel,
+        skip counter_modes_raw,
     }
 
     fn overlay_anchor -> OverlayAnchor {
@@ -238,10 +243,21 @@ struct_readers! {
         req guess,
     }
 
+    fn secret_cand_meta -> SecretCandMetaVM {
+        req card_id,
+        opt card_class,
+        req slot_hits,
+        req narrowest_pool,
+    }
+
     fn opp_secrets -> OppSecretsVM {
         req title: ui_text,
         opt possible: ui_text,
+        opt filter_hint: ui_text,
+        req demo,
         req float_ready,
+        opt active_slots,
+        default cand_meta: |v| seq_with(v, secret_cand_meta),
     }
 
     fn cards_revision -> CardsRevision {
@@ -282,11 +298,55 @@ struct_readers! {
         opt guess_tip: opp_kv_rows,
     }
 
+    fn deck_vs_class -> DeckVsClassVM {
+        req opp_class,
+        req w,
+        req l,
+        req rate,
+    }
+
+    fn my_other_card -> MyOtherCardVM {
+        req card_id,
+        req name,
+        req cost,
+        opt rarity,
+        req count,
+        req tag: super::enums::my_other_tag,
+        opt into_name,
+        opt into_card_id,
+    }
+
+    fn deck_live_cost -> DeckLiveCostVM {
+        req card_id,
+        req cost,
+        req base_cost,
+    }
+
+    fn board_stage_slot -> BoardStageSlotVM {
+        req entity_id,
+        req card_id,
+        req zone_pos,
+        req order,
+        req global_index,
+        default_or has_deathrattle: bool::default,
+    }
+
+    fn board_stage -> BoardStageVM {
+        req my_slots,
+        req opp_slots,
+        default mine: |v| seq_with(v, board_stage_slot),
+        default opp: |v| seq_with(v, board_stage_slot),
+    }
+
     fn deck_panel -> DeckPanelVM {
         req alerts: panel_alerts,
         opt session: session_pill,
         opt think: ui_text,
         opt turn_no: ui_text,
+        opt vs_class: deck_vs_class,
+        default my_other: |v| seq_with(v, my_other_card),
+        default live_costs: |v| seq_with(v, deck_live_cost),
+        opt board_stage: board_stage,
     }
 
 }
@@ -542,18 +602,23 @@ fn bg_shop_marks(v: &Value) -> Result<Vec<BgShopMarkVM>, Error> {
 crate::slim_schema::slim_schema!(OvlGame, reader [fn game -> OvlGame]);
 
 struct_readers! {
+    pub(crate) fn overlay_hotkey_payload -> OverlayHotkeyPayload {
+        req action: super::enums::overlay_hotkey_action,
+        opt panel,
+    }
 
     fn overlay_vm -> OverlayVM {
-        req scene,
+        req scene: super::enums::overlay_scene,
         req match_key,
         req settling,
-        opt phase,
+        opt phase: super::enums::overlay_phase,
         req panels: overlay_panels,
         req solo: overlay_solo,
-        req auto_expand,
+        req auto_expand: |v| seq_with(v, super::enums::overlay_fold_key),
         opt mulligan: mulligan_stage,
         opt hand_markers: hand_markers,
         opt power_revision,
+        opt trackers_in_background,
     }
 
     fn overlay_panels -> OverlayPanelsVM {
@@ -569,15 +634,46 @@ struct_readers! {
     }
 
     fn overlay_solo -> OverlaySoloVM {
-        opt deck_phase,
+        opt deck_phase: super::enums::overlay_phase,
         req bg,
         req arena,
+    }
+
+    fn mulligan_deck_row -> MulliganDeckRowVM {
+        req card_id,
+        req name,
+        req cost,
+        opt rarity,
+        req count,
+        opt keep_pct,
+        opt wr_impact,
+        opt personal_keep,
+        opt personal_wr_impact,
+        opt drawn_wr,
+        opt sample,
+        opt tip: ui_text,
+        opt in_hand,
+        opt mulliganed,
+    }
+
+    fn mulligan_filter_pill -> MulliganFilterPillVM {
+        req setting_key,
+        req next_value,
+        req label: ui_text,
+        opt active,
+        opt tip: ui_text,
     }
 
     fn mulligan_stage -> MulliganStageVM {
         req cards: |v| seq_with(v, mulligan_card),
         req with_head,
         opt miss: ui_text,
+        default deck: |v| seq_with(v, mulligan_deck_row),
+        opt slice: ui_text,
+        opt slice_key,
+        opt slice_next,
+        default filters: |v| seq_with(v, mulligan_filter_pill),
+        opt sample_pill: ui_text,
     }
 
     fn mulligan_card -> MulliganStageCardVM {
@@ -605,7 +701,7 @@ struct_readers! {
 
     fn marker_chip -> OppHandMarkerChipVM {
         req turn: ui_text,
-        opt badge,
+        opt badge: super::enums::opp_hand_marker_badge,
         opt prepared,
         opt health_payment,
         opt temporary,
@@ -614,12 +710,16 @@ struct_readers! {
         opt buffs,
         opt aged,
         opt round,
+        opt prepare_discount,
+        opt sequence_info,
+        opt immolate_turns,
     }
 
     fn arena_draft -> ArenaDraftVM {
         req stage: arena_stage,
         req list: arena_list,
         default drafted: arena_drafted_cards,
+        opt runes: deck_runes,
     }
 
     fn arena_draft_conditional_option -> ArenaDraftConditionalOption {
@@ -640,6 +740,9 @@ struct_readers! {
         opt sample: ui_text,
         req stats: |v| seq_with(v, arena_draft_stat),
         opt package,
+        opt low_data,
+        opt synergy_count,
+        opt hero_tip: ui_text,
     }
 
     fn arena_stage -> ArenaDraftStageVM {
@@ -649,6 +752,7 @@ struct_readers! {
         opt note: ui_text,
         opt redraft: ui_text,
         opt miss: ui_text,
+        opt package_popup,
     }
 
     fn arena_draft_row -> ArenaDraftRowVM {
@@ -701,6 +805,7 @@ fn arena_drafted_card(v: &Value) -> Result<ArenaDraftedCardVM, Error> {
         cost,
         count: f.req("count")?,
         rarity: f.opt("rarity")?,
+        card_type: f.opt("cardType")?,
         pick_rate: f.opt("pickRate")?,
         pick_rate_tip: f.opt_with("pickRateTip", ui_text)?,
         deck_impact: f.opt("deckImpact")?,

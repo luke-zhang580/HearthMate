@@ -133,6 +133,7 @@ impl Default for MainSettings {
         let skin = SkinSettings::default();
         Self {
             overlay_enabled: true,
+            overlay_preview: false,
             overlay_opacity: 0.94,
             counter_modes: hm_contract::types::default_counter_modes(),
             show_session: true,

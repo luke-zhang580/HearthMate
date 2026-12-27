@@ -35,10 +35,11 @@ pub(crate) use match_replies::{match_detail, match_page, match_replay};
 pub(crate) use match_summary::{archive_summary, match_summary};
 pub(crate) use metadata::{about_info, meta_decks};
 pub(crate) use outcomes::{
-    backup_data, clear_matches, diagnostics_export, open_result, pick_hs_dir, recheck_log_config,
-    rotate_token, saved_path, set_ui_mode, skin_pick_image, stream_subscribed, twitch_auth,
+    backup_data, clear_matches, diagnostics_export, ipc_result, open_result, pick_hs_dir,
+    recheck_log_config, rotate_token, saved_path, set_ui_mode, skin_pick_image, stream_subscribed,
+    twitch_auth,
 };
-pub(crate) use overlay_frame::overlay_state;
+pub(crate) use overlay_frame::{overlay_hotkey_payload, overlay_state, ui_text};
 #[cfg(test)]
 pub(crate) use replies::arena_run;
 pub(crate) use replies::{arena_runs, saved_decks};

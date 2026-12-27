@@ -24,11 +24,17 @@ use hm_contract::opp_panel::OppHandSource;
 use hm_contract::overlay_stage::{OppHandMarkerBadge, OppHandMarkerChipVM, OppHandMarkersVM};
 use hm_contract::types::OppHandCardVM;
 use leptos::prelude::*;
+
+use crate::state::AnyMemo as Memo;
 use wasm_bindgen::JsCast;
 
-use super::{install_stage_style, px, StageStyle, STAGE_MARGIN};
+use super::{
+    dom_el, dom_svg_use, dom_text, install_stage_style, px, stage_pos, StageStyle, STAGE_MARGIN,
+};
+use crate::components::card_art_tile_url;
 use crate::i18n::Tr;
 use crate::overlay::ctx::{memo_step, use_overlay, OverlayCtx};
+use crate::overlay::drag::{bind_stage_drag, StageKey};
 use crate::overlay::frame::OvlSettings;
 use crate::overlay::geometry::{
     arena_draft_stage_pos, hand_arc_offset_vh, hand_markers_stage_rect, js_round,
@@ -56,6 +62,7 @@ const fn badge_icon(b: OppHandMarkerBadge) -> &'static str {
         OppHandMarkerBadge::Gift => "#i-gift",
         OppHandMarkerBadge::Created => "#i-sparkle",
         OppHandMarkerBadge::Recovered => "#i-undo",
+        OppHandMarkerBadge::Dredged => "#i-dredge",
     }
 }
 
@@ -75,7 +82,7 @@ const fn source_key(s: OppHandSource) -> &'static str {
 /// 在借用上与上一份比较（[`memo_step`]）：`overlay` 子树别处变了（场景、显隐门、留牌格等）不克隆、不通知。
 fn markers_vm(ctx: OverlayCtx) -> Memo<Option<OppHandMarkersVM>> {
     let solo = ctx.solo.is_some();
-    Memo::new_owning(move |prev: Option<Option<OppHandMarkersVM>>| {
+    crate::state::memo_owning(move |prev: Option<Option<OppHandMarkersVM>>| {
         if solo {
             return memo_step(prev, None);
         }
@@ -90,28 +97,31 @@ fn markers_vm(ctx: OverlayCtx) -> Memo<Option<OppHandMarkersVM>> {
 }
 
 /// 舞台几何 + `--ohm-scale`。
-fn stage_style(ctx: OverlayCtx, vp: Viewport) -> Option<StageStyle> {
+fn stage_style(ctx: OverlayCtx, vp: Viewport, el: &web_sys::Element) -> Option<StageStyle> {
     let (saved, scale) = ctx.frame.settings.with(|s| {
         s.as_ref()
             .map(|s| (s.overlay_pos_opp_hand_markers.clone(), s.overlay_scale))
     })?;
     let rect = hand_markers_stage_rect(vp.w, vp.h);
+    let saved = stage_pos(el, saved);
     let pos = arena_draft_stage_pos(Some(&saved), &rect, vp.w, vp.h, STAGE_MARGIN);
     Some(StageStyle::new("--ohm-scale", scale, false, &rect, pos))
 }
 
-/// `#opp-hand-markers`：容纳逐张手牌的标记胶囊。
+/// `#opp-hand-markers`：容纳逐张手牌的标记胶囊与左上角拖柄。
 #[component]
 pub(crate) fn OppHandMarkers() -> AnyView {
     let ctx = use_overlay();
     let vm = markers_vm(ctx);
-    let shown = Memo::new(move |_| vm.with(Option::is_some));
-    let count = Memo::new(move |_| vm.with(|v| v.as_ref().map_or(0, |v| v.chips.len())));
+    let shown = crate::state::memo(move |_| vm.with(Option::is_some));
+    let count = crate::state::memo(move |_| vm.with(|v| v.as_ref().map_or(0, |v| v.chips.len())));
     let vp = use_viewport();
     let layout = RwSignal::new(ChipLayout::default());
     let stage_ref = NodeRef::<leptos::html::Div>::new();
+    let handle_ref = NodeRef::<leptos::html::Div>::new();
     let chips_ref = NodeRef::<leptos::html::Div>::new();
-    install_stage_style(stage_ref, shown, move |_| stage_style(ctx, vp.get()));
+    bind_stage_drag(StageKey::OppHandMarkers, stage_ref, handle_ref);
+    install_stage_style(stage_ref, shown, move |el| stage_style(ctx, vp.get(), el));
     install_relayout(ctx, size_keys(ctx, vm), vp, chips_ref, layout);
 
     view! {
@@ -122,7 +132,37 @@ pub(crate) fn OppHandMarkers() -> AnyView {
             aria-hidden=move || if shown.get() { "false" } else { "true" }
             node_ref=stage_ref
         >
-            <div class="ohm-chips" id="opp-hand-markers-chips" node_ref=chips_ref>
+            <div
+                class="ohm-handle"
+                id="opp-hand-markers-handle"
+                role="button"
+                tabindex="0"
+                data-i18n-aria="a11y.dragOppHandMarkers"
+                aria-label=ctx.tr.t("a11y.dragOppHandMarkers")
+                title=ctx.tr.t("a11y.dragOppHandMarkers")
+                node_ref=handle_ref
+            >
+                <svg class="ic xs" aria-hidden="true">
+                    <use href="#i-drag"></use>
+                </svg>
+                <span class="handle-label" data-i18n="overlay.oppHandMarkers" aria-hidden="true">
+                    {ctx.tr.t("overlay.oppHandMarkers")}
+                </span>
+            </div>
+            <div
+                class="ohm-chips"
+                id="opp-hand-markers-chips"
+                on:error:capture=move |ev| {
+                    if let Some(el) = ev
+                        .target()
+                        .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+                        .filter(|el| el.class_list().contains("ohm-art"))
+                    {
+                        el.remove();
+                    }
+                }
+                node_ref=chips_ref
+            >
                 {move || {
                     (0..count.get())
                         .map(move |i| marker_chip(i, count, vm, layout).into_any())
@@ -150,21 +190,31 @@ enum ChipPart {
     Text,
     /// 费用宝石：至少 1.35em 见方
     Gem,
+    /// 24px 圆形卡图头像
+    Art,
+    /// 拥挤态 16px 迷你圆形卡图头像
+    ArtMini,
     /// 来源 / 预备角标（`.ohm-src`）：16px 图标
     Icon,
-    /// 增益角标：图标 + 计数
+    /// 增益 / 预备减费角标：图标 + 计数
     Buff,
 }
 
-/// 子节点 class → 种类（判定先后：宝石 → 角标 → 增益 → 其余按文字）。
+/// 子节点 class → 种类（判定先后：宝石 → 头像 → 带数预备/增益 → 角标 → 其余按文字）。
 fn part_kind(class: &str) -> ChipPart {
     let has = |name: &str| class.split_ascii_whitespace().any(|t| t == name);
     if has("ohm-gem") {
         ChipPart::Gem
+    } else if has("ohm-art") {
+        if has("mini") {
+            ChipPart::ArtMini
+        } else {
+            ChipPart::Art
+        }
+    } else if has("ohm-buff") || (has("ohm-prep") && has("has-num")) {
+        ChipPart::Buff
     } else if has("ohm-src") {
         ChipPart::Icon
-    } else if has("ohm-buff") {
-        ChipPart::Buff
     } else {
         ChipPart::Text
     }
@@ -190,6 +240,14 @@ fn estimate_chip_size(parts: &[(ChipPart, String)], font_px: f64) -> (f64, f64) 
             ChipPart::Gem => {
                 w += (1.35 * font_px).max((text_em(text) + 0.4) * font_px);
                 content = content.max(1.35 * font_px);
+            }
+            ChipPart::Art => {
+                w += 24.0;
+                content = content.max(24.0);
+            }
+            ChipPart::ArtMini => {
+                w += 16.0;
+                content = content.max(16.0);
             }
             ChipPart::Icon => {
                 w += OHM_ICON_PX;
@@ -306,13 +364,20 @@ fn size_key(r: &ChipRow) -> String {
     let ChipRow {
         class,
         turn,
+        art,
         badge,
+        extra_badge,
+        cost_delta,
         prepared,
+        prepare_discount,
         health_payment,
         temporary,
         gem,
+        gem_class: _,
         name,
         buffs,
+        sequence_info,
+        immolate_turns,
         left: _,
         top: _,
         z: _,
@@ -333,13 +398,20 @@ fn size_key(r: &ChipRow) -> String {
     }
     for part in [
         (!turn.is_empty()).then_some(turn.as_str()),
+        art.as_ref()
+            .map(|(_, _, mini)| if *mini { "m" } else { "1" }),
         *badge,
+        *extra_badge,
+        cost_delta.as_deref(),
         prepared.then_some(""),
+        prepare_discount.as_deref(),
         health_payment.then_some(""),
         temporary.then_some(""),
         gem.as_deref(),
         name.as_deref(),
         buffs.as_deref(),
+        sequence_info.as_deref(),
+        immolate_turns.as_deref(),
     ] {
         key.push('\u{1}');
         if let Some(text) = part {
@@ -355,9 +427,14 @@ fn size_key(r: &ChipRow) -> String {
 /// 都要排一轮 rAF 重量）。用对应手牌与宿主胶囊共同计算可见文字，费用或币名改变时也要重新量宽。
 fn size_keys(ctx: OverlayCtx, vm: Memo<Option<OppHandMarkersVM>>) -> Memo<Vec<String>> {
     let tr = ctx.tr;
-    Memo::new(move |_| {
+    crate::state::memo(move |_| {
+        let streamer = ctx
+            .frame
+            .settings
+            .with(|s| s.as_ref().is_some_and(|s| s.streamer_mode));
         ctx.frame.lang.with(|lang| {
             vm.with(|v| {
+                let compact = v.as_ref().is_some_and(|v| v.compact);
                 let chips = v.as_ref().map(|v| v.chips.as_slice()).unwrap_or_default();
                 let n = chips.len();
                 ctx.frame.opp.with(|opp| {
@@ -367,7 +444,9 @@ fn size_keys(ctx: OverlayCtx, vm: Memo<Option<OppHandMarkersVM>>) -> Memo<Vec<St
                         .map(|(ix, chip)| {
                             let slot = Slot { ix, n, drop: None };
                             let card = opp.as_ref().and_then(|opp| opp.hand.get(ix));
-                            size_key(&chip_box_row(tr, lang, slot, chip, card))
+                            size_key(&chip_box_row_mode(
+                                tr, lang, slot, chip, card, compact, streamer,
+                            ))
                         })
                         .collect::<Vec<_>>()
                 })
@@ -481,8 +560,9 @@ fn install_relayout(
 ) {
     let queued = Rc::new(Cell::new(false));
     // 只跟会改胶囊尺寸的两项设置（订阅整份 settings 时拖拽回显等任一设置变化都多量一轮）
-    let sizing = Memo::new(move |_| ctx.frame.settings.with(|s| s.as_ref().map(chip_sizing)));
-    Effect::new(move |_| {
+    let sizing =
+        crate::state::memo(move |_| ctx.frame.settings.with(|s| s.as_ref().map(chip_sizing)));
+    crate::state::fx(move |_| {
         let n = keys.with(Vec::len);
         crate::state::track_value(&vp);
         crate::state::track_value(&sizing);
@@ -543,17 +623,27 @@ struct ChipRow {
     /// 原生 `title`（键值表的降级说明）
     title: Option<String>,
     turn: String,
+    /// 圆形卡图头像 `(card_id, is_creator_or_drawer, mini)`
+    art: Option<(String, bool, bool)>,
     /// 来源角标的图标 href
     badge: Option<&'static str>,
+    /// 复合状态副角标（如衍生牌同时锻造或带黑暗之赐，不再被单槽吞掉）
+    extra_badge: Option<&'static str>,
+    /// 费用增减徽章（如 `-2` / `+1`）
+    cost_delta: Option<String>,
     prepared: bool,
+    prepare_discount: Option<String>,
     health_payment: bool,
     temporary: bool,
     gem: Option<String>,
+    gem_class: &'static str,
     name: Option<String>,
     buffs: Option<String>,
+    sequence_info: Option<String>,
+    immolate_turns: Option<String>,
 }
 
-/// 胶囊根类：`ohm-chip` + `known` + `aged` + 错排后的 `lower`。
+/// 胶囊根类：`ohm-chip` + `known` + `aged` + 错排后的 `lower`（`lower` 恒在最末）。
 fn chip_class(known: bool, aged: bool, lower: bool) -> String {
     let mut class = String::from("ohm-chip");
     for (on, name) in [(known, " known"), (aged, " aged"), (lower, " lower")] {
@@ -562,6 +652,72 @@ fn chip_class(known: bool, aged: bool, lower: bool) -> String {
         }
     }
     class
+}
+
+fn chip_extra_badge(
+    primary: Option<OppHandMarkerBadge>,
+    card: Option<&OppHandCardVM>,
+) -> Option<&'static str> {
+    let c = card?;
+    match primary? {
+        OppHandMarkerBadge::Forged => {
+            if c.gift == Some(true) {
+                Some("#i-gift")
+            } else if c.source_kind == OppHandSource::Created {
+                Some("#i-sparkle")
+            } else {
+                None
+            }
+        }
+        OppHandMarkerBadge::Gift if c.source_kind == OppHandSource::Created => Some("#i-sparkle"),
+        _ => None,
+    }
+}
+
+fn chip_total_delta(card: Option<&OppHandCardVM>) -> i64 {
+    card.map_or(0, |c| {
+        c.cost_delta.unwrap_or(0) - c.prepare_discount.unwrap_or(0)
+    })
+}
+
+fn chip_cost_delta(
+    compact: bool,
+    chip: &OppHandMarkerChipVM,
+    card: Option<&OppHandCardVM>,
+) -> Option<String> {
+    let shown_prep = chip
+        .prepare_discount
+        .filter(|&d| d > 0 && chip.prepared == Some(true))
+        .unwrap_or(0);
+    let residual = chip_total_delta(card) + shown_prep;
+    if residual == 0 || (compact && chip.cost.is_some()) {
+        return None;
+    }
+    if residual < 0 {
+        Some(residual.to_string())
+    } else {
+        Some(format!("+{residual}"))
+    }
+}
+
+fn chip_art(
+    compact: bool,
+    streamer: bool,
+    card: Option<&OppHandCardVM>,
+) -> Option<(String, bool, bool)> {
+    if streamer {
+        return None;
+    }
+    let c = card?;
+    if let Some(id) = c.card_id.as_deref().filter(|s| !s.is_empty()) {
+        return Some((id.to_owned(), false, compact));
+    }
+    c.shifting_source_card_id
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .or_else(|| c.creator_card_id.as_deref().filter(|s| !s.is_empty()))
+        .or_else(|| c.drawer_card_id.as_deref().filter(|s| !s.is_empty()))
+        .map(|id| (id.to_owned(), true, compact))
 }
 
 /// 联动锚点：本体 id 缺省时取创建者 id；本体 id 是空串时不算，也不回退到创建者。
@@ -626,6 +782,13 @@ fn chip_tip_rows(tr: Tr, c: &OppHandCardVM, chip: &OppHandMarkerChipVM) -> Vec<(
             tr.fmt("overlay.turn", &[("n", n.as_str())]),
         ));
     }
+    if let Some(turns) = chip.immolate_turns.or(c.immolate_turns) {
+        let n = turns.to_string();
+        rows.push((
+            tr.get("overlay.handImmolateTitle"),
+            tr.fmt("overlay.handImmolate", &[("n", n.as_str())]),
+        ));
+    }
     let creator = c
         .creator_name
         .as_deref()
@@ -635,7 +798,7 @@ fn chip_tip_rows(tr: Tr, c: &OppHandCardVM, chip: &OppHandMarkerChipVM) -> Vec<(
         rows.push(crate::overlay::opp::hand_creator_tip(tr, c, name));
     }
     rows.extend(hand_drawer_tip(tr, c));
-    rows.extend(crate::overlay::opp::icebelt_draw_tip(tr, c));
+    crate::overlay::opp::hand_effect_tips(tr, c, &mut rows);
     if let Some(rarity) = crate::overlay::opp::hand_rarity_label(tr, c) {
         rows.push((tr.get("builder.rarity"), rarity));
     }
@@ -660,6 +823,20 @@ fn chip_tip_rows(tr: Tr, c: &OppHandCardVM, chip: &OppHandMarkerChipVM) -> Vec<(
         ));
     }
     crate::overlay::opp::hand_buff_tips(tr, c, &mut rows);
+    if c.dredged == Some(true) {
+        rows.push((
+            tr.get("overlay.oppHandDredged"),
+            tr.get("overlay.deckKnown.dredge"),
+        ));
+    }
+    if let Some(seq) = c
+        .sequence_info
+        .as_deref()
+        .or(chip.sequence_info.as_deref())
+        .filter(|s| !s.is_empty())
+    {
+        rows.push((tr.get("overlay.oppHandSeq"), seq.to_owned()));
+    }
     if c.prepared == Some(true) {
         rows.push((
             tr.get("legend.mark.prepared"),
@@ -701,20 +878,16 @@ fn chip_tip(
 ) -> (Option<String>, Option<String>, Option<String>) {
     let rows = chip_tip_rows(tr, c, chip);
     let title = c.name.clone().unwrap_or_default();
-    let native = rows
-        .iter()
-        .map(|(k, v)| format!("{k} {v}"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    (
-        serde_json::to_string(&rows).ok(),
-        (!title.is_empty()).then_some(title),
-        Some(native),
-    )
+    let (kv_json, native) = crate::pages::tip_kv_attrs(&rows)
+        .map_or((Some("[]".to_owned()), Some(String::new())), |(j, n)| {
+            (Some(j), Some(n))
+        });
+    (kv_json, (!title.is_empty()).then_some(title), native)
 }
 
 /// 一枚胶囊的全部渲染值（内容 + 扇形落位 + 错排）。
 /// `card` = `opp.hand[ix]`（宿主两份数组同下标；缺了就只画胶囊本身，不挂锚点与提示）。
+#[cfg(test)]
 fn chip_row(
     tr: Tr,
     lang: &str,
@@ -722,27 +895,53 @@ fn chip_row(
     chip: &OppHandMarkerChipVM,
     card: Option<&OppHandCardVM>,
 ) -> ChipRow {
-    let mut row = chip_box_row(tr, lang, slot, chip, card);
+    chip_row_mode(tr, lang, slot, chip, card, slot.n >= 7, false)
+}
+
+fn chip_row_mode(
+    tr: Tr,
+    lang: &str,
+    slot: Slot,
+    chip: &OppHandMarkerChipVM,
+    card: Option<&OppHandCardVM>,
+    compact: bool,
+    streamer: bool,
+) -> ChipRow {
+    let mut row = chip_box_row_mode(tr, lang, slot, chip, card, compact, streamer);
     if let Some(card) = card {
         (row.tip_kv, row.tip_title, row.title) = chip_tip(tr, card, chip);
     }
     row
 }
 
-fn chip_box_row(
+fn chip_box_row_mode(
     tr: Tr,
     lang: &str,
     slot: Slot,
     chip: &OppHandMarkerChipVM,
     card: Option<&OppHandCardVM>,
+    compact: bool,
+    streamer: bool,
 ) -> ChipRow {
     let (left_vh, top_vh) = hand_arc_offset_vh(slot.n, slot.ix);
     let drop = slot.drop.map(|(d, _)| d);
     let opening_coin = card.is_some_and(|c| c.opening_coin == Some(true));
     let coin = opening_coin || card.is_some_and(|c| c.coin == Some(true));
+    let total_delta = chip_total_delta(card);
+    let gem_class = if total_delta < 0 {
+        "ohm-gem cost-down"
+    } else if total_delta > 0 {
+        "ohm-gem cost-up"
+    } else {
+        "ohm-gem"
+    };
+    let prep_disc = chip
+        .prepare_discount
+        .filter(|&d| d > 0 && chip.prepared == Some(true))
+        .map(|d| format!("-{d}"));
     ChipRow {
         class: chip_class(
-            chip.cost.is_some(),
+            chip.cost.is_some() || coin,
             chip.aged == Some(true),
             drop.is_some_and(|d| d > 0),
         ),
@@ -764,20 +963,30 @@ fn chip_box_row(
         } else {
             ui_text::render(tr, &chip.turn, lang)
         },
+        art: chip_art(compact, streamer, card),
         badge: chip.badge.map(badge_icon),
+        extra_badge: chip_extra_badge(chip.badge, card),
+        cost_delta: chip_cost_delta(compact, chip, card),
         prepared: chip.prepared == Some(true),
+        prepare_discount: prep_disc,
         health_payment: chip.health_payment == Some(true),
         temporary: chip.temporary == Some(true),
         gem: chip
             .cost
             .map(|c| c.to_string())
+            .or_else(|| coin.then(|| "0".to_owned()))
             .or_else(|| card.and_then(|card| crate::overlay::opp::hidden_hand_cost(tr, card))),
+        gem_class,
         name: chip
             .name
             .clone()
             .or_else(|| coin.then(|| tr.get("overlay.oppHandCoin")))
             .or_else(|| card.and_then(|c| crate::overlay::opp::unknown_hand_card_name(tr, c))),
         buffs: chip.buffs.map(|b| b.to_string()),
+        sequence_info: chip.sequence_info.clone(),
+        immolate_turns: chip
+            .immolate_turns
+            .map(|n| tr.fmt("overlay.handImmolateShort", &[("n", &n.to_string())])),
     }
 }
 
@@ -793,118 +1002,214 @@ fn marker_chip(
     let ctx = use_overlay();
     let tr = ctx.tr;
     // 只在本张变了时通知：对手面板其余字段（已打出、推测…）变了也不牵动胶囊
-    let card = Memo::new_owning(move |prev: Option<Option<OppHandCardVM>>| {
+    let card = crate::state::memo_owning(move |prev: Option<Option<OppHandCardVM>>| {
         ctx.frame
             .opp
             .with(|o| memo_step(prev, o.as_ref().and_then(|o| o.hand.get(ix))))
     });
-    let chip = Memo::new_owning(move |prev: Option<Option<OppHandMarkerChipVM>>| {
+    let chip = crate::state::memo_owning(move |prev: Option<Option<OppHandMarkerChipVM>>| {
         vm.with(|v| memo_step(prev, v.as_ref().and_then(|v| v.chips.get(ix))))
     });
-    let row = Memo::new(move |_| {
+    let compact = crate::state::memo(move |_| vm.with(|v| v.as_ref().is_some_and(|v| v.compact)));
+    let row = crate::state::memo(move |_| {
         let slot = Slot {
             ix,
             n: count.get(),
             drop: layout.with(|l| l.drops.get(ix).map(|&d| (d, l.row_step))),
         };
+        let is_compact = compact.get();
+        let streamer = ctx
+            .frame
+            .settings
+            .with(|s| s.as_ref().is_some_and(|s| s.streamer_mode));
         ctx.frame.lang.with(|lang| {
             card.with(|c| {
                 chip.with(|ch| {
-                    ch.as_ref()
-                        .map(|ch| chip_row(tr, lang, slot, ch, c.as_ref()))
+                    ch.as_ref().map(|ch| {
+                        chip_row_mode(tr, lang, slot, ch, c.as_ref(), is_compact, streamer)
+                    })
                 })
             })
         })
     });
-    move || row.with(|r| r.as_ref().map(chip_view))
-}
-
-/// 一枚胶囊的 DOM（回合 → 来源 → 预备 → 宝石 → 卡名 → 增益）。
-fn chip_view(r: &ChipRow) -> impl IntoView {
-    let turn = (!r.turn.is_empty()).then(|| {
-        view! { <span class="ohm-turn">{r.turn.clone()}</span> }
-    });
-    let badge = r.badge.map(|href| {
-        view! {
-            <span class="ohm-src">
-                <svg class="ic" aria-hidden="true">
-                    <use href=href></use>
-                </svg>
-            </span>
-        }
-    });
-    let prep = r.prepared.then(|| {
-        view! {
-            <span class="ohm-src ohm-prep">
-                <svg class="ic" aria-hidden="true">
-                    <use href=PREPARED_ICON></use>
-                </svg>
-            </span>
-        }
-    });
-    let health = r.health_payment.then(|| {
-        view! {
-            <span class="ohm-src ohm-health-payment">
-                <svg class="ic" aria-hidden="true">
-                    <use href="#i-heart-f"></use>
-                </svg>
-            </span>
-        }
-    });
-    let temporary = r.temporary.then(|| {
-        view! {
-            <span class="ohm-src ohm-temporary">
-                <svg class="ic" aria-hidden="true">
-                    <use href="#i-timer"></use>
-                </svg>
-            </span>
-        }
-    });
-    let gem = r
-        .gem
-        .clone()
-        .map(|g| view! { <span class="ohm-gem">{g}</span> });
-    let name = r
-        .name
-        .clone()
-        .map(|n| view! { <span class="ohm-name">{n}</span> });
-    let buffs = r.buffs.clone().map(|b| {
-        view! {
-            <span class="ohm-buff">
-                <svg class="ic" aria-hidden="true">
-                    <use href=BUFF_ICON></use>
-                </svg>
-                <span>{b}</span>
-            </span>
-        }
+    let chip_ref = NodeRef::<leptos::html::Div>::new();
+    crate::state::fx(move |prev_body: Option<String>| {
+        let Some(el) = chip_ref.get() else {
+            return String::new();
+        };
+        let Some(r) = row.get() else {
+            return String::new();
+        };
+        let next_body = format!(
+            "{}|{}|{}",
+            size_key(&r),
+            r.gem_class,
+            r.art
+                .as_ref()
+                .map(|(id, c, m)| format!("{id}:{c}:{m}"))
+                .unwrap_or_default()
+        );
+        sync_chip_dom(&el, &r, prev_body.as_deref() != Some(next_body.as_str()));
+        next_body
     });
     view! {
         <div
-            class=r.class.clone()
-            style:left=r.left.clone()
-            style:top=r.top.clone()
-            style=("--ohm-z", r.z.clone())
-            style:margin-top=r.margin_top.clone()
             data-card-side="opp"
             data-opp-hand="1"
-            data-card-id=r.card_id.clone()
-            data-entity-id=r.entity_id.clone()
-            data-opening-coin=r.opening_coin.then_some("1")
-            data-possible-pool=r.possible_pool.then_some("1")
-            data-tip-kv=r.tip_kv.clone()
-            data-tip-title=r.tip_title.clone()
-            title=r.title.clone()
-            data-drop=r.drop.clone()
-        >
-            {turn}
-            {badge}
-            {prep}
-            {health}
-            {temporary}
-            {gem}
-            {name}
-            {buffs}
-        </div>
+            tabindex="0"
+            role="button"
+            aria-controls="hm-pool-tooltip"
+            aria-expanded="false"
+            node_ref=chip_ref
+        ></div>
+    }
+}
+
+#[inline(never)]
+fn sync_opt_attr(el: &web_sys::Element, name: &str, val: Option<&str>) {
+    match val {
+        Some(v) => {
+            let _ = el.set_attribute(name, v);
+        }
+        None => {
+            let _ = el.remove_attribute(name);
+        }
+    }
+}
+
+#[inline(never)]
+fn append_ohm_icon(doc: &web_sys::Document, parent: &web_sys::Element, cls: &str, href: &str) {
+    if let Some(sp) = dom_el(doc, "span", cls) {
+        if let Some(svg) = dom_svg_use(doc, "ic", href) {
+            let _ = sp.append_child(&svg);
+        }
+        let _ = parent.append_child(&sp);
+    }
+}
+
+/// 一枚胶囊的命令式 DOM 同步：属性与几何每次按值写，子节点只在内容键变化时重建。
+#[inline(never)]
+fn sync_chip_dom(el: &web_sys::HtmlElement, r: &ChipRow, rebuild_children: bool) {
+    el.set_class_name(&r.class);
+    let st = el.style();
+    let _ = st.set_property("left", &r.left);
+    let _ = st.set_property("top", &r.top);
+    let _ = st.set_property("--ohm-z", &r.z);
+    match &r.margin_top {
+        Some(m) => {
+            let _ = st.set_property("margin-top", m);
+        }
+        None => {
+            let _ = st.remove_property("margin-top");
+        }
+    }
+    let node: &web_sys::Element = el;
+    sync_opt_attr(node, "data-card-id", r.card_id.as_deref());
+    sync_opt_attr(node, "data-entity-id", r.entity_id.as_deref());
+    sync_opt_attr(node, "data-opening-coin", r.opening_coin.then_some("1"));
+    sync_opt_attr(node, "data-possible-pool", r.possible_pool.then_some("1"));
+    sync_opt_attr(node, "data-tip-kv", r.tip_kv.as_deref());
+    sync_opt_attr(node, "data-tip-title", r.tip_title.as_deref());
+    sync_opt_attr(node, "title", r.title.as_deref());
+    sync_opt_attr(node, "data-drop", r.drop.as_deref());
+
+    if !rebuild_children {
+        return;
+    }
+    node.set_text_content(None);
+    let Some(doc) = node.owner_document() else {
+        return;
+    };
+    if !r.turn.is_empty() {
+        if let Some(t) = dom_text(&doc, "span", "ohm-turn", &r.turn) {
+            let _ = node.append_child(&t);
+        }
+    }
+    if let Some((url, is_creator, mini)) = r
+        .art
+        .as_ref()
+        .and_then(|(id, c, m)| Some((card_art_tile_url(id)?, *c, *m)))
+    {
+        let cls = match (is_creator, mini) {
+            (true, true) => "ohm-art creator mini",
+            (true, false) => "ohm-art creator",
+            (false, true) => "ohm-art mini",
+            (false, false) => "ohm-art",
+        };
+        if let Some(img) = dom_el(&doc, "img", cls) {
+            let _ = img.set_attribute("src", &url);
+            let _ = img.set_attribute("alt", "");
+            let _ = img.set_attribute("aria-hidden", "true");
+            let _ = node.append_child(&img);
+        }
+    }
+    if let Some(href) = r.badge {
+        append_ohm_icon(&doc, node, "ohm-src", href);
+    }
+    if let Some(href) = r.extra_badge {
+        append_ohm_icon(&doc, node, "ohm-src", href);
+    }
+    if let Some(d) = &r.cost_delta {
+        let cls = if d.starts_with('-') {
+            "ohm-delta down"
+        } else {
+            "ohm-delta up"
+        };
+        if let Some(sp) = dom_text(&doc, "span", cls, d) {
+            let _ = node.append_child(&sp);
+        }
+    }
+    if r.prepared {
+        if let Some(disc) = r.prepare_discount.as_deref() {
+            if let Some(sp) = dom_el(&doc, "span", "ohm-src ohm-prep has-num") {
+                if let Some(svg) = dom_svg_use(&doc, "ic", PREPARED_ICON) {
+                    let _ = sp.append_child(&svg);
+                }
+                if let Some(txt) = dom_text(&doc, "span", "", disc) {
+                    let _ = sp.append_child(&txt);
+                }
+                let _ = node.append_child(&sp);
+            }
+        } else {
+            append_ohm_icon(&doc, node, "ohm-src ohm-prep", PREPARED_ICON);
+        }
+    }
+    if r.health_payment {
+        append_ohm_icon(&doc, node, "ohm-src ohm-health-payment", "#i-heart-f");
+    }
+    if r.temporary {
+        append_ohm_icon(&doc, node, "ohm-src ohm-temporary", "#i-timer");
+    }
+    if let Some(imm) = &r.immolate_turns {
+        if let Some(sp) = dom_text(&doc, "span", "ohm-immolate", imm) {
+            let _ = node.append_child(&sp);
+        }
+    }
+    if let Some(g) = &r.gem {
+        if let Some(sp) = dom_text(&doc, "span", r.gem_class, g) {
+            let _ = node.append_child(&sp);
+        }
+    }
+    if let Some(n) = &r.name {
+        if let Some(sp) = dom_text(&doc, "span", "ohm-name", n) {
+            let _ = node.append_child(&sp);
+        }
+    }
+    if let Some(b) = &r.buffs {
+        if let Some(sp) = dom_el(&doc, "span", "ohm-buff") {
+            if let Some(svg) = dom_svg_use(&doc, "ic", BUFF_ICON) {
+                let _ = sp.append_child(&svg);
+            }
+            if let Some(txt) = dom_text(&doc, "span", "", b) {
+                let _ = sp.append_child(&txt);
+            }
+            let _ = node.append_child(&sp);
+        }
+    }
+    if let Some(seq) = &r.sequence_info {
+        if let Some(sp) = dom_text(&doc, "span", "ohm-seq", seq) {
+            let _ = node.append_child(&sp);
+        }
     }
 }
 
@@ -991,11 +1296,13 @@ mod tests {
                 card_id: "P1".to_owned(),
                 name: "导弹".to_owned(),
                 cost: 5,
+                ..PossibleCardVM::default()
             },
             PossibleCardVM {
                 card_id: "P2".to_owned(),
                 name: "爆弹".to_owned(),
                 cost: 5,
+                ..PossibleCardVM::default()
             },
         ]);
         let mut d = card(9, OppHandOrigin::Drawn);
@@ -1301,7 +1608,7 @@ mod tests {
         assert_eq!(chip_row(tr, "zh-CN", slot, &host, None).turn, "");
     }
 
-    /// 错排重量只跟字号倍率 / 悬浮层大小两项设置（[`chip_sizing`]）——拖拽回显、锁定、
+    /// 错排重量只跟字号倍率 / 悬浮层大小两项设置（[`chip_sizing`]）——拖拽回显、预览、锁定、
     /// 透明度这类别的设置变了值相等（`sizing` Memo 不通知，不多量一轮）；两项任一变了值不等。
     #[test]
     fn relayout_sizing_follows_only_font_scale_and_overlay_size() {
@@ -1315,6 +1622,7 @@ mod tests {
             same(|s| s.overlay_pos_opp_hand_markers.x += 40.0),
             "拖拽回显"
         );
+        assert!(same(|s| s.overlay_preview = !s.overlay_preview));
         assert!(same(|s| s.click_through_locked = !s.click_through_locked));
         assert!(same(|s| s.overlay_opacity /= 2.0));
         assert!(same(|s| s.show_timer = !s.show_timer));
@@ -1445,8 +1753,19 @@ mod tests {
         assert!(dropped[0].class.split(' ').any(|c| c == "lower"));
         let tr = tr_zh();
         let n = hand.len();
-        for (ix, (_, chip)) in hand.iter().enumerate() {
-            let bare = chip_row(tr, "zh-CN", Slot { ix, n, drop: None }, chip, None);
+        for (ix, (card, chip)) in hand.iter().enumerate() {
+            let mut stripped = card.clone();
+            stripped.entity_id = 999;
+            stripped.possible_cards = None;
+            stripped.creator_name = None;
+            stripped.turns_in_hand = None;
+            let bare = chip_row(
+                tr,
+                "zh-CN",
+                Slot { ix, n, drop: None },
+                chip,
+                Some(&stripped),
+            );
             assert_eq!(
                 size_key(&dropped[ix]),
                 size_key(&plain[ix]),
@@ -1770,5 +2089,86 @@ mod tests {
         let stacked = [b(0.0, 0.0), b(0.0, 0.0), b(0.0, 0.0)];
         assert_eq!(opp_hand_marker_drops(&stacked, 22.0, MAX_DROP), [0, 1, 2]);
         assert_eq!(opp_hand_marker_drops(&stacked, 22.0, 1), [0, 1, 1]);
+    }
+
+    #[test]
+    fn r8_03_compact_mini_art_dredge_prepare_discount_and_sequence() {
+        let tr = tr_with(&[
+            ("overlay.oppHandMarkTurn", "T{n}"),
+            ("overlay.oppHandSource", "来源"),
+            ("overlay.oppHandDrawn", "抽到"),
+            ("overlay.oppHandDredged", "探底"),
+            ("overlay.deckKnown.dredge", "探底"),
+            ("overlay.oppHandSeq", "入手序号"),
+            ("legend.mark.prepared", "已预备"),
+            ("overlay.oppHandPreparedDiscount", "下回合减 {n} 费"),
+        ]);
+        let mut c = card(5, OppHandOrigin::Drawn);
+        c.card_id = Some("CS2_029".to_owned());
+        c.name = Some("火球术".to_owned());
+        c.cost = Some(2);
+        c.dredged = Some(true);
+        c.prepared = Some(true);
+        c.prepare_discount = Some(2);
+        c.sequence_info = Some("=1".to_owned());
+        let chip = OppHandMarkerChipVM {
+            badge: Some(OppHandMarkerBadge::Dredged),
+            prepared: Some(true),
+            prepare_discount: Some(2),
+            cost: Some(2),
+            sequence_info: Some("=1".to_owned()),
+            ..entered(3)
+        };
+        let normal = chip_row_mode(
+            tr,
+            "zh-CN",
+            Slot {
+                ix: 0,
+                n: 4,
+                drop: None,
+            },
+            &chip,
+            Some(&c),
+            false,
+            false,
+        );
+        assert_eq!(normal.art, Some(("CS2_029".to_owned(), false, false)));
+        assert_eq!(normal.badge, Some("#i-dredge"));
+        assert_eq!(normal.prepare_discount.as_deref(), Some("-2"));
+        assert_eq!(normal.cost_delta, None, "已由预备角标展示减费时不重复显示");
+        assert_eq!(normal.gem_class, "ohm-gem cost-down");
+        assert_eq!(normal.sequence_info.as_deref(), Some("=1"));
+
+        let compact = chip_row_mode(
+            tr,
+            "zh-CN",
+            Slot {
+                ix: 0,
+                n: 9,
+                drop: None,
+            },
+            &chip,
+            Some(&c),
+            true,
+            false,
+        );
+        assert_eq!(compact.art, Some(("CS2_029".to_owned(), false, true)));
+        assert_eq!(part_kind("ohm-art mini"), ChipPart::ArtMini);
+        assert_eq!(part_kind("ohm-src ohm-prep has-num"), ChipPart::Buff);
+
+        let streamer = chip_row_mode(
+            tr,
+            "zh-CN",
+            Slot {
+                ix: 0,
+                n: 9,
+                drop: None,
+            },
+            &chip,
+            Some(&c),
+            true,
+            true,
+        );
+        assert_eq!(streamer.art, None, "主播模式隐藏卡图头像");
     }
 }

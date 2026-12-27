@@ -32,7 +32,21 @@ pub(super) fn effect_row(tr: Tr, lang: &str, e: &EffectVM) -> HudRowData {
             let label = tr.get(key);
             e.stacks.map_or(label.clone(), |n| format!("{label} ×{n}"))
         }
-        EffectKind::Objective => tr.get("overlay.ongoingSpell"),
+        EffectKind::Objective => match (e.progress, e.total.filter(|n| *n > 0)) {
+            (Some(progress), Some(total)) => {
+                let x = progress.to_string();
+                let y = total.to_string();
+                format!(
+                    "{} {}",
+                    tr.get("overlay.ongoingSpell"),
+                    tr.fmt(
+                        "overlay.questProgress",
+                        &[("x", x.as_str()), ("y", y.as_str())],
+                    )
+                )
+            }
+            _ => tr.get("overlay.ongoingSpell"),
+        },
         // 目标（缺或为 0）与进度都读到才写；缺标签当 0 只由宿主判定
         EffectKind::Quest => match (e.progress, e.total.filter(|n| *n > 0)) {
             (Some(progress), Some(total)) => {
@@ -68,6 +82,7 @@ pub(super) fn effect_row(tr: Tr, lang: &str, e: &EffectVM) -> HudRowData {
         }
     };
     let done = e.kind == EffectKind::Quest && e.done == Some(true);
+    let danger = e.danger == Some(true);
     let mut labels = tr.keyword_labels(e.keywords.as_deref().unwrap_or_default());
     if !labels.is_empty() {
         let compact = ui_text::compact_labels(&labels, 2, " · ");
@@ -88,11 +103,17 @@ pub(super) fn effect_row(tr: Tr, lang: &str, e: &EffectVM) -> HudRowData {
         right,
         tip,
         card_id: e.card_id.clone(),
-        class: row_class(false, &[]),
+        class: if danger {
+            row_class(false, &["effect-danger"])
+        } else {
+            row_class(false, &[])
+        },
         quest_done: done,
         cnt_best: done,
         marks: if done {
             RowMarks::Added("i-ok-f")
+        } else if danger {
+            RowMarks::Added("i-warn-f")
         } else {
             RowMarks::None
         },
@@ -114,7 +135,7 @@ pub(crate) fn EffectsSection(side: Side) -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
     let key = fold_key(side);
-    let model = Memo::new(move |_| -> Option<EffectsModel> {
+    let model = crate::state::memo(move |_| -> Option<EffectsModel> {
         let on = ctx
             .frame
             .opp_panel
@@ -178,7 +199,7 @@ pub(crate) fn SpecialZoneSection(side: Side, kind: SpecialZone) -> impl IntoView
         SpecialZone::Void => "void",
         SpecialZone::Godfrey => "godfrey",
     };
-    let model = Memo::new(move |_| {
+    let model = crate::state::memo(move |_| {
         if !ctx
             .frame
             .opp_panel

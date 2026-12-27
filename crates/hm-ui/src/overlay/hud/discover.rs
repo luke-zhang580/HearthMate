@@ -128,7 +128,7 @@ fn discover_view(m: DiscoverModel) -> AnyView {
 pub(crate) fn DiscoverSection() -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
-    let model = Memo::new(move |_| -> Option<DiscoverModel> {
+    let model = crate::state::memo(move |_| -> Option<DiscoverModel> {
         let on = ctx
             .frame
             .settings

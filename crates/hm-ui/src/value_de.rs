@@ -14,7 +14,7 @@ use serde::de::{
     DeserializeSeed, EnumAccess, Error as _, Expected, IntoDeserializer, MapAccess, SeqAccess,
     Unexpected, VariantAccess, Visitor,
 };
-use serde::{Deserialize, Deserializer};
+use serde::Deserializer;
 use serde_json::{Error, Map, Value};
 
 /// 只认对象形态结构体的 `&Value` 反序列化器（见模块文档）。
@@ -42,16 +42,329 @@ pub(crate) fn invalid_type(v: &Value, exp: &dyn Expected) -> Error {
     Error::invalid_type(unexpected(v), exp)
 }
 
-/// 数组元素走同一份树上解码函数，错误口径与 Vec 经 ObjDe 相同。
 #[inline(never)]
+fn expect_array(v: &Value) -> Result<&[Value], Error> {
+    match v {
+        Value::Array(items) => Ok(items),
+        other => Err(invalid_type(other, &"a sequence")),
+    }
+}
+
+#[inline(never)]
+pub(crate) fn expect_map(v: &Value) -> Result<&Map<String, Value>, Error> {
+    match v {
+        Value::Object(map) => Ok(map),
+        other => Err(invalid_type(other, &"a map")),
+    }
+}
+
+#[inline(never)]
+pub(crate) fn val_unit(v: &Value) -> Result<(), Error> {
+    match v {
+        Value::Null => Ok(()),
+        other => Err(invalid_type(other, &"unit")),
+    }
+}
+
+#[inline(never)]
+pub(crate) fn val_bool(v: &Value) -> Result<bool, Error> {
+    match v {
+        Value::Bool(b) => Ok(*b),
+        other => Err(invalid_type(other, &"a boolean")),
+    }
+}
+
+#[inline(never)]
+pub(crate) fn val_string(v: &Value) -> Result<String, Error> {
+    match v {
+        Value::String(s) => Ok(s.clone()),
+        other => Err(invalid_type(other, &"a string")),
+    }
+}
+
+#[inline(never)]
+pub(crate) fn val_i64(v: &Value) -> Result<i64, Error> {
+    match v {
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Ok(i)
+            } else if let Some(u) = n.as_u64() {
+                Err(Error::invalid_value(Unexpected::Unsigned(u), &"i64"))
+            } else {
+                Err(invalid_type(v, &"i64"))
+            }
+        }
+        other => Err(invalid_type(other, &"i64")),
+    }
+}
+
+#[inline(never)]
+pub(crate) fn val_u64(v: &Value) -> Result<u64, Error> {
+    match v {
+        Value::Number(n) => {
+            if let Some(u) = n.as_u64() {
+                Ok(u)
+            } else if let Some(i) = n.as_i64() {
+                Err(Error::invalid_value(Unexpected::Signed(i), &"u64"))
+            } else {
+                Err(invalid_type(v, &"u64"))
+            }
+        }
+        other => Err(invalid_type(other, &"u64")),
+    }
+}
+
+/// 兼容新版 `{ request, escape }` 与旧版裸 `u64` 的宿主池浮窗收起事件载荷。
+#[inline(never)]
+pub(crate) fn val_played_pool_dismiss(v: &Value) -> Result<(u64, bool), Error> {
+    match v {
+        Value::Number(_) => Ok((val_u64(v)?, false)),
+        Value::Object(map) => {
+            let req = map
+                .get("request")
+                .ok_or_else(|| Error::missing_field("request"))
+                .and_then(val_u64)?;
+            let esc = map.get("escape").and_then(Value::as_bool).unwrap_or(false);
+            Ok((req, esc))
+        }
+        other => Err(invalid_type(other, &"played pool dismiss payload")),
+    }
+}
+
+#[inline(never)]
+pub(crate) fn val_u32(v: &Value) -> Result<u32, Error> {
+    match v {
+        Value::Number(n) => {
+            if let Some(u) = n.as_u64() {
+                u32::try_from(u).map_err(|_| Error::invalid_value(Unexpected::Unsigned(u), &"u32"))
+            } else if let Some(i) = n.as_i64() {
+                Err(Error::invalid_value(Unexpected::Signed(i), &"u32"))
+            } else {
+                Err(invalid_type(v, &"u32"))
+            }
+        }
+        other => Err(invalid_type(other, &"u32")),
+    }
+}
+
+#[inline(never)]
+pub(crate) fn val_u16(v: &Value) -> Result<u16, Error> {
+    match v {
+        Value::Number(n) => {
+            if let Some(u) = n.as_u64() {
+                u16::try_from(u).map_err(|_| Error::invalid_value(Unexpected::Unsigned(u), &"u16"))
+            } else if let Some(i) = n.as_i64() {
+                Err(Error::invalid_value(Unexpected::Signed(i), &"u16"))
+            } else {
+                Err(invalid_type(v, &"u16"))
+            }
+        }
+        other => Err(invalid_type(other, &"u16")),
+    }
+}
+
+#[inline(never)]
+pub(crate) fn val_u8(v: &Value) -> Result<u8, Error> {
+    match v {
+        Value::Number(n) => {
+            if let Some(u) = n.as_u64() {
+                u8::try_from(u).map_err(|_| Error::invalid_value(Unexpected::Unsigned(u), &"u8"))
+            } else if let Some(i) = n.as_i64() {
+                Err(Error::invalid_value(Unexpected::Signed(i), &"u8"))
+            } else {
+                Err(invalid_type(v, &"u8"))
+            }
+        }
+        other => Err(invalid_type(other, &"u8")),
+    }
+}
+
+#[inline(never)]
+pub(crate) fn val_i32(v: &Value) -> Result<i32, Error> {
+    match v {
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                i32::try_from(i).map_err(|_| Error::invalid_value(Unexpected::Signed(i), &"i32"))
+            } else if let Some(u) = n.as_u64() {
+                Err(Error::invalid_value(Unexpected::Unsigned(u), &"i32"))
+            } else {
+                Err(invalid_type(v, &"i32"))
+            }
+        }
+        other => Err(invalid_type(other, &"i32")),
+    }
+}
+
+#[inline(never)]
+pub(crate) fn val_usize(v: &Value) -> Result<usize, Error> {
+    match v {
+        Value::Number(n) => {
+            if let Some(u) = n.as_u64() {
+                usize::try_from(u)
+                    .map_err(|_| Error::invalid_value(Unexpected::Unsigned(u), &"usize"))
+            } else if let Some(i) = n.as_i64() {
+                Err(Error::invalid_value(Unexpected::Signed(i), &"usize"))
+            } else {
+                Err(invalid_type(v, &"usize"))
+            }
+        }
+        other => Err(invalid_type(other, &"usize")),
+    }
+}
+
+#[inline(never)]
+pub(crate) fn val_f64(v: &Value) -> Result<f64, Error> {
+    match v {
+        Value::Number(n) => n.as_f64().ok_or_else(|| invalid_type(v, &"f64")),
+        other => Err(invalid_type(other, &"f64")),
+    }
+}
+
+struct ArrayLen(usize);
+
+impl Expected for ArrayLen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "an array of length {}", self.0)
+    }
+}
+
+/// 树上基础类型解码接口：不经 `ObjDe` / `serde::Visitor`，由非泛型函数直接读取 `serde_json::Value`。
+pub(crate) trait FromTree: Sized {
+    fn from_tree(v: &Value) -> Result<Self, Error>;
+}
+
+impl FromTree for bool {
+    fn from_tree(v: &Value) -> Result<Self, Error> {
+        val_bool(v)
+    }
+}
+
+impl FromTree for String {
+    fn from_tree(v: &Value) -> Result<Self, Error> {
+        val_string(v)
+    }
+}
+
+impl FromTree for i64 {
+    fn from_tree(v: &Value) -> Result<Self, Error> {
+        val_i64(v)
+    }
+}
+
+impl FromTree for u64 {
+    fn from_tree(v: &Value) -> Result<Self, Error> {
+        val_u64(v)
+    }
+}
+
+impl FromTree for u32 {
+    fn from_tree(v: &Value) -> Result<Self, Error> {
+        val_u32(v)
+    }
+}
+
+impl FromTree for u16 {
+    fn from_tree(v: &Value) -> Result<Self, Error> {
+        val_u16(v)
+    }
+}
+
+impl FromTree for u8 {
+    fn from_tree(v: &Value) -> Result<Self, Error> {
+        val_u8(v)
+    }
+}
+
+impl FromTree for i32 {
+    fn from_tree(v: &Value) -> Result<Self, Error> {
+        val_i32(v)
+    }
+}
+
+impl FromTree for usize {
+    fn from_tree(v: &Value) -> Result<Self, Error> {
+        val_usize(v)
+    }
+}
+
+impl FromTree for f64 {
+    fn from_tree(v: &Value) -> Result<Self, Error> {
+        val_f64(v)
+    }
+}
+
+impl FromTree for Value {
+    fn from_tree(v: &Value) -> Result<Self, Error> {
+        Ok(v.clone())
+    }
+}
+
+impl FromTree for Map<String, Value> {
+    fn from_tree(v: &Value) -> Result<Self, Error> {
+        expect_map(v).cloned()
+    }
+}
+
+impl FromTree for hm_contract::presentation::UiText {
+    fn from_tree(v: &Value) -> Result<Self, Error> {
+        crate::tree_de::ui_text(v)
+    }
+}
+
+impl<T: FromTree> FromTree for Option<T> {
+    fn from_tree(v: &Value) -> Result<Self, Error> {
+        if v.is_null() {
+            Ok(None)
+        } else {
+            T::from_tree(v).map(Some)
+        }
+    }
+}
+
+impl<T: FromTree> FromTree for Vec<T> {
+    fn from_tree(v: &Value) -> Result<Self, Error> {
+        seq_with(v, T::from_tree)
+    }
+}
+
+impl<T: FromTree, const N: usize> FromTree for [T; N] {
+    fn from_tree(v: &Value) -> Result<Self, Error> {
+        let items = expect_array(v)?;
+        if items.len() != N {
+            return Err(Error::invalid_length(items.len(), &ArrayLen(N)));
+        }
+        let mut vec = Vec::with_capacity(N);
+        for elem in items {
+            vec.push(T::from_tree(elem)?);
+        }
+        vec.try_into()
+            .map_err(|_| Error::invalid_length(items.len(), &ArrayLen(N)))
+    }
+}
+
+#[inline(never)]
+fn for_each_slice(
+    items: &[Value],
+    push: &mut dyn FnMut(&Value) -> Result<(), Error>,
+) -> Result<(), Error> {
+    for elem in items {
+        push(elem)?;
+    }
+    Ok(())
+}
+
+/// 数组元素走同一份树上解码函数，错误口径与 Vec 经 ObjDe 相同。
 pub(crate) fn seq_with<T>(
     v: &Value,
     item: fn(&Value) -> Result<T, Error>,
 ) -> Result<Vec<T>, Error> {
-    match v {
-        Value::Array(items) => items.iter().map(item).collect(),
-        other => Err(invalid_type(other, &"a sequence")),
-    }
+    let items = expect_array(v)?;
+    let mut out = Vec::with_capacity(items.len());
+    for_each_slice(items, &mut |elem| {
+        out.push(item(elem)?);
+        Ok(())
+    })?;
+    Ok(out)
 }
 
 /// 数组 → `visit_seq`，元素经本后端；访问者没读完即报错（同 `serde_json` 的 `visit_array_ref`）。
@@ -129,22 +442,22 @@ impl<'de> Fields<'de> {
     }
 
     /// 必填字段；不为错误字段构造无效的缺省值。
-    #[inline(never)]
-    pub(crate) fn req<T: Deserialize<'de>>(&self, key: &'static str) -> Result<T, Error> {
-        T::deserialize(ObjDe(self.get_req(key)?))
+    #[inline]
+    pub(crate) fn req<T: FromTree>(&self, key: &'static str) -> Result<T, Error> {
+        T::from_tree(self.get_req(key)?)
     }
 
     /// 缺键取缺省值的字段：`Option<T>`（derive 缺键即 `None`，有无 `#[serde(default)]` 同义）与 `#[serde(default)]` 字段。
-    #[inline(never)]
-    pub(crate) fn opt<T: Deserialize<'de> + Default>(&self, key: &'static str) -> Result<T, Error> {
+    #[inline]
+    pub(crate) fn opt<T: FromTree + Default>(&self, key: &'static str) -> Result<T, Error> {
         match self.get_key(key) {
-            Some(v) => T::deserialize(ObjDe(v)),
+            Some(v) => T::from_tree(v),
             None => Ok(T::default()),
         }
     }
 
     /// `#[serde(default)]` 非 `Option` 字段：缺键取 `Default::default()`，`null` 交给手写解码 `f` 报错（同 serde）。
-    #[inline(never)]
+    #[inline]
     pub(crate) fn default_with<T: Default>(
         &self,
         key: &'static str,
@@ -156,21 +469,21 @@ impl<'de> Fields<'de> {
         }
     }
 
-    /// `#[serde(default = "fn")]` 非 `Option` 字段：缺键调 `fallback()`，`null` 交给 serde 报错（同 serde）。
-    #[inline(never)]
-    pub(crate) fn default_or<T: Deserialize<'de>>(
+    /// `#[serde(default = "fn")]` 非 `Option` 字段：缺键调 `fallback()`，`null` 交给树读取器报错（同 serde）。
+    #[inline]
+    pub(crate) fn default_or<T: FromTree>(
         &self,
         key: &'static str,
         fallback: fn() -> T,
     ) -> Result<T, Error> {
         match self.get_key(key) {
-            Some(v) => T::deserialize(ObjDe(v)),
+            Some(v) => T::from_tree(v),
             None => Ok(fallback()),
         }
     }
 
     /// `#[serde(default = "fn")]` 非 `Option` 手写子树字段：缺键调 `fallback()`，`null` 交给 `f` 报错（同 serde）。
-    #[inline(never)]
+    #[inline]
     pub(crate) fn default_or_with<T>(
         &self,
         key: &'static str,
@@ -184,7 +497,7 @@ impl<'de> Fields<'de> {
     }
 
     /// 必填字段，值用手写解码 `f`（嵌套的手写结构体）。
-    #[inline(never)]
+    #[inline]
     pub(crate) fn req_with<T>(
         &self,
         key: &'static str,
@@ -194,7 +507,7 @@ impl<'de> Fields<'de> {
     }
 
     /// 可选子树：缺键与 null 都是 None，其余值由同一套字段读取器解码。
-    #[inline(never)]
+    #[inline]
     pub(crate) fn opt_with<T>(
         &self,
         key: &'static str,
@@ -1034,5 +1347,30 @@ mod tests {
         same::<(i64, String)>(&serde_json::json!([1]), "元组少一项");
         same::<(i64, String)>(&serde_json::json!([1, "x", 2]), "元组多一项");
         same::<Vec<i64>>(&serde_json::json!([1, 2, "3"]), "序列里类型不对");
+    }
+
+    #[test]
+    fn played_pool_dismiss_decodes_object_and_legacy_number() {
+        assert_eq!(
+            val_played_pool_dismiss(&serde_json::json!({ "request": 42, "escape": true }))
+                .expect("object escape=true"),
+            (42, true)
+        );
+        assert_eq!(
+            val_played_pool_dismiss(&serde_json::json!({ "request": 42, "escape": false }))
+                .expect("object escape=false"),
+            (42, false)
+        );
+        assert_eq!(
+            val_played_pool_dismiss(&serde_json::json!({ "request": 7 }))
+                .expect("object defaults escape=false"),
+            (7, false)
+        );
+        assert_eq!(
+            val_played_pool_dismiss(&serde_json::json!(99)).expect("legacy u64"),
+            (99, false)
+        );
+        assert!(val_played_pool_dismiss(&serde_json::json!({ "escape": true })).is_err());
+        assert!(val_played_pool_dismiss(&serde_json::json!("bad")).is_err());
     }
 }

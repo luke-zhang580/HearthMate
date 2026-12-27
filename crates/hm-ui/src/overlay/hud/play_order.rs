@@ -6,10 +6,11 @@
 
 use hm_contract::overlay::OverlayFoldKey;
 use leptos::prelude::*;
+use wasm_bindgen::JsCast;
 
-use super::{fold_block, non_empty, row_class, rows_shape, swap_block, HudRowData, Side};
+use super::{hud_row, non_empty, row_class, rows_shape, swap_block, HudRowData, Side};
 use crate::i18n::Tr;
-use crate::overlay::ctx::use_overlay;
+use crate::overlay::ctx::{use_overlay, FoldHead};
 use crate::overlay::frame::OvlBoardMinion as BoardMinionVM;
 
 fn fold_key(side: Side) -> &'static str {
@@ -102,7 +103,7 @@ pub(crate) fn PlayOrderSection(side: Side) -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
     let key = fold_key(side);
-    let model = Memo::new(move |_| -> Option<PlayOrderModel> {
+    let model = crate::state::memo(move |_| -> Option<PlayOrderModel> {
         let on = ctx
             .frame
             .opp_panel
@@ -130,17 +131,85 @@ pub(crate) fn PlayOrderSection(side: Side) -> impl IntoView {
             rows,
         })
     });
+    let bpo_hover = ctx.ui.bpo_hover_entity;
+    let block_ref = NodeRef::<leptos::html::Div>::new();
+    crate::state::fx(move |_| {
+        let hl = bpo_hover.get();
+        let Some(block) = block_ref.get() else {
+            return;
+        };
+        let Ok(rows) = block.query_selector_all(".row[data-entity-id]") else {
+            return;
+        };
+        for i in 0..rows.length() {
+            if let Some(el) = rows
+                .item(i)
+                .and_then(|n| n.dyn_into::<web_sys::Element>().ok())
+            {
+                let matched = hl.is_some_and(|id| {
+                    el.get_attribute("data-entity-id")
+                        .and_then(|s| s.parse::<i64>().ok())
+                        == Some(id)
+                });
+                let cl = el.class_list();
+                if matched {
+                    let _ = cl.add_1("bpo-hl");
+                } else {
+                    let _ = cl.remove_1("bpo-hl");
+                }
+            }
+        }
+    });
+    let entity_from = |target: Option<web_sys::EventTarget>| -> Option<i64> {
+        target?
+            .dyn_into::<web_sys::Element>()
+            .ok()?
+            .closest(".row[data-entity-id]")
+            .ok()
+            .flatten()?
+            .get_attribute("data-entity-id")?
+            .parse::<i64>()
+            .ok()
+    };
     swap_block(
         model,
         |m: &PlayOrderModel| rows_shape(m.collapsed, m.rows.iter().map(|r| r.card_id.as_str())),
         move |m| {
-            fold_block(
-                "play-order-block",
-                "sep play-order-head",
-                key,
-                m.title,
-                m.rows,
-            )
+            let rows = m
+                .rows
+                .into_iter()
+                .map(|r| hud_row(r).into_any())
+                .collect_view();
+            view! {
+                <div
+                    class="play-order-block"
+                    node_ref=block_ref
+                    on:mouseover=move |ev: web_sys::MouseEvent| {
+                        if let Some(eid) = entity_from(ev.target()) {
+                            bpo_hover.set(Some(eid));
+                        }
+                    }
+                    on:mouseout=move |ev: web_sys::MouseEvent| {
+                        let next = entity_from(ev.related_target());
+                        bpo_hover.set(next);
+                    }
+                    on:focusin=move |ev: web_sys::FocusEvent| {
+                        if let Some(eid) = entity_from(ev.target()) {
+                            bpo_hover.set(Some(eid));
+                        }
+                    }
+                    on:focusout=move |ev: web_sys::FocusEvent| {
+                        let next = entity_from(ev.related_target());
+                        bpo_hover.set(next);
+                    }
+                >
+                    <FoldHead key=key.to_owned() class="sep play-order-head">
+                        {m.title}
+                    </FoldHead>
+                    {rows}
+                </div>
+            }
+            .into_any()
         },
         side.refit(),
     )

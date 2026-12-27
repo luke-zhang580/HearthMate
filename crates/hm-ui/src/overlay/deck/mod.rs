@@ -46,6 +46,8 @@ use hm_contract::overlay::{overlay_fold_family, OverlayFoldKey};
 use hm_contract::types::StatusTone;
 use leptos::prelude::*;
 
+use crate::state::AnyMemo as Memo;
+
 use super::badges::CounterBadges;
 use super::ctx::{memo_step, panel_root_class, use_overlay, OverlayCtx, PanelName};
 use super::hud::{install_grave_reset, Side};
@@ -77,11 +79,12 @@ pub(super) struct DeckEnv {
 /// 从未可见时使用缺省值。
 ///
 /// `Memo::new_owning`：reactive_graph 0.2.14 `computed/memo.rs` 220–228（回调拿走上一次的值，返回「新值 + 是否变了」）。
-pub(super) fn follow<T>(live: Memo<bool>, f: impl Fn() -> T + Send + Sync + 'static) -> Memo<T>
+#[inline(never)]
+fn follow_boxed<T>(live: Memo<bool>, f: Box<dyn Fn() -> T + Send + Sync>) -> Memo<T>
 where
     T: PartialEq + Default + Send + Sync + 'static,
 {
-    Memo::new_owning(move |prev: Option<T>| {
+    crate::state::memo_owning(move |prev: Option<T>| {
         if !live.get() {
             return (prev.unwrap_or_default(), false);
         }
@@ -91,19 +94,22 @@ where
     })
 }
 
-/// 行级窄订阅：同 [`follow`] 在面板不可见时冻结（不订阅帧子树），值是整份卡组投影里本行的那一片。
-/// `pick` 在借用上取片，与上一次相等就原样留下（不克隆、不通知，下游的行 Memo 不重算），不等才克隆一份（[`memo_step`]，
-/// 与帧子树记忆同口径）。只在本行对应切片改变时重拼卡名、概率悬停与胜率行，
-/// 其他行或卡组字段变化不触发本行重算。
-pub(super) fn follow_slice<T>(
-    env: DeckEnv,
-    pick: impl Fn(&DeckVM) -> Option<&T> + Send + Sync + 'static,
-) -> Memo<Option<T>>
+pub(super) fn follow<T>(live: Memo<bool>, f: impl Fn() -> T + Send + Sync + 'static) -> Memo<T>
+where
+    T: PartialEq + Default + Send + Sync + 'static,
+{
+    follow_boxed(live, Box::new(f))
+}
+
+type DeckSliceFn<T> = Box<dyn Fn(&DeckVM) -> Option<&T> + Send + Sync>;
+
+#[inline(never)]
+fn follow_slice_boxed<T>(env: DeckEnv, pick: DeckSliceFn<T>) -> Memo<Option<T>>
 where
     T: Clone + PartialEq + Send + Sync + 'static,
 {
     let DeckEnv { ctx, live, .. } = env;
-    Memo::new_owning(move |prev: Option<Option<T>>| {
+    crate::state::memo_owning(move |prev: Option<Option<T>>| {
         if !live.get() {
             return (prev.flatten(), false);
         }
@@ -111,6 +117,16 @@ where
             .deck
             .with(|d| memo_step(prev, d.as_ref().and_then(&pick)))
     })
+}
+
+pub(super) fn follow_slice<T>(
+    env: DeckEnv,
+    pick: impl Fn(&DeckVM) -> Option<&T> + Send + Sync + 'static,
+) -> Memo<Option<T>>
+where
+    T: Clone + PartialEq + Send + Sync + 'static,
+{
+    follow_slice_boxed(env, Box::new(pick))
 }
 
 /// 卡组面板结构：张数、概率、文案等数值走行级 Memo。
@@ -123,7 +139,6 @@ pub(super) struct DeckShape {
     /// 牌库顶 / 底已知牌张数
     pub top: usize,
     pub bottom: usize,
-    pub other_known: usize,
     /// 备牌组的主人卡 id（每组一把折叠钥匙 `spare:<id>`）
     pub spare: Vec<String>,
     /// 衍生 / 洗入分节：专家档出分节标题、衍生牌行数、有没有「未知牌」行
@@ -160,7 +175,6 @@ pub(super) fn deck_shape(deck: Option<&DeckVM>, expert: bool) -> DeckShape {
             .collect(),
         top: d.top_known.len(),
         bottom: d.bottom_known.len(),
-        other_known: d.other_known.as_ref().map_or(0, Vec::len),
         spare: d
             .sideboards
             .iter()
@@ -175,11 +189,14 @@ pub(super) fn deck_shape(deck: Option<&DeckVM>, expert: bool) -> DeckShape {
 }
 
 /// 卡组面板正文用到的折叠族（备牌组、奥秘退路、我方持续物 / 入场序）。
-const DECK_FOLD_FAMILIES: [OverlayFoldKey; 4] = [
+const DECK_FOLD_FAMILIES: [OverlayFoldKey; 7] = [
     OverlayFoldKey::Spare,
     OverlayFoldKey::Secrets,
     OverlayFoldKey::FxMine,
+    OverlayFoldKey::VoidMine,
+    OverlayFoldKey::GodfreyMine,
     OverlayFoldKey::PoMine,
+    OverlayFoldKey::MyOther,
 ];
 
 /// 折叠表里卡组面板用到的那几项（按键排好序；Memo 的值）：对手面板的 `fxOpp` / `poOpp` 翻转不让卡组面板重量正文
@@ -189,11 +206,13 @@ fn deck_folds(folds: &HashMap<String, bool>) -> Vec<(String, bool)> {
         .iter()
         .filter(|(k, _)| {
             let family = overlay_fold_family(k);
-            DECK_FOLD_FAMILIES.iter().any(|f| f.as_str() == family)
+            matches!(family, "deckMain" | "deckTop" | "deckBottom" | "ownHand")
+                || k.starts_with("spareInline:")
+                || DECK_FOLD_FAMILIES.iter().any(|f| f.as_str() == family)
         })
         .map(|(k, v)| (k.clone(), *v))
         .collect();
-    mine.sort();
+    crate::pages::sort_by(&mut mine, |a, b| a.cmp(b));
     mine
 }
 
@@ -210,23 +229,26 @@ pub(crate) fn DeckPanel() -> AnyView {
 
     // 本窗口里卡组面板跟不跟帧：宿主结论（全屏层 `overlay.panels.deck`、独立卡组窗恒显、别的独立窗恒隐），不叠热键收起
     // 热键收起只隐藏已渲染的面板，不改变内容跟帧条件。
-    let live = Memo::new(move |_| ctx.panel_live(PanelName::Deck));
+    let live = crate::state::memo(move |_| ctx.panel_live(PanelName::Deck));
     // 正文第一次可见后才建；建好后不再拆。
     let ever_live =
-        Memo::new(move |prev: Option<&bool>| prev.copied().unwrap_or(false) || live.get());
+        crate::state::memo(move |prev: Option<&bool>| prev.copied().unwrap_or(false) || live.get());
     let env = DeckEnv { ctx, live };
 
     let shape = follow(live, move || {
         let expert = ctx.frame.expert.get();
         ctx.frame.deck.with(|d| deck_shape(d.as_ref(), expert))
     });
-    let has_cards = Memo::new(move |_| shape.with(|s| s.has_cards));
-    let main_keys = Memo::new(move |_| shape.with(|s| s.main.clone()));
-    let top_n = Memo::new(move |_| shape.with(|s| s.top));
-    let bottom_n = Memo::new(move |_| shape.with(|s| s.bottom));
-    let other_n = Memo::new(move |_| shape.with(|s| s.other_known));
-    let spare_keys = Memo::new(move |_| shape.with(|s| s.spare.clone()));
-    let gained = Memo::new(move |_| shape.with(|s| s.gained));
+    let has_cards = crate::state::memo(move |_| shape.with(|s| s.has_cards));
+    let cards_len = follow(live, move || {
+        ctx.frame
+            .deck
+            .with(|d| d.as_ref().map_or(0, |d| d.cards.len()))
+    });
+    let top_n = crate::state::memo(move |_| shape.with(|s| s.top));
+    let bottom_n = crate::state::memo(move |_| shape.with(|s| s.bottom));
+    let spare_keys = crate::state::memo(move |_| shape.with(|s| s.spare.clone()));
+    let gained = crate::state::memo(move |_| shape.with(|s| s.gained));
 
     let alerts = follow(live, move || {
         ctx.frame
@@ -236,8 +258,8 @@ pub(crate) fn DeckPanel() -> AnyView {
     let header = header_memo(env);
 
     // 行集合、区块出没或本面板折叠翻转时，排一次正文 zoom 适配。
-    let folds = Memo::new(move |_| ctx.ui.folds.with(deck_folds));
-    Effect::new(move |_| {
+    let folds = crate::state::memo(move |_| ctx.ui.folds.with(deck_folds));
+    crate::state::fx(move |_| {
         crate::state::track_value(&shape);
         crate::state::track_value(&alerts);
         crate::state::track_value(&folds);
@@ -250,7 +272,15 @@ pub(crate) fn DeckPanel() -> AnyView {
             let main = move || {
                 if has_cards.get() {
                     view! {
-                        <MainRows env=env keys=main_keys/>
+                        <super::ctx::FoldHead key="deckMain".into() class="sep zone-head">
+                            <span class="sep-label">
+                                {move || {
+                                    let n = ctx.frame.deck.with(|d| d.as_ref().map_or(0, |d| d.total_remaining));
+                                    tr.fmt("overlay.inDeckCount", &[("n", &n.to_string())])
+                                }}
+                            </span>
+                        </super::ctx::FoldHead>
+                        <MainRows env=env count=cards_len/>
                         <Sideboards env=env keys=spare_keys/>
                         <Gained env=env shape=gained/>
                     }
@@ -266,7 +296,6 @@ pub(crate) fn DeckPanel() -> AnyView {
                 {main}
                 <KnownSection env=env group=KnownGroup::Top count=top_n/>
                 <KnownSection env=env group=KnownGroup::Bottom count=bottom_n/>
-                <KnownSection env=env group=KnownGroup::Other count=other_n/>
                 <OwnHand env=env/>
                 <SectionHost kind=SecKind::Grave side=Side::Mine order="8" live=live/>
             }
@@ -282,7 +311,13 @@ pub(crate) fn DeckPanel() -> AnyView {
             <PanelToolPops panel=PanelName::Deck/>
             <TurnLine env=env/>
             <AlertLine id="deck-alert" alerts=alerts/>
-            <div class="panel-body" id="deck-body">
+            <div
+                class="panel-body"
+                id="deck-body"
+                data-deck-collapsed=move || ctx.ui.collapsed("deckMain").then_some("1")
+                data-fold-hand=move || ctx.ui.collapsed("ownHand").then_some("1")
+                on:scroll=move |_| super::hit::opponent_body_scrolled()
+            >
                 <WaitingCard env=env/>
                 {body}
             </div>
@@ -378,7 +413,7 @@ pub(crate) fn AlertLine(
 ) -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
-    let line = Memo::new_owning(move |prev: Option<AlertView>| {
+    let line = crate::state::memo_owning(move |prev: Option<AlertView>| {
         let items: Vec<(StatusTone, String)> = ctx.frame.lang.with(|lang| {
             alerts.with(|list| {
                 list.iter()

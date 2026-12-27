@@ -7,6 +7,8 @@
 use hm_contract::bg_panel::{BgSessionLineVM, BgSessionMetricVM};
 use leptos::prelude::*;
 
+use crate::state::AnyMemo as Memo;
+
 use super::{ui, Tip};
 use crate::i18n::Tr;
 use crate::overlay::ctx::use_overlay;
@@ -56,7 +58,7 @@ const fn session_class(shown: bool) -> &'static str {
 pub(super) fn SessionLine(show: Memo<bool>) -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
-    let line = Memo::new(move |_| {
+    let line = crate::state::memo(move |_| {
         if !show.get() {
             return None;
         }
@@ -64,7 +66,7 @@ pub(super) fn SessionLine(show: Memo<bool>) -> impl IntoView {
             .bg_panel
             .with(|p| p.as_ref().and_then(|p| p.session.clone()))
     });
-    let tip = Memo::new(move |_| {
+    let tip = crate::state::memo(move |_| {
         line.with(|l| l.as_ref().map(|l| session_tip(tr, l)).unwrap_or_default())
     });
     view! {

@@ -118,7 +118,7 @@ struct_readers! {
     }
 
     fn http_overlay_error -> HttpOverlayErrorVM {
-        req kind,
+        req kind: enums::http_overlay_error_kind,
         opt port,
         req detail,
     }
@@ -515,8 +515,8 @@ mod tests {
         let part = json!({"source": lite, "half": 2, "label": ["Two", "乙"], "dynamic": dynamic});
         let detail = json!({
             "querySide": "opp", "assemble": assemble, "dynamicParts": [part],
-            "card": lite, "parents": [lite], "related": [lite], "goldImage": "gold.png",
-            "premiumImage": "premium.png", "dynamic": dynamic, "condition": dynamic
+            "card": lite, "parents": [lite], "related": [lite],
+            "dynamic": dynamic, "condition": dynamic
         });
         check_keys(&detail, crate::tree_de::card_detail, true, "卡牌详情");
         let mut empty_parts = detail.clone();

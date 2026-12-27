@@ -44,6 +44,7 @@
   flex: none;
   background: var(--hm-base-sidebar);
   border-right: 1px solid var(--hm-line);
+  box-shadow: inset -1px 0 0 var(--hm-line);
   display: flex;
   flex-direction: column;
   padding: 12px 8px;
@@ -67,8 +68,15 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: var(--hm-accent-soft);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--hm-accent) 28%, transparent),
+    var(--hm-accent-soft)
+  );
   border: 1px solid var(--hm-accent-line);
+  box-shadow:
+    var(--hm-inset-top),
+    var(--hm-shadow-1);
   color: var(--hm-accent);
   flex: none;
 }
@@ -103,10 +111,16 @@
 }
 .nav-btn[aria-current='page'],
 .nav-btn.active {
-  background: var(--hm-accent-soft);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--hm-accent) 18%, transparent) 0%,
+    color-mix(in srgb, var(--hm-accent) 5%, transparent) 100%
+  );
   color: var(--hm-accent-text);
   font-weight: 600;
-  box-shadow: none;
+  box-shadow:
+    inset 3px 0 0 var(--hm-accent),
+    var(--hm-inset-top);
 }
 .nav-btn[aria-current='page'] .ic,
 .nav-btn.active .ic {
@@ -143,6 +157,46 @@
   height: 100%;
   background: var(--hm-accent);
   transform-origin: left;
+}
+/* 侧栏底部的悬浮层小卡：跟随状态 + 预览 / 锁定；它占住页脚上方的余白，页脚紧贴其下 */
+.side-ovl {
+  margin: auto 8px 10px;
+  padding: 10px;
+  border: 1px solid var(--hm-line);
+  border-radius: var(--hm-radius-lg);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--hm-accent) 8%, var(--hm-surface-1)) 0%,
+    var(--hm-surface-1) 46%
+  );
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--hm-accent) 32%, transparent),
+    var(--hm-shadow-1);
+}
+.side-ovl:not(.hidden) + #sidebar-footer {
+  margin-top: 0;
+}
+.side-ovl-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+.side-ovl-head .t {
+  font: 600 var(--hm-fs-12)/16px var(--hm-font);
+  color: var(--hm-text);
+}
+.side-ovl-head .st {
+  font: 400 var(--hm-fs-11)/14px var(--hm-font);
+  color: var(--st-text, var(--hm-text-3));
+}
+.side-ovl-acts {
+  display: flex;
+  gap: 6px;
+}
+.side-ovl-acts .btn {
+  flex: 1;
+  min-width: 0;
 }
 #sidebar-footer {
   margin-top: auto;
@@ -253,7 +307,7 @@
   justify-content: space-between;
   padding: 0 28px;
   background: color-mix(in srgb, var(--hm-base-elevated) 86%, transparent);
-  backdrop-filter: blur(14px); /* 主窗唯一的玻璃 */
+  backdrop-filter: blur(14px) saturate(1.18); /* 主窗唯一的玻璃 */
   border-bottom: 1px solid var(--hm-line);
 }
 .page-head h1 {
@@ -308,6 +362,7 @@ select {
   border-radius: var(--hm-radius-sm);
   background: var(--hm-surface-3);
   border: 1px solid var(--hm-line);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.18);
   color: var(--hm-text);
   font: 400 var(--hm-fs-13)/1 var(--hm-font);
   width: 240px;
@@ -504,6 +559,7 @@ select option {
   padding: 2px;
   border-radius: var(--hm-radius-sm);
   background: var(--hm-surface-3);
+  border: 1px solid var(--hm-line);
   gap: 2px;
 }
 .seg > button,
@@ -544,10 +600,22 @@ select option {
   border: 1px solid var(--hm-line);
   border-radius: var(--hm-radius-lg);
   padding: 16px 18px;
-  box-shadow: var(--hm-shadow-1);
+  box-shadow:
+    var(--hm-inset-top),
+    var(--hm-shadow-1);
+}
+/* 深色基底卡片补极轻顶部高光过渡，层次更接近桌面端旗舰面板；保持与 .card 同特异性以便页面专用规则覆写。 */
+:where(html:not([data-base='light'])) .card {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--hm-surface-1) 94%, rgba(255, 255, 255, 0.055)) 0%,
+    var(--hm-surface-1) 40%
+  );
 }
 .card > h2 {
   margin: 0 0 var(--hm-space-3);
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--hm-line);
   font: 600 var(--hm-fs-14)/20px var(--hm-font);
   display: flex;
   align-items: center;
@@ -634,7 +702,16 @@ select option {
   border: 1px solid var(--hm-line);
   border-radius: var(--hm-radius-lg);
   padding: 12px 16px;
-  box-shadow: var(--hm-shadow-1);
+  box-shadow:
+    var(--hm-inset-top),
+    var(--hm-shadow-1);
+}
+:where(html:not([data-base='light'])) .st-group {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--hm-surface-1) 94%, rgba(255, 255, 255, 0.05)) 0%,
+    var(--hm-surface-1) 42%
+  );
 }
 .st-group:not(:has(.kv:not(.hidden))) {
   display: none;
@@ -661,9 +738,13 @@ select option {
   align-items: flex-start;
   gap: 12px;
   padding: 16px 18px;
+  border-radius: var(--hm-radius-lg);
   background: var(--hm-surface-1);
   border: 1px solid var(--hm-line);
-  box-shadow: var(--hm-shadow-1);
+  border-left: 3px solid var(--st, var(--hm-ok));
+  box-shadow:
+    var(--hm-inset-top),
+    var(--hm-shadow-1);
 }
 .status-hero > .ic {
   width: 28px;
@@ -815,6 +896,7 @@ select option {
   border-radius: var(--hm-radius-md);
   background: var(--hm-base-elevated);
   border: 1px solid var(--hm-line-strong);
+  border-left: 3px solid var(--st, var(--hm-accent));
   box-shadow: var(--hm-shadow-2);
   font: 400 var(--hm-fs-13)/18px var(--hm-font);
   color: var(--hm-text);
@@ -854,11 +936,14 @@ dialog.hm-modal {
   border-radius: var(--hm-radius-lg);
   background: var(--hm-base-elevated);
   border: 1px solid var(--hm-line-strong);
-  box-shadow: var(--hm-shadow-pop);
+  box-shadow:
+    var(--hm-inset-top),
+    var(--hm-shadow-pop);
   color: var(--hm-text);
 }
 dialog.hm-modal::backdrop {
   background: var(--hm-scrim);
+  backdrop-filter: blur(4px);
 }
 dialog.hm-modal h2 {
   margin: 0 0 8px;
@@ -1077,6 +1162,16 @@ tr.match-row:focus-visible > td:last-child {
   background: var(--hm-surface-1);
   border: 1px solid var(--hm-line);
   border-radius: var(--hm-radius-lg);
+  box-shadow:
+    var(--hm-inset-top),
+    var(--hm-shadow-1);
+}
+:where(html:not([data-base='light'])) .metric {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--hm-surface-1) 93%, rgba(255, 255, 255, 0.06)) 0%,
+    var(--hm-surface-1) 44%
+  );
 }
 .metric .label {
   font: 400 var(--hm-fs-11)/14px var(--hm-font);
@@ -1134,15 +1229,17 @@ tr.match-row:focus-visible > td:last-child {
 }
 /* 条形图的轨道类为 .bar-track，数值类为 .bar-text；数值布局由 main.css 的 .bar-row .bar-text 补充。 */
 .bar-track {
-  height: 6px;
-  border-radius: 4px;
+  height: 8px;
+  border-radius: 999px;
   background: var(--hm-track);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.28);
   overflow: hidden;
 }
 .bar-fill {
   height: 100%;
-  border-radius: 4px;
+  border-radius: 999px;
   background: var(--hm-wr-mid);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
   transform-origin: left;
 }
 /* ---- 胜率条 .wr-bar：底槽 + 按胜率填充（填充复用 .bar-fill 与色档类） ---- */
@@ -1150,8 +1247,8 @@ tr.match-row:focus-visible > td:last-child {
   display: inline-block;
   flex: none;
   width: 48px;
-  height: 4px;
-  border-radius: 2px;
+  height: 5px;
+  border-radius: 999px;
   background: var(--hm-line);
   overflow: hidden;
 }
@@ -1163,15 +1260,18 @@ tr.match-row:focus-visible > td:last-child {
   display: inline-flex;
   align-items: flex-end;
   flex: none;
-  gap: 1px;
-  width: 40px;
-  height: 16px;
+  gap: 2px;
+  width: 64px;
+  height: 24px;
+  padding: 0 2px;
+  border-bottom: 1px solid var(--hm-line);
 }
 .mini-curve > i {
   flex: 1;
-  min-height: 1px;
-  border-radius: 1px 1px 0 0;
-  background: var(--hm-text-3);
+  min-height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: linear-gradient(180deg, var(--hm-mana-bar-hi) 0%, var(--hm-accent) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
 .chart {
   position: relative;
@@ -1481,6 +1581,14 @@ tr.match-row:focus-visible > td:last-child {
   font: 400 var(--hm-fs-12)/16px var(--hm-font);
   color: var(--hm-text-2);
 }
+.skin-preview {
+  width: 100%;
+  min-width: 0;
+  border-radius: var(--hm-radius-md);
+  border: 1px solid var(--hm-line);
+  background: var(--hm-base-elevated);
+  overflow: hidden;
+}
 .color-dots {
   display: flex;
   gap: 6px;
@@ -1508,14 +1616,28 @@ tr.match-row:focus-visible > td:last-child {
   --row-h: 34px;
   --gem-w: 28px;
 }
+.hm-cardrow:where(:not(.linked):not(.arena-offer-best):not(:hover)) {
+  box-shadow:
+    var(--hm-inset-top),
+    inset 0 0 0 1px var(--hm-line);
+}
+.hm-cardrow:where(:has(> .gem.r-legendary):not(.depleted):not(.linked):not(.arena-offer-best):not(:hover)) {
+  box-shadow:
+    var(--hm-inset-top),
+    inset 0 0 0 1px var(--hm-legendary-row-line);
+}
 .hm-cardrow .gem {
   font-size: var(--hm-fs-13);
 }
 .hm-cardrow > .gem {
-  height: 26px;
-  width: 24px;
-  margin-left: 4px;
-  border-radius: 5px;
+  height: 100%;
+  width: var(--gem-w);
+  margin-left: 0;
+  border-radius: var(--hm-radius-md) 0 0 var(--hm-radius-md);
+  box-shadow:
+    inset 0 1px 0 var(--hm-gem-bevel-top),
+    inset -1px 0 0 rgba(0, 0, 0, 0.35),
+    inset 0 -1px 0 var(--hm-gem-bevel-bot);
 }
 .hm-cardrow > .gem.r-legendary::after {
   display: none;
@@ -1549,8 +1671,9 @@ tr.match-row:focus-visible > td:last-child {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 8px;
+  padding: 6px 10px;
   background: var(--hm-surface-1);
+  border: 1px solid var(--hm-line);
   border-radius: var(--hm-radius-md);
 }
 /* 收起态是一行 56px；但「分析」面板与编辑表单都是**追加进 .decklib-body 里**的，
@@ -1561,9 +1684,16 @@ tr.match-row:focus-visible > td:last-child {
   align-items: center;
   gap: 12px;
   min-height: 56px;
-  padding: 0 12px;
+  padding: 0 14px;
+  background: var(--hm-surface-1);
   border: 1px solid var(--hm-line);
   border-radius: var(--hm-radius-md);
+  box-shadow:
+    var(--hm-inset-top),
+    var(--hm-shadow-1);
+  transition:
+    background var(--hm-motion-fast) ease,
+    border-color var(--hm-motion-fast) ease;
 }
 
 /* 展开态：行长高之后，左侧职业方块不该吊在几百像素高的行正中 */
