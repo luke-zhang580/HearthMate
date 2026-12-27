@@ -103,6 +103,110 @@ fn weapon_durability_uses_the_printed_value_but_preserves_live_zero() {
 }
 
 #[test]
+fn public_gifts_discount_only_the_casters_copy_after_the_relevant_patch() {
+    let mut t = prod();
+    for (build, source, kind, gift, printed, reduced) in [
+        (183_433, "AT_007", "M", "CS2_029", 4, 4),
+        (183_876, "AT_007", "M", "CS2_029", 4, 2),
+        (PAST_SETS_BUILD, "WON_344", "M", "CS2_029", 4, 2),
+        (PAST_SETS_BUILD, "TID_715", "S", "TID_712", 10, 8),
+    ] {
+        let mut p = P::new();
+        let mut events = ranked_header(&mut p);
+        events.push(E::GameMeta {
+            build_number: Some(build),
+            game_type: Some("GT_RANKED".into()),
+            format_type: Some("FT_WILD".into()),
+            scenario_id: None,
+        });
+        t.feed_power_events(&events, false, true);
+        log(
+            &mut p,
+            &mut t,
+            &format!(
+                "@1 STEP=MAIN_READY\n@1 TURN=4\n@3 CURRENT_PLAYER=1\n\
+             +80 {source}\n:p=2\n:t={kind}\n:z=HAND\n>PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n\
+             +90 {gift}\n:p=2\n:CREATOR=80\n:z=HAND\n.\n.\n\
+             @1 TURN=5\n@3 CURRENT_PLAYER=0\n@2 CURRENT_PLAYER=1\n\
+             +81 {source}\n:p=1\n:t={kind}\n:z=HAND\n>PLAY 81 0\n@81 z=PLAY\n>POWER 81 0\n\
+             +91 {gift}\n:p=2\n:CREATOR=81\n:z=HAND\n.\n.\n@1 STEP=MAIN_ACTION"
+            ),
+        );
+        let hand = t.opp_vm().hand;
+        for (entity, cost) in [(90, reduced), (91, printed)] {
+            let slot = hand.iter().find(|c| c.entity_id == entity).unwrap();
+            assert_eq!(slot.visible_cost(), Some(cost), "{source} {build} {entity}");
+        }
+    }
+}
+
+#[test]
+fn planted_evidence_discounts_only_the_selected_spell_on_its_discovery_turn() {
+    let mut t = prod();
+    for source in ["REV_313", "CORE_REV_313"] {
+        for public in [true, false] {
+            let mut p = P::new();
+            let mut events = ranked_header(&mut p);
+            events.push(E::GameMeta {
+                build_number: Some(PAST_SETS_BUILD),
+                game_type: Some("GT_UNDERGROUND_ARENA".into()),
+                format_type: None,
+                scenario_id: None,
+            });
+            t.feed_power_events(&events, false, true);
+            let face = if public { " CATA_134" } else { "" };
+            log(&mut p, &mut t, &format!(
+                "+5 HERO_06\n:p=2\n:t=H\n:z=PLAY\n@3 HERO_ENTITY=5\n@1 STEP=MAIN_READY\n@1 TURN=4\n@3 CURRENT_PLAYER=1\n\
+                 +80 {source}\n:t=S\n:p=2\n:z=HAND\n+81 {source}\n:t=S\n:p=2\n:z=HAND\n\
+                 >PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n\
+                 +96{face}\n:p=2\n:CREATOR=80\n:z=SETASIDE\n@96 z=HAND\n\
+                 +97\n:p=2\n:CREATOR=80\n:z=HAND\n@97 DISPLAYED_CREATOR=81\n.\n@80 z=GRAVEYARD\n.\n@1 STEP=MAIN_ACTION"
+            ));
+            let slot = |t: &Tracker, id| {
+                t.opp_vm()
+                    .hand
+                    .into_iter()
+                    .find(|c| c.entity_id == id)
+                    .unwrap()
+            };
+            assert_eq!(slot(&t, 97).cost_delta, None);
+            assert_eq!(
+                slot(&t, 96).cost_delta,
+                Some(-2),
+                "{source} public={public}"
+            );
+            if !public {
+                assert!(slot(&t, 96).card_id.is_none());
+                let pool = t
+                    .card_related_context(source, Some(&ctx(Opp, Some(96))))
+                    .dynamic
+                    .unwrap();
+                assert_eq!(
+                    pool.title_key.as_deref(),
+                    Some("pop.spellsDiscountedOnDiscoveryTurn")
+                );
+                log(
+                    &mut p,
+                    &mut t,
+                    "~96 CATA_134\n:p=2\n:t=S\n:CREATOR=80\n:z=HAND\n@1 STEP=MAIN_ACTION",
+                );
+            }
+            assert_eq!(slot(&t, 96).visible_cost(), Some(2));
+            if public {
+                // dryscale 的旧版荒林怪圈实际为 3 → 1 费。显式费用优先，不能再按现版 4 费推导。
+                log(&mut p, &mut t, "@96 COST=1\n@1 STEP=MAIN_ACTION");
+                assert_eq!(slot(&t, 96).visible_cost(), Some(1));
+            }
+            log(&mut p, &mut t, "@1 TURN=5\n@1 STEP=MAIN_READY");
+            assert_eq!(slot(&t, 96).cost_delta, None);
+            if !public {
+                assert_eq!(slot(&t, 96).visible_cost(), Some(4));
+            }
+        }
+    }
+}
+
+#[test]
 fn imposter_roll_keeps_its_public_effect_without_exposing_the_private_face() {
     let mut t = prod();
     for (source, form, cost, label, title) in [

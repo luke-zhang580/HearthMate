@@ -435,6 +435,16 @@ impl Tracker {
         card: &crate::tracker::session::OppHandRec,
         creator: &str,
     ) -> ProductPrice {
+        self.confirmed_opponent_product(card, creator)
+            .map(|actor| self.product_price(creator, actor, card.visible_card_id()))
+            .unwrap_or_default()
+    }
+
+    pub(super) fn confirmed_opponent_product<'a>(
+        &'a self,
+        card: &'a crate::tracker::session::OppHandRec,
+        creator: &str,
+    ) -> Option<&'a CreatorPoolActor> {
         // A public card can enter the hand already named. The result of its source
         // action then holds its identity even without a hidden-card prediction.
         let actor = self
@@ -453,10 +463,7 @@ impl Tracker {
                     && revealed.get(&card.entity_id)?.as_str() == card.visible_card_id()?)
                 .then_some(actor)
             });
-        actor
-            .filter(|actor| actor.side == MatchSide::Opp)
-            .map(|actor| self.product_price(creator, actor, card.visible_card_id()))
-            .unwrap_or_default()
+        actor.filter(|actor| actor.side == MatchSide::Opp)
     }
 
     pub(in crate::tracker) fn confirmed_creator_pool_actor<'a>(

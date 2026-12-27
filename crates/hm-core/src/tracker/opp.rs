@@ -1584,11 +1584,7 @@ impl Tracker {
                         rec.turn,
                         self.cs.game.turn,
                     );
-            (in_effect
-                && self
-                    .confirmed_creator_pool_actor(rec, source)
-                    .is_some_and(|actor| actor.side == MatchSide::Opp))
-            .then_some(-2)
+            (in_effect && self.confirmed_opponent_product(rec, source).is_some()).then_some(-2)
         });
         let cost_unknown = self.cs.opp_hand_cost_unknown.contains(&rec.entity_id);
         let observed_cost = self
