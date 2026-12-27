@@ -118,26 +118,26 @@ pub async fn get_card_details(
     premium: Option<Value>,
     context: Option<Value>,
     opponent_row: Option<bool>,
-    excavate_counter: Option<bool>,
+    counter_id: Option<Value>,
 ) -> Result<IpcReply<Option<CardDetailVM>>, ()> {
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "get-card-details") {
         return Ok(IpcReply::Failed(denied));
     }
-    if excavate_counter == Some(true) {
+    let counter = counter_id.as_ref().and_then(|v| match v {
+        Value::String(s) => hm_contract::counters::SpecialCounterId::from_key(s),
+        Value::Bool(true) => Some(hm_contract::counters::SpecialCounterId::Excavate),
+        _ => None,
+    });
+    if let Some(counter) = counter {
         let Some(query) = validate::parse_card_query_context(context.as_ref()) else {
             return Ok(IpcReply::Data(None));
         };
         let detail = app
             .state::<AppContext>()
             .engine()
-            .excavate_preview_async(query)
+            .counter_preview_async(counter, query)
             .await;
-        return Ok(IpcReply::Data(detail.query_side.map(|side| CardDetailVM {
-            query_side: Some(side),
-            condition: detail.condition,
-            dynamic: detail.dynamic,
-            ..Default::default()
-        })));
+        return Ok(IpcReply::Data(detail));
     }
     let id = validate::parse_card_id(card_id.as_ref());
     let _premium = validate::parse_premium(premium.as_ref());
@@ -145,17 +145,16 @@ pub async fn get_card_details(
         return Ok(IpcReply::Data(None));
     }
     let ctx = app.state::<AppContext>();
-    let resolved = resolve_card_context(
-        ctx.engine(),
-        &id,
-        context.as_ref(),
-        opponent_row == Some(true),
-    )
-    .await;
+    let is_opp_row = opponent_row == Some(true);
+    let has_opp_entity = validate::parse_card_query_context(context.as_ref())
+        .is_some_and(|q| q.side == hm_contract::types::MatchSide::Opp && q.entity_id.is_some());
+    let resolved = resolve_card_context(ctx.engine(), &id, context.as_ref(), is_opp_row).await;
     // 卡库关系投影仍在阻塞池；等待引擎队列只占一个挂起的 async future。
     crate::ipc::blocking(app, move |app| {
         let stores = app.state::<AppContext>().stores();
-        IpcReply::Data(Some(stores.with_cards(|db| card_detail(db, &id, resolved))))
+        IpcReply::Data(Some(stores.with_cards(|db| {
+            card_detail_with_row(db, &id, resolved, is_opp_row || !has_opp_entity)
+        })))
     })
     .await
 }
@@ -177,10 +176,20 @@ async fn resolve_card_context(
 ///
 /// 全字段解构 [`CardRelatedContext`] 并显式构造 [`CardDetailVM`]（不写 `..`），
 /// 任一侧新增字段时由编译器强制检查映射关系（见 AR-08）。
+#[cfg(test)]
 fn card_detail(
     db: &hm_data::cards::CardsDb,
     id: &str,
+    resolved: CardRelatedContext,
+) -> CardDetailVM {
+    card_detail_with_row(db, id, resolved, false)
+}
+
+fn card_detail_with_row(
+    db: &hm_data::cards::CardsDb,
+    id: &str,
     mut resolved: CardRelatedContext,
+    opponent_row: bool,
 ) -> CardDetailVM {
     if resolved.suppress_creator_relations {
         resolved.assemble = None;
@@ -192,49 +201,56 @@ fn card_detail(
         resolved.condition_note = None;
     }
     let (parents, related) = static_relations(db, id, &resolved);
+    let (outcome_groups, related_groups) =
+        hm_core::tracker::card_details::build_detail_groups(id, &related, &resolved, opponent_row);
     let card = db.get_by_printing(id).map(|c| c.to_lite());
     let CardRelatedContext {
         suppress_creator_relations,
         entity_pool_confirmed: _,
         suppress_static_tokens: _,
         suppressed_token_ids: _,
+        parent_scope: _,
         effect_id: _,
         query_side,
         assemble,
+        assembled_donors: _,
         dynamic,
         dynamic_parts,
         observed_choices,
         played_choice,
         followup_discovers,
         next_hand_form,
-        discover_selected,
-        discover_shuffled,
-        earlier_discover_selected,
-        earlier_discover_shuffled,
-        played_summons,
-        earlier_play_summons,
-        played_equips,
-        earlier_play_equips,
-        summoned_for_us,
-        equipped_for_us,
-        earlier_summoned_for_us,
-        earlier_equipped_for_us,
-        given_to_us,
-        earlier_given_to_us,
-        later_summons,
-        deck_casts,
-        earlier_deck_casts,
-        deck_cast_summons,
-        earlier_deck_cast_summons,
-        triggered_deck_casts,
-        played_reveals,
-        earlier_play_reveals,
-        location_reveals,
-        trigger_gifts,
-        trigger_reveals,
+        discover_selected: _,
+        discover_shuffled: _,
+        earlier_discover_selected: _,
+        earlier_discover_shuffled: _,
+        played_summons: _,
+        earlier_play_summons: _,
+        played_equips: _,
+        earlier_play_equips: _,
+        summoned_for_us: _,
+        equipped_for_us: _,
+        earlier_summoned_for_us: _,
+        earlier_equipped_for_us: _,
+        given_to_us: _,
+        earlier_given_to_us: _,
+        later_summons: _,
+        deck_casts: _,
+        earlier_deck_casts: _,
+        deck_cast_summons: _,
+        earlier_deck_cast_summons: _,
+        triggered_deck_casts: _,
+        played_reveals: _,
+        earlier_play_reveals: _,
+        location_reveals: _,
+        trigger_gifts: _,
+        trigger_reveals: _,
         condition,
         condition_note,
+        highlight_ids: _,
+        assembled_carrier_id: _,
         highlight,
+        suppress_drawpool_synergy,
     } = resolved;
     let highlight = highlight.filter(|highlight| {
         !suppress_creator_relations
@@ -244,34 +260,13 @@ fn card_detail(
                 None => false,
             }
     });
+    let suppress_drawpool_synergy =
+        suppress_drawpool_synergy && !suppress_creator_relations && query_side.is_some();
     CardDetailVM {
         assemble,
         dynamic_parts,
-        discover_selected,
-        discover_shuffled,
-        earlier_discover_selected,
-        earlier_discover_shuffled,
-        played_summons,
-        earlier_play_summons,
-        played_equips,
-        earlier_play_equips,
-        summoned_for_us,
-        equipped_for_us,
-        earlier_summoned_for_us,
-        earlier_equipped_for_us,
-        given_to_us,
-        earlier_given_to_us,
-        later_summons,
-        deck_casts,
-        earlier_deck_casts,
-        deck_cast_summons,
-        earlier_deck_cast_summons,
-        triggered_deck_casts,
-        played_reveals,
-        earlier_play_reveals,
-        location_reveals,
-        trigger_gifts,
-        trigger_reveals,
+        outcome_groups,
+        related_groups,
         observed_choices,
         played_choice,
         followup_discovers,
@@ -280,12 +275,11 @@ fn card_detail(
         card,
         parents,
         related,
-        gold_image: None,
-        premium_image: None,
         dynamic,
         condition,
         condition_note,
         highlight,
+        suppress_drawpool_synergy,
     }
 }
 
@@ -301,13 +295,13 @@ fn static_relations(
     if resolved.suppress_creator_relations {
         return (Vec::new(), Vec::new());
     }
-    let groups = db.related_groups(id);
+    let groups = db.related_groups_in(id, resolved.parent_scope);
     let mut tokens = if resolved.suppress_static_tokens {
         Vec::new()
     } else {
         match resolved.effect_id.as_deref() {
             Some(effect) if effect != id => db
-                .related_groups(effect)
+                .related_groups_in(effect, resolved.parent_scope)
                 .tokens
                 .into_iter()
                 .filter(|t| groups.parents.iter().all(|p| p.id != t.id))
@@ -340,38 +334,13 @@ fn details_payload(
     card: Option<CardLiteVM>,
     parents: Vec<CardLiteVM>,
     related: Vec<CardLiteVM>,
-    gold_image: Option<String>,
-    premium_image: Option<String>,
     dynamic: Option<hm_contract::types::DynamicRelatedVM>,
 ) -> CardDetailVM {
     CardDetailVM {
         assemble: None,
         dynamic_parts: None,
-        discover_selected: Vec::new(),
-        discover_shuffled: Vec::new(),
-        earlier_discover_selected: Vec::new(),
-        earlier_discover_shuffled: Vec::new(),
-        played_summons: Vec::new(),
-        earlier_play_summons: Vec::new(),
-        played_equips: Vec::new(),
-        earlier_play_equips: Vec::new(),
-        summoned_for_us: Vec::new(),
-        equipped_for_us: Vec::new(),
-        earlier_summoned_for_us: Vec::new(),
-        earlier_equipped_for_us: Vec::new(),
-        given_to_us: Vec::new(),
-        earlier_given_to_us: Vec::new(),
-        later_summons: Vec::new(),
-        deck_casts: Vec::new(),
-        earlier_deck_casts: Vec::new(),
-        deck_cast_summons: Vec::new(),
-        earlier_deck_cast_summons: Vec::new(),
-        triggered_deck_casts: Vec::new(),
-        played_reveals: Vec::new(),
-        earlier_play_reveals: Vec::new(),
-        location_reveals: Vec::new(),
-        trigger_gifts: Vec::new(),
-        trigger_reveals: Vec::new(),
+        outcome_groups: Vec::new(),
+        related_groups: Vec::new(),
         observed_choices: None,
         played_choice: None,
         followup_discovers: Vec::new(),
@@ -380,12 +349,11 @@ fn details_payload(
         card,
         parents,
         related,
-        gold_image,
-        premium_image,
         dynamic,
         condition: None,
         condition_note: None,
         highlight: None,
+        suppress_drawpool_synergy: false,
     }
 }
 
@@ -940,15 +908,15 @@ mod tests {
         assert_eq!(back, reply);
     }
 
-    /// 缺省字段不占位：没有品质图时 `goldImage` / `premiumImage` 两个键都不出现；`card` / `dynamic` 缺省时恒写出
-    /// `null`（原手拼 Map 的口径，键序 `card, parents, related, goldImage?, premiumImage?, dynamic`）。
+    /// 缺省字段不占位：品质图已由 `card-art` 协议独立回源，回包不带旧图片键；`card` / `dynamic` 缺省时恒写出
+    /// `null`（键序 `card, parents, related, dynamic`）。
     #[test]
     fn details_payload_omits_absent_images() {
         let fireball = CardLiteVM {
             card_id: "CS2_029".into(),
             ..CardLiteVM::default()
         };
-        let plain_typed = details_payload(Some(fireball), vec![], vec![], None, None, None);
+        let plain_typed = details_payload(Some(fireball), vec![], vec![], None);
         let plain = wire(&plain_typed);
         assert!(plain.get("goldImage").is_none());
         assert!(plain.get("premiumImage").is_none());
@@ -959,33 +927,29 @@ mod tests {
             serde_json::to_string(&plain_typed).expect("序列化"),
             r#"{"card":{"cardId":"CS2_029","name":"","cost":0},"parents":[],"related":[],"dynamic":null}"#
         );
-        let gold_typed = details_payload(
+        let side_typed = details_payload(
             None,
             vec![],
             vec![],
-            Some("g.png".into()),
-            None,
             Some(DynamicRelatedVM {
                 kind: DynamicRelatedKind::Sideboard,
                 ..DynamicRelatedVM::default()
             }),
         );
-        let gold = wire(&gold_typed);
-        assert_eq!(gold["card"], json!(null));
-        assert_eq!(gold["goldImage"], json!("g.png"));
-        assert!(gold.get("premiumImage").is_none());
-        assert_eq!(gold["dynamic"]["kind"], json!("sideboard"));
-        let keys: Vec<&str> = gold
+        let side = wire(&side_typed);
+        assert_eq!(side["card"], json!(null));
+        assert_eq!(side["dynamic"]["kind"], json!("sideboard"));
+        let keys: Vec<&str> = side
             .as_object()
             .expect("对象")
             .keys()
             .map(String::as_str)
             .collect();
-        assert_eq!(keys, ["card", "parents", "related", "goldImage", "dynamic"]);
+        assert_eq!(keys, ["card", "parents", "related", "dynamic"]);
         // 回包 `IpcReply<Option<CardDetailVM>>`：空卡 id 是 `null`，有卡时读回不变
         let none: IpcReply<Option<CardDetailVM>> = IpcReply::Data(None);
         assert_eq!(serde_json::to_string(&none).expect("序列化"), "null");
-        let reply = IpcReply::Data(Some(gold_typed));
+        let reply = IpcReply::Data(Some(side_typed));
         let back: IpcReply<Option<CardDetailVM>> =
             serde_json::from_value(wire(&reply)).expect("读回");
         assert_eq!(back, reply);
@@ -1191,7 +1155,11 @@ mod tests {
             .keys()
             .map(String::as_str)
             .collect();
-        assert_eq!(keys, ["card", "parents", "related", "dynamic"], "{body}");
+        assert_eq!(
+            keys,
+            ["relatedGroups", "card", "parents", "related", "dynamic"],
+            "{body}"
+        );
     }
 
     #[test]
@@ -1436,6 +1404,121 @@ mod tests {
         static_kept(&accepted, "上下文对得上");
         assert!(accepted.dynamic.is_none(), "夹具：这张牌没有对局结果");
         assert_eq!(accepted.query_side, Some(MatchSide::Opp));
+    }
+
+    #[test]
+    fn card_detail_filters_arena_parents_in_standard_and_keeps_them_in_arena() {
+        use hm_core::cards_db::RelatedParentScope;
+
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = test_stores(dir.path());
+        test_load_cards(
+            &stores,
+            &json!([
+                { "id": "TIME_890", "dbfId": 120_060, "name": "圣者麦迪文", "cost": 10, "type": "MINION",
+                  "set": "TIME_TRAVEL", "collectible": true },
+                { "id": "TIME_890t", "dbfId": 120_064, "name": "圣杖埃提耶什", "cost": 10, "type": "WEAPON",
+                  "set": "TIME_TRAVEL", "collectible": false },
+                { "id": "TIME_890t2", "dbfId": 120_068, "name": "圣地卡拉赞", "cost": 10, "type": "LOCATION",
+                  "set": "TIME_TRAVEL", "collectible": false },
+                { "id": "TOT_332", "dbfId": 51_108, "name": "姆诺兹多", "cost": 7, "type": "MINION",
+                  "set": "TAVERNS_OF_TIME", "collectible": false }
+            ]),
+        );
+        stores.with_cards_mut(|db| {
+            let mut pack = hm_data::cards::firestone::empty_firestone_pack();
+            pack.version = "1".into();
+            pack.related.insert(
+                "TOT_332".into(),
+                vec!["TIME_890".into(), "TIME_890t".into(), "TIME_890t2".into()],
+            );
+            pack.related.insert(
+                "TIME_890".into(),
+                vec!["TIME_890t".into(), "TIME_890t2".into()],
+            );
+            pack.related.insert(
+                "TIME_890t".into(),
+                vec!["TIME_890".into(), "TIME_890t2".into()],
+            );
+            pack.related.insert(
+                "TIME_890t2".into(),
+                vec!["TIME_890".into(), "TIME_890t".into()],
+            );
+            db.load_firestone_pack(Some(&pack));
+        });
+
+        let parents_for = |scope: Option<RelatedParentScope>| {
+            stores.with_cards(|db| {
+                let detail = super::card_detail(
+                    db,
+                    "TIME_890",
+                    CardRelatedContext {
+                        effect_id: Some("TIME_890".into()),
+                        parent_scope: scope,
+                        ..Default::default()
+                    },
+                );
+                detail
+                    .parents
+                    .into_iter()
+                    .map(|c| c.card_id)
+                    .collect::<Vec<_>>()
+            })
+        };
+
+        assert!(
+            parents_for(Some(RelatedParentScope::Standard)).is_empty(),
+            "标准对局不应展示竞技场专属姆诺兹多，也不应把自身衍生物反向归入来源卡牌"
+        );
+        assert!(
+            parents_for(Some(RelatedParentScope::Wild)).is_empty(),
+            "狂野对局也不应展示竞技场专属姆诺兹多或自身衍生物"
+        );
+        assert_eq!(
+            parents_for(Some(RelatedParentScope::Arena { game_build: None })),
+            ["TOT_332"],
+            "竞技场对局仅保留真正的母卡姆诺兹多"
+        );
+        let child_parents: Vec<String> = stores.with_cards(|db| {
+            super::card_detail(
+                db,
+                "TIME_890t",
+                CardRelatedContext {
+                    effect_id: Some("TIME_890t".into()),
+                    parent_scope: Some(RelatedParentScope::Standard),
+                    ..Default::default()
+                },
+            )
+            .parents
+            .into_iter()
+            .map(|c| c.card_id)
+            .collect()
+        });
+        assert_eq!(
+            child_parents,
+            ["TIME_890"],
+            "查衍生物时应保留可收藏主卡为来源，不把同辈衍生物 TIME_890t2 列为来源"
+        );
+        let time890_related: Vec<String> = stores.with_cards(|db| {
+            super::card_detail(
+                db,
+                "TIME_890",
+                CardRelatedContext {
+                    effect_id: Some("TIME_890".into()),
+                    parent_scope: Some(RelatedParentScope::Standard),
+                    ..Default::default()
+                },
+            )
+            .related
+            .into_iter()
+            .map(|c| c.card_id)
+            .collect()
+        });
+        assert!(
+            time890_related.contains(&"TIME_890t".to_owned())
+                && time890_related.contains(&"TIME_890t2".to_owned()),
+            "TIME_890 自身衍生物应保留在 related 中：{time890_related:?}"
+        );
     }
 
     /// `card-art:` 回包在阻塞池里算；算的时候 panic 也要回 500，不能把响应器丢下；正常算完原样转交。

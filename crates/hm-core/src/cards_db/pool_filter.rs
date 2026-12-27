@@ -44,12 +44,14 @@ pub enum GenPoolCostState {
     HandSizeAfterPlaying,
     SourceScript1,
     RemainingMana,
-    /// The maximum affordable cost after paying for the Discover spell.
+    /// 支付发现法术费用后剩余的最大可用法力值。
     AffordableAfterSpell,
-    /// The successful Discover uses the observed excess of this specific heal.
+    /// 本次发现成功结算时采用当次观测到的过量治疗值。
     ObservedOverheal,
     /// 鲁莽试验按当时的通用法术伤害加成提高召唤费用。
     UnexpectedResultsCost,
+    /// 闪光射击（`DEEP_003`）：`1 + 通用法术伤害加成`（不含法伤翻倍，无观测时不出）。
+    SpellDamagePlusOne,
     Leyline,
     /// 上限：剩余法力 − 查询卡自身当前费用（慌乱的造假者 `JAIL_986`「随机可用的法术」，
     /// Firestone 19.3.2 `frantic-forger.ts`：`manaLeft − forgerCost`，最低 0）。
@@ -136,6 +138,9 @@ pub struct GenPoolRelativeCost {
     pub summon_before: Option<i64>,
     /// 同一实体可能连续遭受的次数（例如三发退化飞弹）。
     pub steps: Option<u8>,
+    /// 对手手牌费用不可见时的保守最低费用回退（如走私炼金师 `JAIL_313`：至少 5 费）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opp_fallback_min_cost: Option<i64>,
 }
 
 /// Choose One 等互斥分支，分别展示。
@@ -176,10 +181,10 @@ pub struct GenPoolFilter {
     /// 指定生成器的独立禁配（例如净化的龙巢不能发现瑞亚丝塔萨）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exclude_ids: Option<Vec<String>>,
-    /// Exclude cards proven to have started in the generating player's deck.
+    /// 排除已证实存在于生成方起始套牌中的卡牌。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exclude_starting_deck: Option<bool>,
-    /// Exclude cards proven to be in the other player's deck at resolution.
+    /// 排除结算时已证实在另一方牌库中的卡牌。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exclude_opponent_deck: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -192,6 +197,9 @@ pub struct GenPoolFilter {
     pub multiple_races: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spell_school: Option<String>,
+    /// 排除某个法术派系（如 `EDR_845` 非自然法术）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exclude_spell_school: Option<String>,
     /// 明确要求的死亡骑士符文：BLOOD / FROST / UNHOLY。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rune: Option<String>,
@@ -235,6 +243,9 @@ pub struct GenPoolFilter {
     pub max_attack: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub odd_attack: Option<bool>,
+    /// 费用奇偶过滤（`true` = 奇数费，`false` = 偶数费）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub odd_cost: Option<bool>,
     /// 精确生命值（如 Jepetto 的 1 血已打出随从）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub health: Option<i64>,
@@ -336,6 +347,10 @@ pub struct GenPoolFilter {
     /// 狂野局里也只给标准池；Firestone 19.3.2 `avatar-of-hearthstone.ts` 同口径）。缺省随对局。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub format: Option<GenPoolFormat>,
+    /// true：生成进入手牌的碎裂（`SHATTER`）牌已直接合并为整卡（如 `CATA_202` 窃取的力量），
+    /// 豁免手牌无 `SHATTERED` 标签时的碎裂牌过滤（对齐 Firestone `canEnterHandCombined`）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_enter_hand_combined: Option<bool>,
 }
 
 /// 收藏池的固定赛制（[`GenPoolFilter::format`]）。
@@ -346,7 +361,7 @@ pub enum GenPoolFormat {
     Wild,
 }
 
-/// Printed sets for a Discover effect. The latest expansion needs the match build.
+/// 发现效果的印刷系列范围；最新扩展系列需结合对局构建号判定。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GenPoolSet {
@@ -355,16 +370,14 @@ pub enum GenPoolSet {
 }
 
 impl GenPoolFilter {
-    /// Resolve the latest released set before a stateless collectible query.
-    /// An unverified match build leaves the expansion pool unknown.
+    /// 无状态收藏池查询前先解析最新已发布系列；对局构建号未经核实时最新扩展池保持未知。
     #[must_use]
     pub fn collectible_filter_at_build(&self, game_build: Option<i64>) -> Option<Self> {
         let mut filter = self.without_source();
         if filter.card_set == Some(GenPoolSet::LatestExpansion) {
-            // The 255790 game-log build is verified after Black Empire's release.
-            // The earlier Arena rotation already contained BE in its card data.
+            // 255790 为黑暗帝国上线后的首个已核对版本号，此后未轮换前均沿用 BE。
             let set = match game_build? {
-                255_790..=258_741 => "BE",
+                255_790.. => "BE",
                 _ => return None,
             };
             filter.card_set = Some(GenPoolSet::Ids(vec![set.into()]));
@@ -425,6 +438,10 @@ impl GenPoolFilter {
                 .spell_school
                 .clone()
                 .or_else(|| self.spell_school.clone()),
+            exclude_spell_school: sub
+                .exclude_spell_school
+                .clone()
+                .or_else(|| self.exclude_spell_school.clone()),
             rune: sub.rune.clone().or_else(|| self.rune.clone()),
             uncast_spell_school: sub.uncast_spell_school.or(self.uncast_spell_school),
             unplayed_minion_type: sub.unplayed_minion_type.or(self.unplayed_minion_type),
@@ -446,6 +463,7 @@ impl GenPoolFilter {
             min_attack: sub.min_attack.or(self.min_attack),
             max_attack: sub.max_attack.or(self.max_attack),
             odd_attack: sub.odd_attack.or(self.odd_attack),
+            odd_cost: sub.odd_cost.or(self.odd_cost),
             health: sub.health.or(self.health),
             max_health: sub.max_health.or(self.max_health),
             exclude_self: sub.exclude_self.or(self.exclude_self),
@@ -484,6 +502,7 @@ impl GenPoolFilter {
             ids: sub.ids.clone().or_else(|| self.ids.clone()),
             player_class_or_neutral: sub.player_class_or_neutral.or(self.player_class_or_neutral),
             format: sub.format.or(self.format),
+            can_enter_hand_combined: sub.can_enter_hand_combined.or(self.can_enter_hand_combined),
         }
     }
 }

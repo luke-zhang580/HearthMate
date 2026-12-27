@@ -5,6 +5,53 @@ use super::*;
 /// 母卡上限：浮窗最多列 8 张。
 pub const RELATED_PARENTS_MAX: usize = 8;
 
+/// 构筑模式（标准 / 狂野）静态来源池一律排除的异模式 / 非构筑系列。
+/// 竞技场专属 `TAVERNS_OF_TIME`、乱斗 `TB` 与战棋 `BATTLEGROUNDS` 仅在对应模式内放行。
+fn is_non_constructed_parent_set(set: &str) -> bool {
+    matches!(
+        set,
+        "TAVERNS_OF_TIME"
+            | "BATTLEGROUNDS"
+            | "LETTUCE"
+            | "TB"
+            | "VANILLA"
+            | "MISSIONS"
+            | "TUTORIAL"
+            | "CREDITS"
+            | "PET"
+            | "DEMO"
+            | "DEBUG_SP"
+            | "NONE"
+            | "INVALID"
+    )
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ParentFilter {
+    Any,
+    Standard,
+    Wild,
+    Classic,
+    ArenaSeason(Option<i64>),
+    ArenaWild,
+    TavernBrawl,
+    Battlegrounds,
+}
+
+impl From<Option<RelatedParentScope>> for ParentFilter {
+    fn from(scope: Option<RelatedParentScope>) -> Self {
+        match scope {
+            None => Self::Any,
+            Some(RelatedParentScope::Standard) => Self::Standard,
+            Some(RelatedParentScope::Wild) => Self::Wild,
+            Some(RelatedParentScope::Classic) => Self::Classic,
+            Some(RelatedParentScope::Arena { game_build }) => Self::ArenaSeason(game_build),
+            Some(RelatedParentScope::TavernBrawl) => Self::TavernBrawl,
+            Some(RelatedParentScope::Battlegrounds) => Self::Battlegrounds,
+        }
+    }
+}
+
 impl CardsDb {
     /// 当前生效的衍生关系条目数（母卡 + 衍生卡）。
     #[must_use]
@@ -46,6 +93,7 @@ impl CardsDb {
             .as_ref()
             .and_then(|data| data.card(dbf));
         official.or_else(|| {
+            // 仅按逐版核对过的活动牌补齐，和过去系列池的复核版本分开维护。
             // 37.2 首批可收藏活动牌 BE_EVENT_103..108 均为常规可收藏随从/法术，按官方 E.T.C. 规则可入备牌。
             // 官网全量表补齐后由上方的 `official` 优先接管；未确认卡库版本或该卡不在库中时不兜底。
             const EVENT_37_2_COLLECTIBLE_DBFS: [i64; 6] = [
@@ -56,10 +104,7 @@ impl CardsDb {
                 132_533, // BE_EVENT_107
                 132_536, // BE_EVENT_108
             ];
-            (self
-                .index
-                .exact_build
-                .is_some_and(|build| build >= super::PAST_SETS_BUILD)
+            (matches!(self.index.exact_build, Some(258_741 | 260_263 | 260_747))
                 && EVENT_37_2_COLLECTIBLE_DBFS.contains(&dbf)
                 && self.get_by_dbf(dbf).is_some())
             .then(Default::default)
@@ -142,14 +187,90 @@ impl CardsDb {
         }
     }
 
-    /// 母卡集合：官方 `parentId` / `childIds` 反向索引 + Firestone 反向 related。
-    /// 按卡名去重（同名多版本只留先到的一张），满 8 张即停。
-    pub(super) fn related_parents_of(&self, card_id: &str, base: Option<&CardData>) -> Vec<usize> {
+    fn index_by_printing(&self, card_id: &str) -> Option<usize> {
+        self.index.by_id.get(card_id).copied().or_else(|| {
+            super::super::core_printing_spellings(card_id)?
+                .iter()
+                .filter(|spelling| spelling.as_str() != card_id)
+                .find_map(|spelling| self.index.by_id.get(spelling).copied())
+        })
+    }
+
+    fn parent_allowed_by_filter(&self, card: &CardData, filter: ParentFilter) -> bool {
+        match filter {
+            ParentFilter::Any => true,
+            ParentFilter::Standard => self.is_standard_set_opt(card.set.as_deref()),
+            ParentFilter::Wild => card
+                .set
+                .as_deref()
+                .is_none_or(|s| !is_non_constructed_parent_set(s)),
+            ParentFilter::Classic => card.set.as_deref() == Some("VANILLA"),
+            ParentFilter::ArenaSeason(game_build) => match card.set.as_deref() {
+                Some("TAVERNS_OF_TIME") => true,
+                Some(set) if !set.is_empty() => {
+                    match hm_core::CardsDb::arena_set_legality_at_build(self, set, game_build) {
+                        Some(legal) => legal,
+                        None => !is_non_constructed_parent_set(set),
+                    }
+                }
+                _ => hm_core::CardsDb::arena_set_legality_at_build(self, "CORE", game_build)
+                    .is_none(),
+            },
+            ParentFilter::ArenaWild => card
+                .set
+                .as_deref()
+                .is_none_or(|s| s == "TAVERNS_OF_TIME" || !is_non_constructed_parent_set(s)),
+            ParentFilter::TavernBrawl => card
+                .set
+                .as_deref()
+                .is_none_or(|s| s == "TB" || !is_non_constructed_parent_set(s)),
+            ParentFilter::Battlegrounds => card.set.as_deref() == Some("BATTLEGROUNDS"),
+        }
+    }
+
+    fn resolve_parent_idx(&self, idx: usize, filter: ParentFilter) -> Option<usize> {
+        let card = &self.index.cards[idx];
+        if self.parent_allowed_by_filter(card, filter) {
+            return Some(idx);
+        }
+        card_id_lookup_keys(&card.id)
+            .into_iter()
+            .skip(1)
+            .filter_map(|key| self.index_by_printing(&key))
+            .find(|&alt| self.parent_allowed_by_filter(&self.index.cards[alt], filter))
+    }
+
+    fn resolve_firestone_parent(&self, parent_id: &str, filter: ParentFilter) -> Option<usize> {
+        if filter == ParentFilter::Any {
+            return card_id_lookup_keys(parent_id)
+                .iter()
+                .find_map(|k| self.index.by_id.get(k).copied());
+        }
+        card_id_lookup_keys(parent_id)
+            .iter()
+            .filter_map(|k| self.index_by_printing(k))
+            .find(|&idx| self.parent_allowed_by_filter(&self.index.cards[idx], filter))
+    }
+
+    fn collect_related_parents(
+        &self,
+        card_id: &str,
+        base: Option<&CardData>,
+        filter: ParentFilter,
+        own_tokens: &IndexSet<&str>,
+    ) -> Vec<usize> {
+        let base_id = base.map(|b| b.id.as_str());
         let mut by_name: IndexMap<String, usize> = IndexMap::new();
         let take = |idx: usize, by_name: &mut IndexMap<String, usize>| -> bool {
             let c = &self.index.cards[idx];
+            // 自身不可收藏衍生物（如奇闻伙伴 / 巨型肢体在 Firestone 里互链）不应反向冒充来源母卡
+            let is_own_token = !c.collectible
+                && (own_tokens.contains(c.id.as_str())
+                    || own_tokens.contains(strip_set_prefix(&c.id)));
             if c.id != card_id
+                && base_id != Some(c.id.as_str())
                 && c.card_type.as_deref() != Some("ENCHANTMENT")
+                && !is_own_token
                 && !by_name.contains_key(&c.name)
             {
                 by_name.insert(c.name.clone(), idx);
@@ -167,7 +288,13 @@ impl CardsDb {
             parent_dbfs
                 .extend_from_slice(super::super::related_supplement::parents_of(base.dbf_id));
             for dbf in parent_dbfs {
-                if let Some(idx) = self.index.by_dbf.get(&dbf).copied() {
+                if let Some(idx) = self
+                    .index
+                    .by_dbf
+                    .get(&dbf)
+                    .copied()
+                    .and_then(|idx| self.resolve_parent_idx(idx, filter))
+                {
                     if take(idx, &mut by_name) {
                         return by_name.into_values().collect();
                     }
@@ -186,16 +313,48 @@ impl CardsDb {
             }
         }
         for parent_id in &seen {
-            let idx = card_id_lookup_keys(parent_id)
-                .iter()
-                .find_map(|k| self.index.by_id.get(k).copied());
-            if let Some(idx) = idx {
+            if let Some(idx) = self.resolve_firestone_parent(parent_id, filter) {
                 if take(idx, &mut by_name) {
                     break;
                 }
             }
         }
         by_name.into_values().collect()
+    }
+
+    /// 母卡集合：官方 `parentId` / `childIds` 反向索引 + Firestone 反向 related。
+    /// 按赛制过滤与同名印次对齐后再按卡名去重（满 8 张即停），避免跨模式或旧版来源挤占配额。
+    pub(super) fn related_parents_of(
+        &self,
+        card_id: &str,
+        base: Option<&CardData>,
+        scope: Option<RelatedParentScope>,
+        own_tokens: &IndexSet<&str>,
+    ) -> Vec<usize> {
+        let filter = ParentFilter::from(scope);
+        let parents = self.collect_related_parents(card_id, base, filter, own_tokens);
+        if parents.is_empty() && base.is_some_and(|b| !b.collectible) {
+            match filter {
+                ParentFilter::Standard => {
+                    return self.collect_related_parents(
+                        card_id,
+                        base,
+                        ParentFilter::Wild,
+                        own_tokens,
+                    );
+                }
+                ParentFilter::ArenaSeason(_) => {
+                    return self.collect_related_parents(
+                        card_id,
+                        base,
+                        ParentFilter::ArenaWild,
+                        own_tokens,
+                    );
+                }
+                _ => {}
+            }
+        }
+        parents
     }
 
     /// 衍生物集合：官方 `childIds` + Firestone `RELATED_CARDS_DATA` + token 命名约定兜底。
@@ -251,12 +410,28 @@ impl CardsDb {
         out.into_values().collect()
     }
 
-    /// 一张卡的「相关衍生卡」，按角色分组。
+    /// 一张卡的「相关衍生卡」，按角色分组（不按对局赛制裁剪母卡）。
     #[must_use]
     pub fn related_groups(&self, card_id: &str) -> RelatedGroups {
+        self.related_groups_in(card_id, None)
+    }
+
+    /// 一张卡的「相关衍生卡」，按对局模式 / 赛制过滤母卡后分组。
+    #[must_use]
+    pub fn related_groups_in(
+        &self,
+        card_id: &str,
+        scope: Option<RelatedParentScope>,
+    ) -> RelatedGroups {
         let base = self.get_by_alias(card_id);
-        let parent_idxs = self.related_parents_of(card_id, base);
         let token_idxs = self.related_tokens_of(card_id, base);
+        let mut own_tokens: IndexSet<&str> = IndexSet::with_capacity(token_idxs.len() * 2);
+        for &idx in &token_idxs {
+            let id = self.index.cards[idx].id.as_str();
+            own_tokens.insert(id);
+            own_tokens.insert(strip_set_prefix(id));
+        }
+        let parent_idxs = self.related_parents_of(card_id, base, scope, &own_tokens);
         let mut parents: Vec<CardData> = parent_idxs
             .iter()
             .map(|i| self.index.cards[*i].clone())

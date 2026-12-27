@@ -209,14 +209,27 @@ pub fn parse_card_art_key(pathname: &str) -> Option<NormalizedCardArt> {
 /// `set` 的战棋版随从），`set = BATTLEGROUNDS` 而不带前缀的只有零星几张（`EBG_` 等），不补这一档。
 #[must_use]
 pub fn is_battlegrounds_art_id(card_id: &str) -> bool {
-    card_id.starts_with("BG") || card_id.starts_with("TB_Bacon")
+    card_id.starts_with("BG") || card_id.starts_with("TB_Bacon") || card_id.starts_with("EBG_")
+}
+
+fn push_plain_tier_urls(
+    urls: &mut Vec<String>,
+    bases: &DataSourceBases,
+    locale: &str,
+    size: i64,
+    card_id: &str,
+) {
+    urls.push(bases.art_render_url(locale, size, card_id));
+    if is_battlegrounds_art_id(card_id) {
+        urls.push(bases.art_bgs_render_url(locale, size, card_id));
+    }
 }
 
 /// 回源候选（按优先级）；基址取自覆盖文件（卡图镜像），缺省即内置基址。
 ///
 /// 品质键只回源同品质的 Firestone 渲染图；普图由独立的普通键负责，避免污染品质缓存。
-/// 战棋卡在最后补 HearthstoneJSON 的 `bgs` 渲染档（真机缺陷 #15：阿塔尼斯的英雄技能 / 衍生随从
-/// `render` 档 404，大图整格落成「费用 卡名」）；`render` 档仍在前，已能出图的卡不受影响。
+/// 普通整卡键仅在此返回**同语言、同尺寸**的可直接落盘整卡图（HSJSON `render` → 战棋 `bgs` → Firestone CDN 同语言整卡图）；
+/// 降尺寸（`512 -> 256`）、英文整卡回退（`enUS`）、512x 原画与 `tile` 由宿主分层兜底，避免覆盖目标语言整卡缓存键。
 #[must_use]
 pub fn card_art_upstream_urls_with(
     art: &NormalizedCardArt,
@@ -234,29 +247,65 @@ pub fn card_art_upstream_urls_with(
             bases.premium_render_url(art.locale, 256, &premium_file),
         ];
     }
-    let mut urls = vec![bases.art_render_url(art.locale, art.size, &art.card_id)];
-    if is_battlegrounds_art_id(&art.card_id) {
-        urls.push(bases.art_bgs_render_url(art.locale, art.size, &art.card_id));
-    }
+    let mut urls = Vec::with_capacity(3);
+    push_plain_tier_urls(&mut urls, bases, art.locale, art.size, &art.card_id);
+    let plain_file = format!("{}.png", art.card_id);
+    urls.push(bases.premium_render_url(art.locale, art.size, &plain_file));
     urls
 }
 
-/// 战棋整卡图回源链（[`card_art_upstream_urls_with`]）全部未命中后的**原画**档（真机缺陷 #15）：
-/// `{cardArtBase}/512x/{id}.jpg`。新战棋英雄本体（如阿塔尼斯 `BG31_HERO_802`）在 HearthstoneJSON 上
-/// `render` 与 `bgs` 两档都没有整卡图，只有原画；不放进上面的回源链，是因为原画不是整卡图、
-/// **不能按 `render` 键落盘**（落了盘，上游日后补上渲染图也换不回来）——宿主拿到后只在内存里短时持有。
+/// 普通整卡键在同语言同尺寸未命中后的**次级整卡候选**（`512 -> 256` 同语言、`zhCN -> enUS` 512/256）：
+/// 每项返回自身真实的 [`NormalizedCardArt`]，宿主命中后按候选自己的键落盘，并以内存短时缓存响应原请求。
+#[must_use]
+pub fn card_art_secondary_render_candidates(art: &NormalizedCardArt) -> Vec<NormalizedCardArt> {
+    if art.kind != CardArtKind::Render || art.premium != CardArtPremium::Plain {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    if art.size == 512 {
+        out.push(NormalizedCardArt {
+            size: 256,
+            ..art.clone()
+        });
+    }
+    if art.locale != "enUS" {
+        out.push(NormalizedCardArt {
+            locale: "enUS",
+            size: art.size,
+            ..art.clone()
+        });
+        if art.size == 512 {
+            out.push(NormalizedCardArt {
+                locale: "enUS",
+                size: 256,
+                ..art.clone()
+            });
+        }
+    }
+    out
+}
+
+/// 整卡图回源链全部未命中后的 **512x 原画**档：`{cardArtBase}/512x/{id}.jpg`。
 ///
-/// 只给普通品质的战棋整卡图键；品质键、小图、构筑卡一律 `None`。请求 256 尺寸也取 512 原画
-/// （上游 256 原画同样存在，但大图按 256 CSS 像素铺、高分屏要 512 才不糊）。
+/// 覆盖所有普通品质整卡图键（解除仅限战棋的限制，新补丁构筑/竞技场/衍生卡缺整卡渲染图时同样回退高清方幅原画）；
+/// 品质键与小图键仍返回 `None`，且原画只在内存短时持有、绝不按 `render` 键落盘。
 #[must_use]
 pub fn card_art_original_fallback_url(
     art: &NormalizedCardArt,
     bases: &DataSourceBases,
 ) -> Option<String> {
-    (art.kind == CardArtKind::Render
-        && art.premium == CardArtPremium::Plain
-        && is_battlegrounds_art_id(&art.card_id))
-    .then(|| bases.art_original_url(&art.card_id))
+    (art.kind == CardArtKind::Render && art.premium == CardArtPremium::Plain)
+        .then(|| bases.art_original_url(&art.card_id))
+}
+
+/// 整卡图与 512x 原画均未命中时的末级小图回源地址（仅限普通品质整卡键）。
+#[must_use]
+pub fn card_art_tile_fallback_url(
+    art: &NormalizedCardArt,
+    bases: &DataSourceBases,
+) -> Option<String> {
+    (art.kind == CardArtKind::Render && art.premium == CardArtPremium::Plain)
+        .then(|| bases.art_tile_url(&art.card_id))
 }
 
 #[cfg(test)]
@@ -386,8 +435,12 @@ mod tests {
         assert!(urls[0].starts_with("https://static.firestoneapp.com/cards/zhCN/512/"));
         assert!(urls[1].contains("/256/CS2_029_golden.png"));
         assert_eq!(
-            card_art_upstream_urls(&render("CS2_029", 0, "zhCN", 256)).len(),
-            1
+            card_art_upstream_urls(&render("CS2_029", 0, "zhCN", 256)),
+            vec![
+                "https://art.hearthstonejson.com/v1/render/latest/zhCN/256x/CS2_029.png"
+                    .to_string(),
+                "https://static.firestoneapp.com/cards/zhCN/256/CS2_029.png".to_string(),
+            ]
         );
         let tile =
             normalize_card_art("CS2_029", CardArtKind::Tile, None, None, None).expect("tile");
@@ -397,8 +450,8 @@ mod tests {
         );
     }
 
-    /// 真机缺陷 #15：战棋卡（`BG…` / `TB_Bacon…`）整卡图在 `render` 档之后补 `bgs` 档；
-    /// 构筑卡与小图不变，品质键的普图档之后同样补上（品质键在宿主侧会把这两档一起剔掉）。
+    /// 真机缺陷 #15：战棋卡（`BG…` / `TB_Bacon…` / `EBG_…`）整卡图在 `render` 档之后补 `bgs` 档，再接 Firestone 同语言整卡档；
+    /// 构筑卡只含 `render` + Firestone 同语言整卡档，品质键只试品质图。
     #[test]
     fn upstream_urls_append_bgs_tier_for_battlegrounds_ids() {
         assert_eq!(
@@ -408,28 +461,31 @@ mod tests {
                     .to_string(),
                 "https://art.hearthstonejson.com/v1/bgs/latest/zhCN/512x/BG31_HERO_802pt4.png"
                     .to_string(),
+                "https://static.firestoneapp.com/cards/zhCN/512/BG31_HERO_802pt4.png".to_string(),
             ]
         );
-        // 英雄技能 / 英雄本体 / 旧版酒馆卡号同样补档
+        // 英雄技能 / 英雄本体 / 旧版酒馆卡号 / EBG_ 同样补档
         for id in [
             "BG31_HERO_802p",
             "BG31_HERO_802",
             "TB_BaconShop_HERO_01",
             "BGS_004",
+            "EBG_Spell_001",
         ] {
             let urls = card_art_upstream_urls(&render(id, 0, "enUS", 256));
-            assert_eq!(urls.len(), 2, "{id}: {urls:?}");
+            assert_eq!(urls.len(), 3, "{id}: {urls:?}");
             assert_eq!(
                 urls[1],
                 format!("https://art.hearthstonejson.com/v1/bgs/latest/enUS/256x/{id}.png")
             );
         }
-        // 构筑卡（含名字里碰巧有 BG 的）不变
+        // 构筑卡（含名字里碰巧有 BG 的）不含 bgs 档
         assert_eq!(
             card_art_upstream_urls(&render("CS2_029", 0, "zhCN", 512)),
             vec![
                 "https://art.hearthstonejson.com/v1/render/latest/zhCN/512x/CS2_029.png"
-                    .to_string()
+                    .to_string(),
+                "https://static.firestoneapp.com/cards/zhCN/512/CS2_029.png".to_string(),
             ]
         );
         assert!(!is_battlegrounds_art_id("SC_754"));
@@ -457,10 +513,10 @@ mod tests {
         );
     }
 
-    /// 真机缺陷 #15：原画档只给普通品质的战棋整卡图键（英雄本体 / 技能 / 衍生同口径），且不在可落盘的回源链里；
-    /// 品质键、小图、构筑卡没有这一档；镜像基址同样派生。
+    /// 原画档（`512x/{id}.jpg`）与末级 tile 档覆盖所有普通品质整卡图键（战棋与构筑/竞技场同口径），
+    /// 且不在可落盘的主回源链里；品质键与小图键没有这两档。
     #[test]
-    fn original_art_fallback_only_for_plain_battlegrounds_render_keys() {
+    fn original_art_fallback_covers_all_plain_render_keys_without_polluting_premium_or_tile() {
         let bases = DataSourceBases::default();
         let hero = render("BG31_HERO_802", 0, "zhCN", 512);
         assert_eq!(
@@ -473,24 +529,35 @@ mod tests {
                 .all(|u| u.ends_with(".png") && !u.contains("/512x/BG31_HERO_802.jpg")),
             "原画不进可落盘的回源链"
         );
-        // 256 尺寸、enUS 同样取 512 原画；旧版酒馆英雄卡号同样有这一档
         assert_eq!(
             card_art_original_fallback_url(&render("TB_BaconShop_HERO_01", 0, "enUS", 256), &bases)
                 .as_deref(),
             Some("https://art.hearthstonejson.com/v1/512x/TB_BaconShop_HERO_01.jpg")
         );
-        // 品质键 / 小图 / 构筑卡：没有原画档
+        // 构筑/竞技场普通整卡键同样具备 512x 原画与末级 tile 回退
+        let constructed = render("CS2_029", 0, "zhCN", 512);
         assert_eq!(
-            card_art_original_fallback_url(&render("BG31_HERO_802", 1, "zhCN", 512), &bases),
-            None
+            card_art_original_fallback_url(&constructed, &bases).as_deref(),
+            Some("https://art.hearthstonejson.com/v1/512x/CS2_029.jpg")
         );
+        assert_eq!(
+            card_art_tile_fallback_url(&constructed, &bases).as_deref(),
+            Some("https://art.hearthstonejson.com/v1/tiles/CS2_029.png")
+        );
+        let secondary: Vec<_> = card_art_secondary_render_candidates(&constructed)
+            .into_iter()
+            .map(|c| (c.locale, c.size))
+            .collect();
+        assert_eq!(secondary, vec![("zhCN", 256), ("enUS", 512), ("enUS", 256)]);
+        // 品质键 / 小图：没有原画档与末级 tile 档
+        let golden = render("BG31_HERO_802", 1, "zhCN", 512);
+        assert_eq!(card_art_original_fallback_url(&golden, &bases), None);
+        assert_eq!(card_art_tile_fallback_url(&golden, &bases), None);
+        assert!(card_art_secondary_render_candidates(&golden).is_empty());
         let tile =
             normalize_card_art("BG31_HERO_802", CardArtKind::Tile, None, None, None).expect("tile");
         assert_eq!(card_art_original_fallback_url(&tile, &bases), None);
-        assert_eq!(
-            card_art_original_fallback_url(&render("CS2_029", 0, "zhCN", 512), &bases),
-            None
-        );
+        assert_eq!(card_art_tile_fallback_url(&tile, &bases), None);
         let mirror = DataSourceBases {
             card_art: "https://art.mirror.cn/hsjson/v1".to_string(),
             ..DataSourceBases::default()
@@ -525,7 +592,10 @@ mod tests {
         );
         assert_eq!(
             card_art_upstream_urls_with(&render("CS2_029", 0, "zhCN", 256), &bases),
-            vec!["https://art.mirror.cn/hsjson/v1/render/latest/zhCN/256x/CS2_029.png".to_string()]
+            vec![
+                "https://art.mirror.cn/hsjson/v1/render/latest/zhCN/256x/CS2_029.png".to_string(),
+                "https://fs.mirror.cn/cards/zhCN/256/CS2_029.png".to_string(),
+            ]
         );
     }
 

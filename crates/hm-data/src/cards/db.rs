@@ -51,6 +51,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 mod load;
+mod patch_37_2_2;
 
 /// Verified BG tags omitted by the older trimmed snapshot, and Firestone's synergy annotations
 /// that are absent from HearthstoneJSON. Apply only to the corresponding card-data build.
@@ -125,11 +126,10 @@ pub const ARENA_SETS_37_0: [&str; 7] = [
     "EVENT",
 ];
 
-// The 37.0 Arena rotation started at 254477. Patch 37.2 (258741) changes draft
-// offering weights for Reign of the Black Empire while retaining that rotation.
-const ARENA_ROTATION_37_0_BUILDS: std::ops::RangeInclusive<i64> = 254_477..=258_741;
+// 37.0 竞技场赛季自 254477 开启；未出现新扩展系列（由哨兵拦截）的热修与小补丁沿用本轮系列表。
+const ARENA_ROTATION_37_0_BUILDS: std::ops::RangeFrom<i64> = 254_477..;
 
-// Blizzard removed Kith'ix from the draft pool in 37.0.2. Only the draft reference uses this rule.
+// 暴雪在 37.0.2 将基希克斯移出选秀池，仅选秀参考榜使用这条过滤规则。
 const ARENA_DRAFT_BANS_37_0_2: &[&str] = &["BE_090"];
 
 /// 发现池和磁盘缓存都可能仍是上一赛季；只有与官方轮换完全一致时才可替代内置名单。
@@ -207,14 +207,14 @@ pub const KNOWN_COLLECTIBLE_SETS_2026_10: [&str; 49] = [
     "YEAR_OF_THE_DRAGON",
 ];
 
-/// [`PAST_SETS_258741`] 核对到的卡库 build；别的 build 上过去系列池按未知处理。只是**估计**为该 build 的卡表
+/// [`PAST_SETS_260747`] 核对到的卡库 build；别的 build 上过去系列池按未知处理。只是**估计**为该 build 的卡表
 /// （按 `latest/` 别名下载、或 meta 没有正文证明的缓存）也按未知处理，判据是 `CardIndex::exact_build`。
-pub const PAST_SETS_BUILD: i64 = 258_741;
+pub const PAST_SETS_BUILD: i64 = 260_747;
 
-/// build 258741 的过去系列：Firestone 显式 Wild 系列对照 HSJSON 系列码，
+/// build 260747 的过去系列：Firestone 显式 Wild 系列对照 HSJSON 系列码，
 /// 不含旧核心影子版本、皮肤、VANILLA 或当年标准；旧核心独占牌使用 LEGACY 版本。
 /// 只供精确构建查询；不能拿未知新系列当作退环境。
-pub const PAST_SETS_258741: [&str; 38] = [
+pub const PAST_SETS_260747: [&str; 38] = [
     "ALTERAC_VALLEY",
     "BATTLE_OF_THE_BANDS",
     "BLACK_TEMPLE",
@@ -372,7 +372,7 @@ pub fn arena_sets_sentinel<'a>(
 }
 
 /// 卡池格式。转自 hm-core：tracker 选池与本库裁剪用同一个类型。
-pub use hm_core::cards_db::CardPoolFormat;
+pub use hm_core::cards_db::{CardPoolFormat, RelatedParentScope};
 
 /// 当前卡名数据的来源。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -712,10 +712,10 @@ impl CardsDb {
     /// 测试注入卡表时整表重建索引（生产的分段加载直接调 `CardIndex::build`，磁盘形态 [`CardDataWire`]
     /// 在那里转成内存形态 [`CardData`]）。
     #[cfg(any(test, feature = "test-support"))]
-    fn index(&mut self, raw: Vec<CardDataWire>, facts: &FactsSource) {
+    fn index(&mut self, raw: Vec<CardDataWire>, facts: &FactsSource, exact_build: Option<i64>) {
         self.card_validator = None;
         let locale = self.loaded_locale.clone();
-        let index = CardIndex::build(raw, facts);
+        let index = CardIndex::build(raw, facts, exact_build);
         self.facts_build = index.facts_build;
         self.index = std::sync::Arc::new(index);
         self.clear_pool_caches();
@@ -734,7 +734,7 @@ impl CardsDb {
             .map(|idx| &self.index.cards[*idx])
     }
 
-    /// Match the same printing across the two Core prefix spellings in card data.
+    /// 在卡牌数据的两种 `Core` 前缀拼写之间匹配同一印次。
     #[must_use]
     pub fn get_by_printing(&self, card_id: &str) -> Option<&CardData> {
         self.get(card_id).or_else(|| {
@@ -946,18 +946,25 @@ impl CardsDb {
         set.is_some_and(|s| !s.is_empty() && self.arena_sets().contains(s))
     }
 
-    pub(crate) fn arena_draft_reference_excludes(&self, card_id: &str) -> bool {
-        // Cloud statistics may mix Core_ spellings or share a draft sample
-        // across printings. Resolve the exact printing, without set fallback.
+    /// `class_context` 是选秀主职业的云统计键。仅用于参考榜，不能据此删掉真实选项。
+    pub(crate) fn arena_draft_reference_excludes(
+        &self,
+        card_id: &str,
+        class_context: Option<&str>,
+    ) -> bool {
+        // 云端统计可能混用 `Core_` 拼写或跨印次共享选秀样本；只解析精确印次，不做系列回退。
         let printing = self
             .get_by_printing(card_id)
             .or_else(|| self.get(&card_id.to_ascii_uppercase()));
         if printing.is_some_and(|card| card.set.as_deref() == Some("CORE_HIDDEN")) {
             return true;
         }
-        self.build
+        let base = strip_set_prefix(card_id);
+        (self
+            .build
             .is_some_and(|build| build >= 256_589 && ARENA_ROTATION_37_0_BUILDS.contains(&build))
-            && ARENA_DRAFT_BANS_37_0_2.contains(&strip_set_prefix(card_id))
+            && ARENA_DRAFT_BANS_37_0_2.contains(&base))
+            || patch_37_2_2::draft_excludes(self.index.exact_build, base, class_context)
     }
 
     /// 卡牌库加载后的赛季哨兵结论（供协调层挂状态 / 徽标）。
@@ -1161,6 +1168,10 @@ impl hm_core::CardsDb for CardsDb {
         self.related_groups(card_id)
     }
 
+    fn related_groups_in(&self, card_id: &str, scope: Option<RelatedParentScope>) -> RelatedGroups {
+        self.related_groups_in(card_id, scope)
+    }
+
     /// 某职业的全部可收藏奥秘。
     ///
     /// 同名多版本这里走「先到先得」：规则表（`SECRET_TRIGGERS`）不在 trait 的入参里，
@@ -1335,6 +1346,7 @@ struct CardsLoadPlan {
 struct LocalCardsRead {
     source: CardsDbSource,
     build: Option<i64>,
+    exact_build: Option<i64>,
     /// 补充事实的来源：随包快照就是它的 build；缓存要 meta 证明正文就是 build，或记着与
     /// 这份正文对得上的继承比对。
     facts: FactsSource,
@@ -1380,6 +1392,7 @@ impl CardsDownloadError {
 struct CachedCards {
     cards: Vec<CardDataWire>,
     build: Option<i64>,
+    exact_build: Option<i64>,
     /// 补充事实的来源：meta 证明正文就是审阅过的 `build`，或记着与这份正文对得上的继承比对；
     /// 否则未知。
     facts: FactsSource,
@@ -1394,10 +1407,8 @@ struct CardIndex {
     facts: Vec<MechanicFacts>,
     /// 补充事实来自哪个审阅过的 build（[`CardsDb::facts_build`]）。
     facts_build: Option<i64>,
-    /// 卡表**确定**就是哪个审阅过的 build（随包快照、按 build 目录下载、meta 证明正文，即补充事实
-    /// 来源是 `FactsSource::Exact`）。按 `latest/` 别名下载、`build` 只是保守估计的卡表，以及继承与
-    /// 未知事实的卡表都是 `None`——`facts_build` 在继承时也写成审阅 build，分不出两者，过去系列池只认这里。
-    /// 随 `index` 的 `Arc` 进只读快照（[`CardsDb::snapshot_copy`]）。
+    /// 卡表正文可确认的版本（随包快照、固定版本下载或摘要匹配的缓存）。
+    /// 和机制补充表独立，旧版本退出补充表后仍可核对组卡规则。latest 的估计版本不能填入。
     exact_build: Option<i64>,
     by_id: IndexMap<String, usize>,
     by_dbf: IndexMap<i64, usize>,
@@ -1407,15 +1418,8 @@ struct CardIndex {
 }
 
 impl CardIndex {
-    fn build(mut raw: Vec<CardDataWire>, source: &FactsSource) -> Self {
+    fn build(mut raw: Vec<CardDataWire>, source: &FactsSource, exact_build: Option<i64>) -> Self {
         let (facts_build, states) = mechanics::apply(&mut raw, source);
-        let exact_build = match source {
-            FactsSource::Exact(build) => Some(*build),
-            FactsSource::Inherit { .. } | FactsSource::Unknown => None,
-            // 变体只在测试 / `test-support` 下存在，臂也跟着门控（不然非测试构建编不过）
-            #[cfg(any(test, feature = "test-support"))]
-            FactsSource::AsGiven => None,
-        };
         let mut cards: Vec<CardData> = Vec::with_capacity(raw.len());
         let mut facts: Vec<MechanicFacts> = Vec::with_capacity(raw.len());
         let mut by_id: IndexMap<String, usize> = IndexMap::new();

@@ -70,8 +70,8 @@ pub fn content_type_of(bytes: &[u8], key: &str) -> &'static str {
     }
 }
 
-/// 回源工作线程数（有界，2–4）。
-pub const ART_FETCH_WORKERS: usize = 3;
+/// 回源工作线程数（对齐 Chromium 同源 HTTP/1.1 的 6 路并发连接上限）。
+pub const ART_FETCH_WORKERS: usize = 6;
 /// 协议请求未命中时最多等回源多久（与单次回源超时同为 5 s：上游不可达时
 /// 首屏 tile 在 5 s 内给出确定结果，旧值 10 s 期间 tile 一直空白）。
 pub const ART_WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -141,6 +141,69 @@ impl ArtWaiter {
 /// 工作线程懒启动；任务自带 `Arc<dyn ArtSink>`（生产是 `Stores`），池本身不持有它（sink 析构即关通道、
 /// 线程退出）。
 #[derive(Debug, Default)]
+struct ArtQueueState {
+    jobs: std::collections::VecDeque<ArtJob>,
+    closed: bool,
+}
+
+/// 后进先出（LIFO）回源工作栈：最新悬停卡与首屏牌面优先出队，已被重新悬停的排队项就地提至栈顶。
+#[derive(Debug, Default)]
+struct ArtQueue {
+    state: std::sync::Mutex<ArtQueueState>,
+    cv: std::sync::Condvar,
+}
+
+impl ArtQueue {
+    fn push_lifo(&self, job: ArtJob) -> bool {
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.closed {
+            return false;
+        }
+        guard.jobs.push_front(job);
+        self.cv.notify_one();
+        true
+    }
+
+    fn promote(&self, key: &str) {
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(pos) = guard.jobs.iter().position(|j| j.key == key) {
+            if pos > 0 {
+                if let Some(job) = guard.jobs.remove(pos) {
+                    guard.jobs.push_front(job);
+                }
+            }
+        }
+    }
+
+    fn pop(&self) -> Option<ArtJob> {
+        let guard = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = self
+            .cv
+            .wait_while(guard, |s| s.jobs.is_empty() && !s.closed)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.jobs.pop_front()
+    }
+
+    fn close(&self) {
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.closed = true;
+        self.cv.notify_all();
+    }
+}
+
+#[derive(Debug, Default)]
 pub struct ArtFetchPool {
     /// 官网检索额度只由回源管线消费；卡面详情现在只读本地。
     official_limiter: CardArtLimiter,
@@ -150,7 +213,20 @@ pub struct ArtFetchPool {
     /// 只在内存里的图：键 → (到期时刻, 字节)。原画代图（真机缺陷 #15）与写盘失败的回源结果，
     /// 见 [`ART_FALLBACK_TTL`]。
     held: std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, Vec<u8>)>>,
-    tx: std::sync::Mutex<Option<std::sync::mpsc::Sender<ArtJob>>>,
+    queue: std::sync::Mutex<Option<std::sync::Arc<ArtQueue>>>,
+}
+
+impl Drop for ArtFetchPool {
+    fn drop(&mut self) {
+        if let Some(q) = self
+            .queue
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
+            q.close();
+        }
+    }
 }
 
 /// 卡图回源的宿主口子：回源池与协议体只经它拿缓存根、取数客户端与落盘，
@@ -290,7 +366,17 @@ impl ArtFetchPool {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(existing) = inflight.get(&key) {
-                return Some((std::sync::Arc::clone(existing), false));
+                let waiter = std::sync::Arc::clone(existing);
+                drop(inflight);
+                if let Some(q) = self
+                    .queue
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .as_ref()
+                {
+                    q.promote(&key);
+                }
+                return Some((waiter, false));
             }
             let waiter = std::sync::Arc::new(ArtWaiter::default());
             inflight.insert(key.clone(), std::sync::Arc::clone(&waiter));
@@ -302,7 +388,7 @@ impl ArtFetchPool {
             art,
             sink,
         };
-        let sent = self.sender().is_some_and(|tx| tx.send(job).is_ok());
+        let sent = self.work_queue().is_some_and(|q| q.push_lifo(job));
         if !sent {
             // 池不可用不算上游失败：不进负缓存
             self.complete(&key, None);
@@ -400,21 +486,20 @@ impl ArtFetchPool {
         }
     }
 
-    /// 取发送端；第一次调用时起 [`ART_FETCH_WORKERS`] 条工作线程。
-    fn sender(&self) -> Option<std::sync::mpsc::Sender<ArtJob>> {
-        let mut tx = self
-            .tx
+    /// 取工作栈；第一次调用时起 [`ART_FETCH_WORKERS`] 条工作线程。
+    fn work_queue(&self) -> Option<std::sync::Arc<ArtQueue>> {
+        let mut slot = self
+            .queue
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if tx.is_none() {
-            let (sender, receiver) = std::sync::mpsc::channel::<ArtJob>();
-            let receiver = std::sync::Arc::new(std::sync::Mutex::new(receiver));
+        if slot.is_none() {
+            let q = std::sync::Arc::new(ArtQueue::default());
             let mut started = 0usize;
             for i in 0..ART_FETCH_WORKERS {
-                let rx = std::sync::Arc::clone(&receiver);
+                let worker_q = std::sync::Arc::clone(&q);
                 let spawned = std::thread::Builder::new()
                     .name(format!("card-art-fetch-{i}"))
-                    .spawn(move || art_worker(&rx));
+                    .spawn(move || art_worker(&worker_q));
                 match spawned {
                     Ok(_) => started += 1,
                     Err(e) => tracing::warn!("[card-art] 起回源线程失败：{e}"),
@@ -423,21 +508,14 @@ impl ArtFetchPool {
             if started == 0 {
                 return None;
             }
-            *tx = Some(sender);
+            *slot = Some(q);
         }
-        tx.clone()
+        slot.clone()
     }
 }
 
-fn art_worker(rx: &std::sync::Mutex<std::sync::mpsc::Receiver<ArtJob>>) {
-    loop {
-        let job = {
-            let guard = rx.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard.recv()
-        };
-        let Ok(job) = job else {
-            return; // 池已析构
-        };
+fn art_worker(queue: &ArtQueue) {
+    while let Some(job) = queue.pop() {
         // 品质请求等任务完成；单个下载异常也必须填结果槽，不能丢下等待者或终止整条工作线程。
         let ok =
             crate::supervise::guard_main("card-art 回源", || run_art_job(&job)).unwrap_or(false);
@@ -479,8 +557,28 @@ fn run_art_job(job: &ArtJob) -> bool {
                 persist_or_hold(job, &file, bytes);
                 return true;
             }
-            // 真机缺陷 #15：新战棋英雄本体 render / bgs 两档都没有整卡图，只有原画——当次回原画、只在内存里
-            // 留 ART_FALLBACK_TTL，不按 render 键落盘（算回源成功：不记负缓存，到期后从 render 档重新试起）
+            // 普通整卡多级降级回退：同语言 256 -> enUS 512/256 -> 512x 方幅原画 -> 本地/上游 tile。
+            // 次级整卡与 tile 仅写入各自真实缓存键，对原请求一律走内存 hold_fallback（no-store），绝不污染原 render 键。
+            for cand in hm_data::art::url::card_art_secondary_render_candidates(&job.art) {
+                if let Some(cand_path) =
+                    hm_data::art::cache::card_art_file_path(sink.card_art_root(), &cand)
+                {
+                    if let Some(bytes) = hm_data::art::cache::read_cached_card_art(&cand_path) {
+                        job.sink.art_fetch().hold_fallback(&job.key, bytes);
+                        return true;
+                    }
+                    if let Ok(bytes) = hm_data::art::cache::fetch_card_art_upstream_from(
+                        http.as_ref(),
+                        &cand,
+                        &bases,
+                        timeout,
+                    ) {
+                        let _ = sink.store_fetched_art(&cand_path, &bytes);
+                        job.sink.art_fetch().hold_fallback(&job.key, bytes);
+                        return true;
+                    }
+                }
+            }
             if let Some(url) = hm_data::art::url::card_art_original_fallback_url(&job.art, &bases) {
                 let req = hm_data::net::HttpRequest::new(
                     url,
@@ -492,13 +590,47 @@ fn run_art_job(job: &ArtJob) -> bool {
                     .ok()
                     .filter(|b| hm_data::art::cache::looks_like_image(b));
                 if let Some(bytes) = fetched {
-                    // 同键每 ART_FALLBACK_TTL 至多一行（期间直接回内存里的这张，不再回源）
                     tracing::info!(
-                        "[card-art] 战棋整卡图 render / bgs 两档缺图，改用原画（不落盘）：{}",
+                        "[card-art] 整卡渲染图缺图，改用 512x 原画（不落 render 键）：{}",
                         job.key
                     );
                     job.sink.art_fetch().hold_fallback(&job.key, bytes);
                     return true;
+                }
+            }
+            if let Some(url) = hm_data::art::url::card_art_tile_fallback_url(&job.art, &bases) {
+                if let Some(tile_art) = hm_data::art::url::normalize_card_art(
+                    &job.art.card_id,
+                    hm_data::art::url::CardArtKind::Tile,
+                    None,
+                    None,
+                    None,
+                ) {
+                    let tile_path =
+                        hm_data::art::cache::card_art_file_path(sink.card_art_root(), &tile_art);
+                    if let Some(bytes) = tile_path
+                        .as_deref()
+                        .and_then(hm_data::art::cache::read_cached_card_art)
+                    {
+                        job.sink.art_fetch().hold_fallback(&job.key, bytes);
+                        return true;
+                    }
+                    let req = hm_data::net::HttpRequest::new(
+                        url,
+                        hm_data::art::cache::CARD_ART_MAX_BYTES,
+                        timeout,
+                    );
+                    let fetched = http
+                        .fetch_bytes_limited(&req)
+                        .ok()
+                        .filter(|b| hm_data::art::cache::looks_like_image(b));
+                    if let Some(bytes) = fetched {
+                        if let Some(tp) = tile_path.as_deref() {
+                            let _ = sink.store_fetched_art(tp, &bytes);
+                        }
+                        job.sink.art_fetch().hold_fallback(&job.key, bytes);
+                        return true;
+                    }
                 }
             }
             if job.art.kind == hm_data::art::url::CardArtKind::Render
@@ -591,17 +723,39 @@ fn respond_with_wait<S: ArtSink + 'static>(
         }
         None
     };
-    // 真机缺陷 #15：原画代图只在内存里短时持有，也不让 WebView 长缓存（到期后要能换成上游补上的整卡图）
+    // 真机缺陷 #15 及统一多级回退：代图只在内存里短时持有，不让 WebView 长缓存；离线快超时未跑完回源时也检查本地已有的次级整卡或小图。
     let held = || pool.held_fallback(&held_key).map(|b| (b, "no-store"));
+    let disk_secondary = || {
+        for cand in hm_data::art::url::card_art_secondary_render_candidates(&art) {
+            if let Some(bytes) = read(&cand) {
+                return Some((bytes, "no-store"));
+            }
+        }
+        if art.kind == hm_data::art::url::CardArtKind::Render
+            && art.premium == hm_data::art::url::CardArtPremium::Plain
+        {
+            if let Some(tile_art) = hm_data::art::url::normalize_card_art(
+                &art.card_id,
+                hm_data::art::url::CardArtKind::Tile,
+                None,
+                None,
+                None,
+            ) {
+                if let Some(bytes) = read(&tile_art) {
+                    return Some((bytes, "no-store"));
+                }
+            }
+        }
+        None
+    };
     let hit = disk().or_else(held).or_else(|| {
         let budget = if art.premium == hm_data::art::url::CardArtPremium::Plain {
             wait
         } else {
             ART_PREMIUM_WAIT_TIMEOUT
         };
-        pool.request_and_wait(stores, art.clone(), budget)
-            .then(|| disk().or_else(held))
-            .flatten()
+        let _ok = pool.request_and_wait(stores, art.clone(), budget);
+        disk().or_else(held).or_else(disk_secondary)
     });
     let Some((bytes, cache_control)) = hit else {
         return error_response(StatusCode::NOT_FOUND);
@@ -1495,15 +1649,36 @@ mod tests {
             (r0, b0, 1)
         );
 
-        // 品质键（只收品质图）与构筑卡：不碰原画档
+        // 品质键只收品质图，不碰原画档；构筑普通整卡键在整卡档缺图时同样回退 512x 原画（不落 render 键）及末级 tile
         let golden = super::respond(Some(&stores), "/render/zhCN/512/BG31_HERO_802_golden.png");
         assert_eq!(golden.status(), tauri::http::StatusCode::NOT_FOUND);
         assert_eq!(stub.call_count(original), 1, "品质键不碰原画档");
         let constructed = "https://art.hearthstonejson.com/v1/512x/CS2_029.jpg";
         stub.route_bytes(constructed, JPEG.to_vec());
         let plain = super::respond(Some(&stores), "/render/zhCN/512/CS2_029.png");
-        assert_eq!(plain.status(), tauri::http::StatusCode::NOT_FOUND);
-        assert_eq!(stub.call_count(constructed), 0, "构筑卡没有原画档");
+        assert_eq!(
+            plain.status(),
+            tauri::http::StatusCode::OK,
+            "构筑普通键缺整卡时回退 512x 原画"
+        );
+        assert_eq!(plain.body(), &JPEG.to_vec());
+        assert_eq!(stub.call_count(constructed), 1);
+        let tile_only_url = "https://art.hearthstonejson.com/v1/tiles/EX1_001.png";
+        stub.route_bytes(tile_only_url, PNG.to_vec());
+        let tile_fallback = super::respond(Some(&stores), "/render/zhCN/512/EX1_001.png");
+        assert_eq!(
+            tile_fallback.status(),
+            tauri::http::StatusCode::OK,
+            "512x 也缺时回退末级 tile"
+        );
+        assert_eq!(tile_fallback.body(), &PNG.to_vec());
+        assert_eq!(
+            tile_fallback
+                .headers()
+                .get("Cache-Control")
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
 
         // 代图到期（直接把到期时刻改到过去）+ 上游补上了整卡图：从 render 档重新试起、按 render 键落盘
         stub.route_bytes(render, PNG.to_vec());

@@ -91,14 +91,28 @@ mod tests {
     use super::*;
     use crate::cards::db::PAST_SETS_BUILD;
 
-    const REVIEWED_SOURCE: &str = "19.5.8@2026-12-02";
+    const REVIEWED_SOURCE: &str = "20.0.12@2026-12-26";
 
     #[test]
     fn bundled_identity_and_metadata_are_complete() {
         let t = table().expect("valid bundled table");
         let b = &t.builds[REVIEWED_SOURCE];
         assert_eq!(b.hs_build, PAST_SETS_BUILD.to_string());
-        assert_eq!(b.cards.len(), 3443);
+        assert_eq!(b.cards.len(), 5303);
+        for (tag, count) in [
+            ("GIVES_MINION_ATTACK", 452),
+            ("SUMMONS_MECH", 22),
+            ("GENERATE_CORPSE", 20),
+        ] {
+            assert_eq!(
+                b.cards
+                    .values()
+                    .filter(|entry| entry.tags.iter().any(|t| t == tag))
+                    .count(),
+                count,
+                "{tag}"
+            );
+        }
         assert_eq!(
             b.cards
                 .values()
@@ -109,7 +123,7 @@ mod tests {
         assert_eq!(b.tags.len(), HIGHLIGHT_TAGS.len());
         assert_eq!(
             b.source_sha256,
-            "a579784d11c3e59a7a2ca91d40f094f4b1a1eaeb579ff76000d19232b41e7ec8"
+            "d772038008bfd9f534552cdcb9a0a0a305aff8c03014b0fffdfeba065ed8fedc"
         );
     }
 

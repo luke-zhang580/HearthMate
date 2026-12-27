@@ -246,7 +246,7 @@ impl CardsDb {
                 && (!c
                     .set
                     .as_deref()
-                    .is_some_and(|s| PAST_SETS_258741.contains(&s))
+                    .is_some_and(|s| PAST_SETS_260747.contains(&s))
                     || standard_names.contains(c.name.as_str()))
             {
                 continue;

@@ -69,6 +69,8 @@ pub struct FirestonePackEndpoints {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub arena_classes: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub arena_legendary_buckets: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub bg_hero: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub patches: Option<String>,
@@ -238,7 +240,7 @@ fn is_numeric_version_dir(name: &str) -> bool {
             .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// Webpack uses numbered chunks; newer bundles keep the plain related-card table in a worker.
+/// Webpack 使用数字分块，新版打包产物将纯关联牌表放在 worker 分片中。
 fn install_scripts(
     files_dir: &Path,
 ) -> Result<(PathBuf, Option<PathBuf>, String), FirestoneExtractError> {
@@ -265,7 +267,9 @@ fn install_scripts(
         }
         let main = name.starts_with("main.") || name.starts_with("main-");
         let chunk = name.starts_with("worker-")
-            || name.split_once('.').is_some_and(|(n, _)| n.parse::<u32>().is_ok());
+            || name
+                .split_once('.')
+                .is_some_and(|(n, _)| n.parse::<u32>().is_ok());
         if !(main || chunk) {
             continue;
         }
@@ -273,7 +277,10 @@ fn install_scripts(
         let meta = match entry.metadata() {
             Ok(meta) => meta,
             Err(err) => {
-                tracing::warn!("[firestone] skip unreadable metadata {}: {err}", path.display());
+                tracing::warn!(
+                    "[firestone] skip unreadable metadata {}: {err}",
+                    path.display()
+                );
                 continue;
             }
         };
@@ -288,14 +295,16 @@ fn install_scripts(
     }
     main_scripts.sort();
     let main_js = main_scripts.pop().map(|(_, path)| path);
-    // Prefer the small, standalone table over worker/main variants that lower the same
-    // declaration into __spreadProps calls. Hashes and chunk numbers vary on every release.
+    // 优先选取独立的精简原表，避开在 worker/main 中被降级为 `__spreadProps` 调用的变体；哈希与分块号随版本变化。
     chunks.sort();
     for path in chunks.iter().map(|(_, path)| path).chain(main_js.iter()) {
         let src = match std::fs::read_to_string(path) {
             Ok(src) => src,
             Err(err) => {
-                tracing::warn!("[firestone] skip unreadable script {}: {err}", path.display());
+                tracing::warn!(
+                    "[firestone] skip unreadable script {}: {err}",
+                    path.display()
+                );
                 continue;
             }
         };
@@ -511,19 +520,23 @@ pub fn parse_card_ids(src: &str) -> IndexMap<String, String> {
     out
 }
 
-/// esbuild writes accented enum names with \xHH in strings and \uHHHH in identifiers.
+/// esbuild 在字符串中将重音枚举名写为 `\xHH`，在标识符中写为 `\uHHHH`。
 fn unescape_js(name: &str) -> String {
     static ESCAPE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\\(?:u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2}))").expect("constant regex")
     });
-    ESCAPE.replace_all(name, |caps: &regex::Captures<'_>| {
-        let hex = caps.get(1).or_else(|| caps.get(2)).expect("one capture");
-        u32::from_str_radix(hex.as_str(), 16).ok().and_then(char::from_u32)
-            .map_or_else(|| caps[0].to_owned(), |c| c.to_string())
-    }).into_owned()
+    ESCAPE
+        .replace_all(name, |caps: &regex::Captures<'_>| {
+            let hex = caps.get(1).or_else(|| caps.get(2)).expect("one capture");
+            u32::from_str_radix(hex.as_str(), 16)
+                .ok()
+                .and_then(char::from_u32)
+                .map_or_else(|| caps[0].to_owned(), |c| c.to_string())
+        })
+        .into_owned()
 }
 
-/// A card in the generated tables is either a literal ID or an enum member.
+/// 生成表中的卡牌既可以是字面量卡号，也可以是枚举成员。
 fn card_reference<'a>(token: &'a str, card_ids: &'a IndexMap<String, String>) -> Option<&'a str> {
     let token = token.trim();
     if let Some(id) = token
@@ -710,7 +723,7 @@ fn parse_list_body(
         if raw_token.is_empty() {
             continue;
         }
-        // BUDDIES_TRIBE_REQUIREMENTS contains { buddy: card, tribe: race } records.
+        // `BUDDIES_TRIBE_REQUIREMENTS` 保存 `{ buddy: card, tribe: race }` 结构记录。
         let field = raw_token.trim_start_matches('{').trim_start();
         let token = field
             .strip_prefix("buddy:")
@@ -732,7 +745,8 @@ fn parse_list_body(
 
 fn collect_named_list_bodies(src: &str) -> IndexMap<String, String> {
     static RE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?:const\s+|var\s+|let\s+|exports\.)([A-Z][A-Z0-9_]*)\s*=\s*\[").expect("constant regex")
+        Regex::new(r"(?:const\s+|var\s+|let\s+|exports\.)([A-Z][A-Z0-9_]*)\s*=\s*\[")
+            .expect("constant regex")
     });
     let mut out = IndexMap::new();
     for caps in RE.captures_iter(src) {
@@ -772,8 +786,7 @@ fn parse_named_card_lists(
             break;
         }
     }
-    // A worker also contains arrays from unrelated libraries, including XML event names.
-    // When the enum is present it is the authority on whether a value is a card.
+    // worker 分片还包含无关库的数组（如 XML 事件名）；存在卡牌枚举时以枚举作为卡号合法性的唯一权威。
     let known_ids: IndexSet<_> = card_ids.values().collect();
     named.retain(|_, ids| {
         if !known_ids.is_empty() {
@@ -784,7 +797,7 @@ fn parse_named_card_lists(
     named
 }
 
-/// Locate an assigned literal without evaluating the extension.
+/// 定位赋值的字面量，不求值扩展表达式。
 fn declaration_open(src: &str, name: &str, bracket: char) -> Option<usize> {
     let bytes = src.as_bytes();
     for prefix in ["exports.", "var ", "const ", "let "] {
@@ -892,19 +905,30 @@ fn filtered_fable_packages(
     expression: &str,
     card_ids: &IndexMap<String, String>,
 ) -> Option<Vec<String>> {
-    let (predicate, suffix) = expression.strip_prefix("FABLE_PACKAGES.filter(")?.split_once(").flat()")?;
+    let (predicate, suffix) = expression
+        .strip_prefix("FABLE_PACKAGES.filter(")?
+        .split_once(").flat()")?;
     if !matches!(suffix.trim_start().chars().next(), None | Some(',')) {
         return None;
     }
     static BINDING: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?:const|var)\s+FABLE_PACKAGES\s*=\s*(\w+\.)?fablePackages;").expect("constant regex")
+        Regex::new(r"(?:const|var)\s+FABLE_PACKAGES\s*=\s*(\w+\.)?fablePackages;")
+            .expect("constant regex")
     });
     let binding = BINDING.captures(src)?;
     let module = binding.get(1).map_or("", |m| m.as_str());
     let (param, clauses) = predicate.split_once("=>")?;
     let param = param.trim();
-    let param = param.strip_prefix('(').and_then(|s| s.strip_suffix(')')).unwrap_or(param).trim();
-    if param.is_empty() || !param.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+    let param = param
+        .strip_prefix('(')
+        .and_then(|s| s.strip_suffix(')'))
+        .unwrap_or(param)
+        .trim();
+    if param.is_empty()
+        || !param
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
         return None;
     }
     let mut excluded = IndexSet::new();
@@ -938,7 +962,11 @@ fn filtered_fable_packages(
             (bundle, &rest[end..])
         };
         if let Some(bundle) = bundle {
-            for member in bundle.split(',').map(str::trim).filter(|member| !member.is_empty()) {
+            for member in bundle
+                .split(',')
+                .map(str::trim)
+                .filter(|member| !member.is_empty())
+            {
                 ids.push(card_reference(member, card_ids)?.to_owned());
             }
         }
@@ -1037,34 +1065,57 @@ fn merge_related(
     out
 }
 
-fn first_https(src: &str, re: &Regex) -> Option<String> {
-    re.find(src).map(|m| m.as_str().to_string())
-}
-
-/// 解包主 chunk 里六个云端点的 URL 形状（按 [`FirestonePackEndpoints`] 字段序）。
-static ENDPOINT_RES: LazyLock<[Regex; 6]> = LazyLock::new(|| {
+/// 解包主 chunk 里七个云端点的 URL 形状（按 [`FirestonePackEndpoints`] 字段序）。
+static ENDPOINT_RES: LazyLock<[Regex; 7]> = LazyLock::new(|| {
+    let literal = r"https://static\.zerotoheroes\.com";
+    let template = r"(?:https://static\.zerotoheroes\.com|\$\{ZEROTOHEROES\})";
     [
-        r##"https://static\.zerotoheroes\.com/api/arena/stats/discover/[^\s'"`]+"##,
-        r##"https://static\.zerotoheroes\.com/api/arena/stats/cards/[^\s'"`]+"##,
-        r##"https://static\.zerotoheroes\.com/api/arena/stats/draft/[^\s'"`]+"##,
-        r##"https://static\.zerotoheroes\.com/api/arena/stats/classes/[^\s'"`]+"##,
-        r##"https://static\.zerotoheroes\.com/api/bgs/hero-stats/%mmr-folder%[^\s'"`]*"##,
-        r"https://static\.zerotoheroes\.com/hearthstone/data/patches\.json",
+        (template, r##"/api/arena/stats/discover/[^\s'"`]+"##),
+        (literal, r##"/api/arena/stats/cards/[^\s'"`]+"##),
+        // 选牌统计要保留时间和职业参数，跳过仅供传说组推断用的固定 global 路径。
+        (literal, r##"/api/arena/stats/draft/[^\s'"`]+"##),
+        (literal, r##"/api/arena/stats/classes/[^\s'"`]+"##),
+        (
+            template,
+            r##"/api/arena/stats/legendary-buckets/[^\s'"`]+"##,
+        ),
+        (literal, r##"/api/bgs/hero-stats/%mmr-folder%[^\s'"`]*"##),
+        (template, r"/hearthstone/data/patches\.json"),
     ]
-    .map(|pattern| Regex::new(pattern).expect("constant regex"))
+    .map(|(host, path)| Regex::new(&format!("{host}{path}")).expect("constant regex"))
 });
 
 #[must_use]
 pub fn extract_endpoints_from_main(src: &str) -> FirestonePackEndpoints {
-    let [discovery_pool, arena_cards, arena_draft, arena_classes, bg_hero, patches] =
+    // 20.0.12 对局用的是常量拼接的 last-patch，统计页另有 %timePeriod%。
+    // 仅展开已知 CDN 与模式变量，不求值脚本，也不把其他插值送到云端。
+    static CDN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?m)^\s*(?:var|let|const) ZEROTOHEROES\s*=\s*["']https://static\.zerotoheroes\.com["'];"#)
+            .expect("constant regex")
+    });
+    let has_cdn = CDN.is_match(src);
+    let first_https = |re: &Regex| {
+        re.find_iter(src).find_map(|m| {
+            let url = m.as_str();
+            if url.starts_with('$') && !has_cdn {
+                return None;
+            }
+            let url = url
+                .replace("${ZEROTOHEROES}", "https://static.zerotoheroes.com")
+                .replace("${mode}", "%mode%");
+            (!url.contains("${")).then_some(url)
+        })
+    };
+    let [discovery_pool, arena_cards, arena_draft, arena_classes, arena_legendary_buckets, bg_hero, patches] =
         &*ENDPOINT_RES;
     FirestonePackEndpoints {
-        discovery_pool: first_https(src, discovery_pool),
-        arena_cards: first_https(src, arena_cards),
-        arena_draft: first_https(src, arena_draft),
-        arena_classes: first_https(src, arena_classes),
-        bg_hero: first_https(src, bg_hero),
-        patches: first_https(src, patches),
+        discovery_pool: first_https(discovery_pool),
+        arena_cards: first_https(arena_cards),
+        arena_draft: first_https(arena_draft),
+        arena_classes: first_https(arena_classes),
+        arena_legendary_buckets: first_https(arena_legendary_buckets),
+        bg_hero: first_https(bg_hero),
+        patches: first_https(patches),
     }
 }
 
@@ -1421,5 +1472,99 @@ mod tests {
         std::fs::remove_file(&install.related_js).unwrap();
         let cached_pack = extract_firestone_pack_from_install(&install).unwrap();
         assert_eq!(cached_pack.related["CAP_001"], ["CAP_002", "CAP_003"]);
+    }
+
+    #[test]
+    fn extracts_all_seven_endpoints_including_arena_legendary_buckets() {
+        let main_js = r#"
+            var DISCOVER = "https://static.zerotoheroes.com/api/arena/stats/discover/latest.gz.json";
+            var CARDS = `https://static.zerotoheroes.com/api/arena/stats/cards/%modeFilter%/%timePeriod%/%context%.gz.json?v=6`;
+            var DRAFT = `https://static.zerotoheroes.com/api/arena/stats/draft/%modeFilter%/%timePeriod%/%context%.gz.json?v=6`;
+            var CLASSES = `https://static.zerotoheroes.com/api/arena/stats/classes/%modeFilter%/%timePeriod%/overview.gz.json?v=6`;
+            var LEGENDARY_BUCKETS_URL = "https://static.zerotoheroes.com/api/arena/stats/legendary-buckets/%mode%/last-patch.gz.json?v=1";
+            var ARENA_LEGENDARY_BUCKETS_URL = `https://static.zerotoheroes.com/api/arena/stats/legendary-buckets/%mode%/%timePeriod%.gz.json?v=1`;
+            var BG = "https://static.zerotoheroes.com/api/bgs/hero-stats/%mmr-folder%/%timePeriod%/overview-from-hourly.gz.json";
+            var PATCHES = "https://static.zerotoheroes.com/hearthstone/data/patches.json";
+        "#;
+        let ep = extract_endpoints_from_main(main_js);
+        assert_eq!(
+            ep.arena_legendary_buckets.as_deref(),
+            Some("https://static.zerotoheroes.com/api/arena/stats/legendary-buckets/%mode%/last-patch.gz.json?v=1")
+        );
+        assert!(ep.discovery_pool.is_some());
+        assert!(ep.arena_cards.is_some());
+        assert!(ep.arena_draft.is_some());
+        assert!(ep.arena_classes.is_some());
+        assert!(ep.bg_hero.is_some());
+        assert!(ep.patches.is_some());
+    }
+
+    #[test]
+    fn extracts_v20_template_endpoints_without_evaluating_javascript() {
+        let src = r#"
+            var ZEROTOHEROES = "https://static.zerotoheroes.com";
+            const patches = `${ZEROTOHEROES}/hearthstone/data/patches.json`;
+            const discovery = `${ZEROTOHEROES}/api/arena/stats/discover/latest.gz.json`;
+            const offers = mode => `${ZEROTOHEROES}/api/arena/stats/draft/${mode}/last-patch/global.gz.json?v=6`;
+            const draft = "https://static.zerotoheroes.com/api/arena/stats/draft/%modeFilter%/%timePeriod%/%context%.gz.json?v=6";
+            const buckets = mode => `${ZEROTOHEROES}/api/arena/stats/legendary-buckets/${mode}/last-patch.gz.json?v=1`;
+            const stats = `https://static.zerotoheroes.com/api/arena/stats/legendary-buckets/%mode%/%timePeriod%.gz.json?v=1`;
+        "#;
+        let ep = extract_endpoints_from_main(src);
+        assert!(ep.arena_draft.unwrap().contains("%timePeriod%/%context%"));
+        assert_eq!(
+            ep.patches.as_deref(),
+            Some("https://static.zerotoheroes.com/hearthstone/data/patches.json")
+        );
+        assert_eq!(
+            ep.discovery_pool.as_deref(),
+            Some("https://static.zerotoheroes.com/api/arena/stats/discover/latest.gz.json")
+        );
+        assert_eq!(ep.arena_legendary_buckets.as_deref(), Some("https://static.zerotoheroes.com/api/arena/stats/legendary-buckets/%mode%/last-patch.gz.json?v=1"));
+        let untrusted = src.replace("static.zerotoheroes.com", "other.example");
+        assert_eq!(
+            extract_endpoints_from_main(&untrusted),
+            FirestonePackEndpoints::default()
+        );
+        assert!(
+            extract_endpoints_from_main(&src.replace("latest", "${other}"))
+                .discovery_pool
+                .is_none()
+        );
+    }
+
+    #[test]
+    #[ignore = "manual refresh helper: reads HM_FIRESTONE_RAW_DIR and writes data/firestone-pack.json"]
+    fn refresh_bundled_firestone_pack_from_raw_dir() {
+        let raw_dir = std::path::PathBuf::from(
+            std::env::var("HM_FIRESTONE_RAW_DIR").expect("HM_FIRESTONE_RAW_DIR"),
+        );
+        let manifest: Value = serde_json::from_str(
+            &std::fs::read_to_string(raw_dir.join("manifest.json")).expect("manifest.json"),
+        )
+        .expect("parse manifest");
+        let version = manifest["meta"]["version"]
+            .as_str()
+            .or_else(|| manifest["version"].as_str())
+            .expect("version");
+        // 可直接指定安装版本根目录，也兼容按原文件名平铺的离线样本。
+        let files = raw_dir.join("Files");
+        let (related_js, main_js, related_src) =
+            install_scripts(if files.is_dir() { &files } else { &raw_dir }).expect("scripts");
+        assert!(main_js.is_some(), "main chunk");
+        let pack = extract_firestone_pack_from_install(&FirestoneInstall {
+            version: version.to_owned(),
+            dir: raw_dir,
+            related_js,
+            main_js,
+            related_src: Some(related_src),
+        })
+        .expect("extract");
+        let val = serde_json::to_value(&pack).expect("to_value");
+        assert!(is_valid_firestone_pack(&val), "valid pack");
+        let out = std::env::var_os("HM_FIRESTONE_PACK_OUT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| hm_contract::repo_root!().join("data/firestone-pack.json"));
+        std::fs::write(&out, serde_json::to_string(&pack).expect("json")).expect("write");
     }
 }

@@ -403,7 +403,10 @@ fn arena_set_legality_answers_only_with_a_healthy_season_list() {
         None
     );
     db.build = Some(258_742);
-    assert_eq!(hm_core::CardsDb::arena_set_legality(&db, "TITANS"), None);
+    assert_eq!(
+        hm_core::CardsDb::arena_set_legality(&db, "TITANS"),
+        Some(true)
+    );
     db.arena_sets_state.last_error = None;
     let suspect: Vec<CardDataWire> = (0..ARENA_SENTINEL_MIN_NEW_SET_CARDS)
         .map(|i| {
@@ -627,6 +630,308 @@ fn battlegrounds_hero_children_are_all_kept() {
             .collect::<Vec<_>>(),
         vec!["BG31_HERO_802"]
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn related_parents_filter_by_match_scope_and_resolve_core_printings() {
+    let dir = tmp_dir("related-parent-scope");
+    let mut db = db_in(&dir);
+    let mk = |id: &str, dbf: i64, name: &str, cost: f64, set: &str, collectible: bool| {
+        let mut c = card(id, dbf, cost);
+        c.name = name.into();
+        c.set = Some(set.into());
+        c.collectible = Some(collectible);
+        c
+    };
+    let mut raw = vec![
+        mk("TIME_890", 120_060, "圣者麦迪文", 10.0, "TIME_TRAVEL", true),
+        mk(
+            "TIME_890t",
+            120_064,
+            "圣杖埃提耶什",
+            10.0,
+            "TIME_TRAVEL",
+            false,
+        ),
+        mk(
+            "TIME_890t2",
+            120_068,
+            "圣地卡拉赞",
+            10.0,
+            "TIME_TRAVEL",
+            false,
+        ),
+        mk(
+            "TIME_005",
+            120_005,
+            "时空大盗拉法姆",
+            10.0,
+            "TIME_TRAVEL",
+            true,
+        ),
+        mk("TOT_332", 51_108, "姆诺兹多", 7.0, "TAVERNS_OF_TIME", false),
+        mk("CORE_CS2_029", 69_500, "火球术", 4.0, "CORE", true),
+        mk("EX1_559", 1_080, "大法师安东尼达斯", 7.0, "EXPERT1", true),
+        mk(
+            "CORE_EX1_559",
+            120_559,
+            "大法师安东尼达斯",
+            7.0,
+            "CORE",
+            true,
+        ),
+        mk(
+            "TOY_373",
+            103_373,
+            "益智大师卡德加",
+            6.0,
+            "WHIZBANGS_WORKSHOP",
+            true,
+        ),
+        mk(
+            "WORK_027t3",
+            110_027,
+            "紧凑之行",
+            3.0,
+            "ISLAND_VACATION",
+            false,
+        ),
+        mk("GIFT_02", 103_002, "吉安娜的礼物", 1.0, "LEGACY", true),
+        mk("PVPDR_DMF_Shamant1", 70_001, "雷暴之怒", 2.0, "TB", false),
+        mk("VAN_PRO_001c", 68_001, "部落的力量", 4.0, "VANILLA", false),
+        mk("LOE_115", 13_335, "乌鸦神像", 1.0, "LOE", true),
+        mk("Core_LOE_115", 113_109, "乌鸦神像", 1.0, "CORE", true),
+        mk("LOE_115a", 38_112, "冲破束缚", 1.0, "LOE", false),
+        mk("RLK_705t", 80_705, "蹒跚的僵尸", 1.0, "CORE", false),
+        mk("RLK_705", 80_704, "墓地夜战", 4.0, "CORE_HIDDEN", true),
+        mk(
+            "TB_BaconShop_HP_049",
+            60_049,
+            "夜鬼淘金",
+            0.0,
+            "BATTLEGROUNDS",
+            false,
+        ),
+        mk("GAME_005", 1_746, "幸运币", 0.0, "CORE", false),
+        mk("CATA_200", 123_200, "古神的眼线", 2.0, "CATACLYSM", true),
+        mk(
+            "TIME_713",
+            120_713,
+            "时空上将钩尾",
+            3.0,
+            "TIME_TRAVEL",
+            true,
+        ),
+    ];
+    let mut coin_children = IndexMap::new();
+    for i in 1..=9 {
+        let dbf = 900_000 + i;
+        raw.push(mk(
+            &format!("TOY_COIN_{i}"),
+            dbf,
+            &format!("狂野币源{i}"),
+            f64::from(i as i32),
+            "WHIZBANGS_WORKSHOP",
+            true,
+        ));
+        coin_children.insert(dbf.to_string(), vec![1_746]);
+    }
+    coin_children.insert("123200".into(), vec![1_746]);
+    coin_children.insert("120713".into(), vec![1_746]);
+    coin_children.insert("103002".into(), vec![69_500]);
+    db.load_from_array_with_build(raw, Some(258_741));
+    db.set_related(RelatedData {
+        construction: None,
+        children: coin_children,
+        parents: IndexMap::from([("38112".into(), 13_335)]),
+    });
+    let mut pack = firestone::empty_firestone_pack();
+    pack.version = "1".into();
+    pack.related.insert(
+        "TOT_332".into(),
+        vec![
+            "TIME_890".into(),
+            "TIME_890t".into(),
+            "TIME_890t2".into(),
+            "TIME_005".into(),
+        ],
+    );
+    pack.related.insert(
+        "TIME_890".into(),
+        vec!["TIME_890t".into(), "TIME_890t2".into()],
+    );
+    pack.related.insert(
+        "TIME_890t".into(),
+        vec!["TIME_890".into(), "TIME_890t2".into()],
+    );
+    pack.related.insert(
+        "TIME_890t2".into(),
+        vec!["TIME_890".into(), "TIME_890t".into()],
+    );
+    pack.related
+        .insert("EX1_559".into(), vec!["CORE_CS2_029".into()]);
+    pack.related
+        .insert("TOY_373".into(), vec!["CORE_CS2_029".into()]);
+    pack.related
+        .insert("WORK_027t3".into(), vec!["CORE_CS2_029".into()]);
+    pack.related
+        .insert("PVPDR_DMF_Shamant1".into(), vec!["CORE_CS2_029".into()]);
+    pack.related
+        .insert("VAN_PRO_001c".into(), vec!["CORE_CS2_029".into()]);
+    pack.related
+        .insert("RLK_705".into(), vec!["RLK_705t".into()]);
+    pack.related
+        .insert("TB_BaconShop_HP_049".into(), vec!["RLK_705t".into()]);
+    db.load_firestone_pack(Some(&pack));
+
+    let parent_ids = |id: &str, scope: Option<RelatedParentScope>| -> Vec<String> {
+        hm_core::CardsDb::related_groups_in(&db, id, scope)
+            .parents
+            .into_iter()
+            .map(|c| c.id)
+            .collect()
+    };
+
+    // 标准与狂野对局：排除竞技场专属姆诺兹多 TOT_332，且自身不可收藏伙伴 TIME_890t/t2 不反向污染来源母卡
+    assert!(
+        parent_ids("TIME_890", Some(RelatedParentScope::Standard)).is_empty(),
+        "标准对局下 TIME_890 不应把自身衍生物当作来源母卡"
+    );
+    assert!(
+        parent_ids("TIME_890", Some(RelatedParentScope::Wild)).is_empty(),
+        "狂野对局下 TIME_890 同样不应把自身衍生物当作来源母卡"
+    );
+    let time_890_tokens: Vec<String> =
+        hm_core::CardsDb::related_groups_in(&db, "TIME_890", Some(RelatedParentScope::Standard))
+            .tokens
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
+    assert!(
+        time_890_tokens.contains(&"TIME_890t".to_owned())
+            && time_890_tokens.contains(&"TIME_890t2".to_owned()),
+        "TIME_890 自身衍生物仍保留在 tokens 中：{time_890_tokens:?}"
+    );
+    assert_eq!(
+        parent_ids(
+            "TIME_890",
+            Some(RelatedParentScope::Arena {
+                game_build: Some(258_741),
+            })
+        ),
+        ["TOT_332"]
+    );
+    assert_eq!(parent_ids("TIME_890", None), ["TOT_332"]);
+    // 反向查询衍生物：主卡 TIME_890 保留为来源母卡，同辈衍生物 TIME_890t2 留在相关衍生卡而非母卡
+    assert_eq!(
+        parent_ids("TIME_890t", Some(RelatedParentScope::Standard)),
+        ["TIME_890"]
+    );
+    assert_eq!(
+        parent_ids("TIME_890t2", Some(RelatedParentScope::Standard)),
+        ["TIME_890"]
+    );
+    let time_890t_arena = parent_ids(
+        "TIME_890t",
+        Some(RelatedParentScope::Arena {
+            game_build: Some(258_741),
+        }),
+    );
+    assert!(
+        time_890t_arena.contains(&"TIME_890".to_owned())
+            && time_890t_arena.contains(&"TOT_332".to_owned())
+            && !time_890t_arena.contains(&"TIME_890t2".to_owned()),
+        "竞技场查询 TIME_890t 保留主卡与姆诺兹多，排除同辈衍生物：{time_890t_arena:?}"
+    );
+
+    // 可收藏牌在标准/狂野过滤后为空时不回落，绝不把竞技场来源塞进来
+    assert!(parent_ids("TIME_005", Some(RelatedParentScope::Standard)).is_empty());
+    assert!(parent_ids("TIME_005", Some(RelatedParentScope::Wild)).is_empty());
+    assert_eq!(
+        parent_ids(
+            "TIME_005",
+            Some(RelatedParentScope::Arena {
+                game_build: Some(258_741),
+            })
+        ),
+        ["TOT_332"]
+    );
+
+    // 火球术：标准把 EX1_559 对齐到 CORE_EX1_559 并剔除狂野/对决/经典；竞技场 37.0 保留核心与度假胜地；乱斗保留 TB；经典只留 VANILLA
+    assert_eq!(
+        parent_ids("CORE_CS2_029", Some(RelatedParentScope::Standard)),
+        ["CORE_EX1_559"]
+    );
+    assert_eq!(
+        parent_ids("CORE_CS2_029", Some(RelatedParentScope::Wild)),
+        ["GIFT_02", "WORK_027t3", "TOY_373", "EX1_559"]
+    );
+    assert_eq!(
+        parent_ids(
+            "CORE_CS2_029",
+            Some(RelatedParentScope::Arena {
+                game_build: Some(258_741),
+            })
+        ),
+        ["WORK_027t3", "CORE_EX1_559"]
+    );
+    assert_eq!(
+        parent_ids("CORE_CS2_029", Some(RelatedParentScope::TavernBrawl)),
+        [
+            "GIFT_02",
+            "PVPDR_DMF_Shamant1",
+            "WORK_027t3",
+            "TOY_373",
+            "EX1_559"
+        ]
+    );
+    assert_eq!(
+        parent_ids("CORE_CS2_029", Some(RelatedParentScope::Classic)),
+        ["VAN_PRO_001c"]
+    );
+    // 历史竞技场赛季未知时不裁剪构筑系列，但仍排除对决/经典
+    assert_eq!(
+        parent_ids(
+            "CORE_CS2_029",
+            Some(RelatedParentScope::Arena {
+                game_build: Some(200_000),
+            })
+        ),
+        ["GIFT_02", "WORK_027t3", "TOY_373", "EX1_559"]
+    );
+
+    // 混写 Core_ 印次对齐（LOE_115 -> Core_LOE_115）
+    assert_eq!(
+        parent_ids("LOE_115a", Some(RelatedParentScope::Standard)),
+        ["Core_LOE_115"]
+    );
+    assert_eq!(
+        parent_ids("LOE_115a", Some(RelatedParentScope::Wild)),
+        ["LOE_115"]
+    );
+
+    // 不可收藏衍生物在标准内无来源时回落到狂野构筑，但仍剔除战棋来源；战棋模式内反过来只留战棋来源
+    assert_eq!(
+        parent_ids("RLK_705t", Some(RelatedParentScope::Standard)),
+        ["RLK_705"]
+    );
+    assert_eq!(
+        parent_ids("RLK_705t", Some(RelatedParentScope::Battlegrounds)),
+        ["TB_BaconShop_HP_049"]
+    );
+
+    // 赛制过滤发生在 8 张上限截断之前：9 张狂野币源不会把标准币源挤出配额
+    assert_eq!(
+        parent_ids("GAME_005", Some(RelatedParentScope::Standard)),
+        ["CATA_200", "TIME_713"]
+    );
+    assert_eq!(parent_ids("GAME_005", None).len(), RELATED_PARENTS_MAX);
+    assert!(
+        !parent_ids("GAME_005", None).contains(&"CATA_200".to_string()),
+        "基线对照：未按赛制过滤时前 8 张狂野币源已占满上限"
+    );
+
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1497,6 +1802,43 @@ fn builder_search_applies_wild_bans_only_to_the_requested_format() {
 }
 
 #[test]
+fn bundled_official_relations_cover_cthun_sources_and_treasure_fiend() {
+    let cache = tempfile::tempdir().unwrap();
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let related: crate::cards::related::RelatedData =
+        serde_json::from_slice(&std::fs::read(data.join("related-cards.json")).unwrap()).unwrap();
+    let mut db = CardsDb::new(
+        cache.path(),
+        CardsDbOptions {
+            bundled_dir: Some(data),
+            ..Default::default()
+        },
+    );
+    db.set_related(related);
+    for locale in ["zhCN", "enUS"] {
+        db.load(&crate::net::http_client::OfflineHttpClient, locale, false);
+        let treasure = db.get("BE_EVENT_103").unwrap();
+        assert!(db
+            .related
+            .construction
+            .as_ref()
+            .unwrap()
+            .card(treasure.dbf_id)
+            .is_some());
+        for source in ["BE_012", "BE_204", "BE_726", "BE_014", "BE_771", "BE_778"] {
+            let tokens = db.related_groups(source).tokens;
+            for ability in ["BE_013t1", "BE_013t2", "BE_013t3", "BE_013t4"] {
+                assert_eq!(
+                    tokens.iter().filter(|c| c.id == ability).count(),
+                    1,
+                    "{locale} {source} {ability}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn bundled_construction_allows_active_37_2_cards_in_sideboards() {
     let cache = tempfile::tempdir().unwrap();
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
@@ -1550,8 +1892,108 @@ fn bundled_construction_allows_active_37_2_cards_in_sideboards() {
     assert!(db.construction_of(seal).unwrap().banned_from_sideboard);
 
     db.set_related(Default::default());
+    let face = CardDataWire::from(db.get("BE_EVENT_106").unwrap());
+    for (build, eligible) in [
+        (256_589, false),
+        (258_741, true),
+        (260_263, true),
+        (260_747, true),
+        (999_999, false),
+    ] {
+        db.load_from_array_with_build(vec![face.clone()], Some(build));
+        assert_eq!(db.construction_of(seal).is_some(), eligible, "{build}");
+    }
+    db.load_from_array(vec![face]);
+    assert!(db.construction_of(seal).is_none());
     db.load_from_array(Vec::new());
     assert!(db.construction_of(seal).is_none());
+}
+
+#[test]
+fn old_event_sideboard_requires_a_verified_cache_body_even_without_mechanic_facts() {
+    let cache = tempfile::tempdir().unwrap();
+    let body = json!([card("BE_EVENT_106", 132_663, 4.0)]).to_string();
+    std::fs::write(cache.path().join("cards-zhCN-v7.json"), &body).unwrap();
+    let hash = hm_core::util::sha256_hex(body.as_bytes());
+    for (stamp, eligible) in [
+        (Some(hash), true),
+        (None, false),
+        (Some("0".repeat(64)), false),
+    ] {
+        std::fs::write(
+            cache.path().join("cards-zhCN-v7.meta.json"),
+            json!({"v":1, "build":258_741, "bodySha256":stamp}).to_string(),
+        )
+        .unwrap();
+        let mut db = db_in(cache.path());
+        assert!(db.load_cache_only("zhCN"));
+        assert_eq!(db.construction_of(132_663).is_some(), eligible);
+        assert_eq!(
+            hm_core::CardsDb::mechanic_facts(&db, "BE_EVENT_106"),
+            MechanicFacts::Unknown
+        );
+    }
+}
+
+#[test]
+fn patch_37_2_2_draft_class_exceptions_and_printings() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = db_in(dir.path());
+    for build in [Some(258_741), Some(260_748), None] {
+        db.load_from_array_with_build(vec![], build);
+        assert!(!db.arena_draft_reference_excludes("BE_996", None));
+        assert!(!db.arena_draft_reference_excludes("WW_025", Some("rogue")));
+    }
+    for build in [260_263, 260_747] {
+        db.load_from_array_with_build(vec![], Some(build));
+        for id in [
+            "BE_996",
+            "Core_EX1_162",
+            "CORE_WON_351",
+            "CFM_325",
+            "TIME_063",
+        ] {
+            assert!(db.arena_draft_reference_excludes(id, None), "{id}");
+        }
+        for (id, allowed) in [
+            ("WW_025", "mage shaman"),
+            ("WW_397", "mage shaman"),
+            ("WW_428", "mage shaman"),
+            ("TTN_479", "mage shaman"),
+            ("VAC_442", "mage shaman"),
+            ("DEEP_034", "mage shaman"),
+            ("WW_435", "hunter"),
+            ("WW_351", "hunter"),
+            ("Core_LOE_039", "hunter"),
+            ("YOG_514", "rogue shaman warlock"),
+            ("KAR_062", "druid priest"),
+            ("TLC_EVENT_400", "deathknight hunter"),
+            ("TTN_723", "hunter rogue"),
+            ("TIME_064", "deathknight hunter shaman"),
+            (
+                "CS3_022",
+                "deathknight demonhunter hunter paladin rogue shaman warrior",
+            ),
+            (
+                "CORE_GIL_534",
+                "deathknight demonhunter hunter paladin rogue shaman warrior",
+            ),
+        ] {
+            assert!(!db.arena_draft_reference_excludes(id, None));
+            for class in crate::arena::ARENA_CLASS_CONTEXTS {
+                assert_eq!(
+                    db.arena_draft_reference_excludes(id, Some(class)),
+                    !allowed.split_whitespace().any(|c| c == class),
+                    "{id} {class}"
+                );
+            }
+        }
+        for reduced in ["VAC_514", "BE_285"] {
+            for class in crate::arena::ARENA_CLASS_CONTEXTS {
+                assert!(!db.arena_draft_reference_excludes(reduced, Some(class)));
+            }
+        }
+    }
 }
 
 #[test]
@@ -2268,6 +2710,57 @@ fn forced_refresh_uses_newer_bundle_when_starting_with_an_old_cache() {
     assert_eq!(cached_build(dir.path()), Some(bundled_build));
 }
 
+/// 镜像只暴露不带 build 号的 `/v1/latest/` 时：常规启动保留本地已盖章卡库，不拿无版本别名盲覆盖；
+/// 用户显式「刷新卡牌数据」（`force_download = true`）则允许校验通过的无版本超集更新入库。
+#[test]
+fn unversioned_mirror_keeps_stamped_cache_until_forced_refresh() {
+    let dir = tempfile::tempdir().unwrap();
+    let mirror = DataSourceBases {
+        cards_api: "https://hsjson.mirror.cn/v1".to_string(),
+        ..DataSourceBases::default()
+    };
+    seed_cache(
+        dir.path(),
+        258_741,
+        &json!([{ "id": "OLD_1", "dbfId": 1, "name": "旧", "cost": 1 }]),
+    );
+    let stub = StubHttpClient::new();
+    stub.route_bytes(
+        "https://hsjson.mirror.cn/v1/latest/",
+        b"<html>latest</html>".to_vec(),
+    );
+    let alias_url = "https://hsjson.mirror.cn/v1/latest/zhCN/cards.json";
+    stub.route_json(
+        alias_url,
+        &json!([
+            { "id": "OLD_1", "dbfId": 1, "name": "旧", "cost": 1 },
+            { "id": "NEW_1", "dbfId": 2, "name": "新", "cost": 2 }
+        ]),
+    );
+    let mut db = CardsDb::new(
+        dir.path(),
+        CardsDbOptions {
+            sources: mirror,
+            ..CardsDbOptions::default()
+        },
+    );
+
+    db.load(&stub, "zhCN", false);
+    assert_eq!(db.build, Some(258_741), "常规启动保留已盖章缓存");
+    assert!(db.get("NEW_1").is_none());
+    assert_eq!(stub.call_count(alias_url), 0);
+
+    db.load(&stub, "zhCN", true);
+    assert_eq!(db.source, Some(CardsDbSource::Network));
+    assert_eq!(db.status, CardsDbStatus::Ready);
+    assert!(db.error.is_none(), "{:?}", db.error);
+    assert!(
+        db.get("NEW_1").is_some(),
+        "显式强制刷新安装无版本镜像新卡表"
+    );
+    assert_eq!(stub.call_count(alias_url), 1);
+}
+
 #[test]
 fn refresh_keeps_newer_cards_when_alias_reprobe_is_older() {
     for force in [false, true] {
@@ -2367,7 +2860,10 @@ fn cached_build_is_a_facts_version_only_when_the_body_is_proven() {
             "etag": "\"e\"", "lastModified": null, "cacheHash": hash
         })
     };
-    assert!(!fabled(json!({ "v": 1, "build": PAST_SETS_BUILD })), "没有证明");
+    assert!(
+        !fabled(json!({ "v": 1, "build": PAST_SETS_BUILD })),
+        "没有证明"
+    );
     assert!(fabled(
         json!({ "v": 1, "build": PAST_SETS_BUILD, "bodySha256": hash })
     ));
@@ -2403,7 +2899,10 @@ fn only_build_directory_downloads_carry_facts() {
             snapshot::hsjson_fixture::latest_index(PAST_SETS_BUILD),
         );
         if exact {
-            stub.route_json(sources.hsjson_build_cards_url(PAST_SETS_BUILD, "zhCN"), &cards);
+            stub.route_json(
+                sources.hsjson_build_cards_url(PAST_SETS_BUILD, "zhCN"),
+                &cards,
+            );
         } else {
             stub.route_json(snapshot::hsjson_cards_url("zhCN"), &cards);
         }
@@ -2467,7 +2966,10 @@ fn uncovered_build_inherits_facts_of_unchanged_cards() {
         snapshot::hsjson_fixture::latest_index(next_build),
     );
     stub.route_json(sources.hsjson_build_cards_url(next_build, "zhCN"), &patched);
-    stub.route_json(sources.hsjson_build_cards_url(PAST_SETS_BUILD, "zhCN"), &reviewed);
+    stub.route_json(
+        sources.hsjson_build_cards_url(PAST_SETS_BUILD, "zhCN"),
+        &reviewed,
+    );
     let mut db = db_in(&dir);
     db.load(&stub, "zhCN", true);
     assert_eq!(db.build, Some(next_build));

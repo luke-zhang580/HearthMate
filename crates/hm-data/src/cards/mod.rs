@@ -44,7 +44,7 @@ pub use hm_core::collate::{compare_card_name, compare_key};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 
-/// Catalog spellings of a reprinted Core card, preserving its suffix.
+/// 重印核心牌在卡库中的拼写变体（保留原后缀）。
 pub(crate) fn core_printing_spellings(card_id: &str) -> Option<[String; 2]> {
     let prefix = card_id.get(.."CORE_".len())?;
     let base = strip_set_prefix(card_id);
@@ -109,6 +109,11 @@ pub struct CardDataWire {
         serialize_with = "serialize_opt_f64_compact"
     )]
     pub health: Option<f64>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "serialize_opt_f64_compact"
+    )]
+    pub durability: Option<f64>,
     /// 是否当前随从池成员（HearthstoneJSON `isBattlegroundsPoolMinion`）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bg_pool: Option<bool>,
@@ -146,7 +151,7 @@ impl From<CardDataWire> for CardData {
             elite: wire.elite.unwrap_or(false),
             card_class: wire.card_class,
             classes: wire.classes,
-            // HearthstoneJSON used this older name for the same CardSet (1810).
+            // HearthstoneJSON 曾对该同一系列（CardSet 1810）使用这一旧名称。
             set: match wire.set.as_deref() {
                 Some("PLACEHOLDER_202204") => Some("CORE_HIDDEN".into()),
                 _ => wire.set,
@@ -164,6 +169,7 @@ impl From<CardDataWire> for CardData {
             races: wire.races,
             attack: wire.attack.map(|v| v as i64),
             health: wire.health.map(|v| v as i64),
+            durability: wire.durability.map(|v| v as i64),
             bg_pool: wire.bg_pool.unwrap_or(false),
         }
     }
@@ -179,7 +185,7 @@ pub(crate) fn valid_wire_cards(cards: &[CardDataWire]) -> bool {
                 && !c.name.is_empty()
                 && safe_positive(c.dbf_id)
                 && c.cost.is_finite()
-                && [c.tech_level, c.attack, c.health]
+                && [c.tech_level, c.attack, c.health, c.durability]
                     .into_iter()
                     .flatten()
                     .all(f64::is_finite)
@@ -230,6 +236,7 @@ impl From<&CardData> for CardDataWire {
             races: core.races.clone(),
             attack: core.attack.map(|v| v as f64),
             health: core.health.map(|v| v as f64),
+            durability: core.durability.map(|v| v as f64),
             bg_pool: Some(core.bg_pool),
         }
     }

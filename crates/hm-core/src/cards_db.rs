@@ -56,6 +56,7 @@ pub struct CardData {
     pub races: Option<Vec<String>>,
     pub attack: Option<i64>,
     pub health: Option<i64>,
+    pub durability: Option<i64>,
     /// 是否当前随从池成员。
     pub bg_pool: bool,
 }
@@ -115,7 +116,6 @@ impl CardData {
             generation_cost: None,
             generation_discount: None,
             generation_stat_bonus: None,
-            unconfirmed_self_candidate: None,
             finale_bonus: None,
             name: self.name.clone(),
             cost: self.cost,
@@ -127,6 +127,8 @@ impl CardData {
             // 空表与缺省一样不占位（否则金标里会多出 `"mechanics":[]`）。
             mechanics: self.mechanics.clone().filter(|m| !m.is_empty()),
             pos: None,
+            copies: None,
+            odds_bp: None,
         }
     }
 
@@ -173,6 +175,35 @@ pub struct RelatedGroups {
     pub parents: Vec<CardData>,
     /// 这张牌会产生的衍生物 / 相关卡。
     pub tokens: Vec<CardData>,
+}
+
+/// 静态来源卡牌（`parents`）的模式 / 赛制过滤范围。
+///
+/// 区分于 [`CardPoolFormat`]（只面向可收藏卡随机生成 / 奥秘池）：来源卡牌包含不可收藏的衍生源
+/// （例如竞技场专属 `TAVERNS_OF_TIME`、标准衍生随从/武器/地标、战棋英雄等），且构筑对局不得混入
+/// 竞技场、战棋、佣兵、对决（`TB`）、经典（`VANILLA`）、任务或教学卡。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RelatedParentScope {
+    /// 标准构筑：优先只保留标准系列来源（同名核心印次优先于旧版）。
+    /// 对本身不可收藏且在标准系列内无来源的衍生物（如「来自过去」产生的旧版衍生物），
+    /// 回落到狂野构筑合法来源（仍排除竞技场、战棋、佣兵、对决、经典、任务与教学）。
+    Standard,
+    /// 狂野构筑：排除竞技场专属（`TAVERNS_OF_TIME`）、战棋、佣兵、对决（`TB`）、
+    /// 经典（`VANILLA`）、任务与教学来源。
+    Wild,
+    /// 经典模式：仅保留 `VANILLA` 系列来源。
+    Classic,
+    /// 竞技场 / 地下竞技场：赛季名单可靠时仅保留本赛季竞技场系列 + 竞技场专属 `TAVERNS_OF_TIME`
+    /// （不可收藏衍生物若无本赛季来源则回落到狂野构筑 + `TAVERNS_OF_TIME`）；赛季未知时退回
+    /// 狂野构筑 + `TAVERNS_OF_TIME`，仍排除战棋、佣兵、对决（`TB`）、经典、任务与教学。
+    Arena {
+        /// 对局构建号（交由卡库校验赛季轮换是否匹配）。
+        game_build: Option<i64>,
+    },
+    /// 乱斗：保留狂野构筑系列与 `TB`，排除竞技场专属、战棋、佣兵、经典、任务与教学。
+    TavernBrawl,
+    /// 酒馆战棋：仅保留 `BATTLEGROUNDS` 来源。
+    Battlegrounds,
 }
 
 /// 奥秘候选与生成池的格式裁剪档。
@@ -276,7 +307,7 @@ pub struct BgCard {
 /// 机制补充表（hm-data `card-mechanics.json`）按 CardDefs 标签补进 `mechanics` 的关键词。HearthstoneJSON 的
 /// `mechanics` 漏了它们（OLD_GOD、PALADIN_AURA、OBJECTIVE、CORRUPTED_CARD、DONT_PICK_FROM_SUBSETS 原生一次都不出现），
 /// 补充事实未知的牌上它们有没有都说不准。生成器按这张表取标签。
-pub const SUPPLEMENT_TAGS: [&str; 22] = [
+pub const SUPPLEMENT_TAGS: [&str; 23] = [
     "REWIND",
     "KINDRED",
     "HERALD",
@@ -289,6 +320,7 @@ pub const SUPPLEMENT_TAGS: [&str; 22] = [
     "TOURIST",
     "MEGA_WINDFURY",
     "CASTS_WHEN_DRAWN",
+    "SUMMONED_WHEN_DRAWN",
     "IMMUNE_WHILE_ATTACKING",
     "IMMUNE",
     "CORRUPT",
@@ -308,7 +340,7 @@ pub const SUPPLEMENT_ACTIONS: [&str; 7] = [
 ];
 
 /// 只供协同高亮使用的派生标签；普通生成池不读取这张表。
-pub const HIGHLIGHT_TAGS: [&str; 38] = [
+pub const HIGHLIGHT_TAGS: [&str; 43] = [
     "END_OF_TURN",
     "EQUIPS_WEAPON",
     "GIVES_DIVINE_SHIELD",
@@ -325,10 +357,15 @@ pub const HIGHLIGHT_TAGS: [&str; 38] = [
     "RESTORE_HEALTH",
     "GIVES_HERO_ATTACK",
     "GIVES_ARMOR",
+    "GIVES_MINION_ATTACK",
     "COPIES_FROM_OPPONENT",
     "SUMMONS_DEMON",
+    "SUMMONS_MINIONS",
+    "SUMMONS_UNDEAD",
+    "SUMMONS_MECH",
     "COSTS_HEALTH",
     "SPEND_CORPSE",
+    "GENERATE_CORPSE",
     "IMP",
     "PREPARE",
     "KINDRED",
@@ -385,6 +422,8 @@ impl AssembleMode {
 pub struct AssembleCardPool {
     pub bases: IndexMap<String, i64>,
     pub donors: IndexMap<String, i64>,
+    pub picked_first: IndexMap<String, i64>,
+    pub picked_second: IndexMap<String, i64>,
 }
 
 /// 战棋随从池：酒馆等级 → 该档随从，组内按费用、卡名排序。
@@ -409,6 +448,14 @@ pub trait CardsDb: Send + Sync {
 
     /// 该卡的衍生关系组（母卡 ↔ 衍生物）。
     fn related_groups_of(&self, card_id: &str) -> RelatedGroups;
+
+    /// 按对局模式 / 赛制过滤母卡后的衍生关系组；`scope` 为 `None` 时等价于 [`CardsDb::related_groups_of`]。
+    ///
+    /// 默认实现只适合不区分赛制的测试替身；转发包装必须转发。
+    fn related_groups_in(&self, card_id: &str, scope: Option<RelatedParentScope>) -> RelatedGroups {
+        let _ = scope;
+        self.related_groups_of(card_id)
+    }
 
     /// 某职业的全部可收藏奥秘（奥秘助手候选池）；与生成池一样排除不可生成系列。
     fn secrets_of_class(&self, class: &str, format: CardPoolFormat) -> Vec<CardData>;
@@ -536,6 +583,9 @@ impl<T: CardsDb + ?Sized> CardsDb for Arc<T> {
     fn related_groups_of(&self, card_id: &str) -> RelatedGroups {
         T::related_groups_of(self, card_id)
     }
+    fn related_groups_in(&self, card_id: &str, scope: Option<RelatedParentScope>) -> RelatedGroups {
+        T::related_groups_in(self, card_id, scope)
+    }
     fn secrets_of_class(&self, class: &str, format: CardPoolFormat) -> Vec<CardData> {
         T::secrets_of_class(self, class, format)
     }
@@ -624,6 +674,20 @@ mod tests {
         fn related_groups_of(&self, _: &str) -> RelatedGroups {
             RelatedGroups::default()
         }
+        fn related_groups_in(&self, _: &str, scope: Option<RelatedParentScope>) -> RelatedGroups {
+            let parents = scope
+                .map(|_| {
+                    vec![CardData {
+                        id: "P_SCOPED".into(),
+                        ..CardData::default()
+                    }]
+                })
+                .unwrap_or_default();
+            RelatedGroups {
+                parents,
+                tokens: Vec::new(),
+            }
+        }
         fn secrets_of_class(&self, _: &str, _: CardPoolFormat) -> Vec<CardData> {
             Vec::new()
         }
@@ -692,6 +756,13 @@ mod tests {
         let inner = Arc::new(Probe::default());
         let db: Box<dyn CardsDb> = Box::new(Arc::clone(&inner));
         let filter = GenPoolFilter::default();
+        assert_eq!(
+            db.related_groups_in("X", Some(RelatedParentScope::Standard))
+                .parents
+                .len(),
+            1,
+            "默认实现丢弃 scope，转发后才拿到带赛制的母卡结果"
+        );
         assert_eq!(
             db.collectible_pool_unknown(&filter, CardPoolFormat::Wild, None),
             7

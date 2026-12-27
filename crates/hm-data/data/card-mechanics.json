@@ -3853,9 +3853,9 @@
         }
       }
     },
-    "258741": {
-      "source": "https://github.com/HearthSim/hsdata/blob/79371753e30aaeddf9d8bc33303813144bfc49ef/CardDefs.xml",
-      "cardDefsSha256": "7e56a85af8e80036c445f37aa01733a64b71c5665c7cd0430e344e1d1c2efd04",
+    "260747": {
+      "source": "https://github.com/HearthSim/hsdata/blob/e9389836730b60d586118d05b5081493187ea1e3/CardDefs.xml",
+      "cardDefsSha256": "587e9753fae5902ef21dc85f587a6a86cd2db4f8e8ef2bae3d22edff66127254",
       "reviewedPrintedKeywords": {
         "AT_006": {
           "dbfId": 2549,
@@ -4007,6 +4007,7 @@
         "REWIND",
         "SHATTER",
         "SIGIL",
+        "SUMMONED_WHEN_DRAWN",
         "TOURIST",
         "ZERG"
       ],

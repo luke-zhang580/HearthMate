@@ -29,7 +29,7 @@ impl CardsDb {
         build: Option<i64>,
         facts: &FactsSource,
     ) {
-        self.index(raw, facts);
+        self.index(raw, facts, build);
         self.build = build;
         self.loaded_locale = Some(self.locale.clone());
         self.status = CardsDbStatus::Ready;
@@ -331,6 +331,7 @@ impl CardsLoadPlan {
                         return Some(LocalCardsRead {
                             source: CardsDbSource::Bundled,
                             build: Some(snapshot.build),
+                            exact_build: Some(snapshot.build),
                             facts: FactsSource::exact(Some(snapshot.build)),
                             supersedes_cache: true,
                             cards: snapshot.cards,
@@ -347,6 +348,7 @@ impl CardsLoadPlan {
             return Some(LocalCardsRead {
                 source: CardsDbSource::Cache,
                 build,
+                exact_build: cached.exact_build,
                 facts: cached.facts,
                 supersedes_cache: false,
                 cards: cached.cards,
@@ -359,6 +361,7 @@ impl CardsLoadPlan {
         Some(LocalCardsRead {
             source: CardsDbSource::Bundled,
             build: Some(snapshot.build),
+            exact_build: Some(snapshot.build),
             facts: FactsSource::exact(Some(snapshot.build)),
             supersedes_cache: false,
             cards: snapshot.cards,
@@ -381,6 +384,7 @@ impl CardsLoadPlan {
         Some(LocalCardsRead {
             source: CardsDbSource::Bundled,
             build: Some(snapshot.build),
+            exact_build: Some(snapshot.build),
             facts: FactsSource::exact(Some(snapshot.build)),
             supersedes_cache: true,
             cards: snapshot.cards,
@@ -659,7 +663,8 @@ pub(super) fn read_cached_cards(
             .as_ref()
             .zip(build)
             .is_some_and(|(v, b)| v.build == Some(b) && v.url == build_url(b));
-    let facts = match build.filter(|b| exact && mechanics::covers_build(*b)) {
+    let exact_build = build.filter(|_| exact);
+    let facts = match exact_build.filter(|b| mechanics::covers_build(*b)) {
         Some(build) => Some(FactsSource::Exact(build)),
         None => facts_inherit
             .filter(|f| {
@@ -677,6 +682,7 @@ pub(super) fn read_cached_cards(
     Some(CachedCards {
         cards,
         build,
+        exact_build,
         validator: validator.filter(|_| facts.is_some()),
         facts: facts.unwrap_or(FactsSource::Unknown),
     })
@@ -903,7 +909,7 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
         let bundled_cards = (local.source == CardsDbSource::Bundled
             && (!force_download || local.supersedes_cache))
             .then(|| local.cards.clone());
-        let index = CardIndex::build(local.cards, &local.facts);
+        let index = CardIndex::build(local.cards, &local.facts, local.exact_build);
         db.with_db(|d| {
             d.install_index(index, locale);
             d.mark_loaded(local.source, local.build);
@@ -965,7 +971,7 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
         }
     };
 
-    if db.with_db(|d| d.keep_newer_cards(locale, target, target, false)) {
+    if db.with_db(|d| d.keep_newer_cards(locale, target, target, !force_download)) {
         return !skip_local;
     }
 
@@ -1036,7 +1042,7 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
                 (None, before, after) => after.or(before),
             };
             let latest = after.or(target).or(build);
-            if db.with_db(|d| d.keep_newer_cards(locale, build, latest, true)) {
+            if db.with_db(|d| d.keep_newer_cards(locale, build, latest, !force_download)) {
                 return !skip_local;
             }
             // 审阅过的 build 只认按 build 目录取到的卡表：别名卡表盖的 build 只是保守估计，与其它卡表
@@ -1045,7 +1051,7 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
             if matches!(comparison, Comparison::Retry) {
                 validator = None;
             }
-            let index = CardIndex::build(raw.clone(), &facts);
+            let index = CardIndex::build(raw.clone(), &facts, stamp);
             // 先入内存再 best-effort 落盘。
             db.with_db(|d| {
                 d.install_index(index, locale);
@@ -1084,7 +1090,12 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
             let fallback = read_cached_cards(&plan.cache, read_cache_meta_at(&plan.meta), |b| {
                 plan.sources.hsjson_build_cards_url(b, &plan.locale)
             })
-            .map(|cached| (CardIndex::build(cached.cards, &cached.facts), cached.build));
+            .map(|cached| {
+                (
+                    CardIndex::build(cached.cards, &cached.facts, cached.exact_build),
+                    cached.build,
+                )
+            });
             db.with_db(|d| {
                 match fallback {
                     Some((index, build)) => {
@@ -1108,7 +1119,12 @@ pub fn load_cards_cache_only_phased<A: CardsDbAccess + ?Sized>(db: &A, locale: &
     let loaded = read_cached_cards(&plan.cache, read_cache_meta_at(&plan.meta), |b| {
         plan.sources.hsjson_build_cards_url(b, &plan.locale)
     })
-    .map(|cached| (CardIndex::build(cached.cards, &cached.facts), cached.build));
+    .map(|cached| {
+        (
+            CardIndex::build(cached.cards, &cached.facts, cached.exact_build),
+            cached.build,
+        )
+    });
     let Some((index, build)) = loaded else {
         return false;
     };

@@ -151,7 +151,7 @@ pub fn is_valid_card_data(v: &Value) -> bool {
             return false;
         }
     }
-    for key in ["techLevel", "attack", "health"] {
+    for key in ["techLevel", "attack", "health", "durability"] {
         if let Some(value) = o.get(key) {
             if !value.as_f64().is_some_and(f64::is_finite) {
                 return false;
@@ -253,6 +253,7 @@ pub fn map_hsjson_card(value: &Value) -> Result<CardDataWire, CardsPayloadError>
     }
     require_finite_field(c, "attack")?;
     require_finite_field(c, "health")?;
+    require_finite_field(c, "durability")?;
 
     let races_raw = c.get("races").and_then(as_string_array);
     let race_single = c.get("race").and_then(Value::as_str);
@@ -321,6 +322,9 @@ pub fn map_hsjson_card(value: &Value) -> Result<CardDataWire, CardsPayloadError>
     }
     if let Some(h) = c.get("health").and_then(Value::as_f64) {
         mapped.health = Some(h);
+    }
+    if let Some(d) = c.get("durability").and_then(Value::as_f64) {
+        mapped.durability = Some(d);
     }
     Ok(mapped)
 }
