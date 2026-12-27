@@ -1540,9 +1540,14 @@ impl Tracker {
                     self.related_filter_for_birth(creator, filter, actor)
                 };
                 if let Some(pool) = result.dynamic.as_mut() {
-                    if self.confirmed_one_mana_product(card, creator) {
+                    let price = self.confirmed_product_price(card, creator);
+                    if price.fixed_one() {
                         for face in candidate_faces(pool) {
                             face.generation_cost = Some(1);
+                        }
+                    } else if let Some(amount) = price.discount() {
+                        for face in candidate_faces(pool) {
+                            face.generation_discount = Some(amount);
                         }
                     } else if card.pending_discount_source.is_none()
                         && actor.is_some_and(|actor| actor.side == MatchSide::Opp)

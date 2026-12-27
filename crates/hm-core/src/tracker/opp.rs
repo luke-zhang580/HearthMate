@@ -1615,11 +1615,15 @@ impl Tracker {
         let old_god_reduction = card_id
             .filter(|_| observed_cost.is_none())
             .map_or(0, |id| self.old_god_cost_reduction(MatchSide::Opp, id));
+        let product_price = creator
+            .map(|id| self.confirmed_product_price(rec, id))
+            .unwrap_or_default();
         let total_cost_delta = if cost_unknown {
             None
         } else {
             let creation_delta = if rec.pending_discount_source.is_none() {
                 rec.creation_cost_delta
+                    .or_else(|| product_price.discount().map(|amount| -amount))
                     .or_else(|| public_choice.and_then(|choice| choice.cost_delta))
                     .or(runic.map(|pick| pick.discount))
                     .or_else(|| moon.and_then(|birth| birth.imbue).map(|imbue| -imbue))
@@ -1659,12 +1663,11 @@ impl Tracker {
         let priced_at_one = karov_copy
             || attack_pick
                 .is_some_and(|pick| pick.creator == crate::card_id::ALAKIR_LORD_OF_STORMS)
+            || product_price.fixed_one()
             || creator.is_some_and(|id| {
-                self.confirmed_one_mana_product(rec, id)
-                    || self
-                        .rules
-                        .card_families()
-                        .is_some_and(|f| f.preserves_one_cost_copy(id))
+                self.rules
+                    .card_families()
+                    .is_some_and(|f| f.preserves_one_cost_copy(id))
             });
         let time_102_cost = creator
             .filter(|id| crate::card_id::strip_set_prefix(id) == "TIME_102")

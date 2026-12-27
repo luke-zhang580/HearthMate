@@ -6,7 +6,35 @@ use crate::markers::{dedup_possible_cards, possible_pool_worth_showing, Possible
 use crate::rules::gen_pool::GenPoolFilter;
 use hm_contract::types::{MatchSide, PossibleCardVM};
 
+use crate::tracker::session::{CreatorPoolAction, CreatorPoolActor, PlayedPoolEvidence};
 use crate::tracker::Tracker;
+
+#[derive(Clone, Copy, Default)]
+pub(in crate::tracker) enum ProductPrice {
+    #[default]
+    Unknown,
+    One,
+    Discount(i64),
+}
+
+impl ProductPrice {
+    pub(in crate::tracker) fn fixed_one(self) -> bool {
+        matches!(self, Self::One)
+    }
+
+    pub(in crate::tracker) fn discount(self) -> Option<i64> {
+        match self {
+            Self::Discount(amount) => Some(amount),
+            _ => None,
+        }
+    }
+}
+
+fn is_nellie_crew_trigger(actor: &CreatorPoolActor) -> bool {
+    actor.side == MatchSide::Opp
+        && actor.displayed_source_card_id.as_deref() == Some(crate::card_id::NELLIES_PIRATE_SHIP)
+        && matches!(actor.action, Some(CreatorPoolAction::Trigger(_)))
+}
 
 impl Tracker {
     /// 将显示的创建者绑定到产生本次替换的法术。
@@ -367,28 +395,68 @@ impl Tracker {
             })
     }
 
-    pub(in crate::tracker) fn confirmed_one_mana_product(
+    pub(in crate::tracker) fn product_price(
         &self,
-        card: &crate::tracker::session::OppHandRec,
         creator: &str,
-    ) -> bool {
-        if !self
+        actor: &CreatorPoolActor,
+        visible_id: Option<&str>,
+    ) -> ProductPrice {
+        if creator == crate::card_id::NELLIES_PIRATE_SHIP {
+            if !is_nellie_crew_trigger(actor)
+                || visible_id.is_some_and(|id| {
+                    !self.cards.get_by_alias(id).is_some_and(|c| {
+                        c.card_type.as_deref() == Some("MINION") && c.has_race("PIRATE")
+                    })
+                })
+            {
+                return ProductPrice::Unknown;
+            }
+            // 23.0 上线，23.4.3 / 25.2.2 改为减费，29.0 恢复固定费用。
+            return match self.cs.meta.build_number {
+                Some(135_540..=141_642 | 195_635..) => ProductPrice::One,
+                Some(141_643..=163_975) => ProductPrice::Discount(1),
+                Some(163_976..=195_634) => ProductPrice::Discount(2),
+                _ => ProductPrice::Unknown,
+            };
+        }
+        if self
             .rules
             .card_families()
             .is_some_and(|f| f.generates_one_mana_cards(creator))
         {
-            return false;
+            ProductPrice::One
+        } else {
+            ProductPrice::Unknown
         }
-        if let Some(actor) = self.confirmed_creator_pool_actor(card, creator) {
-            return actor.side == MatchSide::Opp;
-        }
+    }
+
+    pub(in crate::tracker) fn confirmed_product_price(
+        &self,
+        card: &crate::tracker::session::OppHandRec,
+        creator: &str,
+    ) -> ProductPrice {
         // A public card can enter the hand already named. The result of its source
         // action then holds its identity even without a hidden-card prediction.
-        card.generation_action.and_then(|key| self.cs.history.opp_play_pools.get(&key))
-            .is_some_and(|evidence| matches!(evidence, crate::tracker::session::PlayedPoolEvidence::Creator { actor, revealed }
-                if actor.side == MatchSide::Opp && actor.displayed_source_card_id.as_deref() == Some(creator)
+        let actor = self
+            .confirmed_creator_pool_actor(card, creator)
+            .or_else(|| {
+                let PlayedPoolEvidence::Creator { actor, revealed } = self
+                    .cs
+                    .history
+                    .opp_play_pools
+                    .get(&card.generation_action?)?
+                else {
+                    return None;
+                };
+                (actor.displayed_source_card_id.as_deref() == Some(creator)
                     && !self.conflicting_displayed_source(card.entity_id, actor)
-                    && revealed.get(&card.entity_id).is_some_and(|id| Some(id.as_str()) == card.visible_card_id())))
+                    && revealed.get(&card.entity_id)?.as_str() == card.visible_card_id()?)
+                .then_some(actor)
+            });
+        actor
+            .filter(|actor| actor.side == MatchSide::Opp)
+            .map(|actor| self.product_price(creator, actor, card.visible_card_id()))
+            .unwrap_or_default()
     }
 
     pub(in crate::tracker) fn confirmed_creator_pool_actor<'a>(
@@ -813,13 +881,19 @@ impl Tracker {
         .then_some(filter)
     }
 
-    /// 来源牌的场面召唤池不能拿来描述对手手牌中的另一件产物。
+    /// 同一来源的其他效果不能用来推断这张暗牌。
     pub(in crate::tracker) fn excludes_hand_product_pool(
         &self,
         creator: &str,
         entity: i64,
     ) -> bool {
-        if !matches!(creator, "DMF_081" | "JAIL_879" | crate::card_id::THE_PRIMUS) {
+        if !matches!(
+            creator,
+            "DMF_081"
+                | "JAIL_879"
+                | crate::card_id::THE_PRIMUS
+                | crate::card_id::NELLIES_PIRATE_SHIP
+        ) {
             return false;
         }
         let Some(card) = self.cs.opp_hand.get(&entity) else {
@@ -839,6 +913,9 @@ impl Tracker {
                 .confirmed_creator_pool_actor(card, creator)
                 .is_none_or(|actor| actor.side != MatchSide::Me),
             "JAIL_879" => true,
+            crate::card_id::NELLIES_PIRATE_SHIP => !self
+                .confirmed_creator_pool_actor(card, creator)
+                .is_some_and(is_nellie_crew_trigger),
             crate::card_id::THE_PRIMUS => self
                 .confirmed_creator_pool_actor(card, creator)
                 .is_none_or(|actor| actor.primus_ability.is_none()),

@@ -2304,6 +2304,124 @@ fn frantic_forger_hidden_spell_keeps_the_mana_from_its_battlecry() {
 }
 
 #[test]
+fn nellie_crew_price_follows_the_triggering_ship_and_patch() {
+    let mut db = cards();
+    let mut ship = card("TSC_660t", 74895, "Nellie's Pirate Ship", "MINION", 5);
+    ship.collectible = false;
+    db.push(ship);
+    db.push(card("TSC_660", 74894, "Nellie", "MINION", 7));
+    for (id, dbf, name, cost) in [
+        ("NEW1_027", 680, "Southsea Captain", 3),
+        ("NEW1_018", 999, "Bloodsail Raider", 2),
+        ("AT_070", 2757, "Skycap'n Kragg", 7),
+    ] {
+        let mut pirate = card(id, dbf, name, "MINION", cost);
+        pirate.races = Some(vec!["PIRATE".into()]);
+        db.push(pirate);
+    }
+    let rules = rules();
+    for (build_number, fixed, delta, price) in [
+        (Some(260_747), Some(1), None, Some(1)),
+        (Some(195_635), Some(1), None, Some(1)),
+        (Some(195_634), None, Some(-2), Some(1)),
+        (Some(163_976), None, Some(-2), Some(1)),
+        (Some(163_975), None, Some(-1), Some(2)),
+        (Some(141_643), None, Some(-1), Some(2)),
+        (Some(141_642), Some(1), None, Some(1)),
+        (Some(135_540), Some(1), None, Some(1)),
+        // 版本缺失或早于上线时，仅保留已知卡的印刷费用。
+        (Some(135_539), None, None, Some(3)),
+        (None, None, None, Some(3)),
+    ] {
+        let (mut t, mut p) = start_with_cards(rules.clone(), db.clone());
+        t.on_power(&hm_core::events::PowerEvent::GameMeta {
+            build_number,
+            game_type: Some("GT_RANKED".into()),
+            format_type: Some("FT_WILD".into()),
+            scenario_id: None,
+        });
+        scenario::power(
+            &mut p,
+            &mut t,
+            "@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n+80 TSC_660t\n:t=M\n:p=2\n:z=PLAY\n\
+             +81 TSC_660t\n:t=M\n:p=2\n:z=PLAY\n+82 TSC_660\n:t=M\n:p=2\n:z=PLAY\n\
+             @80 z=GRAVEYARD\n>TRIGGER 80 0 DEATHRATTLE\n\
+             +90\n:p=2\n:CREATOR=80\n:z=HAND\n@90 DISPLAYED_CREATOR=80\n\
+             +91 NEW1_027\n:t=M\n:p=2\n:CREATOR=80\n:z=HAND\n\
+             +92\n:p=2\n:CREATOR=80\n:z=HAND\n@92 DISPLAYED_CREATOR=81\n\
+             +95\n:p=2\n:z=HAND\n@95 DISPLAYED_CREATOR=80\n\
+             +96\n:p=2\n:z=HAND\n.\n\
+             +93\n:p=2\n:CREATOR=80\n:z=HAND\n\
+             >TRIGGER 82 0\n+94\n:p=2\n:CREATOR=82\n:z=HAND\n.\n\
+             >TRIGGER 81 0 END_TURN\n+97\n:p=2\n:CREATOR=81\n:z=HAND\n.\n@1 STEP=MAIN_ACTION",
+            1,
+        );
+        let hidden = hand_card(&t, 90);
+        assert_eq!(
+            (hidden.generation_cost, hidden.cost_delta),
+            (fixed, delta),
+            "{build_number:?}"
+        );
+        let hand = |t: &Tracker, id| {
+            t.opp_vm()
+                .hand
+                .into_iter()
+                .find(|c| c.entity_id == id)
+                .unwrap()
+        };
+        assert_eq!(hand(&t, 91).visible_cost(), price);
+        let shown = hand_card(&t, 95);
+        assert_eq!((shown.generation_cost, shown.cost_delta), (fixed, delta));
+        for id in [92, 93, 94, 96, 97] {
+            let other = hand_card(&t, id);
+            assert_ne!(other.live_creator_pool, Some(true), "{id}");
+            assert_eq!(
+                (other.generation_cost, other.cost_delta),
+                (None, None),
+                "{id}"
+            );
+        }
+        let ctx = scenario::ctx(MatchSide::Opp, Some(90));
+        let pool = t
+            .card_related_context("TSC_660t", Some(&ctx))
+            .dynamic
+            .unwrap();
+        let candidate = pool.cards.iter().find(|c| c.card_id == "NEW1_027").unwrap();
+        let expected = (3, fixed, delta.map(|n| -n));
+        assert_eq!(
+            (
+                candidate.cost,
+                candidate.generation_cost,
+                candidate.generation_discount
+            ),
+            expected
+        );
+        scenario::power(
+            &mut p,
+            &mut t,
+            "~90 NEW1_027\n:p=2\n:t=M\n:z=HAND\n:CREATOR=80\n@1 STEP=MAIN_ACTION\n\
+             ~95 NEW1_018\n:p=2\n:t=M\n:z=HAND\n:CREATOR=80\n@1 STEP=MAIN_ACTION",
+            usize::MAX,
+        );
+        assert_eq!(hand(&t, 90).visible_cost(), price);
+        assert_eq!(
+            hand(&t, 95).visible_cost(),
+            fixed.or(Some(2 + delta.unwrap_or_default()))
+        );
+        scenario::power(&mut p, &mut t, "@90 COST=5\n@1 STEP=MAIN_ACTION", 1);
+        assert_eq!(hand(&t, 90).visible_cost(), Some(5));
+        let row = t.opponent_row_details("TSC_660t", Some(&scenario::ctx(MatchSide::Opp, None)));
+        let mut results: Vec<_> = row
+            .trigger_reveals
+            .iter()
+            .map(|c| (c.cost, c.generation_cost, c.generation_discount))
+            .collect();
+        results.sort_unstable();
+        assert_eq!(results, [(2, fixed, expected.2), expected, expected]);
+    }
+}
+
+#[test]
 fn supernova_spells_keep_their_price_when_revealed() {
     let mut db = cards();
     db.push(card("GDB_301", 111896, "Supernova", "SPELL", 8));

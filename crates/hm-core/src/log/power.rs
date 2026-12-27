@@ -738,6 +738,7 @@ struct CardFrameState {
     /// enchantment before CHANGE_ENTITY records the new private face.
     hand_shift: Option<(i64, &'static str)>,
     transmogrifier_target: Option<TransmogrifierTarget>,
+    nellie_crew: bool,
     icebelt: Option<Box<IcebeltBattlecry>>,
     /// Latest hand entity explicitly linked to this Scion resolution.
     scion_pick: Option<i64>,
@@ -805,6 +806,7 @@ static EMPTY_CARD_FRAME: CardFrameState = CardFrameState {
     visions_discover_started: false,
     hand_shift: None,
     transmogrifier_target: None,
+    nellie_crew: false,
     icebelt: None,
     scion_pick: None,
     dark_gift: None,

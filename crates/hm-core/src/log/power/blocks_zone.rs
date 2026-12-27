@@ -1952,6 +1952,14 @@ impl PowerLogParser {
                 }
                 let hidden_source = hidden_hand_pool_source == Some((effect.entity_id, actor))
                     && hidden_hand_pool_source_card_id.is_some();
+                // 只接受这艘船本次亡语直接产生的结果。
+                if self.card_id_str(effect.entity_id) == crate::card_id::NELLIES_PIRATE_SHIP
+                    && (!effect.card().nellie_crew
+                        || top.is_none_or(|frame| frame.seq != effect.seq)
+                        || (creator_eid > 0 && creator_eid != effect.entity_id))
+                {
+                    return None;
+                }
                 let public_source = creator_eid > 0
                     && creator_eid != id
                     && creator_eid == effect.entity_id

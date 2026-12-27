@@ -429,6 +429,10 @@ impl PowerLogParser {
         let hogger_start = opening_trigger
             && actor_controller > 0
             && actor.is_some_and(|id| self.card_id_str(id) == crate::card_id::CHAINBREAKER_HOGGER);
+        let nellie_crew = *block_type == BlockType::Trigger
+            && actor.is_some_and(|id| self.card_id_str(id) == crate::card_id::NELLIES_PIRATE_SHIP)
+            && t.split_ascii_whitespace()
+                .any(|part| matches!(part, "TriggerKeyword=DEATHRATTLE" | "TriggerKeyword=217"));
         let transmogrifier_target = if *block_type == BlockType::Trigger
             && !self.is_bg()
             && !self.setup_phase
@@ -580,6 +584,7 @@ impl PowerLogParser {
             || ivory_discovery.is_some()
             || highfather_heal.is_some()
             || transmogrifier_target.is_some()
+            || nellie_crew
             || icebelt.is_some()
             || opening_trigger
             || opening_deck_entries.is_some()
@@ -603,6 +608,7 @@ impl PowerLogParser {
             ivory_discovery,
             highfather_heal,
             transmogrifier_target,
+            nellie_crew,
             icebelt,
             opening_trigger,
             opening_deck_entries,

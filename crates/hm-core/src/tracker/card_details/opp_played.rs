@@ -619,14 +619,13 @@ impl Tracker {
                         {
                             face.finale_bonus = Some([1, 2]);
                         }
-                        face.generation_cost = self
-                            .rules
-                            .card_families()
-                            .is_some_and(|f| f.generates_one_mana_cards(card_id))
-                            .then_some(1);
+                        let price = self.product_price(card_id, actor, Some(id));
+                        face.generation_cost = price.fixed_one().then_some(1);
                         if actor.side == MatchSide::Opp {
-                            face.generation_discount =
-                                self.permanent_generation_discount(card_id).or_else(|| {
+                            face.generation_discount = price
+                                .discount()
+                                .or_else(|| self.permanent_generation_discount(card_id))
+                                .or_else(|| {
                                     (crate::card_id::discounts_only_casters_gift(
                                         card_id,
                                         self.cs.meta.build_number,

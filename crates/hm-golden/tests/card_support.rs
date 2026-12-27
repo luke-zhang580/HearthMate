@@ -202,6 +202,87 @@ fn imposter_roll_keeps_its_public_effect_without_exposing_the_private_face() {
 }
 
 #[test]
+fn nellie_prices_only_the_crew_generated_by_the_ship_in_each_format() {
+    for locale in ["zhCN", "enUS"] {
+        let path = repo_root().join(format!("data/cards-snapshot-{locale}.json.gz"));
+        let cache = tempfile::tempdir().unwrap();
+        let db = hm_golden::cards_fixture::production_snapshot_db(&path, cache.path()).unwrap();
+        let mut t = ready(Tracker::new(Box::new(db)).with_rules(rules()));
+        for (game, format) in [
+            ("GT_RANKED", Some("FT_STANDARD")),
+            ("GT_RANKED", Some("FT_WILD")),
+            ("GT_ARENA", None),
+            ("GT_UNDERGROUND_ARENA", None),
+        ] {
+            let mut p = P::new();
+            let mut events = ranked_header(&mut p);
+            events.push(E::GameMeta {
+                build_number: Some(PAST_SETS_BUILD),
+                game_type: Some(game.into()),
+                format_type: format.map(str::to_owned),
+                scenario_id: None,
+            });
+            events.push(E::Hero {
+                player_id: 2,
+                hero_card_id: "HERO_01".into(),
+                card_class: Some("WARRIOR".into()),
+            });
+            t.feed_power_events(&events, false, true);
+            // 从生产候选取三张不同的牌模拟亡语。这里不推断实战中的三次发现。
+            let options = t
+                .card_related_context("TSC_660", Some(&ctx(Opp, None)))
+                .dynamic
+                .unwrap();
+            assert!(options.cards.iter().all(|c| c.generation_cost.is_none()));
+            let crew: Vec<_> = options
+                .cards
+                .iter()
+                .filter(|c| c.cost > 1)
+                .take(3)
+                .collect();
+            assert_eq!(crew.len(), 3, "{locale} {game} {format:?}");
+            log(&mut p, &mut t,
+                "@1 STEP=MAIN_READY\n@1 TURN=4\n@3 CURRENT_PLAYER=1\n\
+                 +80 TSC_660\n:p=2\n:t=M\n:z=HAND\n>PLAY 80 0\n@80 z=PLAY\n\
+                 +81 TSC_660t\n:p=2\n:t=M\n:CREATOR=80\n:z=PLAY\n.\n@81 z=GRAVEYARD\n\
+                 BLOCK_START BlockType=TRIGGER Entity=81 EffectCardId= EffectIndex=0 Target=0 TriggerKeyword=217\n\
+                 +90\n:p=2\n:CREATOR=81\n:z=HAND\n+91\n:p=2\n:CREATOR=81\n:z=HAND\n\
+                 +92\n:p=2\n:CREATOR=81\n:z=HAND\n.\n@1 STEP=MAIN_ACTION");
+            let pool = t
+                .card_related_context("TSC_660t", Some(&ctx(Opp, Some(90))))
+                .dynamic
+                .unwrap();
+            assert_eq!(pool.cards.len(), options.cards.len());
+            assert!(pool
+                .cards
+                .iter()
+                .all(|c| c.generation_cost == Some(1) && c.generation_discount.is_none()));
+            let hidden = t.opp_vm().hand;
+            for (i, face) in crew.iter().enumerate() {
+                let eid = 90 + i as i64;
+                let row = hidden.iter().find(|c| c.entity_id == eid).unwrap();
+                assert_eq!((row.card_id.as_ref(), row.generation_cost), (None, Some(1)));
+                log(
+                    &mut p,
+                    &mut t,
+                    &format!("~{eid} {}\n:p=2\n:t=M\n:CREATOR=81\n:z=HAND", face.card_id),
+                );
+            }
+            let details = t.opponent_row_details("TSC_660t", Some(&ctx(Opp, None)));
+            assert_eq!(details.trigger_reveals.len(), 3);
+            for face in crew {
+                let result = details
+                    .trigger_reveals
+                    .iter()
+                    .find(|c| c.card_id == face.card_id)
+                    .unwrap();
+                assert_eq!((result.cost, result.generation_cost), (face.cost, Some(1)));
+            }
+        }
+    }
+}
+
+#[test]
 fn mage_studies_and_alter_time_use_the_reviewed_bilingual_pools() {
     for locale in ["zhCN", "enUS"] {
         let path = repo_root().join(format!("data/cards-snapshot-{locale}.json.gz"));

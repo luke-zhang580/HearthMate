@@ -463,6 +463,7 @@ pub(crate) const FOOLS_GOLD: &str = "DEEP_022";
 pub(crate) const VISIONS_OF_DARKNESS: &str = "RLK_816t3";
 pub(crate) const EMERGENCY_MEETING: &str = "GDB_119";
 pub(crate) const ARCANOMICON: &str = "MEND_505";
+pub(crate) const NELLIES_PIRATE_SHIP: &str = "TSC_660t";
 pub(crate) const ARCANOMICON_LEYLINES: [&str; 3] = ["MEND_500", "MEND_502", "MEND_504"];
 pub(crate) const BREAKOUT_ARCHITECT: &str = "JAIL_123";
 pub(crate) const BREAKOUT_DOUBLE_CAST: &str = "JAIL_123e";
