@@ -357,6 +357,12 @@ impl Tracker {
         ctx: &LiveDynamicCtx<'_>,
     ) -> Option<DynamicRelatedVM> {
         let base_id = crate::card_id::strip_set_prefix(id);
+        if ctx.played_row
+            && crate::card_id::is_soot_spewer(id)
+            && !ctx.last_play.is_some_and(|play| play.soot_spewer_active)
+        {
+            return None;
+        }
         if base_id == crate::card_id::SHALADRASSIL && ctx.query.side == MatchSide::Me {
             if let Some(corrupted) = ctx
                 .query

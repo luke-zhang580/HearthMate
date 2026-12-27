@@ -454,6 +454,42 @@ impl Tracker {
         }
     }
 
+    /// 战吼产物可能早于外层随从的入场事件。两个事件均以同一次 PLAY 开始前的场面为准。
+    pub(super) fn active_soot_spewer_play(
+        &self,
+        id: &str,
+        source: i64,
+        controller: i64,
+        seq: NonZeroI64,
+    ) -> bool {
+        let Some(before) = self.session_before_root_play(seq.get()) else {
+            return false;
+        };
+        if controller <= 0
+            || controller == before.my_player_id
+            || crate::card_id::soot_spewer_had_no_battlecry(id, before.meta.build_number)
+            || (id == "GVG_123" && before.meta.build_number.unwrap_or_default() <= 0)
+        {
+            return false;
+        }
+        before.minions_in_play.iter().any(|(&entity, minion)| {
+            entity != source
+                && minion.controller == controller
+                && self
+                    .cards
+                    .get_by_alias(&minion.card_id)
+                    .is_some_and(|c| c.has_race("MECHANICAL"))
+                && before.board_minion_is_dying_or_dormant(entity) == Some(false)
+        })
+    }
+
+    fn is_fire_spell(&self, face: &str) -> bool {
+        self.cards.get_by_alias(face).is_some_and(|card| {
+            card.card_type.as_deref() == Some("SPELL")
+                && card.spell_school.as_deref() == Some("FIRE")
+        })
+    }
+
     /// A named SHOW_ENTITY can reveal a created card before it leaves the hand.
     pub(super) fn note_created_hand_reveal(&mut self, entity: i64, face: &str, creator: &str) {
         let Some(hand) = self.cs.opp_hand.get(&entity) else {
@@ -463,6 +499,7 @@ impl Tracker {
             return;
         };
         if hand.origin != OppHandOrigin::Created
+            || (crate::card_id::is_soot_spewer(creator) && !self.is_fire_spell(face))
             || hand.private_discover_draw(Some(creator))
             || hand.forged_in_hand
             || hand.visible_card_id().is_some_and(|known| known != face)
@@ -1265,6 +1302,13 @@ impl Tracker {
                 self.observed_creator_filter(source_id, ev.entity_id)
                     .is_none()
             }
+        {
+            return;
+        }
+        if crate::card_id::is_soot_spewer(source_id)
+            && (!matches!(action, CreatorPoolAction::Play(seq)
+                if self.active_soot_spewer_play(source_id, source, ev.controller, seq))
+                || !self.is_fire_spell(ev.card_id))
         {
             return;
         }

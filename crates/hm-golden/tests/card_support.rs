@@ -103,6 +103,98 @@ fn weapon_durability_uses_the_printed_value_but_preserves_live_zero() {
 }
 
 #[test]
+fn soot_spewer_requires_another_friendly_mech_at_that_play() {
+    let mut t = prod();
+    for (source, build, ally, active) in [
+        ("GVG_123", 183_433, "friendly", false),
+        ("GVG_123", 0, "friendly", false),
+        ("GVG_123", 183_876, "friendly", true),
+        ("GVG_123", PAST_SETS_BUILD, "none", false),
+        ("GVG_123", PAST_SETS_BUILD, "enemy", false),
+        ("WON_033", PAST_SETS_BUILD, "dormant", false),
+        ("WON_033", PAST_SETS_BUILD, "dying", false),
+        ("WON_033", PAST_SETS_BUILD, "friendly", true),
+    ] {
+        let mut p = P::new();
+        let mut events = ranked_header(&mut p);
+        events.push(E::GameMeta {
+            build_number: (build > 0).then_some(build),
+            game_type: Some("GT_RANKED".into()),
+            format_type: Some("FT_WILD".into()),
+            scenario_id: None,
+        });
+        t.feed_power_events(&events, false, true);
+        let setup = match ally {
+            "friendly" => "+79 GVG_002\n:t=M\n:p=2\n:z=PLAY\n",
+            "enemy" => "+79 GVG_002\n:t=M\n:p=1\n:z=PLAY\n",
+            "dormant" => "+79 GVG_002\n:t=M\n:p=2\n:z=PLAY\n@79 DORMANT=1\n",
+            "dying" => "+79 GVG_002\n:t=M\n:p=2\n:z=PLAY\n@79 HEALTH=3\n@79 DAMAGE=3\n",
+            _ => "",
+        };
+        power(&mut p, &mut t, &format!(
+            "+5 HERO_08\n:t=H\n:p=2\n:z=PLAY\n@3 HERO_ENTITY=5\n@1 STEP=MAIN_READY\n@1 TURN=4\n@3 CURRENT_PLAYER=1\n\
+             {setup}+80 {source}\n:p=2\n:t=M\n:z=HAND\n>PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n\
+             +90\n:p=2\n:CREATOR=80\n:z=HAND\n.\n.\n@1 STEP=MAIN_ACTION"
+        ), 1);
+        let row = |t: &Tracker| t.opponent_row_details(source, Some(&ctx(Opp, None)));
+        let slot = |t: &Tracker| {
+            t.opp_vm()
+                .hand
+                .into_iter()
+                .find(|c| c.entity_id == 90)
+                .unwrap()
+        };
+        assert_eq!(
+            slot(&t).live_creator_pool == Some(true),
+            active,
+            "hand {build} {ally}"
+        );
+        assert_eq!(row(&t).dynamic.is_some(), active, "row {build} {ally}");
+        let change = if active {
+            "@79 z=GRAVEYARD"
+        } else {
+            "+82 GVG_002\n:t=M\n:p=2\n:z=PLAY"
+        };
+        log(&mut p, &mut t, &format!("{change}\n@1 STEP=MAIN_ACTION"));
+        let detail = t.card_related_context(source, Some(&ctx(Opp, Some(90))));
+        assert_eq!(detail.dynamic.is_some(), active, "changed {build} {ally}");
+        assert_eq!(row(&t).dynamic.is_some(), active, "history {build} {ally}");
+        log(
+            &mut p,
+            &mut t,
+            "~90 CS2_029\n:p=2\n:t=S\n:CREATOR=80\n:z=HAND\n@1 STEP=MAIN_ACTION",
+        );
+        let history = row(&t);
+        assert_eq!(
+            history.played_reveals.len(),
+            usize::from(active),
+            "result {build} {ally}"
+        );
+        if active {
+            assert_eq!(history.played_reveals[0].card_id, "CS2_029");
+        }
+        // 同一印次的第二次打出不能借用第一次的场面。两个装置也是不同的机械实体。
+        if build == PAST_SETS_BUILD && ally == "none" {
+            log(
+                &mut p,
+                &mut t,
+                &format!(
+                    "@82 z=GRAVEYARD\n+83 {source}\n:p=2\n:t=M\n:z=HAND\n>PLAY 83 0\n@83 z=PLAY\n\
+                 >POWER 83 0\n@80 z=GRAVEYARD\n\
+                 +91 CS2_029\n:p=2\n:t=S\n:CREATOR=83\n:z=HAND\n\
+                 +92 CS2_028\n:p=2\n:t=S\n:CREATOR=83\n:z=HAND\n.\n.\n@1 STEP=MAIN_ACTION"
+                ),
+            );
+            let next = row(&t);
+            assert!(next.dynamic.is_some());
+            assert_eq!(next.played_reveals.len(), 1);
+            assert_eq!(next.played_reveals[0].card_id, "CS2_029");
+            assert!(next.earlier_play_reveals.is_empty());
+        }
+    }
+}
+
+#[test]
 fn public_gifts_discount_only_the_casters_copy_after_the_relevant_patch() {
     let mut t = prod();
     for (build, source, kind, gift, printed, reduced) in [

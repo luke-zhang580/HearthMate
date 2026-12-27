@@ -174,6 +174,10 @@ pub(crate) fn planted_evidence_discount_active(source: &str, received: i64, curr
 /// 27.2 补丁在时光之穴重印前已同步调整原版卡面。
 const CAVERNS_OF_TIME_UPDATE: i64 = 183_876;
 
+pub(crate) fn is_soot_spewer(card_id: &str) -> bool {
+    matches!(card_id, "GVG_123" | "WON_033")
+}
+
 pub(crate) fn soot_spewer_had_no_battlecry(card_id: &str, build: Option<i64>) -> bool {
     card_id == "GVG_123" && build.is_some_and(|n| (1..CAVERNS_OF_TIME_UPDATE).contains(&n))
 }

@@ -900,7 +900,8 @@ impl Tracker {
                 | "JAIL_879"
                 | crate::card_id::THE_PRIMUS
                 | crate::card_id::NELLIES_PIRATE_SHIP
-        ) {
+        ) && !crate::card_id::is_soot_spewer(creator)
+        {
             return false;
         }
         let Some(card) = self.cs.opp_hand.get(&entity) else {
@@ -920,6 +921,9 @@ impl Tracker {
                 .confirmed_creator_pool_actor(card, creator)
                 .is_none_or(|actor| actor.side != MatchSide::Me),
             "JAIL_879" => true,
+            id if crate::card_id::is_soot_spewer(id) => self
+                .confirmed_creator_pool_actor(card, creator)
+                .is_none_or(|actor| !matches!(actor.action, Some(CreatorPoolAction::Play(_)))),
             crate::card_id::NELLIES_PIRATE_SHIP => !self
                 .confirmed_creator_pool_actor(card, creator)
                 .is_some_and(is_nellie_crew_trigger),

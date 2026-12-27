@@ -219,6 +219,18 @@ impl Tracker {
                             .and_then(|_| ev.block_ctx.hidden_hand_pool_source_card_id.clone());
                         if displayed_source_card_id
                             .as_deref()
+                            .or(ev.creator_card_id)
+                            .is_some_and(|id| {
+                                crate::card_id::is_soot_spewer(id)
+                                    && !matches!((displayed_source, action.as_ref()),
+                                        (Some(entity), Some(CreatorPoolAction::Play(seq)))
+                                            if self.active_soot_spewer_play(id, entity, controller, *seq))
+                            })
+                        {
+                            return None;
+                        }
+                        if displayed_source_card_id
+                            .as_deref()
                             .is_some_and(crate::card_id::discovers_at_resolved_cost)
                             && ev.block_ctx.cost_bound_discover.is_none()
                         {

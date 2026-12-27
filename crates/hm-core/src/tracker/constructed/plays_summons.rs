@@ -497,6 +497,10 @@ impl Tracker {
                 secret_slots_at_play: play_seq
                     .filter(|_| matches!(strip_set_prefix(ev.card_id), "WW_432" | "GIL_116"))
                     .and_then(|seq| self.opp_secret_cast_slots_before_play(seq, ev.controller)),
+                soot_spewer_active: crate::card_id::is_soot_spewer(ev.card_id)
+                    && play_seq.is_some_and(|seq| {
+                        self.active_soot_spewer_play(ev.card_id, ev.entity_id, ev.controller, seq)
+                    }),
                 archimonde_prior_demons: play_seq
                     .filter(|_| strip_set_prefix(ev.card_id) == crate::card_id::ARCHIMONDE)
                     .and_then(|_| self.archimonde_demons_before_play(ev)),

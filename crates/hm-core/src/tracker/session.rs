@@ -436,6 +436,8 @@ pub(super) struct OppPlay {
     pub excavated_twice: Option<bool>,
     /// 战吼结算前行动方已占用的奥秘槽位数。
     pub secret_slots_at_play: Option<SecretCastSlots>,
+    /// 打出煤烟喷吐装置时，当前印次有战吼且同侧有另一台可用机械。
+    pub soot_spewer_active: bool,
     /// 本次打出结算职业相关发现效果时的行动方英雄。
     pub discovery_hero_at_play: Option<Box<GenerationHero>>,
     pub excavation_legendaries: Option<Box<[String]>>,
@@ -2696,6 +2698,16 @@ impl ConstructedSession {
     #[must_use]
     pub fn keywords_unlisted(&self, entity: i64) -> bool {
         self.partial_keywords.contains(&entity)
+    }
+
+    pub(super) fn board_minion_is_dying_or_dormant(&self, entity: i64) -> Option<bool> {
+        let b = self.board.get(&entity);
+        let dying = b
+            .is_some_and(|b| matches!((b.health, b.damage), (Some(h), Some(d)) if h > 0 && d >= h));
+        if dying || b.is_some_and(|b| b.flags.dormant) {
+            return Some(true);
+        }
+        (!self.keywords_unlisted(entity)).then_some(false)
     }
 
     pub(super) fn forget_keywords(&mut self, entity: i64) {

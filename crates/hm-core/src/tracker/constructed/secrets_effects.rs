@@ -494,13 +494,7 @@ impl Tracker {
         &self,
         entity_id: i64,
     ) -> Option<bool> {
-        let b = self.cs.board.get(&entity_id);
-        let dying = b
-            .is_some_and(|b| matches!((b.health, b.damage), (Some(h), Some(d)) if h > 0 && d >= h));
-        if dying || b.is_some_and(|b| b.flags.dormant) {
-            return Some(true);
-        }
-        (!self.cs.keywords_unlisted(entity_id)).then_some(false)
+        self.cs.board_minion_is_dying_or_dormant(entity_id)
     }
 
     pub(super) fn observed_secret_death(ev: &ZoneEv<'_>) -> bool {
