@@ -29,7 +29,7 @@ impl Smoke {
 const CONTRAST: &str = r#"(async()=>{
  const frame=()=>new Promise(requestAnimationFrame);
  const until=async p=>{const start=performance.now();while(!p()){if(performance.now()-start>5000)throw Error('overlay contrast wait');await frame();}};
- await until(()=>document.querySelector('#deck-panel .cnt-single')&&document.querySelector('#deck-panel .cnt-multi'));
+ await until(()=>document.querySelector('#deck-panel .cnt-multi'));
  const original=window.__HM_MOCK__.getState().settings;
  const catalog=(await(await fetch('/__mock/skin-catalog')).json()).builtins;
  const rgba=s=>{if(!s.startsWith('rgb'))throw Error('unsupported colour '+s);const n=s.match(/[0-9.]+/g).map(Number);return [...n.slice(0,3),n[3]??1];};

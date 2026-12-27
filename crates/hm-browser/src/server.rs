@@ -28,6 +28,7 @@ impl Drop for Server {
 
 struct Conf {
     root: PathBuf,
+    art_dir: Option<PathBuf>,
     /// measure 版服务带 `cache-control: no-store`
     no_store: bool,
 }
@@ -52,14 +53,28 @@ fn mime(path: &Path) -> &'static str {
     }
 }
 
-/// 起服务：`port = 0` 取随机端口，只听 127.0.0.1。
+/// 起服务：`port = 0` 取随机端口，只听 127.0.0.1（冒烟与测量默认不挂本机卡图缓存，保持全平台确定性）。
 pub async fn start(root: &Path, port: u16, no_store: bool) -> R<Server> {
+    start_with_art(root, port, no_store, None).await
+}
+
+/// 起服务并按需挂载本机 `cards/art` 缓存目录（供 `probe` / `serve` 渲染真实卡图截图）。
+pub async fn start_with_art(
+    root: &Path,
+    port: u16,
+    no_store: bool,
+    art_dir: Option<PathBuf>,
+) -> R<Server> {
     let root = std::fs::canonicalize(root).ctx(&format!("产物目录 {}", root.display()))?;
     let listener = TcpListener::bind(("127.0.0.1", port))
         .await
         .ctx("监听端口")?;
     let addr = listener.local_addr().ctx("取监听地址")?;
-    let conf = Arc::new(Conf { root, no_store });
+    let conf = Arc::new(Conf {
+        root,
+        art_dir,
+        no_store,
+    });
     let task = tokio::spawn(async move {
         while let Ok((sock, _)) = listener.accept().await {
             let conf = Arc::clone(&conf);
@@ -169,6 +184,11 @@ async fn respond(conf: &Conf, target: &str) -> (u16, Option<&'static str>, Vec<u
     let Some(rel) = request_rel(target) else {
         return (400, Some("text/plain"), b"bad request".to_vec());
     };
+    if let (Some(sub), Some(art_dir)) = (rel.strip_prefix("__proto/card-art/"), &conf.art_dir) {
+        if let Some(resp) = serve_cached_art(art_dir, sub).await {
+            return resp;
+        }
+    }
     let rel_or_index = if rel.is_empty() {
         "index.html"
     } else {
@@ -193,6 +213,63 @@ fn json_response(value: &impl serde::Serialize) -> (u16, Option<&'static str>, V
         Some("application/json"),
         serde_json::to_vec(value).expect("finite skin DTO"),
     )
+}
+
+async fn serve_cached_art(
+    art_dir: &Path,
+    sub: &str,
+) -> Option<(u16, Option<&'static str>, Vec<u8>)> {
+    if sub.is_empty()
+        || sub.contains("..")
+        || !sub.ends_with(".png")
+        || !sub
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'/' | b'.'))
+    {
+        return None;
+    }
+    let flat = sub.replace('/', "_");
+    let mut candidates = vec![art_dir.join(&flat)];
+    if flat.contains("_256_") {
+        candidates.push(art_dir.join(flat.replacen("_256_", "_512_", 1)));
+    } else if flat.contains("_512_") {
+        candidates.push(art_dir.join(flat.replacen("_512_", "_256_", 1)));
+    }
+    if flat.starts_with("render_zhCN_") {
+        let en = flat.replacen("render_zhCN_", "render_enUS_", 1);
+        candidates.push(art_dir.join(&en));
+        if en.contains("_512_") {
+            candidates.push(art_dir.join(en.replacen("_512_", "_256_", 1)));
+        } else if en.contains("_256_") {
+            candidates.push(art_dir.join(en.replacen("_256_", "_512_", 1)));
+        }
+    }
+    let is_premium = ["_golden.png", "_diamond.png", "_signature.png"]
+        .iter()
+        .any(|sfx| flat.ends_with(sfx));
+    if !is_premium {
+        if let Some(rest) = flat
+            .strip_prefix("render_zhCN_512_")
+            .or_else(|| flat.strip_prefix("render_zhCN_256_"))
+            .or_else(|| flat.strip_prefix("render_enUS_512_"))
+            .or_else(|| flat.strip_prefix("render_enUS_256_"))
+        {
+            candidates.push(art_dir.join(format!("tile_{rest}")));
+        }
+    }
+    for path in candidates {
+        if let Ok(data) = tokio::fs::read(&path).await {
+            let ct = if data.starts_with(&[0xff, 0xd8, 0xff]) {
+                "image/jpeg"
+            } else if data.starts_with(&[0x89, b'P', b'N', b'G']) {
+                "image/png"
+            } else {
+                mime(&path)
+            };
+            return Some((200, Some(ct), data));
+        }
+    }
+    None
 }
 
 /// 请求目标 → 去掉前导 `/` 的相对路径（同 `decodeURIComponent(new URL(u, base).pathname)`：先归并 `.` / `..` 段再解码）。

@@ -21,7 +21,7 @@
 //! | 模块 | 职责 |
 //! | --- | --- |
 //! | [`checks`] / [`scenarios`] / [`summary`] | 检查注册表（`CHECKS`）、场景与真实词典构造、`summary.json` 与作业摘要输出 |
-//! | [`layout`] / [`async_ui`] / [`tooltips`] | 主窗样式表与设置页双列布局、异步 IPC 生命周期、双窗提示原位更新 |
+//! | [`layout`] / [`skin_preview`] / [`async_ui`] / [`tooltips`] | 主窗样式表与设置页双列布局、皮肤预览对比度、异步 IPC 生命周期、双窗提示原位更新 |
 //! | [`tsport_b`] | 主窗/悬浮层共用启动脚本 `boot.js`（皮肤缓存、故障兜底）与主窗中文最小字号/窄宽布局 |
 //! | [`wmain`] | WASM 主窗设置页接线（schema 拉取失败/重试、写回退、皮肤拒绝提示、主播块显隐） |
 //! | [`wovl`] / [`wovl_hit`] / [`wovl_lock`] / [`wovl_arena`] | WASM 悬浮层基础接线、命中矩形与 panic 恢复、锁定角标与切语言、竞技场三选一拖柄复位 |
@@ -29,7 +29,7 @@
 //! | `wovl_pg`（`wovl` 子模块） | 悬浮层卡名截断自绘 tip 与原生 `title` 暂存/恢复、真鼠标悬停 |
 //! | `wovl_layout` / `wovl_layout2`（`wovl` 子模块） | 悬浮层计算样式与几何（第一批：锁态/手牌/留牌；第二批：战棋/设置变更/竞技场三选一） |
 //! | `wovl_mulligan` / `wovl_rebuild` / `wovl_subchips`（`wovl` 子模块） | 留牌舞台混合统计对齐、本地子树重建锚点与高亮重涂、面板头部副标题胶囊重删 |
-//! | [`highlights`] / `skin_preview` / `overlay_count` / `overlay_names` / `overlay_states` | D63 真实宿主高亮投影、预览移除、覆盖窗数量/卡名色与排除/已见/关联状态回归 |
+//! | [`highlights`] / `overlay_count` / `overlay_names` / `overlay_states` | D63 真实宿主高亮投影、覆盖窗数量/卡名色与排除/已见/关联状态回归 |
 
 pub mod async_ui;
 pub mod checks;
@@ -400,27 +400,48 @@ pub async fn probe(args: &Args) -> R<i32> {
     let light = a.get(4).map(String::as_str) == Some("light");
     let actions = a.get(6).cloned().unwrap_or_default();
     let main_page = conf_main_page(&args.repo)?;
-    let server = crate::server::start(&args.dist(), 0, false).await?;
+    let server =
+        crate::server::start_with_art(&args.dist(), 0, false, default_probe_art_dir()).await?;
     let session = Session::launch().await?;
     let smoke = Smoke {
         repo: args.repo.clone(),
         origin: server.origin.clone(),
         session,
         main_page,
-        schema: None,
+        schema: settings_schema()?,
     };
     let opts = OpenOpts {
+        page_overlay: name.starts_with("ovl-"),
         light,
         ..OpenOpts::main(w, h, lang)
     };
     let res = smoke
         .with_page(name, opts, async |tab: &Tab| {
             for act in actions.split(";;").filter(|s| !s.is_empty()) {
-                let mut parts = act.split("::");
+                let mut parts = act.splitn(2, "::");
                 let kind = parts.next().unwrap_or_default();
                 let sel = parts.next().unwrap_or_default();
                 match kind {
                     "click" => tab.click(sel, false).await?,
+                    "hover" => {
+                        let pt = tab
+                            .eval(&format!(
+                                "(() => {{ const el = document.querySelector({}); if (!el) return null; \
+                                 const r = el.getBoundingClientRect(); return {{ x: r.left + r.width / 2, y: r.top + r.height / 2 }}; }})()",
+                                serde_json::to_string(sel).unwrap_or_default()
+                            ))
+                            .await?;
+                        if !pt.is_nullish() {
+                            wovl::mouse(tab, "mouseMoved", pt.prop("x").num(), pt.prop("y").num(), 0).await?;
+                        }
+                    }
+                    "wait" => {
+                        let ms = sel.parse::<u64>().unwrap_or(200);
+                        crate::browser::sleep(ms).await;
+                    }
+                    "screenshot" => {
+                        tab.screenshot(std::path::Path::new(sel)).await?;
+                    }
                     "eval" => {
                         tab.eval(sel).await?;
                     }
@@ -472,7 +493,7 @@ pub async fn serve(args: &Args) -> R<i32> {
             other => return Err(format!("未知参数 {other}")),
         }
     }
-    let server = crate::server::start(&root, port, false).await?;
+    let server = crate::server::start_with_art(&root, port, false, default_probe_art_dir()).await?;
     println!(
         "cascade-smoke static server: {} (root {})",
         server.origin,
@@ -480,6 +501,21 @@ pub async fn serve(args: &Args) -> R<i32> {
     );
     std::future::pending::<()>().await;
     Ok(0)
+}
+
+fn default_probe_art_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("HM_PROBE_ART_DIR") {
+        let p = PathBuf::from(dir);
+        return (!p.as_os_str().is_empty() && p.is_dir()).then_some(p);
+    }
+    std::env::var_os("APPDATA")
+        .map(|base| {
+            PathBuf::from(base)
+                .join("HearthMate")
+                .join("cards")
+                .join("art")
+        })
+        .filter(|p| p.is_dir())
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@
       await frame();
     }
   };
-  await until(() => document.querySelector('#deck-panel .cnt-single') && document.querySelector('#deck-panel .cnt-multi'));
+  await until(() => document.querySelector('#deck-panel .cnt-multi') && !document.querySelector('#deck-panel .row:not(.depleted) .cnt-single'));
   const original = window.__HM_MOCK__.getState().settings;
   const catalog = (await (await fetch('/__mock/skin-catalog')).json()).builtins;
   const rgba = value => {
@@ -103,7 +103,7 @@
     await until(() => ['--hm-surface-rgb', '--hm-row-rgb', '--hm-text'].every(
       key => document.documentElement.style.getPropertyValue(key).trim() === expected.overlay.cssVars[key].trim()));
     await frame(); await frame();
-    const rows = ['.cnt-single', '.cnt-multi'].map(selector => document.querySelector('#deck-panel ' + selector).closest('.row'));
+    const rows = ['.cnt-multi'].map(selector => document.querySelector('#deck-panel ' + selector).closest('.row'));
     for (const art of [null, 0, 255]) {
       for (const row of rows) row.style.backgroundImage = art === null ? 'none' : `url("${artImages[art]}")`;
       await frame();

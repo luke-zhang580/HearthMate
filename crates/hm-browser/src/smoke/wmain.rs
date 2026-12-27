@@ -1204,10 +1204,44 @@ impl Smoke {
  check('card database revision requests draft facts once',calls('search_cards').slice(refreshStart).filter(c=>c.args.query.dbfIds).length===1);
  await until(()=>group(90749).textContent.includes('这张牌不能放入备牌区'));
  check('card database revision refreshes facts without discarding draft',document.querySelectorAll('[data-sideboard-card]').length===5&&!group(90749).querySelector('.complete')&&document.querySelectorAll('#builder-list [data-card-id]').length===3);
+ document.querySelector('.builder-local-drafts').open=true;
+ const drafts=()=>document.getElementById('builder-drafts').options;
+ const libraryWrites=calls('deck_lib_save').length;
+ queue('decode_deck',[{reply:deck(5,1,side)}]);load('SIDES');await until(()=>names().includes('Card 5'));
+ input('builder-draft-name','Local test');
+ queue('encode_deck',[{reply:{ok:true,code:'QUJDRA=='}}]);click('btn-builder-draft-save');
+ await until(()=>drafts().length===1);
+ check('local draft captures code and sideboards without saving to library',
+   drafts()[0].textContent.includes('Local test')&&calls('deck_lib_save').length===libraryWrites&&
+   JSON.stringify(calls('encode_deck').at(-1).args.payload.sideboards)===JSON.stringify(side)&&
+   JSON.parse(localStorage.getItem('hearthmate.builder.drafts.v1'))[0].code==='QUJDRA==');
+ queue('decode_deck',[{reply:deck(7)}]);load('EDIT');await until(()=>names().includes('Card 7'));
+ click('btn-builder-draft-restore');await until(()=>document.getElementById('hm-modal').open);
+ click('hm-modal-cancel');await flush();
+ check('declining draft restore preserves edits',names().includes('Card 7'));
+ queue('decode_deck',[{reply:deck(5,1,side)}]);
+ click('btn-builder-draft-restore');await until(()=>document.getElementById('hm-modal').open);
+ click('hm-modal-confirm');await until(()=>names().includes('Card 5'));
+ check('restore re-decodes saved draft with its sideboard',calls('decode_deck').at(-1).args.text==='QUJDRA=='&&document.querySelector('[data-sideboard-owner="5"]').textContent.includes('#9 ×2'));
+ click('btn-builder-draft-remove');await until(()=>document.getElementById('hm-modal').open);
+ click('hm-modal-confirm');await until(()=>drafts().length===0);
+ check('deleting a local draft keeps the editor intact',names().includes('Card 5')&&calls('deck_lib_save').length===libraryWrites);
+ input('builder-draft-name','Reload test');
+ queue('encode_deck',[{reply:{ok:true,code:'UkVMT0FE'}}]);click('btn-builder-draft-save');
+ await until(()=>drafts().length===1);
  return results;
 "#);
-            let detail=tab.eval(&script).await?;
-            Ok(outcome(detail.items().iter().all(|r|r.prop("pass").truthy()),detail,"快照贯通异步操作；未知备牌保留及删除确认；千变机甲选择/预览/保存/复制/重载；不支持格式只读"))
+            let mut checks = tab.eval(&script).await?.items().to_vec();
+            // 重新加载整个 WASM 主窗，确保不靠上一次挂载的 thread_local 或信号恢复草稿。
+            tab.goto(&format!("{}/{}", self.origin, self.main_page)).await?;
+            tab.wait_for("!!document.querySelector('.nav-btn[data-tab=decklib]')",5000).await?;
+            goto_tab(tab,"decklib").await?;
+            tab.wait_for("!!document.getElementById('builder-drafts')",5000).await?;
+            let reloaded = tab.eval(r#"document.getElementById('builder-drafts').options[0]?.textContent.includes('Reload test') === true &&
+                JSON.parse(localStorage.getItem('hearthmate.builder.drafts.v1'))[0].code === 'UkVMT0FE' &&
+                !document.querySelector('#builder-list [data-card-id]')"#).await?;
+            checks.push(json!({"name":"draft survives page reload without replacing the editor", "pass":reloaded}));
+            Ok(outcome(checks.iter().all(|r|r.prop("pass").truthy()),Value::Array(checks),"快照贯通异步操作，保留未知备牌，校验千变机甲与只读格式，本机草稿可保存、跨页面重载、恢复和删除"))
         }).await
     }
 
@@ -1282,21 +1316,34 @@ impl Smoke {
  check('rollback evaluation keeps the saved preset and newer unsubmitted colour',matchesDraft(rollback,ivoryDraft)&&document.querySelector('input[data-setting="skinAccent"]').value===accent&&window.__HM_MOCK__.getState().settings.skinPreset==='ivory',{request:rollback,waitingAccent:read()});
  await release('skin_evaluate_draft',draftN);await until(()=>read()===expected);
  check('multi-key failure preserves newer same-value unsubmitted preview',read()===expected&&document.querySelector('input[data-setting="skinAccent"]').value===accent&&calls('set_setting').length===n+1&&window.__HM_MOCK__.getState().settings.skinPreset==='ivory',{expected,actual:read()});
+ const panel=document.querySelector('.skin-preview-panel'),preview=document.getElementById('skin-preview');
+ const alpha=()=>Number(panel.style.getPropertyValue('--panel-alpha'));
+ const font=()=>parseFloat(getComputedStyle(panel).fontSize);
+ // 保存状态先回流，预览仍须等只读求值；先确认 ivory 回滚已渲染，再等待本次 linked 的深色覆盖窗。
+ await until(()=>panel.dataset.tileTone==='light');
  const linkedStart=calls('skin_evaluate_draft').length;
  pick('linked');
  await until(()=>window.__HM_MOCK__.getState().settings.skinPreset==='linked'
-   &&calls('skin_evaluate_draft').slice(linkedStart).some(call=>call.args.payload.settings.skinPreset==='linked'));
- check('Appearance saves the preset without a sample overlay',document.documentElement.dataset.base==='light'&&!document.querySelector('#skin-preview'));
- for(const [id,draft,key] of [['set-opacity','0.4','overlayOpacity'],['set-font-scale','1.3','overlayFontScale']]) {
-   const control=()=>document.getElementById(id);
-   const saved=control().value;
-   const savedSetting=window.__HM_MOCK__.getState().settings[key];
-   n=queue('set_setting',[{hold:true,reply:{ok:false}}]);
-   input(id,draft,'change');await held('set_setting',n);
-   check(id+' submits the draft value',Number(control().value)===Number(draft));
-   await release('set_setting',n);await until(()=>Number(control().value)===Number(saved));
-   check(id+' restores the saved value on failure',window.__HM_MOCK__.getState().settings[key]===savedSetting);
- }
+   &&calls('skin_evaluate_draft').slice(linkedStart).some(call=>call.args.payload.settings.skinPreset==='linked')
+   &&panel.dataset.tileTone==='dark');
+ check('linked preview uses the overlay palette and readable sample cards',panel.dataset.tileTone==='dark'&&document.documentElement.dataset.base==='light'&&panel.textContent.includes('寒冰箭')&&panel.textContent.includes('已识别卡组')&&preview.textContent.includes('牌桌示意'),{tone:panel.dataset.tileTone,text:panel.textContent});
+ const savedAlpha=alpha();n=queue('set_setting',[{hold:true,reply:{ok:false}}]);
+ input('set-opacity','0.4');await until(()=>alpha()===0.4);
+ check('opacity follows the slider before commit',alpha()===0.4,{alpha:alpha()});
+ input('set-opacity','0.4','change');await held('set_setting',n);await release('set_setting',n);
+ check('failed opacity save restores the current host value',alpha()===savedAlpha,{expected:savedAlpha,actual:alpha()});
+ const savedFont=font();n=queue('set_setting',[{hold:true,reply:{ok:false}}]);
+ input('set-font-scale','1.3');await flush();
+ check('preview text follows the overlay font control',font()>savedFont*1.2,{before:savedFont,after:font()});
+ input('set-font-scale','1.3','change');await held('set_setting',n);await release('set_setting',n);
+ const writes=calls('set_setting').length,background=document.querySelector('.skin-preview-table');
+ const buttons=preview.querySelectorAll('.skin-preview-backgrounds button');buttons[1].click();await flush();
+ check('dim table is local and preserves the preview panel',background.classList.contains('dark')&&buttons[1].getAttribute('aria-pressed')==='true'&&document.querySelector('.skin-preview-panel')===panel&&calls('set_setting').length===writes);
+ buttons[0].click();await flush();
+ const settings=window.__HM_MOCK__.getState().settings;
+ window.__HM_MOCK__.patchState({settings:{...settings,skinAdvancedJson:JSON.stringify({overlay:{surfaceRgb:'35 45 55'}})}});
+ await until(()=>panel.style.getPropertyValue('--hm-surface-rgb').trim()==='35 45 55');
+ check('advanced overlay colour reaches the scoped preview',panel.style.getPropertyValue('--hm-surface-rgb').trim()==='35 45 55'&&!background.classList.contains('dark'),{surface:panel.style.getPropertyValue('--hm-surface-rgb')});
  const privacy=()=>document.querySelector('input[data-setting="streamerMode"]');
  const togglePrivacy=on=>{privacy().checked=on;privacy().dispatchEvent(new Event('change',{bubbles:true}));};
  const privacyError=()=>[...document.querySelectorAll('#toast-host .toast.err')].filter(t=>t.textContent.includes(window.__HM_MOCK__.getState().i18n['settings.streamerMode.enableFailed'])).length;
@@ -1309,7 +1356,7 @@ impl Smoke {
  return results;
 "#);
             let detail=tab.eval(&script).await?;
-            Ok(outcome(detail.items().iter().all(|r|r.prop("pass").truthy()),detail,"预设与新草稿按当前值求值，透明度、字号和隐私设置仍可提交并回滚"))
+            Ok(outcome(detail.items().iter().all(|r|r.prop("pass").truthy()),detail,"旧失败不撤新预览；悬浮层示意按真实配色、透明度和字号即时预览并回滚"))
         }).await
     }
 }

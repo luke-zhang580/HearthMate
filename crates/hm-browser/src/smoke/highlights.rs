@@ -37,7 +37,7 @@ fn capture(repo: &Path) -> R<Value> {
     if phases.len() != names.len() || phases.iter().zip(names).any(|(p, n)| p["phase"] != n) {
         return Err("highlight capture phases differ from the reviewed source".to_owned());
     }
-    // The checked export is now ready for comparisons with numbers returned by Chromium.
+    // 已校验的导出数据已就绪，可直接与 Chromium 返回的测量值比对。
     crate::json::numbers_to_f64(&mut value);
     Ok(value)
 }
@@ -535,8 +535,8 @@ mod tests {
         assert_eq!(q["request"]["context"]["entityId"].as_f64(), Some(100.0));
         let part = &q["reply"]["dynamicParts"][0];
         assert_eq!(part["source"]["cardId"], "DINO_434");
-        let candidates = part["dynamic"]["cards"].as_array().expect("minion pool");
-        assert_eq!(candidates.len(), 321);
+        let candidates = part["dynamic"]["cards"].as_array().expect("spell pool");
+        assert_eq!(candidates.len(), 363);
         assert!(candidates.iter().all(|card| card["cardId"] != "DINO_434"));
         assert_eq!(
             q["reply"]["highlight"]["targets"].as_array().map(Vec::len),

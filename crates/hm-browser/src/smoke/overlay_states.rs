@@ -38,7 +38,7 @@ impl Smoke {
 }
 const CONTRAST: &str = r#"(async function*(){
  const frame=()=>new Promise(requestAnimationFrame),until=async p=>{const t=performance.now();while(!p()){if(performance.now()-t>5000)throw Error('state wait');await frame();}};
- await until(()=>document.querySelector('#deck-panel .cnt-single'));
+ await until(()=>document.querySelector('#deck-panel .cnt-multi'));
  const original=window.__HM_MOCK__.getState();
  const secrets={...original.secrets,candidates:original.secrets.candidates.map((c,i)=>({...c,possible:i!==0}))};
  window.__HM_MOCK__.patchState({deck:{...original.deck,cards:original.deck.cards.map((c,i)=>i===0?{...c,linked:true}:c)},secrets,opp:{...original.opp,deckImported:false,guess:[{cardId:'CS2_029',name:original.lang==='zh-CN'?'火球术':'Fireball',cost:4,seen:false,probPct:'85.0%',core:true},{cardId:'CS2_032',name:original.lang==='zh-CN'?'烈焰风暴':'Flamestrike',cost:7,seen:true,probPct:'70.0%',core:true}]},oppPanel:{...original.oppPanel,sections:{...original.oppPanel.sections,secrets:true,guess:true},guessInferred:true}});

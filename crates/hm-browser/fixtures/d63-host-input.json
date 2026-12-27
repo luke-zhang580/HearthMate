@@ -580,8 +580,8 @@
         "D 10:00:04.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
         "D 10:00:04.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION",
         "D 10:00:04.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND",
-        "D 10:00:04.0000000 GameState.DebugPrintPower() -     tag=CRAFTABLE_FIRST_HALF_DBID value=118766",
-        "D 10:00:04.0000000 GameState.DebugPrintPower() -     tag=CRAFTABLE_SECOND_HALF_DBID value=0",
+        "D 10:00:04.0000000 GameState.DebugPrintPower() -     tag=CRAFTABLE_FIRST_HALF_DBID value=0",
+        "D 10:00:04.0000000 GameState.DebugPrintPower() -     tag=CRAFTABLE_SECOND_HALF_DBID value=118766",
         "D 10:00:04.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=1 tag=STEP value=MAIN_ACTION",
         "D 10:00:04.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=100 tag=ZONE value=PLAY",
         "D 10:00:04.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=1 tag=STEP value=MAIN_ACTION"

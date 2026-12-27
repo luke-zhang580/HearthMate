@@ -622,12 +622,14 @@ const STAGE_PROBE_JS: &str = r#"(() => {
     const mull = document.getElementById('mulligan-stage');
     const cells = [...document.querySelectorAll('#mulligan-options .mulligan-card-stats')];
     const mh = document.getElementById('mulligan-handle');
+    const mbar = document.querySelector('#mulligan-stage .mulligan-bar');
     const ohm = document.getElementById('opp-hand-markers');
+    const oh = document.getElementById('opp-hand-markers-handle');
     const chips = [...document.querySelectorAll('#opp-hand-markers-chips .ohm-chip')].filter((c) => c.getClientRects().length > 0);
     const opts = document.getElementById('mulligan-options');
     return {
       vh: innerHeight,
-      mull: through(mull, [...cells, mh].filter(Boolean)),
+      mull: through(mull, [...cells, mh, mbar].filter(Boolean)),
       cellsBottom: cells.length ? Math.max(...cells.map((c) => c.getBoundingClientRect().bottom)) : null,
       cellHits: cells.map((c) => {
         const r = c.getBoundingClientRect();
@@ -635,7 +637,7 @@ const STAGE_PROBE_JS: &str = r#"(() => {
         return { pe: cs(c).pointerEvents, hit: !!at && c.contains(at) };
       }),
       optsTop: opts && mull ? opts.getBoundingClientRect().top - mull.getBoundingClientRect().top : null,
-      ohm: through(ohm, chips),
+      ohm: through(ohm, [...chips, oh].filter(Boolean)),
       chips: chips.slice(0, 3).map((c) => ({ display: cs(c).display, radius: cs(c).borderTopLeftRadius, h: c.offsetHeight })),
       handDragHandle: !!document.querySelector('#opp-hand-markers-handle, .ohm-handle'),
     };
@@ -702,10 +704,14 @@ const STAGE_PROBE_JS: &str = r#"(() => {
     if (!box || box.classList.contains('hidden') || !box.getClientRects().length) return { shown: false };
     const r = box.getBoundingClientRect();
     const list = box.querySelector('.secret-cands-list');
+    const grip = box.querySelector('.secret-cands-grip');
+    const fold = box.querySelector('.secret-cands-fold');
     const lr = list ? list.getBoundingClientRect() : null;
+    const gr = grip ? grip.getBoundingClientRect() : null;
+    const fr = fold ? fold.getBoundingClientRect() : null;
     const pts = [];
     for (let i = 1; i < 6; i += 1) for (let j = 1; j < 6; j += 1) pts.push([r.left + (r.width * i) / 6, r.top + (r.height * j) / 6]);
-    const free = pts.filter(([x, y]) => !inside(lr, x, y));
+    const free = pts.filter(([x, y]) => !inside(lr, x, y) && !inside(gr, x, y) && !inside(fr, x, y));
     const caught = free.filter(([x, y]) => { const el = document.elementFromPoint(x, y); return !!el && box.contains(el); });
     return { shown: true, l: r.left, t: r.top, b: r.bottom, vw: innerWidth, vh: innerHeight, free: free.length, caught: caught.length,
       pe: cs(box).pointerEvents, maxH: parseFloat(cs(box).maxHeight) };
@@ -739,6 +745,10 @@ impl Smoke {
                     drags.set(
                         "mulligan-handle",
                         drag_writes(tab, "mulligan-handle", "overlayPosMulligan").await?,
+                    );
+                    drags.set(
+                        "opp-hand-markers-handle",
+                        drag_writes(tab, "opp-hand-markers-handle", "overlayPosOppHandMarkers").await?,
                     );
                     res.set("drags", drags);
                     res.set("crash", strs(crash_logs(tab)));
@@ -838,8 +848,8 @@ fn judge_cells(bad: &mut Vec<String>, cells: &Value) {
 fn judge_stage(r: &Value) -> Vec<String> {
     let mut bad = Vec::new();
     let stage = r.prop("stage");
-    if stage.prop("handDragHandle").truthy() {
-        bad.push("手牌标记层仍有拖柄节点".to_owned());
+    if !stage.prop("handDragHandle").truthy() {
+        bad.push("手牌标记层缺拖柄节点".to_owned());
     }
     for (name, s) in [
         ("留牌舞台", stage.prop("mull")),
@@ -1056,10 +1066,11 @@ fn judge_secrets(bad: &mut Vec<String>, s: &Value) {
         num_opt(s.prop("maxH")),
     ) {
         (Some(vw), Some(vh), Some(l), Some(t), Some(b), Some(max_h)) => {
+            let want_max = (vh * 0.52).min(520.0);
             l > vw / 2.0
                 && (t - vh * 0.11).abs() <= 2.0
-                && (max_h - vh * 0.2).abs() <= 1.0
-                && b <= vh * 0.31 + 2.0
+                && (max_h - want_max).abs() <= 1.5
+                && b <= t + want_max + 2.0
         }
         _ => false,
     };

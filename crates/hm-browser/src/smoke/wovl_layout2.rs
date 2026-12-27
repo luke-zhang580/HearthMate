@@ -634,8 +634,13 @@ const LIGHT_TILE_JS: &str = "(() => {
     const prev = root.getAttribute('data-tile-tone');
     root.setAttribute('data-tile-tone', 'light');
     const deck = document.getElementById('deck-panel');
+    const probe = document.createElement('i');
+    probe.style.backgroundColor = 'var(--hm-pool-surface)';
+    root.appendChild(probe);
+    const poolBg = getComputedStyle(probe).backgroundColor;
+    probe.remove();
     const r = { halo: root.getAttribute('data-halo'), tone: root.getAttribute('data-tile-tone'),
-      deckShadow: deck ? getComputedStyle(deck).textShadow : null };
+      deckShadow: deck ? getComputedStyle(deck).textShadow : null, poolBg };
     if (prev === null) root.removeAttribute('data-tile-tone'); else root.setAttribute('data-tile-tone', prev);
     return r;
   })()";
@@ -783,15 +788,23 @@ fn judge_skin(bad: &mut Vec<String>, s: &Value) {
         }
     }
     let light = s.prop("light");
+    let light_pool_ok = light
+        .prop("poolBg")
+        .as_str()
+        .and_then(|raw| raw.split_once('('))
+        .and_then(|(_, rest)| rest.split([',', '/']).next())
+        .and_then(|r| r.trim().parse::<f64>().ok())
+        .is_some_and(|r| r >= 220.0);
     if light.prop("halo").as_str() != Some("on")
         || !light
             .prop("deckShadow")
             .as_str()
             .unwrap_or_default()
             .contains("255, 255, 255")
+        || !light_pool_ok
     {
         bad.push(format!(
-            "面板面浅色（data-tile-tone=light）时光晕应换成亮晕：{}",
+            "面板面浅色（data-tile-tone=light）时光晕应换成亮晕且 --hm-pool-surface 为浅色底：{}",
             light.to_compact()
         ));
     }

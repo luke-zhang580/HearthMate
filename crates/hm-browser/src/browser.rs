@@ -379,6 +379,19 @@ impl Tab {
         Ok(())
     }
 
+    /// 截取当前视口 PNG 并写入文件（供 `probe` 调试与视觉走查使用）。
+    pub async fn screenshot(&self, path: &std::path::Path) -> R<()> {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent).ctx("创建截图目录")?;
+        }
+        let bytes = self
+            .page
+            .screenshot(cdp_page::CaptureScreenshotParams::default())
+            .await
+            .ctx("截取页面 PNG")?;
+        std::fs::write(path, bytes).ctx("写入截图 PNG")
+    }
+
     /// `page.evaluate(expr)`：表达式（可返回 Promise）的值，经页面 `JSON.stringify` 保序带回。
     pub async fn eval(&self, expr: &str) -> R<Value> {
         let wrapped = format!(

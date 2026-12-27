@@ -48,6 +48,10 @@ mod ovl_layout;
 #[path = "wovl_layout2.rs"]
 mod ovl_layout2;
 
+/// Pass 6 Part A 核心交互（P6A-01 ～ P6A-08）真 DOM 场景。
+#[path = "wovl_p6a.rs"]
+mod p6a;
+
 /// WASM 悬浮层页（相对 frontendDist），沿用 [`super::OVERLAY_PAGE`] 的同名别名，
 /// A10 W-ovl 各场景的写法不变。
 pub const OVERLAY_PAGE_WASM: &str = super::OVERLAY_PAGE;

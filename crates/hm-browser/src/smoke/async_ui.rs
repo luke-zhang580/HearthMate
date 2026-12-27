@@ -103,7 +103,9 @@ impl Smoke {
         Ok(Outcome {
             pass: runs.iter().all(|run| run.prop("pass").truthy()),
             detail: Value::Array(runs),
-            expect: json::js("主窗和记牌器的卡牌行经鼠标和键盘操作后无预览弹层，也不请求预览详情"),
+            expect: json::js(
+                "主窗组卡行无预览弹层且不发详情请求；悬浮层已退役旧预览弹层并走统一双栏关联浮层",
+            ),
         })
     }
 }

@@ -38,7 +38,26 @@
   }
   await new Promise(resolve => setTimeout(resolve, 450));
   await flush();
-  const popups = document.querySelectorAll('#main-card-pop, #card-pop').length;
+  const popups = document.querySelectorAll('#main-card-pop, #card-pop, #hm-played-pool').length;
   const requests = calls('get_card_details').length - before;
-  return [{ pass: popups === 0 && requests === 0, popups, requests }];
+  if (!overlay) {
+    return [{ pass: popups === 0 && requests === 0, popups, requests }];
+  }
+  queue('get_card_details', [{
+    reply: {
+      card: { cardId: 'TOY_330', name: '奇利亚斯豪华版3000型', cost: 4 },
+      parents: [],
+      related: [{ cardId: 'TOY_330t5', name: '计数模块', cost: 4 }],
+      relatedGroups: [{ labelKey: 'pop.related', cards: [{ cardId: 'TOY_330t5', name: '计数模块', cost: 4 }] }],
+      dynamic: null,
+    },
+  }]);
+  row.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
+  await new Promise(resolve => setTimeout(resolve, 200));
+  row.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+  await until(() => {
+    const pool = document.getElementById('hm-pool-tooltip');
+    return !!pool && !pool.hidden && !!pool.querySelector('.hm-pool-main') && !!pool.querySelector('.hm-pool-side');
+  });
+  return [{ pass: popups === 0, popups, requests }];
 })()

@@ -818,15 +818,23 @@ const BUILDER_ROW_FOCUS_JS: &str = "(() => {
     return out;
   })()";
 
-/// 组卡器搜卡（关键词两个字过门槛，200 ms 防抖）→ 量第一枚结果行，指针移上去量悬停底色，再给键盘焦点量描边。
+/// 组卡器搜卡（关键词两个字过门槛，200 ms 防抖）→ 等本次搜索回包落定后量第一枚结果行，指针移上去量悬停底色，再给键盘焦点量描边。
 async fn builder_rows(tab: &Tab) -> R<Value> {
+    let before = tab
+        .eval("window.__HM_CALLS__.filter((c) => c.cmd === 'search_cards').length")
+        .await?
+        .num() as usize;
     tab.eval(
         "(() => { const s = document.getElementById('builder-search'); s.value = '火球'; \
          s.dispatchEvent(new Event('input', { bubbles: true })); return true; })()",
     )
     .await?;
     tab.wait_for(
-        "document.querySelectorAll('#builder-results .card-row').length >= 1",
+        &format!(
+            "window.__HM_CALLS__.filter((c) => c.cmd === 'search_cards').length > {before} \
+             && document.getElementById('builder-results')?.getAttribute('aria-busy') !== 'true' \
+             && document.querySelectorAll('#builder-results .card-row').length >= 1"
+        ),
         5_000,
     )
     .await

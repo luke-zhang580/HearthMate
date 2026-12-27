@@ -4,33 +4,33 @@
   "capture_source_tree": "f95994b785d2f5698ac41acf62eeef5543416f14",
   "current_helper_commit": "92649619b522ac476878ba521678434272c0b64e",
   "capture_kind": "synthetic Power.log via actual parser, EngineHost, card_detail and frame builder; production deck codec; no manually authored targets",
-  "input_sha256": "9206f38deb5d97207721d99833d4026e1ef420f6ea5e83997405846781043c33",
-  "projection_sha256": "666d492cf3ae74f7f591c0ef44875c3267dfe010e2c7ee53984e92fe3e2744b9",
-  "projection_revision": "Re-exported with the 258741 card snapshot and December 3 rules. The assembled DINO_434 component excludes itself from its random 1-Cost minion pool. This one removed candidate is the sole change from the December 2 capture.",
+  "input_sha256": "6a9f1fa5a1b8fa9c03b5a59b5017843bdec920e36392251045257d7c2bcd6b58",
+  "projection_sha256": "5c14457ddc1adb44e61dfc6d4669fcd73f2047e4340430878149d4845df18d2f",
+  "projection_revision": "Re-export for HSJSON 260747 and reviewed 37.2.2 rules. Prior capture used build 258741 card snapshot and Round 12 Firestone 19.5.14 full-dimension rework (D1 counters/auras, D2 assemble highlightHalves enforcement + pools/highlights, D3 ledger/leaks/immolate/dredge/secrets, D4 mulligan/arena/discover, D5 settings/hit/a11y/light-stage tokens; swapped entity 100 halves in d63-host-input.json so CATA_487 owns half 1 and DINO_434 supplies half 2).",
   "cards": {
     "path": "data/cards-snapshot-enUS.json.gz",
-    "gzip_sha256": "69069ee95515ebd4da0569169f935f7a403f2cc19907272bdb4e20910eb1e83f",
-    "json_sha256": "f472cd7176d32a9f405cdd02db2f2f4fe3fe1ac688a37ad9c30c10bfd78819ae",
-    "build": 258741
+    "gzip_sha256": "f4566613b009a24cd83f90bc63be9575c9d86c4979b0c04a1f60f931ac021ab8",
+    "json_sha256": "126b232cac486f448c12df702030e027d57648db7d1332ac02e44f76c796f595",
+    "build": 260747
   },
   "rule_inputs": {
-    "data/rules/assemble.json": "fc60bc15418a591886abbf1f0ac2cc4bde006a44e3b09519759bd29520ed5d28",
-    "data/rules/cardFamilies.json": "e0bac3feb6cb78e694ef95120393639eaf4dcf38ebed050a4f365876728cef0b",
-    "data/rules/deckAffect.json": "8b8f7190bb17069b69156f640ff9e4066165338b097cf655444dd8891911812a",
-    "data/rules/deckModel.json": "c63096930757589727175e1d2482dba42e83c8a882e069bb862a990302861535",
-    "data/rules/genPool.json": "fe1b62090271deca27f07adfb9975a4d95e0e8a876bd4a5fde0a9da37eab6a13",
-    "data/rules/highlights.json": "3d840a64ff303be3a85f23214e8f8acd1bf21b3a137e9a6a78840aef4339df87",
-    "data/rules/oncePerGame.json": "aa169d01cc747d203921bb86399172d72e8de03ff1de66c14de8ceb21e8f5a3a",
-    "data/rules/opponentCreatorPools.json": "6b6777a04eeb587e4dbcd27061e73f754c16715ab1792316525ede011cfc9392",
-    "data/rules/oracles.json": "26c8ca65772e88745cd4d44b029dd85c8503ba127fc22f32d4acdb0094be1596",
-    "data/rules/poolRules.json": "31e461e3be5522317b988d01f614f449fa8e09eeaabe74cbe3326d1223f9bfdd",
-    "data/rules/secrets.json": "1e44181b2a53d538e32f8982ca34f56fd123a7ab7631b379bbd49658c0f013a9",
-    "data/rules/specialCounters.json": "232f6a529ba610253096d2ed9194ab8a10aafbda2809c8cb17269f6afc0f011f",
-    "data/rules/startDeckGroups.json": "d8c211973f0e150f0ff9c47595018f0f74c6dfef0782168cf895cd72ad5ff9e5"
+    "data/rules/assemble.json": "a721f257205c25ce56e71d85a7e2004d90cebd763092e3f83b16df9e7353b7ef",
+    "data/rules/cardFamilies.json": "156cddb302ea8e95ba0607279af43c665b9ed19bcbeeaf3e01a3f8827ff631e8",
+    "data/rules/deckAffect.json": "a3b91a7efe234548888488fcdf4985a99ab7a61b986073c005ad4b1f97ed915a",
+    "data/rules/deckModel.json": "ec89219c98b3574facb30f3b9da18cc6a5feea5cb4880c1bebc8b22d6391721b",
+    "data/rules/genPool.json": "db426d72e7889a487745e580df91f91d35e30e14d7b9a899d6f9e4f8621b6819",
+    "data/rules/highlights.json": "bfc23615c8f976e3654fab065be06f5497e1220ca8fd78036f668efbf819c092",
+    "data/rules/oncePerGame.json": "0922a3856d5d0f8364641feb16ef3a236f38cc57553b4aa5ba0c9f147161bd86",
+    "data/rules/opponentCreatorPools.json": "cc7d0da79bc07036972e66c38ca5dea2ccd74e616bfff80308d1e675f5060deb",
+    "data/rules/oracles.json": "aa98a7311a6437be10e496c0ff16f022154054fd545be21c4454222ca87824aa",
+    "data/rules/poolRules.json": "f8ecea7b7bcebf417f02da3ed4072de1afb569156d7722491d29f0c635bb2922",
+    "data/rules/secrets.json": "0e4b90a168755959f1cfd49e603f909dd4576bbeb4908ebc65605aca167713b2",
+    "data/rules/specialCounters.json": "7506b28cbdf320c9ff3202d3e1132d5308605028783b24049efd18e7ffb4da93",
+    "data/rules/startDeckGroups.json": "73fbcb716f4a4ac41fe657a5a02909b5453332a5bb4e3fced7b5a80f65b01493"
   },
   "derived_tags": {
     "path": "crates/hm-data/data/firestone-card-tags.json",
-    "sha256": "4fbe3efafdbffa1eb81f4268017c34353d7ee302acc3f75c4b16550d52ad7276"
+    "sha256": "ce4ded7cfc6b5e3f25f235a48faa8aa4ea44cb5ce90027352cc850efb4cc6b32"
   },
   "clock_variations": [
     {

@@ -110,8 +110,13 @@ const OPP_PROBE_JS: &str = r#"(() => {
     const start = d['overlay.oppHandStart'];
     const turn = new RegExp(`^${esc(d['overlay.turn'] || '{n}').replace('\\{n\\}', '\\d+')}$`);
     const cnts = [...body.querySelectorAll('[data-opp-hand] .cnt, .cnt[data-opp-hand]')].map((c) => norm(c.textContent));
+    const runes = [d['pop.pool_frost'], d['pop.pool_unholy']].join(' + ');
+    const hasHint = (key, value) => rows.some((r) => r.k.startsWith('hand:') &&
+      r.a.includes(d[key]) && r.a.includes(value));
     return {
       rows,
+      runesOk: hasHint('deck.runes', runes),
+      summonCostOk: hasHint('overlay.cheeseSummonCost', '7'),
       heads,
       cnts,
       cntsOk: cnts.length > 0 && cnts.every((c) => c === start || turn.test(c)),
@@ -340,7 +345,18 @@ impl Smoke {
                     "document.querySelectorAll('#opp-body [data-opp-hand]').length >= 2",
                 )
                 .await?;
-                res.set("zh", tab.eval("window.__hmOppRows('zh-CN')").await?);
+                // Exercise the WASM tree reader and both translations with two
+                // distinct hand entities. Leave the recorded fixture unchanged.
+                res.set(
+                    "zh",
+                    step(
+                        tab,
+                        "window.__hmPush((s) => ({ ...s, opp: { ...s.opp, hand: s.opp.hand.map((c, i) => \
+                         i === 0 ? { ...c, scionRunes: 6 } : i === 1 ? { ...c, cheeseSummonCost: 7 } : c) } }))",
+                        "window.__hmOppRows('zh-CN')",
+                    )
+                    .await?,
+                );
                 res.set(
                     "en",
                     step(
@@ -478,11 +494,11 @@ impl Smoke {
                 click_step(tab, "#deck-tool-blocks", probe).await?;
                 let tagged = tab
                     .eval(
-                        "window.__hmTag('#deck-tools-pop .trow.clickable', 3, 'hm-w24-grave-row')",
+                        "window.__hmTag('#deck-tools-pop .trow.clickable', 4, 'hm-w24-grave-row')",
                     )
                     .await?;
                 if !tagged.truthy() {
-                    return Err("卡组「区块」弹层没有第 4 个可点行（墓地）".to_owned());
+                    return Err("卡组「区块」弹层没有第 5 个可点行（墓地）".to_owned());
                 }
                 steps.set(
                     "blockFlip",
@@ -532,7 +548,7 @@ impl Smoke {
         Ok(outcome(
             bad.is_empty(),
             jobj! { "steps" => steps, "bad" => strs(bad) },
-            "区块 → 只开 #deck-tools-pop（4 行、有盒）；对手调整 → 只开 #opp-tools-pop；再点收起；弹层内点墓地行：弹层不收、卡组墓地折起、该行箭头 #i-chevron-right；面板外按下收起；图例开 / 关；锁定那一刻弹层与图例都收；锁定按钮首点只出 lockHint 不写，再点写一次 clickThroughLocked:true 并出 lockedToast；无 panic / 未捕获异常",
+            "区块 → 只开 #deck-tools-pop（5 行、有盒）；对手调整 → 只开 #opp-tools-pop；再点收起；弹层内点墓地行：弹层不收、卡组墓地折起、该行箭头 #i-chevron-right；面板外按下收起；图例开 / 关；锁定那一刻弹层与图例都收；锁定按钮首点只出 lockHint 不写，再点写一次 clickThroughLocked:true 并出 lockedToast；无 panic / 未捕获异常",
         ))
     }
 }
@@ -661,6 +677,11 @@ fn judge_opp_lang(res: &Value) -> Vec<String> {
         ("zhAgain", "zh-CN"),
     ] {
         let s = res.prop(name);
+        check(
+            &mut bad,
+            s.prop("runesOk").truthy() && s.prop("summonCostOk").truthy(),
+            || format!("{name} 手牌提示缺少对应语言的双符文或召唤随从费用"),
+        );
         check(&mut bad, s.prop("htmlLang").as_str() == Some(lang), || {
             format!(
                 "{name}：html[lang] = {:?}，应为 {lang}",
@@ -867,10 +888,10 @@ fn judge_tools(steps: &Value, (hint, toast): &(String, String)) -> Vec<String> {
         blocks.at(&["deckPopBox", "w"]).num() > 0.0 && blocks.at(&["deckPopBox", "h"]).num() > 0.0;
     check(
         &mut bad,
-        blocks.prop("deckRows").num() == 4.0 && box_ok,
+        blocks.prop("deckRows").num() == 5.0 && box_ok,
         || {
             format!(
-                "blocks：卡组「区块」弹层应 4 个可点行且有盒：{} 行，盒 {}",
+                "blocks：卡组「区块」弹层应 5 个可点行且有盒：{} 行，盒 {}",
                 blocks.prop("deckRows").num(),
                 blocks.prop("deckPopBox").to_compact()
             )
@@ -892,7 +913,7 @@ fn judge_tools(steps: &Value, (hint, toast): &(String, String)) -> Vec<String> {
             )
         },
     );
-    let chev = flip.prop("deckChevs").idx(3).as_str();
+    let chev = flip.prop("deckChevs").idx(4).as_str();
     check(&mut bad, chev == Some("#i-chevron-right"), || {
         format!("blockFlip：弹层「墓地」行箭头 {chev:?}，应为 #i-chevron-right（翻转后重画）")
     });
