@@ -81,30 +81,20 @@ impl HandShift {
 
 impl Tracker {
     pub(super) fn hand_shifting_effect(&self, entity: i64) -> Option<HandShift> {
-        if let Some(change) = self
-            .cs
-            .opp_hand
-            .get(&entity)
-            .and_then(|slot| slot.cost_transform)
-        {
+        let slot = self.cs.opp_hand.get(&entity);
+        if let Some(change) = slot.and_then(|slot| slot.cost_transform) {
             return Some(HandShift::Known(change.effect.card_id()));
         }
-        if self
-            .cs
-            .opp_hand
-            .get(&entity)
-            .is_some_and(|slot| slot.alarashi_transform.is_some())
-        {
+        if slot.is_some_and(|slot| slot.alarashi_transform.is_some()) {
             return Some(HandShift::Known(crate::card_id::ALARASHI));
         }
-        let mirror = self
-            .cs
-            .opp_hand
-            .get(&entity)
+        let mirror = slot
             .and_then(|slot| slot.mirror_form.as_deref())
             .map(|form| form.roll.effect.card_id());
-        // Only the shifting enchantment is evidence. The Imposters' keyword
-        // enchantments (e2) do not identify an active transformation effect.
+        // 本次变形的来源可以在持续附魔出现前就已确认。仅有关键词附魔 e2 仍不足以认定变形。
+        let imposter = slot
+            .and_then(|slot| slot.imposter_form)
+            .map(crate::events::HandImposter::card_id);
         let mut sources = self
             .cs
             .history
@@ -113,7 +103,8 @@ impl Tracker {
             .into_iter()
             .flat_map(|buffs| buffs.values())
             .filter_map(|buff| HandShift::enchantment_source(buff))
-            .chain(mirror);
+            .chain(mirror)
+            .chain(imposter);
         let first = sources.next()?;
         Some(if sources.all(|id| id == first) {
             HandShift::Known(first)

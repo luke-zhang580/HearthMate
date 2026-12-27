@@ -103,6 +103,105 @@ fn weapon_durability_uses_the_printed_value_but_preserves_live_zero() {
 }
 
 #[test]
+fn imposter_roll_keeps_its_public_effect_without_exposing_the_private_face() {
+    let mut t = prod();
+    for (source, form, cost, label, title) in [
+        (
+            "WON_026",
+            "WON_025",
+            3,
+            "overlay.poisonousHandMinion",
+            "pop.currentHandPoisonous",
+        ),
+        (
+            "WON_039",
+            "EX1_045",
+            2,
+            "overlay.spellDamageHandMinion",
+            "pop.currentHandSpellDamage",
+        ),
+        (
+            "WON_077",
+            "CS2_182",
+            4,
+            "overlay.stealthHandMinion",
+            "pop.currentHandStealth",
+        ),
+    ] {
+        let mut p = P::new();
+        let mut events = ranked_header(&mut p);
+        events.push(E::GameMeta {
+            build_number: Some(PAST_SETS_BUILD),
+            game_type: Some("GT_RANKED".into()),
+            format_type: Some("FT_WILD".into()),
+            scenario_id: None,
+        });
+        t.feed_power_events(&events, false, true);
+        log(&mut p, &mut t, &format!(
+            "+5 HERO_09\n:t=H\n:p=2\n:z=PLAY\n@3 HERO_ENTITY=5\n@1 STEP=MAIN_READY\n@1 TURN=4\n@3 CURRENT_PLAYER=1\n\
+             +70 {source}\n:p=2\n:t=M\n:z=HAND\n+71\n:p=2\n:z=HAND\n\
+             +81 {source}e2\n:p=2\n:t=ENCHANTMENT\n:ATTACHED=71\n:z=PLAY\n\
+             @1 STEP=MAIN_START_TRIGGERS\n>TRIGGER 70 0\n!70 {form}\n:t=M\n:z=HAND\n.\n@1 STEP=MAIN_ACTION"
+        ));
+        let slot = |t: &Tracker, eid| {
+            t.opp_vm()
+                .hand
+                .into_iter()
+                .find(|c| c.entity_id == eid)
+                .unwrap()
+        };
+        // e2 只提供关键词，不能单独证明相邻的手牌也变过形。
+        let other = slot(&t, 71);
+        assert_eq!(
+            (other.hidden_name_key, other.transformed_printed_cost),
+            (None, None)
+        );
+        let hidden = slot(&t, 70);
+        assert!(hidden.card_id.is_none() && hidden.name.is_none());
+        assert_eq!(hidden.shifting_source_card_id.as_deref(), Some(source));
+        assert_eq!(hidden.hidden_name_key.as_deref(), Some(label), "{source}");
+        assert_eq!(hidden.transformed_printed_cost, Some(cost));
+        assert_eq!(hidden.live_creator_pool, Some(true));
+        let detail = t.card_related_context(source, Some(&ctx(Opp, Some(70))));
+        assert!(detail.entity_pool_confirmed);
+        let pool = detail.dynamic.unwrap();
+        assert_eq!(pool.title_key.as_deref(), Some(title));
+        assert!(pool.cards.iter().all(|c| c.cost == cost));
+        log(
+            &mut p,
+            &mut t,
+            "+82 OG_123e\n:p=2\n:t=ENCHANTMENT\n:ATTACHED=70\n:z=PLAY\n@1 STEP=MAIN_ACTION",
+        );
+        let conflict = slot(&t, 70);
+        assert!(conflict.shifting_source_card_id.is_none());
+        assert!(conflict.hidden_name_key.is_none() && conflict.transformed_printed_cost.is_none());
+        log(&mut p, &mut t, "@82 z=GRAVEYARD\n@1 STEP=MAIN_ACTION");
+        assert_eq!(slot(&t, 70).hidden_name_key.as_deref(), Some(label));
+        log(
+            &mut p,
+            &mut t,
+            &format!("~70 {form}\n:t=M\n:z=HAND\n@1 STEP=MAIN_ACTION"),
+        );
+        let revealed = slot(&t, 70);
+        assert_eq!(revealed.card_id.as_deref(), Some(form));
+        // 狂野候选按牌名归并重印。公开实体仍须保留上面核对的准确卡号。
+        let candidate = pool
+            .cards
+            .iter()
+            .find(|c| Some(&c.name) == revealed.name.as_ref())
+            .expect(form);
+        assert_eq!(
+            candidate.card_id,
+            if form == "WON_025" { "AT_063t" } else { form }
+        );
+        assert_eq!(
+            (revealed.hidden_name_key, revealed.transformed_printed_cost),
+            (None, None)
+        );
+    }
+}
+
+#[test]
 fn mage_studies_and_alter_time_use_the_reviewed_bilingual_pools() {
     for locale in ["zhCN", "enUS"] {
         let path = repo_root().join(format!("data/cards-snapshot-{locale}.json.gz"));
