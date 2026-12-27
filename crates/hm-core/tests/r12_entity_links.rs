@@ -95,6 +95,7 @@ fn tracker() -> Tracker {
     let mut db = MapCardsDb::from_cards([
         named_card(3, "BE_055t", 132_338, "WEAPON"),
         named_card(3, "EDR_454t", 114_609, "MINION"),
+        named_card(1, "MEND_046t", 130_722, "MINION"),
         named_card(3, "TIME_704t", 122_590, "MINION"),
         named_card(3, "EDR_259e1", 116_020, "SPELL"),
         named_card(3, "TIME_EVENT_999t", 122_549, "SPELL"),
@@ -214,16 +215,12 @@ fn opponent_hammer_keeps_the_chosen_spell_private_until_equip() {
             match_started_at: t.match_started_at().unwrap(),
         };
 
-        let pool = t
-            .card_related_context("BE_055t", Some(&query))
-            .dynamic
-            .expect("known hammer with an undisclosed spell");
-        assert_ne!(
-            pool.title_key.as_deref(),
-            Some("pop.linkedCard"),
+        assert!(
+            t.card_related_context("BE_055t", Some(&query))
+                .dynamic
+                .is_none(),
             "{game_type} {format_type:?}"
         );
-        assert!(pool.cards.iter().any(|card| card.card_id == "SPELL_B"));
 
         log(&mut t, &mut p, ">PLAY 101 0\n@101 z=PLAY\n.");
         let equipped = t
@@ -259,14 +256,12 @@ fn hammer_links_only_the_public_spell_resolved_by_its_own_trigger() {
         }],
     );
     let unresolved = |t: &Tracker, entity| {
-        let pool = related(t, "BE_055t", MatchSide::Opp, Some(entity)).unwrap();
-        assert_ne!(pool.title_key.as_deref(), Some("pop.linkedCard"));
-        assert!(pool.cards.iter().any(|c| c.card_id == "SPELL_B"));
+        assert!(related(t, "BE_055t", MatchSide::Opp, Some(entity)).is_none());
     };
     unresolved(&t, 101);
     log(&mut t, &mut p, ">PLAY 101 0\n@101 z=PLAY\n.");
 
-    // A wrong creator, an opposing spell, or a deeper unrelated trigger cannot establish the link.
+    // 非该锤触发的生成者、敌方法术或深层无关触发都不会建立法术关联。
     for (spell, owner, creator, nested) in [
         (201, 2, 102, false),
         (202, 1, 101, false),
@@ -325,15 +320,15 @@ fn hammer_links_only_the_public_spell_resolved_by_its_own_trigger() {
 #[test]
 fn hammer_candidates_require_a_known_entity_and_supported_format() {
     let cases = [
-        ("GT_RANKED", Some("FT_STANDARD"), true, true),
-        ("GT_RANKED", Some("FT_WILD"), true, true),
-        ("GT_ARENA", None, true, true),
-        ("GT_UNDERGROUND_ARENA", None, true, true),
-        ("GT_ARENA", None, false, false),
-        ("GT_UNDERGROUND_ARENA", None, false, false),
-        ("GT_TAVERNBRAWL", Some("FT_WILD"), true, false),
+        ("GT_RANKED", Some("FT_STANDARD"), true),
+        ("GT_RANKED", Some("FT_WILD"), true),
+        ("GT_ARENA", None, true),
+        ("GT_UNDERGROUND_ARENA", None, true),
+        ("GT_ARENA", None, false),
+        ("GT_UNDERGROUND_ARENA", None, false),
+        ("GT_TAVERNBRAWL", Some("FT_WILD"), true),
     ];
-    for (game_type, format_type, known_build, expected) in cases {
+    for (game_type, format_type, known_build) in cases {
         let mut t = tracker();
         let mut p = begun(
             &mut t,
@@ -349,28 +344,19 @@ fn hammer_candidates_require_a_known_entity_and_supported_format() {
             }],
         );
         for (side, entity) in [(MatchSide::Me, 100), (MatchSide::Opp, 101)] {
-            let pool = related(&t, "BE_055t", side, Some(entity));
-            assert_eq!(pool.is_some(), expected, "{game_type} {side:?}");
+            assert!(
+                related(&t, "BE_055t", side, Some(entity)).is_none(),
+                "{game_type} {side:?}"
+            );
             let query = hm_contract::types::CardQueryContext {
                 side,
                 entity_id: Some(entity),
                 match_started_at: t.match_started_at().unwrap(),
             };
-            assert_eq!(
-                t.card_related_context("BE_055t", Some(&query)).dynamic,
-                pool
-            );
-            if let Some(pool) = pool {
-                assert_eq!(pool.kind, DynamicRelatedKind::Genpool);
-                assert_ne!(pool.title_key.as_deref(), Some("pop.linkedCard"));
-                assert!(pool
-                    .cards
-                    .iter()
-                    .all(|c| c.card_type.as_deref() == Some("SPELL")));
-                for id in ["SPELL_A", "SPELL_B"] {
-                    assert!(pool.cards.iter().any(|c| c.card_id == id));
-                }
-            }
+            assert!(t
+                .card_related_context("BE_055t", Some(&query))
+                .dynamic
+                .is_none());
         }
         assert!(related(&t, "BE_055t", MatchSide::Opp, Some(100)).is_none());
         assert!(related(&t, "BE_055t", MatchSide::Me, None).is_none());
@@ -447,6 +433,32 @@ fn egg_without_the_tag_shows_nothing() {
     let mut t = tracker();
     begun(&mut t, "+131 EDR_454t\n:t=M\n:p=1\n:z=PLAY");
     assert!(related(&t, "EDR_454t", MatchSide::Me, Some(131)).is_none());
+}
+
+#[test]
+fn bashana_treants_show_only_the_spell_linked_to_each_entity() {
+    let mut t = tracker();
+    let mut p = begun(
+        &mut t,
+        "+191 MEND_046t\n:t=M\n:p=1\n:z=HAND\n+194 MEND_046t\n:t=M\n:p=1\n:z=HAND\n+300\n:p=2\n:z=HAND",
+    );
+    log(
+        &mut t,
+        &mut p,
+        "@191 DISPLAY_CARD_ON_MOUSEOVER=777\n@194 1078=700",
+    );
+    let spells = |t: &Tracker, id| ids(t, "MEND_046t", MatchSide::Me, Some(id));
+    assert_eq!(spells(&t, 191), want(&["SPELL_B"]));
+    assert_eq!(spells(&t, 194), want(&["OTHER_GEN"]));
+    assert!(related(&t, "MEND_046t", MatchSide::Opp, Some(300)).is_none());
+    // The real zero occurs inside CHANGE_ENTITY, after the treant leaves hand.
+    log(
+        &mut t,
+        &mut p,
+        "@191 z=PLAY\n!191 JAIL_986\n:t=M\n:p=1\n:z=PLAY\n:1078=0\n@1 STEP=MAIN_ACTION",
+    );
+    assert!(related(&t, "MEND_046t", MatchSide::Me, Some(191)).is_none());
+    assert_eq!(spells(&t, 194), want(&["OTHER_GEN"]));
 }
 
 /// 第 16 族：学徒在手就有、洗回牌库也在；对手的学徒在手时实体隐藏（没有标签）→ 不出，打出后 `SHOW_ENTITY`

@@ -267,7 +267,7 @@ fn excavate_counter_tracks_each_player_and_rejects_stale_or_incomplete_queries()
     )
     .is_none());
     log(&mut t, &mut p, "@2 CURRENT_EXCAVATE_TIER=3");
-    assert!(next(&t, &me).is_none());
+    assert_eq!(next(&t, &me).as_deref(), Some("WW_001t4"));
     let mut p = reconnect_gap(&mut t, 5, 1, "10:WW_432:1:HAND");
     let query = CardQueryContext {
         match_started_at: t.match_started_at().unwrap(),

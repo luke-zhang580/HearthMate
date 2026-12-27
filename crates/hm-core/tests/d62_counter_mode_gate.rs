@@ -189,6 +189,7 @@ fn badge_with(
 ) -> Option<UiText> {
     let vm = t.counters_vm().expect("对局中");
     let unreachable = t.unreachable_counters();
+    let extra = t.extra_counters();
     counter_badges(&BadgeInput {
         counters: Some(&vm),
         settings,
@@ -204,6 +205,9 @@ fn badge_with(
         turn: t.game_vm().turn,
         unknown: &[],
         unreachable: &unreachable,
+        my_starship_pool: t.has_starship_pool(true),
+        opp_starship_pool: t.has_starship_pool(false),
+        extra: Some(&extra),
     })
     .into_iter()
     .find(|b| b.id == id && b.side == side)
@@ -1073,6 +1077,7 @@ fn opponent_deck_edge_uses_the_reported_controller() {
             controller: 2,
             edge: DeckPositionNamed::Top,
             observed_cost: None,
+            dredged: false,
         }],
     );
     assert!(!t.unreachable_counters().contains(&opp));

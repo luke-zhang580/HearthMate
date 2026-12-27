@@ -89,7 +89,6 @@ fn only_the_printed_battlecrys_own_summon_constrains_the_draws() {
         ("", 90, true, None),
     ] {
         let mut game = Game::new(tags);
-        game.feed("@111 CARDTYPE=MINION");
         game.feed("@110 z=HAND");
         if nested {
             game.feed(">TRIGGER 91 0");
@@ -98,7 +97,7 @@ fn only_the_printed_battlecrys_own_summon_constrains_the_draws() {
         if nested {
             game.feed(".");
         }
-        game.feed("@111 z=HAND\n.\n.");
+        game.feed("@111 z=HAND\n@111 CARDTYPE=MINION\n.\n.");
         assert_eq!(game.hint(110), expected);
         assert_eq!(game.hint(111), None);
     }

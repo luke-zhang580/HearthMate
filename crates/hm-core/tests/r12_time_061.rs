@@ -558,8 +558,8 @@ fn a_history_gap_voids_the_marks_instead_of_flipping() {
         t.cs.history.deck_positions.is_empty() && edge(&t, true, Top).is_empty(),
         "H-157：断线前的位置情报已作废"
     );
-    // 缺口之后才知道的顶牌（序号给出）
-    log(&mut t, &mut p, "@41 ZONE_POSITION=1");
+    // 缺口之后公开揭示并给出序号的顶牌（R17.14-03：缺口后匿名序号不得反查缺口前私有实体）
+    log(&mut t, &mut p, "~41 X\n:p=1\n:z=DECK\n@41 ZONE_POSITION=1");
     assert_eq!(edge(&t, true, Top), ["X"]);
     log(&mut t, &mut p, &play(30));
     assert_my_marks_cleared(&t);

@@ -4,19 +4,20 @@ use hm_contract::deck_panel::{CardMetaVM, DrawOddsVM, DrawWithinVM, MetaNoteKind
 use hm_contract::match_views::WrTone;
 use hm_contract::opp_panel::{GravePoolKey, OppHandSource, OppHandTurnKind, OppHandTurnLabelVM};
 use hm_contract::types::{
-    ArenaPackageHintVM, AssembleComponentVM, BoardMinionVM, BoardVM, CardBuffVM, CardLiteVM,
-    CardVM, CloudArchetypeStat, CoinPlay, CreatedCardVM, DeckKnownCardVM, DeckKnownSource,
-    DeckPosition, DeckPositionNamed, DeckRecord, DeckRunes, DeckSource, DeckVM, DiscoverCardVM,
-    DiscoverVM, EffectKind, EffectVM, EffectsVM, GameVM, GraveCardVM, GraveKind, GravePoolBadgeVM,
-    GravePoolCardVM, GravePoolsVM, GraveVM, OppArchetypeVM, OppCardVM, OppGuessCardVM,
-    OppHandCardVM, OppHandOrigin, OppHistoryVM, OppSummonedVM, OppVM, PossibleCardVM, SecretCardVM,
-    SecretVM, SideboardGroupVM, TrackedMechanic, UnsupportedMode,
+    ArenaLegendaryBucketCardVM, ArenaLegendaryBucketVM, ArenaPackageHintVM, AssembleComponentVM,
+    BoardMinionVM, BoardVM, CardBuffVM, CardLiteVM, CardVM, CloudArchetypeStat, CoinPlay,
+    CreatedCardVM, DeckKnownCardVM, DeckKnownSource, DeckPosition, DeckPositionNamed, DeckRecord,
+    DeckRunes, DeckSource, DeckVM, DiscoverCardVM, DiscoverVM, EffectKind, EffectVM, EffectsVM,
+    GameVM, GraveCardVM, GraveKind, GravePoolBadgeVM, GravePoolCardVM, GravePoolsVM, GraveVM,
+    OppArchetypeVM, OppCardVM, OppGuessCardVM, OppHandCardVM, OppHandOrigin, OppHistoryVM,
+    OppSummonedVM, OppVM, PossibleCardVM, SecretCardVM, SecretVM, SideboardGroupVM,
+    TrackedMechanic, UnsupportedMode,
 };
 
 use super::ui_text;
 
 pub(super) fn deck() -> DeckVM {
-    let mut deck = DeckVM {
+    DeckVM {
         name: "奥秘法".into(),
         source: DeckSource::Auto,
         code: Some("AAECAf0E".into()),
@@ -36,6 +37,8 @@ pub(super) fn deck() -> DeckVM {
             acquired: Some(true),
             forged: Some(false),
             temporary: Some(false),
+            immolate_turns: Some(2),
+            stat_change: Some([1, 2]),
         }]),
         cards: vec![CardVM {
             card_id: "CS2_029".into(),
@@ -56,12 +59,14 @@ pub(super) fn deck() -> DeckVM {
             hidden: Some(true),
             depleted: Some(true),
             condition_met: Some(ui_text("status.health.errors")),
+            dredged: Some(true),
         }],
         created_cards: vec![CreatedCardVM {
             card_id: "CS2_032".into(),
             name: "暴风雪".into(),
             cost: 6,
             count: 1,
+            casts_when_drawn: Some(true),
         }],
         unknown_count: 1,
         sideboards: vec![SideboardGroupVM {
@@ -86,6 +91,7 @@ pub(super) fn deck() -> DeckVM {
                 hidden: Some(true),
                 depleted: Some(true),
                 condition_met: Some(ui_text("status.health.errors")),
+                dredged: Some(true),
             }],
         }],
         mulligan_hand: Some(vec![card_lite()]),
@@ -117,7 +123,6 @@ pub(super) fn deck() -> DeckVM {
             name_text: Some(ui_text("overlay.oppHandUnknownSpell")),
             position_text: Some(ui_text("status.health.errors")),
         }],
-        other_known: None,
         bottom_known: vec![DeckKnownCardVM {
             entity_id: Some(82),
             card_id: "EX1_050".into(),
@@ -144,12 +149,7 @@ pub(super) fn deck() -> DeckVM {
             cloud_unsliced: Some(ui_text("status.health.errors")),
         }),
         lib_deck_id: Some("18f0a1b2c3d000000000001".into()),
-    };
-    let mut other = deck.top_known[0].clone();
-    other.entity_id = Some(83);
-    other.position = Some(DeckPosition::Index(5));
-    deck.other_known = Some(vec![other]);
-    deck
+    }
 }
 
 pub(super) fn opp() -> OppVM {
@@ -165,6 +165,9 @@ pub(super) fn opp() -> OppVM {
             count: 2,
             premium: Some(3),
             rarity: Some("FREE".into()),
+            tag: Some(hm_contract::deck_panel::MyOtherTag::Transformed),
+            into_name: Some("绵羊".into()),
+            into_card_id: Some("CS2_tk1".into()),
         }],
         summoned: vec![OppSummonedVM {
             card_id: "CS2_boar".into(),
@@ -179,6 +182,15 @@ pub(super) fn opp() -> OppVM {
                 card_id: "CS2_boar".into(),
                 name: "野猪".into(),
                 cost: 1,
+                card_type: Some("MINION".into()),
+                rarity: Some("FREE".into()),
+                attack: Some(1),
+                health: Some(1),
+                mechanics: Some(vec!["CHARGE".into()]),
+                generation_cost: Some(0),
+                generation_discount: Some(1),
+                generation_stat_bonus: Some([1, 1]),
+                finale_bonus: Some([2, 1]),
             }]),
             gift: Some(true),
             markers: Some(vec![TrackedMechanic::Taunt]),
@@ -206,8 +218,12 @@ pub(super) fn opp() -> OppVM {
             known_card_type: Some("SPELL".into()),
             known_rarity: Some("RARE".into()),
             icebelt_draw: Some(hm_contract::types::IcebeltDrawHint::PairContainsNonMinion),
+            scion_runes: Some(6),
+            cheese_summon_cost: Some(7),
             health_payment: Some(true),
             temporary: Some(true),
+            immolate_turns: Some(2),
+            stat_change: Some([2, 1]),
             pos: Some(2),
             card_id: Some("CS2_029".into()),
             name: Some("火球术".into()),
@@ -223,6 +239,15 @@ pub(super) fn opp() -> OppVM {
                 card_id: "CS2_029".into(),
                 name: "火球术".into(),
                 cost: 4,
+                card_type: Some("SPELL".into()),
+                rarity: Some("FREE".into()),
+                attack: Some(1),
+                health: Some(1),
+                mechanics: Some(vec!["TAUNT".into()]),
+                generation_cost: Some(2),
+                generation_discount: Some(1),
+                generation_stat_bonus: Some([1, 2]),
+                finale_bonus: Some([2, 2]),
             }]),
             gift: Some(true),
             markers: Some(vec![TrackedMechanic::Secret, TrackedMechanic::Combo]),
@@ -246,6 +271,11 @@ pub(super) fn opp() -> OppVM {
             prepared: Some(true),
             prepare_discount: Some(2),
             cost_delta: Some(-3),
+            hidden_name_key: Some("overlay.poisonousHandMinion".into()),
+            creator_transformed: Some(true),
+            cost_kind: Some(hm_contract::types::OppHandCostKind::PreTransform),
+            dredged: Some(true),
+            sequence_info: Some("#1".into()),
             source_kind: OppHandSource::Drawn,
             known: Some(true),
             aged: Some(true),
@@ -274,6 +304,7 @@ pub(super) fn opp() -> OppVM {
             hidden: Some(true),
             depleted: Some(true),
             condition_met: Some(ui_text("status.health.errors")),
+            dredged: Some(true),
         }],
         deck_imported: true,
         deck_model_reliable: false,
@@ -324,7 +355,6 @@ pub(super) fn opp() -> OppVM {
                 generation_cost: Some(3),
                 generation_discount: Some(1),
                 generation_stat_bonus: Some([1, 2]),
-                unconfirmed_self_candidate: Some(true),
                 finale_bonus: Some([2, 1]),
                 card_id: "EX1_050".into(),
                 name: "狡诈的盗贼".into(),
@@ -335,6 +365,8 @@ pub(super) fn opp() -> OppVM {
                 health: Some(4),
                 mechanics: Some(vec!["TAUNT".into(), "DEATHRATTLE".into()]),
                 pos: Some(2),
+                copies: Some(2),
+                odds_bp: Some(3333),
             },
             played: vec![card_lite()],
             rest: vec![CardLiteVM {
@@ -342,7 +374,6 @@ pub(super) fn opp() -> OppVM {
                 generation_cost: Some(3),
                 generation_discount: Some(1),
                 generation_stat_bonus: Some([1, 2]),
-                unconfirmed_self_candidate: Some(true),
                 finale_bonus: Some([2, 1]),
                 card_id: "CS2_032".into(),
                 name: "暴风雪".into(),
@@ -353,7 +384,30 @@ pub(super) fn opp() -> OppVM {
                 health: Some(4),
                 mechanics: Some(vec!["TAUNT".into(), "DEATHRATTLE".into()]),
                 pos: Some(2),
+                copies: Some(2),
+                odds_bp: Some(3333),
             }],
+        }]),
+        arena_legendary_buckets: Some(vec![ArenaLegendaryBucketVM {
+            id: "BE_784|BE_044,BE_327,BE_784,BE_861".into(),
+            legendary_card_id: "BE_784".into(),
+            legendary_name: "亚煞极".into(),
+            cards: vec![
+                ArenaLegendaryBucketCardVM {
+                    card_id: "BE_784".into(),
+                    name: "亚煞极".into(),
+                    cost: 10,
+                    rarity: Some("LEGENDARY".into()),
+                    known_not_in_deck: true,
+                },
+                ArenaLegendaryBucketCardVM {
+                    card_id: "BE_044".into(),
+                    name: "配牌示例".into(),
+                    cost: 3,
+                    rarity: Some("RARE".into()),
+                    known_not_in_deck: false,
+                },
+            ],
         }]),
         odds_column: Some(true),
     }
@@ -420,7 +474,6 @@ pub(super) fn secrets() -> SecretVM {
             generation_cost: Some(3),
             generation_discount: Some(1),
             generation_stat_bonus: Some([1, 2]),
-            unconfirmed_self_candidate: Some(true),
             finale_bonus: Some([2, 1]),
             card_id: "EX1_287".into(),
             name: "法术反制".into(),
@@ -431,6 +484,8 @@ pub(super) fn secrets() -> SecretVM {
             health: Some(4),
             mechanics: Some(vec!["TAUNT".into(), "DEATHRATTLE".into()]),
             pos: Some(2),
+            copies: Some(2),
+            odds_bp: Some(3333),
         }]),
         possible_count: Some(1),
     }
@@ -648,6 +703,7 @@ pub(super) fn effects() -> EffectsVM {
             uses: Some(2),
             atk_durability: Some(ui_text("status.health.errors")),
             done: Some(true),
+            danger: Some(true),
             keywords: Some(vec![ui_text("overlay.oppHandAged")]),
         }],
         opp: vec![
@@ -668,6 +724,7 @@ pub(super) fn effects() -> EffectsVM {
                 uses: None,
                 atk_durability: None,
                 done: None,
+                danger: None,
                 keywords: None,
             },
             EffectVM {
@@ -687,6 +744,7 @@ pub(super) fn effects() -> EffectsVM {
                 uses: Some(1),
                 atk_durability: Some(ui_text("status.health.errors")),
                 done: Some(true),
+                danger: Some(false),
                 keywords: Some(vec![ui_text("overlay.oppHandAged")]),
             },
         ],
@@ -720,6 +778,8 @@ pub(super) fn discover() -> DiscoverVM {
             arena_discover_sample_patch: Some(32),
             arena_drawn_delta: Some(1.5),
             arena_drawn_global: Some(true),
+            condition_ready: Some(ui_text("status.health.errors")),
+            wr_delta: Some(1.5),
         }],
     }
 }
@@ -730,7 +790,6 @@ fn card_lite() -> CardLiteVM {
         generation_cost: Some(1),
         generation_discount: Some(2),
         generation_stat_bonus: Some([1, 2]),
-        unconfirmed_self_candidate: Some(true),
         finale_bonus: Some([2, 1]),
         card_id: "CS2_029".into(),
         name: "火球术".into(),
@@ -741,6 +800,8 @@ fn card_lite() -> CardLiteVM {
         health: Some(4),
         mechanics: Some(vec!["TAUNT".into(), "DEATHRATTLE".into()]),
         pos: Some(2),
+        copies: Some(2),
+        odds_bp: Some(3333),
     }
 }
 

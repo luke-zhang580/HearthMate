@@ -356,8 +356,7 @@ fn sphere_moves_only_the_linked_deck_copy_after_the_choice() {
     log(
         &mut tracker,
         &mut parser,
-        "~30 A\n~31 A\n~32 B\n~34 A\n@30 ZONE_POSITION=1\n@31 ZONE_POSITION=2\n\
-         @32 ZONE_POSITION=3\n@34 ZONE_POSITION=1\n\
+        "~30 A\n:ZONE_POSITION=1\n~31 A\n:ZONE_POSITION=2\n~32 B\n:ZONE_POSITION=3\n~34 A\n:ZONE_POSITION=1\n\
          >TRIGGER 42 0 TRIGGER_VISUAL\n+51 \n:p=2\n:z=SETASIDE\n+52 \n:p=2\n:z=SETASIDE\n.",
     );
     let edge = |t: &Tracker, named| {
@@ -403,7 +402,7 @@ fn lavagorger_dredge_records_the_original_deck_entity_and_its_cost() {
             t,
             p,
             "+85 HERO_01ag\n:p=2\n:t=H\n:z=PLAY\n:ARMOR=2\n@3 HERO_ENTITY=85\n\
-             ~31 A\n:p=2\n:z=DECK\n@31 ZONE_POSITION=1\n\
+             ~31 A\n:p=2\n:z=DECK\n:ZONE_POSITION=1\n\
              >PLAY 43 0\n@43 z=PLAY\n>POWER 43 0\n+71 \n:p=2\n:z=SETASIDE\n+72 \n:p=2\n:z=SETASIDE",
         );
         let mut events = Vec::new();
@@ -499,12 +498,14 @@ fn lavagorger_dredge_records_the_original_deck_entity_and_its_cost() {
             }
             log(&mut t, &mut p, "@30 z=HAND");
             let rows = t.opp_vm().deck_known;
+            // R17.2-01：对手匿名探底（face == ""）在 2 张牌库中无法公开证明原牌顶 31 未被探底，
+            // 抽走匿名探底牌后 31 仅保留身份、不恢复 Top 占位（零泄漏）；公开揭示选项仍恢复 Top。
+            let expected_pos =
+                (!face.is_empty()).then_some(DeckPosition::Named(DeckPositionNamed::Top));
             assert!(
-                rows.iter().any(|row| {
-                    row.entity_id == Some(31)
-                        && row.position == Some(DeckPosition::Named(DeckPositionNamed::Top))
-                }),
-                "{name}"
+                rows.iter()
+                    .any(|row| row.entity_id == Some(31) && row.position == expected_pos),
+                "{name}: {rows:?}"
             );
             assert!(rows.iter().all(|row| row.entity_id != Some(30)), "{name}");
         }
@@ -527,6 +528,7 @@ fn deck_order_shuffle_is_scoped_to_player_and_plain_reveal_has_no_edge() {
                 card_id: format!("X{pid}"),
                 edge: Bottom,
                 observed_cost: None,
+                dredged: false,
             }],
         );
     }
@@ -551,8 +553,10 @@ fn deck_order_shuffle_is_scoped_to_player_and_plain_reveal_has_no_edge() {
 
 fn entity_tag(entity_id: i64, controller: i64, card_id: &str, tag: &str, value: i64) -> PowerEvent {
     PowerEvent::EntityTag {
+        pending_one_mana_cancelled: false,
         pending_two_mana_cancelled: false,
         cached_cost: false,
+        whispers_cost_blocks: Vec::new(),
         entity_id,
         controller,
         card_id: card_id.into(),
@@ -849,8 +853,10 @@ fn tag_in(
     value: i64,
 ) -> PowerEvent {
     PowerEvent::EntityTag {
+        pending_one_mana_cancelled: false,
         pending_two_mana_cancelled: false,
         cached_cost: false,
+        whispers_cost_blocks: Vec::new(),
         entity_id,
         controller,
         card_id: card_id.into(),
@@ -1488,7 +1494,7 @@ fn kiljaeden_portal_replaces_only_its_deck_and_keeps_unseen_demons_hidden() {
         assert_eq!(counters.opp_kiljaeden, (!mine).then_some(2));
         let deck = t.deck_vm().unwrap();
         assert!(deck.created_cards.is_empty());
-        assert!(deck.other_known.is_none());
+        assert!(t.cs.history.deck_known.mine.is_empty());
         assert!(t.opp_vm().deck_known.is_empty());
         if mine {
             assert_eq!(deck.unknown_count, 2);
@@ -1516,10 +1522,10 @@ fn kiljaeden_portal_replaces_only_its_deck_and_keeps_unseen_demons_hidden() {
             let drawn = hand.iter().find(|card| card.entity_id == 91).unwrap();
             assert!(drawn.card_id.is_none());
             assert_eq!(drawn.origin, OppHandOrigin::Drawn);
-            assert_eq!(drawn.creator_card_id.as_deref(), Some("GDB_145e"));
+            assert_eq!(drawn.creator_card_id.as_deref(), Some("GDB_145"));
             assert_eq!(drawn.live_creator_pool, Some(true));
             let related = t.card_related_context(
-                "GDB_145e",
+                drawn.creator_card_id.as_deref().unwrap(),
                 Some(&hm_contract::types::CardQueryContext {
                     side: MatchSide::Opp,
                     entity_id: Some(91),
@@ -2009,8 +2015,10 @@ fn neutral_only_transform_keeps_a_fully_accounted_class_deck_reliable() {
                 let (mut t, mut p) = begun(t, &deal.join(" "));
                 if player == 2 {
                     t.import_opponent_deck(&code).expect("import opponent deck");
+                    log(&mut t, &mut p, &format!("~10 {source}\n:p=2\n:z=HAND"));
+                } else {
+                    log(&mut t, &mut p, "@10 z=HAND");
                 }
-                log(&mut t, &mut p, "@10 z=HAND");
                 let deck_reliable = |t: &Tracker| {
                     if player == 1 {
                         t.deck_vm().expect("local deck").model_tainted.is_none()
@@ -2131,8 +2139,15 @@ fn unbound_original_and_generated_copies_have_separate_deck_evidence() {
     assert_eq!(t.cs.created.get("A"), Some(&1));
     log(&mut t, &mut p, "@20 z=DECK");
     let view = t.deck_vm().unwrap();
-    let known = view.other_known.unwrap();
-    assert_eq!(known.iter().filter(|c| c.card_id == "A").count(), 2);
+    assert_eq!(
+        t.cs.history
+            .deck_known
+            .mine
+            .values()
+            .filter(|c| c.card_id == "A")
+            .count(),
+        2
+    );
     assert_eq!(view.unknown_count, 1);
     assert_eq!(t.cs.created.get("A"), Some(&1));
     log(&mut t, &mut p, "@40 z=HAND");
@@ -2312,7 +2327,7 @@ fn b2_13_original_deck_card_is_not_counted() {
     );
     log(&mut t, &mut p, "@40 z=DECK");
     assert!(t.cs.history.deck_known.mine.contains_key(&40));
-    let evs = scenario::lines(&mut p, "@40 CONTROLLER=2");
+    let evs = scenario::lines(&mut p, "~40 A\n:p=2\n:z=DECK\n@1 STEP=MAIN_ACTION");
     assert_eq!(
         evs.iter()
             .filter(|e| matches!(e, PowerEvent::ControlChange { zone, .. } if zone == "DECK"))
@@ -2323,7 +2338,7 @@ fn b2_13_original_deck_card_is_not_counted() {
     feed(&mut t, &evs);
     assert!(!t.cs.history.deck_known.mine.contains_key(&40));
     assert!(t.cs.history.deck_known.opp.contains_key(&40));
-    log(&mut t, &mut p, "@40 CONTROLLER=1");
+    log(&mut t, &mut p, "~40 A\n:p=1\n:z=DECK\n@1 STEP=MAIN_ACTION");
     assert!(!t.cs.history.deck_known.opp.contains_key(&40));
     assert!(t.cs.history.deck_known.mine.contains_key(&40));
     assert_eq!(

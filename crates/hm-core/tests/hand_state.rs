@@ -113,8 +113,10 @@ fn create_with_maker(p: &mut PowerLogParser, t: &mut Tracker, entity_id: i64, ca
 
 fn tag(entity_id: i64, card_id: &str, tag: &str, value: i64) -> PowerEvent {
     PowerEvent::EntityTag {
+        pending_one_mana_cancelled: false,
         pending_two_mana_cancelled: false,
         cached_cost: false,
+        whispers_cost_blocks: Vec::new(),
         entity_id,
         controller: 1,
         card_id: card_id.into(),
@@ -264,7 +266,11 @@ fn cards_stolen_from_the_opponent_keep_identity_until_played() {
     log(&mut p, &mut t, "@41 z=HAND");
     assert_eq!(t.opp_vm().hand.len(), 1, "换控前它在对手手里");
 
-    log(&mut p, &mut t, "@41 CONTROLLER=1");
+    log(
+        &mut p,
+        &mut t,
+        "~41 OPPX\n:p=1\n:t=M\n:z=HAND\n@1 STEP=MAIN_ACTION",
+    );
     assert_eq!(t.cs.my_hand.get(&41).map(String::as_str), Some("OPPX"));
     assert!(t.opp_vm().hand.is_empty(), "对手手里那张已经走了");
 
@@ -299,7 +305,7 @@ fn parsed_hand_swap_keeps_each_side_after_reconnect_then_removes_departed_cards(
     t.feed_power_events(&ranked_header(&mut p), false, true);
     t.on_scene(Some("GAMEPLAY".into()));
     log(&mut p, &mut t, &(dealt("41:OPPX:2:DECK 51:A1:1:DECK")
-        + "@1 STEP=MAIN_READY\n@1 TURN=3\n@2 CURRENT_PLAYER=1\n@41 z=HAND\n@51 z=HAND\n@41 CONTROLLER=1\n@51 CONTROLLER=2"));
+        + "@1 STEP=MAIN_READY\n@1 TURN=3\n@2 CURRENT_PLAYER=1\n@41 z=HAND\n@51 z=HAND\n~41 OPPX\n:p=1\n:t=M\n:z=HAND\n@51 CONTROLLER=2"));
     assert_eq!(t.cs.my_hand.get(&41).map(String::as_str), Some("OPPX"));
     assert_eq!(t.opp_vm().hand[0].entity_id, 51);
     assert_eq!(t.opp_vm().hand[0].stolen, Some(true));

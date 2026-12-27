@@ -298,6 +298,9 @@ fn secrets_triggered_badges(t: &Tracker, vis: CounterVis) -> (Option<String>, Op
         turn: 3,
         unknown: &[],
         unreachable: &[],
+        my_starship_pool: t.has_starship_pool(true),
+        opp_starship_pool: t.has_starship_pool(false),
+        extra: None,
     });
     let text = |side: CounterSide| {
         badges

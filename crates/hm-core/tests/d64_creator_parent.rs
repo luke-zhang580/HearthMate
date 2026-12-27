@@ -836,12 +836,12 @@ fn espionage_excludes_its_own_face_from_candidates_and_preserves_published_resul
         "@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n\
          +70 WORK_004\n:p=2\n:t=S\n:z=HAND\n>PLAY 70 0\n@70 z=PLAY\n>POWER 70 0\n\
          +80 CS2_029\n:p=2\n:t=S\n:z=DECK\n:CREATOR=70\n:DISPLAYED_CREATOR=70\n\
-         @80 COST=1\n@80 z=HAND\n\
+         @80 COST=1\n~80 CS2_029\n:p=2\n:t=S\n:z=HAND\n\
          +81 WORK_004\n:p=2\n:t=S\n:z=DECK\n:CREATOR=70\n:DISPLAYED_CREATOR=70\n\
-         @81 COST=1\n.\n@70 z=GRAVEYARD\n.\n@81 z=HAND\n@1 STEP=MAIN_ACTION",
+         @81 COST=1\n.\n@70 z=GRAVEYARD\n.\n~81 WORK_004\n:p=2\n:t=S\n:z=HAND\n@1 STEP=MAIN_ACTION",
         usize::MAX,
     );
-    // Explicit log evidence survives even when the modeled collection pool excludes that face.
+    // 即使建模收藏池排除了该卡面，明确的日志证据依然保留。
     let details = t.opponent_row_details("WORK_004", Some(&scenario::ctx(MatchSide::Opp, None)));
     assert_eq!(
         details
@@ -1153,7 +1153,7 @@ fn arch_villain_rafaam_replaces_existing_hand_and_deck_slots_for_both_printings(
         assert_eq!(get(83).card_id.as_deref(), Some("CS2_053"));
         assert_eq!(get(83).known_rarity, None);
         assert!(!t.cs.history.deck_known.opp.contains_key(&20));
-        assert!(t.cs.history.opp_deck_generated.contains(&20));
+        assert!(t.cs.history.opp_hidden_transformed.contains(&20));
         assert_eq!(t.cs.my_hand.get(&82).map(String::as_str), Some("CS2_053"));
         scenario::power(
             &mut p,
@@ -1574,7 +1574,7 @@ fn prince_malchezaar_keeps_opening_additions_distinct_from_the_starting_deck() {
          +90\n:p=2\n:DISPLAYED_CREATOR=81\n:z=DECK\n+91\n:p=2\n:CREATOR=80\n:z=DECK\n\
          +92\n:p=2\n:CREATOR=79\n:DISPLAYED_CREATOR=81\n:z=DECK\n.\n\
          @1 STEP=MAIN_READY\n@1 TURN=3\n@3 CURRENT_PLAYER=1\n@1 STEP=MAIN_ACTION\n\
-         @20 z=HAND\n>PLAY 20 0\n@20 z=PLAY\n.\n@90 z=HAND\n@92 z=HAND\n@1 STEP=MAIN_ACTION",
+         @20 z=HAND\n>PLAY 20 0\n~20 SYNTH_ORIGINAL\n:t=M\n:p=2\n:z=PLAY\n.\n@90 z=HAND\n@92 z=HAND\n@1 STEP=MAIN_ACTION",
         usize::MAX,
     );
     let source_for = |t: &Tracker, entity| {
@@ -1633,7 +1633,7 @@ fn faelin_attributes_only_colossals_from_the_confirmed_deck_entry() {
          +90\n:p=2\n:z=SETASIDE\n@90 DISPLAYED_CREATOR=80\n@90 z=DECK\n\
          +91\n:p=2\n:CREATOR=79\n:z=DECK\n@91 DISPLAYED_CREATOR=80\n\
          +92 PLAIN_SRC\n:t=M\n:p=2\n:CREATOR=80\n:z=DECK\n@92 DISPLAYED_CREATOR=80\n\
-         .\n.\n@90 z=HAND\n@91 z=HAND\n@92 z=HAND\n@20 z=HAND\n@1 STEP=MAIN_ACTION",
+         .\n.\n@90 z=HAND\n@91 z=HAND\n~92 PLAIN_SRC\n:t=M\n:p=2\n:z=HAND\n@20 z=HAND\n@1 STEP=MAIN_ACTION",
         usize::MAX,
     );
     let details = |t: &Tracker, entity| {
@@ -1879,7 +1879,7 @@ fn soloist_history_requires_its_own_discovery_or_secret_cast() {
     );
     assert!(row(&t).dynamic.is_none());
 
-    // A later play of the same physical minion opens a choice before any product is visible.
+    // 同一物理随从的后续打出在任何产物可见前先打开了一次选择。
     run(
         &mut p,
         &mut t,
@@ -1898,7 +1898,7 @@ fn soloist_history_requires_its_own_discovery_or_secret_cast() {
     assert!(offered(&t));
     assert!(row(&t).played_reveals.is_empty());
 
-    // No choice lines for the third play. An anonymous Secret enters during its own POWER.
+    // 第三次打出没有选择日志行，一枚匿名奥秘在自身 `POWER` 期间直接入场。
     run(
         &mut p,
         &mut t,
@@ -2449,7 +2449,7 @@ fn announce_darkness_prices_candidates_and_only_confirmed_products() {
         "+80 VAC_941\n:t=S\n:p=2\n:z=HAND\n>PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n\
          +90\n:p=2\n:t=M\n:CREATOR=80\n:z=HAND\n@90 DISPLAYED_CREATOR=80\n\
          +91 AV_308\n:p=2\n:t=M\n:CREATOR=80\n:z=HAND\n@91 DISPLAYED_CREATOR=80\n.\n.\n\
-         ~20 AV_308\n@20 z=HAND\n@1 STEP=MAIN_ACTION",
+         ~20 AV_308\n:p=2\n:t=M\n:z=HAND\n@1 STEP=MAIN_ACTION",
         1,
     );
     let opp_query = scenario::ctx(MatchSide::Opp, None);
@@ -2565,6 +2565,62 @@ fn aya_coin_variant_requires_a_public_reveal_from_the_same_resolution() {
     assert_eq!(hand_card(&tracker, 104).coin, Some(true));
     assert_eq!(id_in_hand(&tracker, 102).as_deref(), Some("JAIL_504t"));
     assert_eq!(id_in_hand(&tracker, 106).as_deref(), Some("JAIL_504t"));
+}
+
+#[test]
+fn bewitch_uses_the_shaman_spell_pool_for_a_confirmed_hero_power_creator() {
+    let mut db = cards();
+    db.extend([
+        CardData {
+            collectible: false,
+            ..card("GIL_504h", 47_631, "蛊惑", "HERO_POWER", 0)
+        },
+        CardData {
+            card_class: Some("SHAMAN".into()),
+            ..card("SHAMAN_SPELL", 9016, "萨满法术", "SPELL", 2)
+        },
+        CardData {
+            card_class: Some("SHAMAN".into()),
+            ..card("SHAMAN_MINION", 9017, "萨满随从", "MINION", 2)
+        },
+        CardData {
+            card_class: Some("PRIEST".into()),
+            ..card("PRIEST_SPELL", 9018, "牧师法术", "SPELL", 2)
+        },
+    ]);
+    let (mut tracker, mut parser) = start_with_cards(rules(), db);
+    tracker.on_power(&hm_core::events::PowerEvent::GameMeta {
+        build_number: Some(258_741),
+        game_type: Some("GT_RANKED".into()),
+        format_type: Some("FT_WILD".into()),
+        scenario_id: None,
+    });
+
+    scenario::power(
+        &mut parser,
+        &mut tracker,
+        "+80 GIL_504h\n:p=2\n:CARDTYPE=HERO_POWER\n:z=PLAY\n\
+         >TRIGGER 80 0\n+90\n:p=2\n:z=HAND\n:CREATOR=80\n\
+         +91\n:p=2\n:z=HAND\n.\n@1 STEP=MAIN_ACTION",
+        usize::MAX,
+    );
+
+    assert_eq!(
+        pool_ids(&tracker, "GIL_504h"),
+        Some(vec!["SHAMAN_SPELL".into()])
+    );
+    let hidden = hand_card(&tracker, 90);
+    assert!(hidden.card_id.is_none());
+    assert_eq!(hidden.creator_card_id.as_deref(), Some("GIL_504h"));
+    assert_eq!(hidden.live_creator_pool, Some(true));
+    let query = scenario::ctx(MatchSide::Opp, Some(90));
+    let related = tracker
+        .card_related_context("GIL_504h", Some(&query))
+        .dynamic
+        .expect("已确认直接创建的蛊惑暗牌应有候选");
+    assert_eq!(related.cards.len(), 1);
+    assert_eq!(related.cards[0].card_id, "SHAMAN_SPELL");
+    assert_ne!(hand_card(&tracker, 91).live_creator_pool, Some(true));
 }
 
 #[test]
@@ -3082,6 +3138,60 @@ fn primus_hand_candidates_follow_the_ability_that_created_each_slot() {
 }
 
 #[test]
+fn cheese_tracks_summon_cost_separately_from_the_held_spell_cost() {
+    let mut db = cards();
+    db.extend([
+        card("VAC_955", 108346, "戈贡佐姆", "MINION", 3),
+        card("VAC_955t", 109395, "美味奶酪", "SPELL", 2),
+    ]);
+    let (mut t, mut p) = start_with_cards(rules(), db);
+    let feed =
+        |p: &mut PowerLogParser, t: &mut Tracker, s: &str| scenario::power(p, t, s, usize::MAX);
+    t.on_power(&hm_core::events::PowerEvent::GameMeta {
+        build_number: Some(260_747),
+        game_type: Some("GT_RANKED".into()),
+        format_type: Some("FT_STANDARD".into()),
+        scenario_id: None,
+    });
+    let cheese = |t: &Tracker| {
+        t.opp_vm()
+            .hand
+            .into_iter()
+            .find(|c| c.entity_id == 90)
+            .unwrap()
+    };
+    // Public battlecry evidence survives HIDE_ENTITY even when the later
+    // trigger omits both the source face and the explicit FX source.
+    feed(
+        &mut p,
+        &mut t,
+        "@1 TURN=4\n@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n\
+        +80 VAC_955\n:p=2\n:t=M\n:z=HAND\n>PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n\
+        +90\n:z=HAND\n:p=2\n:ZONE_POSITION=9\n\
+        @90 DISPLAYED_CREATOR=80\nSHOW_ENTITY - Updating Entity=90 CardID=VAC_955t\n\
+        :p=2\n:t=S\n:COST=2\n:TAG_SCRIPT_DATA_NUM_1=1\n:z=HAND\n:ZONE_POSITION=9\n\
+        :CREATOR=80\n:DISPLAYED_CREATOR=80\n:REVEALED=1\n\
+        HIDE_ENTITY - Entity=90 tag=ZONE value=HAND\n@90 REVEALED=0\n.\n.",
+    );
+    assert_eq!(cheese(&t).cheese_summon_cost, Some(1));
+    let upgrade = ">TRIGGER 90 0\nSUB_SPELL_START - SpellPrefabGUID=VACFX_Gorgonzormu_Hand_Buff_Super:abc Source=0 TargetCount=1\nTargets[0] = [entityName=Card id=90 zone=HAND zonePos=1 cardId= player=2]\nSUB_SPELL_END\n.";
+    feed(&mut p, &mut t, &upgrade.replace("id=90", "id=91"));
+    feed(&mut p, &mut t, &upgrade.replace("Source=0", "Source=91"));
+    assert_eq!(cheese(&t).cheese_summon_cost, Some(1));
+    feed(&mut p, &mut t, &format!("{upgrade}\n{upgrade}"));
+    assert_eq!(cheese(&t).cheese_summon_cost, Some(2));
+    feed(&mut p, &mut t, "@90 TAG_SCRIPT_DATA_NUM_1=7");
+    assert_eq!(cheese(&t).cheese_summon_cost, Some(7));
+    assert_eq!(cheese(&t).cost, Some(2));
+    feed(
+        &mut p,
+        &mut t,
+        "!90 VAC_955\n:t=M\n:p=2\n:z=HAND\n@1 STEP=MAIN_ACTION",
+    );
+    assert_eq!(cheese(&t).cheese_summon_cost, None);
+}
+
+#[test]
 fn scion_replayed_from_hand_keeps_runes_and_reveals_with_each_pick() {
     let mut db = cards();
     let mut source = card("BE_298", 171000, "洞见之子", "MINION", 3);
@@ -3103,6 +3213,12 @@ fn scion_replayed_from_hand_keeps_runes_and_reveals_with_each_pick() {
     let (mut t, mut p) = start_with_cards(rules(), db);
     let feed =
         |p: &mut PowerLogParser, t: &mut Tracker, s: &str| scenario::power(p, t, s, usize::MAX);
+    t.on_power(&hm_core::events::PowerEvent::GameMeta {
+        build_number: Some(260_747),
+        game_type: Some("GT_RANKED".into()),
+        format_type: Some("FT_STANDARD".into()),
+        scenario_id: None,
+    });
     let keyword = |rune: &str| {
         format!(
             "SUB_SPELL_START - SpellPrefabGUID={rune}:abc Source=80 TargetCount=1\n\
@@ -3131,6 +3247,7 @@ fn scion_replayed_from_hand_keeps_runes_and_reveals_with_each_pick() {
         ),
     );
     assert_eq!(ids(&t), ["FROST"]);
+    assert_eq!(hand_card(&t, 90).scion_runes, Some(2));
     feed(
         &mut p,
         &mut t,
@@ -3140,6 +3257,8 @@ fn scion_replayed_from_hand_keeps_runes_and_reveals_with_each_pick() {
         ),
     );
     assert_eq!(ids(&t), ["DUAL"]);
+    assert_eq!(hand_card(&t, 90).scion_runes, Some(2));
+    assert_eq!(hand_card(&t, 91).scion_runes, Some(6));
     feed(
         &mut p,
         &mut t,
@@ -3544,8 +3663,10 @@ fn a_public_coin_tag_updates_only_its_slot_in_a_crowded_hand() {
         value,
         card_type: Some("SPELL".into()),
         zone: Some("HAND".into()),
+        pending_one_mana_cancelled: false,
         pending_two_mana_cancelled: false,
         cached_cost: false,
+        whispers_cost_blocks: Vec::new(),
     };
     assert_eq!(hand_card(&t, 94).card_id, None);
     t.on_power(&tag(1));
@@ -4054,7 +4175,7 @@ fn highfather_discover_uses_only_the_cost_of_its_own_verified_heal() {
         .iter()
         .any(|c| c.card_id == "ETC_087"));
 
-    // A modifier may change how much was attempted while the actual heal remains two.
+    // 修饰效果可能改变尝试治疗量，而实际生效的治疗量仍为 2 点。
     scenario::power(
         &mut p,
         &mut t,
@@ -4376,7 +4497,10 @@ fn deck_transform_forgets_old_faces_and_links_only_the_public_replacement() {
     let mut db = cards();
     db.push(card("DRG_062", 55407, "龙眠净化者", "MINION", 2));
     db.push(card("CS2_189", 389, "精灵弓箭手", "MINION", 1));
-    db.push(card("EX1_128", 990, "隐藏", "SPELL", 1));
+    db.push(CardData {
+        card_class: Some("ROGUE".into()),
+        ..card("EX1_128", 990, "隐藏", "SPELL", 1)
+    });
     let (mut t, mut p) = start_with_cards(rules(), db);
     let feed =
         |p: &mut PowerLogParser, t: &mut Tracker, s: &str| scenario::power(p, t, s, usize::MAX);
@@ -4385,6 +4509,8 @@ fn deck_transform_forgets_old_faces_and_links_only_the_public_replacement() {
     feed(&mut p, &mut t, "~20 CS2_189\n:p=2\n:t=M\n:z=DECK");
     t.note_deck_known(20, 2, "CS2_189", DeckKnownSource::Reveal, None);
     t.note_deck_known(21, 2, "CS2_189", DeckKnownSource::Reveal, None);
+    // 职业牌（非中立）公开豁免 DRG_062 变形；另一张中立牌 21 必须随公开规则对称清除防 World A/B 暗抽泄密（R17.4-05）。
+    t.note_deck_known(22, 2, "EX1_128", DeckKnownSource::Reveal, None);
     feed(
         &mut p,
         &mut t,
@@ -4398,7 +4524,7 @@ fn deck_transform_forgets_old_faces_and_links_only_the_public_replacement() {
             .iter()
             .map(|c| c.entity_id)
             .collect::<Vec<_>>(),
-        [Some(21)]
+        [Some(22)]
     );
     feed(
         &mut p,
@@ -4664,7 +4790,7 @@ fn suspicious_pirate_guess_returns_to_the_original_play_after_equipping_the_weap
          +102 REV_000e\n:p=2\n:z=PLAY\n:CREATOR=31\n:ATTACHED=31\n.\n.",
         usize::MAX,
     );
-    // The older marker awards a copy. The newer marker's guess never enters hand.
+    // 较早的猜牌标记发出了奖励复制；较新标记的猜测从未进入手牌。
     for (marker, first, selected, won) in [(96, 110, 111, true), (102, 120, 121, false)] {
         let second = first + 1;
         let third = first + 2;
@@ -5055,4 +5181,113 @@ fn ritual_of_excess_marks_only_its_completed_deck_draws_with_the_cost_delta() {
         assert_eq!(row.cost_delta, None, "entity {entity}");
         assert_eq!(row.drawer_card_id, None, "entity {entity}");
     }
+}
+
+/// 回归：对手手牌先由 CATA_200 产出硬币，随后被 JAIL_504 阿雅原地变形为莲花币时，
+/// 必须清空残留的 `displayed_hand_creators` 与旧创建者 `CATA_200`，改归属到 `JAIL_504` 并消除错误硬币池。
+#[test]
+fn aya_coin_transform_clears_stale_cata200_creator_and_pool() {
+    let mut db = cards();
+    db.push(card("CATA_200", 123_200, "古神的眼线", "MINION", 2));
+    db.push(card("JAIL_504", 126_504, "阿雅·黑掌", "MINION", 5));
+    db.push(card("JAIL_504t", 126_505, "青玉币", "SPELL", 0));
+    db.push(card("JAIL_504t2", 126_506, "潜行币", "SPELL", 0));
+    db.push(card("JAIL_504t3", 126_507, "连击币", "SPELL", 0));
+    let (mut tracker, mut parser) = start_with_cards(rules(), db);
+    scenario::power(
+        &mut parser,
+        &mut tracker,
+        "+70 CATA_200\n:t=M\n:p=2\n:z=PLAY\n\
+         >TRIGGER 70 0\n+100\n:p=2\n:z=HAND\n:CREATOR=70\n:DISPLAYED_CREATOR=70\n.\n\
+         +80 JAIL_504\n:t=M\n:p=2\n:z=PLAY\n\
+         >POWER 80 0\n\
+         SUB_SPELL_START - SpellPrefabGUID=JAILFX_AyaLotusKingpin_CardInHand_Transform_Super:abc Source=0 TargetCount=1\n\
+         Targets[0] = [entityName=UNKNOWN ENTITY [cardType=INVALID] id=100 zone=HAND zonePos=1 cardId= player=2]\n\
+         SUB_SPELL_END\n.",
+        usize::MAX,
+    );
+    let slot = hand_card(&tracker, 100);
+    assert_eq!(slot.coin, Some(true));
+    assert_eq!(
+        slot.creator_card_id.as_deref(),
+        Some("JAIL_504"),
+        "变形后创建者应更新为阿雅而非残留 CATA_200"
+    );
+    assert_eq!(
+        slot.pool_anchor_id(),
+        Some("JAIL_504"),
+        "池锚点应切向 JAIL_504 而非 CATA_200"
+    );
+    assert!(
+        slot.possible_cards.is_none(),
+        "未揭晓阿雅硬币不应保留旧创建者的静态 possible_cards"
+    );
+}
+
+/// 回归：37.2 `TLC_461` 在 `PLAY -> POWER -> TRIGGER` 同源嵌套触发块里产出发现牌时，
+/// 仍应正常记录 `cost_bound_discover` 并按剩余法力费（4 费）锁定实时发现池。
+#[test]
+fn tlc_461_nested_trigger_inside_power_keeps_cost_bound_discover() {
+    let mut db = cards();
+    db.iter_mut()
+        .find(|c| c.id == "HERO_09")
+        .unwrap()
+        .card_class = Some("SHAMAN".into());
+    db.push(CardData {
+        card_class: Some("SHAMAN".into()),
+        ..card("TLC_461", 118_461, "拾荒清道夫", "MINION", 2)
+    });
+    db.push(CardData {
+        card_class: Some("SHAMAN".into()),
+        ..card("TWO_COST_CARD", 99_202, "二费随从", "MINION", 2)
+    });
+    db.push(CardData {
+        card_class: Some("SHAMAN".into()),
+        ..card("FOUR_COST_CARD", 99_404, "四费随从", "MINION", 4)
+    });
+    let (mut tracker, mut parser) = start_with_cards(rules(), db);
+    tracker.on_power(&hm_core::events::PowerEvent::GameMeta {
+        game_type: Some("GT_RANKED".into()),
+        format_type: Some("FT_STANDARD".into()),
+        build_number: Some(258_741),
+        scenario_id: None,
+    });
+    scenario::power(
+        &mut parser,
+        &mut tracker,
+        "@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n\
+         @3 RESOURCES=6\n@3 TEMP_RESOURCES=0\n@3 RESOURCES_USED=0\n\
+         @3 NUM_RESOURCES_SPENT_THIS_GAME=10\n\
+         +80 TLC_461\n:t=M\n:p=2\n:COST=2\n:z=HAND\n\
+         >PLAY 80 0\n@3 RESOURCES_USED=2\n@3 NUM_RESOURCES_SPENT_THIS_GAME=12\n@80 z=PLAY\n\
+         >POWER 80 0\n\
+         >TRIGGER 80 0\n\
+         +90\n:p=2\n:CREATOR=80\n:DISPLAYED_CREATOR=80\n:z=SETASIDE\n@90 z=HAND\n\
+         .\n.\n.",
+        1,
+    );
+    let card_90 = hand_card(&tracker, 90);
+    assert_eq!(card_90.creator_card_id.as_deref(), Some("TLC_461"));
+    assert_eq!(
+        card_90.live_creator_pool,
+        Some(true),
+        "TLC_461 在 POWER 内嵌同源 TRIGGER 产牌时应开启实时发现池"
+    );
+    let pool = tracker
+        .card_related_context("TLC_461", Some(&scenario::ctx(MatchSide::Opp, Some(90))))
+        .dynamic
+        .expect("应按剩余 4 费解析出发现候选池");
+    let pool_ids: Vec<&str> = pool.cards.iter().map(|c| c.card_id.as_str()).collect();
+    assert!(
+        pool_ids.contains(&"FOUR_COST_CARD") && !pool_ids.contains(&"TWO_COST_CARD"),
+        "应仅包含剩余 4 费候选：{pool_ids:?}"
+    );
+    assert!(
+        pool.cards.iter().all(|c| c.cost == 4),
+        "全部候选费用应等于剩余法力 4：{:?}",
+        pool.cards
+            .iter()
+            .map(|c| (&c.card_id, c.cost))
+            .collect::<Vec<_>>()
+    );
 }

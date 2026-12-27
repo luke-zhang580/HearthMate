@@ -86,8 +86,10 @@ fn enchant_enters(entity_id: i64, controller: i64, card_id: &str, creator_entity
 
 fn entity_tag(entity_id: i64, controller: i64, card_id: &str, tag: &str, value: i64) -> PowerEvent {
     PowerEvent::EntityTag {
+        pending_one_mana_cancelled: false,
         pending_two_mana_cancelled: false,
         cached_cost: false,
+        whispers_cost_blocks: Vec::new(),
         entity_id,
         controller,
         card_id: card_id.into(),

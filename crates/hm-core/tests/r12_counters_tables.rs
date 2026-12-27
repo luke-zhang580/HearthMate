@@ -116,6 +116,9 @@ fn badge(t: &Tracker, id: SpecialCounterId, side: CounterSide) -> Option<UiText>
         turn: t.game_vm().turn,
         unknown: &[],
         unreachable: &[],
+        my_starship_pool: t.has_starship_pool(true),
+        opp_starship_pool: t.has_starship_pool(false),
+        extra: Some(&t.extra_counters()),
     })
     .into_iter()
     .find(|b| b.id == id && b.side == side)
@@ -135,7 +138,10 @@ fn auto_display_tables_list_the_firestone_cards() {
             .collect()
     };
     assert_eq!(ids("HERO_POWER_COUNTER_CARDS"), ["EDR_477", "AT_120"]);
-    assert_eq!(ids("DIED_COUNTER_CARDS"), ["EDR_941", "EDR_430", "AV_265"]);
+    assert_eq!(
+        ids("DIED_COUNTER_CARDS"),
+        ["EDR_941", "EDR_430", "AV_265", "BE_565", "BT_427"]
+    );
 }
 
 /// 卡组里没有明根捕食花：英雄技能次数维持「用过才显」；有它：0 次也出徽章，用过后照常计数。对手侧不受我方卡组影响。

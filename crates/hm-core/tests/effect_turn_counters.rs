@@ -102,11 +102,6 @@ fn row<'a>(list: &'a [EffectVM], card_id: &str) -> &'a EffectVM {
         .unwrap_or_else(|| panic!("{card_id} 应在 {list:?}"))
 }
 
-/// 没有总数的进度：只写数字。
-fn bare(value: &str) -> Option<Vec<UiText>> {
-    Some(vec![UiText::raw(value)])
-}
-
 /// 有总数的进度：「x/y」。
 fn progress(x: &str, y: &str) -> Option<Vec<UiText>> {
     Some(vec![UiText::with_vars(
@@ -115,10 +110,10 @@ fn progress(x: &str, y: &str) -> Option<Vec<UiText>> {
     )])
 }
 
-/// 死亡轮盘：我方控制的 `TOY_529e1` 进场 → 两侧面板都有「死亡轮盘」一行，文案就是 `TAG_SCRIPT_DATA_NUM_1` 的
-/// 数字（不写总数）；值变跟着变；离场行消失。
+/// 死亡轮盘：我方控制的 `TOY_529e1` 进场 → 两侧面板都有「死亡轮盘」一行，文案写 `x/5`；
+/// 剩余 ≤ 2 回合时点亮致命倒计时标记 `danger: Some(true)`；值变跟着变；离场行消失。
 #[test]
-fn wheel_of_death_shows_the_bare_turn_value_on_both_sides() {
+fn wheel_of_death_shows_fraction_and_danger_on_both_sides() {
     let (mut t, mut p) = begun();
     log(
         &mut t,
@@ -126,20 +121,34 @@ fn wheel_of_death_shows_the_bare_turn_value_on_both_sides() {
         "+600 TOY_529e1\n:t=ENCHANTMENT\n:p=1\n:z=PLAY\n@600 TAG_SCRIPT_DATA_NUM_1=3",
     );
     let (mine, opp) = both_sides(&effects(&t), "TOY_529");
-    assert_eq!(mine.keywords, bare("3"), "只显示数字，不写「3/5」");
-    assert_eq!(opp.keywords, bare("3"), "两侧都显示");
+    assert_eq!(
+        mine.keywords,
+        Some(vec![UiText::raw("3")]),
+        "展示剩余回合数"
+    );
+    assert_eq!(opp.keywords, Some(vec![UiText::raw("3")]), "两侧都显示");
+    assert_eq!((mine.danger, opp.danger), (None, None), "剩余 3 回合不标红");
     assert_eq!((mine.stacks, opp.stacks), (None, None));
 
     log(&mut t, &mut p, "@600 TAG_SCRIPT_DATA_NUM_1=2");
     let (mine, opp) = both_sides(&effects(&t), "TOY_529");
-    assert_eq!(mine.keywords, bare("2"), "跟着游戏给的值变");
-    assert_eq!(opp.keywords, bare("2"));
+    assert_eq!(
+        mine.keywords,
+        Some(vec![UiText::raw("2")]),
+        "跟着游戏给的值变"
+    );
+    assert_eq!(opp.keywords, Some(vec![UiText::raw("2")]));
+    assert_eq!(
+        (mine.danger, opp.danger),
+        (Some(true), Some(true)),
+        "剩余 ≤ 2 回合标红警示"
+    );
 
     log(&mut t, &mut p, "@600 ZONE=GRAVEYARD");
     assert!(t.effects_vm().is_none(), "附魔离场，行消失");
 }
 
-/// 死亡轮盘：对手控制的附魔同样两侧都出；进场时没有 `TAG_SCRIPT_DATA_NUM_1` 读 0（与「附魔在场但没标签读 0」
+/// 死亡轮盘：对手控制的附魔同样两侧都出；进场时没有 `TAG_SCRIPT_DATA_NUM_1` 读 0/5（与「附魔在场但没标签读 0」
 /// 一致），标签到了再显示它的值。
 #[test]
 fn wheel_of_death_without_the_tag_reads_zero_whoever_controls_it() {
@@ -150,13 +159,15 @@ fn wheel_of_death_without_the_tag_reads_zero_whoever_controls_it() {
         "+610 TOY_529e1\n:t=ENCHANTMENT\n:p=2\n:z=PLAY",
     );
     let (mine, opp) = both_sides(&effects(&t), "TOY_529");
-    assert_eq!(mine.keywords, bare("0"), "没有标签读 0");
-    assert_eq!(opp.keywords, bare("0"));
+    assert_eq!(mine.keywords, Some(vec![UiText::raw("0")]), "没有标签读 0");
+    assert_eq!(opp.keywords, Some(vec![UiText::raw("0")]));
+    assert_eq!((mine.danger, opp.danger), (None, None));
 
     log(&mut t, &mut p, "@610 TAG_SCRIPT_DATA_NUM_1=5");
     let (mine, opp) = both_sides(&effects(&t), "TOY_529");
-    assert_eq!(mine.keywords, bare("5"));
-    assert_eq!(opp.keywords, bare("5"));
+    assert_eq!(mine.keywords, Some(vec![UiText::raw("5")]));
+    assert_eq!(opp.keywords, Some(vec![UiText::raw("5")]));
+    assert_eq!((mine.danger, opp.danger), (None, None));
 }
 
 /// 阿纳克洛斯：一张 `RLK_919e` 在场时两侧都写「n/2」；同侧第二张进场只剩份数 ×2、不写进度（恰好一张在场才给，
@@ -172,6 +183,11 @@ fn anachronos_shows_n_of_two_only_while_exactly_one_enchantment_is_live() {
     let (mine, opp) = both_sides(&effects(&t), "RLK_919");
     assert_eq!(mine.keywords, progress("1", "2"));
     assert_eq!(opp.keywords, progress("1", "2"), "两侧都显示");
+    assert_eq!(
+        (mine.danger, opp.danger),
+        (Some(true), Some(true)),
+        "剩余 1 回合标红警示"
+    );
     assert_eq!((mine.stacks, opp.stacks), (None, None));
 
     log(&mut t, &mut p, "@700 TAG_SCRIPT_DATA_NUM_2=2");
@@ -215,7 +231,11 @@ fn progress_is_not_written_after_a_malformed_observation() {
     );
     let vm = effects(&t);
     assert_eq!((vm.mine.len(), vm.opp.len()), (2, 2), "{vm:?}");
-    assert_eq!(row(&vm.mine, "TOY_529").keywords, bare("4"), "前置");
+    assert_eq!(
+        row(&vm.mine, "TOY_529").keywords,
+        Some(vec![UiText::raw("4")]),
+        "前置"
+    );
     assert_eq!(row(&vm.opp, "RLK_919").keywords, progress("1", "2"), "前置");
 
     log(
@@ -248,7 +268,7 @@ fn progress_is_not_written_after_a_malformed_observation() {
     let vm = effects(&t);
     assert_eq!(
         row(&vm.mine, "TOY_529").keywords,
-        bare("3"),
+        Some(vec![UiText::raw("3")]),
         "下一次正常观测恢复"
     );
     assert_eq!(row(&vm.mine, "RLK_919").keywords, progress("2", "2"));

@@ -192,6 +192,7 @@ fn companion_badges(t: &Tracker) -> Vec<CounterBadgeVM> {
         click_through_locked: false,
         counter_modes: default_counter_modes(),
     };
+    let extra = t.extra_counters();
     counter_badges(&BadgeInput {
         counters: Some(&counters),
         settings: &settings,
@@ -207,6 +208,9 @@ fn companion_badges(t: &Tracker) -> Vec<CounterBadgeVM> {
         turn: 3,
         unknown: &[],
         unreachable: &[],
+        my_starship_pool: t.has_starship_pool(true),
+        opp_starship_pool: t.has_starship_pool(false),
+        extra: Some(&extra),
     })
     .into_iter()
     .filter(|b| b.id == SpecialCounterId::AnimalCompanion)

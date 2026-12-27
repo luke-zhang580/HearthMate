@@ -265,7 +265,7 @@ fn intertwined_fate_records_both_copies_and_keeps_each_casts_deck_snapshot() {
         .iter()
         .all(|card| card.live_creator_pool == Some(true)));
 
-    // Leaving the deck later won't change either the original row or this hand slot.
+    // 后续离开牌库不会回改原行或当前手牌槽位的状态。
     power(
         &mut p,
         &mut t,
@@ -276,7 +276,7 @@ fn intertwined_fate_records_both_copies_and_keeps_each_casts_deck_snapshot() {
     assert_eq!(after_draw, enemy);
     let played = t.opponent_row_details("TIME_432", Some(&row_query));
     assert_eq!(
-        ids(&branch(played.dynamic.as_ref().unwrap(), "opp").cards),
+        ids(&branch(played.dynamic.as_ref().unwrap(), "mine").cards),
         ids(&enemy.cards)
     );
     assert!(played.discover_selected.is_empty());

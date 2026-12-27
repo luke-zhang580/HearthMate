@@ -122,6 +122,7 @@ fn badge(t: &Tracker, id: SpecialCounterId, vis: CounterVis) -> (Option<String>,
         counter_modes,
     };
     let unknown = t.unknown_counters();
+    let extra = t.extra_counters();
     let badges = counter_badges(&BadgeInput {
         counters: counters.as_ref(),
         settings: &settings,
@@ -137,6 +138,9 @@ fn badge(t: &Tracker, id: SpecialCounterId, vis: CounterVis) -> (Option<String>,
         turn: game.turn,
         unknown: &unknown,
         unreachable: &[],
+        my_starship_pool: t.has_starship_pool(true),
+        opp_starship_pool: t.has_starship_pool(false),
+        extra: Some(&extra),
     });
     let text = |side: CounterSide| {
         badges
@@ -179,7 +183,7 @@ fn abyssal_curse_forgets_the_value_after_a_malformed_observation() {
     assert_eq!(vm.my_abyssal_curse, Some(3), "前置：对手手里的诅咒伤害 3");
     assert_eq!(
         badge(&t, C::AbyssalCurse, CounterVis::Auto),
-        (some("3"), None)
+        (some("3 | 3"), None)
     );
     assert!(t.unknown_counters().is_empty(), "前置：都知道");
 
@@ -197,8 +201,8 @@ fn abyssal_curse_forgets_the_value_after_a_malformed_observation() {
     );
     assert_eq!(
         badge(&t, C::AbyssalCurse, CounterVis::Always),
-        (None, some("0")),
-        "对手侧（对手给我方的）没见过：Always 照出缺省 0"
+        (None, some("0 | 0")),
+        "对手侧（对手给我方的）没见过：Always 照出缺省 0 | 0"
     );
     assert_eq!(
         t.unknown_counters(),
@@ -219,7 +223,7 @@ fn abyssal_curse_forgets_the_value_after_a_malformed_observation() {
     );
     assert_eq!(
         badge(&t, C::AbyssalCurse, CounterVis::Auto),
-        (some("4"), None)
+        (some("4 | 4"), None)
     );
     assert!(t.unknown_counters().is_empty());
 }
@@ -411,7 +415,7 @@ fn values_recover_after_the_next_normal_observation() {
     );
     assert_eq!(
         badge(&t, C::AbyssalCurse, CounterVis::Auto),
-        (some("4"), None)
+        (some("4 | 4"), None)
     );
     assert!(t.unknown_counters().is_empty(), "都恢复了");
 }

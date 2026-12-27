@@ -168,7 +168,10 @@ fn cr47_hand_to_play_without_play_block_is_not_a_play() {
     log(
         &mut t,
         &mut p,
-        &format!("@11 z=HAND\n{}\n@21 z=HAND\n{}", play(11), play(21)),
+        &format!(
+            "@11 z=HAND\n{}\n@21 z=HAND\n>PLAY 21 0\n~21 A\n:p=2\n:t=M\n:z=PLAY\n.",
+            play(11)
+        ),
     );
     assert_eq!(t.cs.played.mine.get("A"), Some(&1));
     assert_eq!(t.cs.played.opp.get("A"), Some(&1));
@@ -195,7 +198,7 @@ fn cr10_bounced_opp_card_is_not_marked_created() {
     log(
         &mut t,
         &mut p,
-        &format!("@20 z=HAND\n{}\n@20 z=HAND", play(20)),
+        "@20 z=HAND\n>PLAY 20 0\n~20 A\n:p=2\n:t=M\n:z=PLAY\n.\n@20 z=HAND",
     );
     let rec = t.cs.opp_hand.get(&20).expect("弹回手的牌在对手手里");
     assert_ne!(rec.origin, OppHandOrigin::Created, "原卡组牌弹回不是生成");
@@ -404,12 +407,16 @@ fn b2_20_fabled_guesses_follow_original_deck_evidence() {
         t.opp_vm().guess.is_none(),
         "生成后洗入再抽到仍非原始牌库证据"
     );
-    log(&mut t, &mut p, &format!("@60 z=HAND\n{}", play(60)));
+    log(
+        &mut t,
+        &mut p,
+        "@60 z=HAND\n>PLAY 60 0\n~60 TIME_609t1\n:p=2\n:t=M\n:z=PLAY\n.",
+    );
     let guesses = t.opp_vm().guess.unwrap();
     assert_eq!(guesses.len(), 1, "公开过的主卡和姊妹不重复预测");
     assert_eq!(guesses[0].card_id, "TIME_609t2");
     assert_eq!(guesses[0].fabled, Some(true));
-    log(&mut t, &mut p, "@61 z=HAND");
+    log(&mut t, &mut p, "~61 TIME_609t2\n:p=2\n:t=M\n:z=HAND");
     assert!(t.opp_vm().guess.is_none());
 }
 
@@ -425,7 +432,11 @@ fn azshara_predicts_the_two_locations_from_the_original_deck() {
         ]),
         "60:TIME_211:2:DECK",
     );
-    log(&mut t, &mut p, &format!("@60 z=HAND\n{}", play(60)));
+    log(
+        &mut t,
+        &mut p,
+        "@60 z=HAND\n>PLAY 60 0\n~60 TIME_211\n:p=2\n:t=M\n:z=PLAY\n.",
+    );
     let mut ids: Vec<_> = t
         .opp_vm()
         .guess
@@ -757,4 +768,219 @@ fn permanent_player_effects_follow_live_enchantments() {
     assert!(vm.opp.is_empty());
     log(&mut t, &mut p, "@21 z=GRAVEYARD");
     assert!(t.effects_vm().is_none());
+}
+
+/// 跨局复用同一个 [`PowerLogParser`] 时，`spell_damage_turns` 在开新局时清零，
+/// 不会因上一局同回合已记过法术伤害而吞掉新局同一回合的 `SPELL_DAMAGE_TURN_TAG`。
+#[test]
+fn spell_damage_turns_reset_between_games() {
+    let cards = || {
+        vec![
+            card("CATA_483", 120001, "MINION"),
+            card("CS2_029", 315, "SPELL"),
+            card("HERO_08", 637, "HERO"),
+        ]
+    };
+    let mut p = PowerLogParser::new();
+    let mut t1 = tracker(cards());
+    feed(&mut t1, &header(&mut p));
+    feed(
+        &mut t1,
+        &[PowerEvent::LocalPlayer {
+            player_id: 1,
+            name: Some("Me#1".into()),
+        }],
+    );
+    let ev1 = scenario::lines(
+        &mut p,
+        "+5 HERO_08\n:t=H\n:p=2\n:z=PLAY\n@3 HERO_ENTITY=5\n\
+         +10 CATA_483\n:t=M\n:p=1\n:z=HAND\n\
+         +11 CS2_029\n:t=S\n:p=1\n:z=HAND\n\
+         @1 STEP=MAIN_READY\n@1 TURN=3\n@2 CURRENT_PLAYER=1\n\
+         >PLAY 11 5\n@11 z=PLAY\n>POWER 11 5\nMETA_DATA - Meta=DAMAGE Data=6 InfoCount=1\nInfo[0] = 5\n.\n@11 z=GRAVEYARD\n.",
+    );
+    feed(&mut t1, &ev1);
+    assert!(ev1.iter().any(|e| matches!(
+        e,
+        PowerEvent::PlayerTag {
+            player_id: 1,
+            tag,
+            value: 3
+        } if tag == "HM_SPELL_DAMAGE_TURN"
+    )));
+
+    let mut t2 = tracker(cards());
+    feed(&mut t2, &header(&mut p));
+    feed(
+        &mut t2,
+        &[PowerEvent::LocalPlayer {
+            player_id: 1,
+            name: Some("Me#1".into()),
+        }],
+    );
+    let ev2 = scenario::lines(
+        &mut p,
+        "+5 HERO_08\n:t=H\n:p=2\n:z=PLAY\n@3 HERO_ENTITY=5\n\
+         +10 CATA_483\n:t=M\n:p=1\n:z=HAND\n\
+         +11 CS2_029\n:t=S\n:p=1\n:z=HAND\n\
+         @1 STEP=MAIN_READY\n@1 TURN=3\n@2 CURRENT_PLAYER=1\n\
+         >PLAY 11 5\n@11 z=PLAY\n>POWER 11 5\nMETA_DATA - Meta=DAMAGE Data=6 InfoCount=1\nInfo[0] = 5\n.\n@11 z=GRAVEYARD\n.",
+    );
+    feed(&mut t2, &ev2);
+    assert!(
+        ev2.iter().any(|e| matches!(
+            e,
+            PowerEvent::PlayerTag {
+                player_id: 1,
+                tag,
+                value: 3
+            } if tag == "HM_SPELL_DAMAGE_TURN"
+        )),
+        "新局第 3 回合的法术伤害不被上一局残留抑制"
+    );
+}
+
+/// 起始牌库实体在牌库内原地变形（`CHANGE_ENTITY`）成疫病同名牌后，抽起该槽位不得误扣洗入的衍生疫病计数。
+#[test]
+fn in_place_deck_transform_does_not_debit_created_plagues() {
+    let mut t = tracker(vec![
+        card("ORIG_1", 9001, "MINION"),
+        card("TTN_450t", 9002, "SPELL"),
+    ]);
+    t.deck.add(9001, 1);
+    let (mut t, mut p) = begun(t, "40:ORIG_1:1:DECK");
+    log(
+        &mut t,
+        &mut p,
+        "+90 TTN_450t\n:t=S\n:p=1\n:z=DECK\n!40 TTN_450t\n:t=S\n:p=1\n:z=DECK",
+    );
+    log(&mut t, &mut p, "@40 z=HAND");
+    let vm = t.deck_vm().expect("deck vm");
+    let plague = vm
+        .created_cards
+        .iter()
+        .find(|c| c.card_id == "TTN_450t")
+        .expect("衍生疫病仍在牌库");
+    assert_eq!(plague.count, 1, "抽起变形的原卡组槽位不扣减衍生疫病");
+}
+
+/// 手牌原地 `CHANGE_ENTITY` 变形后标记为「获得」，并清理旧身份残留的硬币与锻造状态。
+#[test]
+fn hand_change_entity_marks_gained_and_clears_coin_and_forged() {
+    let (mut t, mut p) = begun(
+        tracker(vec![
+            card("GAME_005", 1746, "SPELL"),
+            card("ORIG_A", 9101, "MINION"),
+            card("NEW_B", 9102, "MINION"),
+        ]),
+        "70:GAME_005:1:HAND 71:ORIG_A:1:HAND",
+    );
+    log(&mut t, &mut p, "@70 COIN_CARD=1\n@71 FORGED=1");
+    assert!(t.cs.coin_entities.contains_key(&70));
+    assert!(t.cs.forged_entities.contains(&71));
+
+    log(
+        &mut t,
+        &mut p,
+        "!70 NEW_B\n:t=M\n:p=1\n:z=HAND\n!71 NEW_B\n:t=M\n:p=1\n:z=HAND",
+    );
+    assert!(!t.cs.coin_entities.contains_key(&70), "变形后不再算硬币");
+    assert!(!t.cs.forged_entities.contains(&71), "变形后清理旧锻造标记");
+    assert!(t.cs.my_hand_gained.contains_key(&70));
+    assert!(
+        t.cs.my_hand_gained.contains_key(&71),
+        "手牌变形后的新卡面计入获得牌"
+    );
+}
+
+/// `COUNTERED=1` 标签别名与 `PLAY` 块闭合后的异议类随从反制，均将随从计入被反制而非成功结算。
+#[test]
+fn countered_tag_and_post_zone_objection_settle_minion_as_countered() {
+    let rules = hm_core::rules::RuleSet::load(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/rules"),
+    );
+    let (mut t, mut p) = begun(
+        tracker(vec![
+            card("ETC_113", 90113, "MINION"),
+            card("MAW_006", 79500, "SPELL"),
+        ])
+        .with_rules(Box::new(rules)),
+        "10:ETC_113:1:HAND 11:ETC_113:1:HAND 50:MAW_006:2:SECRET",
+    );
+    log(
+        &mut t,
+        &mut p,
+        ">PLAY 10 0\n@10 COUNTERED=1\n@10 z=GRAVEYARD\n.",
+    );
+    assert!(
+        t.cs.history.countered_played.mine.contains_key("ETC_113"),
+        "COUNTERED=1 归一为反制"
+    );
+    assert!(
+        !t.once_per_game_used(hm_contract::types::MatchSide::Me, "ETC_113"),
+        "被反制的随从不记每局一次已生效"
+    );
+
+    log(
+        &mut t,
+        &mut p,
+        ">PLAY 11 0\n@11 z=PLAY\n>TRIGGER 50 0\n@11 COUNTER=1\n@11 z=REMOVEDFROMGAME\n.\n.",
+    );
+    assert_eq!(
+        t.cs.history.countered_played.mine.get("ETC_113"),
+        Some(&2),
+        "PLAY 块闭合后由异议反制移除的随从同样计入被反制"
+    );
+    assert!(!t.once_per_game_used(hm_contract::types::MatchSide::Me, "ETC_113"));
+}
+
+/// 对手莎拉达希尔衍生牌即使未经打出（直接弃入墓地揭示），也照常缩窄同批次其余未揭示梦境手牌的候选池。
+#[test]
+fn shaladrassil_discarded_dream_narrows_remaining_opponent_dreams() {
+    use hm_contract::types::{CardQueryContext, MatchSide};
+    let rules = hm_core::rules::RuleSet::load(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/rules"),
+    );
+    let (mut t, mut p) = begun(
+        tracker(vec![
+            card("EDR_846", 114000, "SPELL"),
+            card("DREAM_01", 334, "MINION"),
+            card("DREAM_02", 335, "MINION"),
+            card("DREAM_03", 336, "SPELL"),
+            card("DREAM_04", 338, "SPELL"),
+            card("DREAM_05", 339, "SPELL"),
+            card("EDR_846t1", 114001, "MINION"),
+            card("EDR_846t2", 114002, "MINION"),
+            card("EDR_846t3", 114003, "SPELL"),
+            card("EDR_846t4", 114004, "SPELL"),
+            card("EDR_846t5", 114005, "SPELL"),
+        ])
+        .with_rules(Box::new(rules)),
+        "80:EDR_846:2:HAND",
+    );
+    log(
+        &mut t,
+        &mut p,
+        "@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n\
+         >PLAY 80 0\n@80 z=PLAY\n>POWER 80 0\n\
+         +90\n:p=2\n:z=HAND\n:CREATOR=80\n\
+         +91\n:p=2\n:z=HAND\n:CREATOR=80\n\
+         +92\n:p=2\n:z=HAND\n:CREATOR=80\n.\n@80 z=GRAVEYARD\n.\n\
+         ~90 DREAM_04\n:p=2\n:t=S\n:z=HAND\n@90 z=GRAVEYARD",
+    );
+    let query = CardQueryContext {
+        side: MatchSide::Opp,
+        entity_id: Some(91),
+        match_started_at: t.match_started_at().unwrap(),
+    };
+    let mut ids: Vec<_> = t
+        .card_related_context("EDR_846", Some(&query))
+        .dynamic
+        .expect("同批梦境候选池")
+        .cards
+        .into_iter()
+        .map(|c| c.card_id)
+        .collect();
+    ids.sort();
+    assert_eq!(ids, ["DREAM_01", "DREAM_02", "DREAM_03", "DREAM_05"]);
 }

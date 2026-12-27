@@ -153,6 +153,7 @@ fn my_badge(t: &Tracker, id: SpecialCounterId, in_game: bool) -> Option<CounterB
         show_counters: true,
         ..BadgeSettings::default()
     };
+    let extra = t.extra_counters();
     let input = BadgeInput {
         counters: Some(&counters),
         settings: &settings,
@@ -168,6 +169,9 @@ fn my_badge(t: &Tracker, id: SpecialCounterId, in_game: bool) -> Option<CounterB
         turn: 3,
         unknown: &[],
         unreachable: &[],
+        my_starship_pool: t.has_starship_pool(true),
+        opp_starship_pool: t.has_starship_pool(false),
+        extra: Some(&extra),
     };
     counter_badges(&input)
         .into_iter()

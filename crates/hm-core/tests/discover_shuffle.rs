@@ -447,7 +447,7 @@ fn a_shuffled_spells_summons_follow_the_play_that_created_its_copy() {
     let mut p = PowerLogParser::new();
     let mut ev = ranked_header(&mut p);
     ev.extend(lines(&mut p, "@1 STEP=MAIN_READY\n@1 TURN=3"));
-    // Play the same spell twice. Its older copy activates after the second shuffle.
+    // 同一法术连打两次，较早那张在第二次洗牌后触发。
     for (spell, copy) in [(40, 50), (41, 51)] {
         ev.extend(lines(&mut p, &format!(
             "+{spell} JAIL_879\n:p=2\n:t=S\n:z=HAND\n>PLAY {spell} 0\n@{spell} z=PLAY\n>POWER {spell} 0\n+{copy} JAIL_879t\n:p=2\n:t=S\n:CREATOR={spell}\n:CASTS_WHEN_DRAWN=1\n:z=DECK\n.\n.\n@{spell} z=GRAVEYARD"

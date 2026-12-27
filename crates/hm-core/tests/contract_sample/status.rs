@@ -5,7 +5,7 @@ use hm_contract::presentation::StatusTone;
 use hm_contract::types::{
     OnboardStepVM, OnboardToggleVM, OnboardingVM, StatusActionKind, StatusActionVM, StatusGroup,
     StatusGroupHealthVM, StatusHealthKind, StatusHealthRowVM, StatusHealthVM, StatusHeroVM,
-    StatusPageGroupVM, StatusPageRowVM, StatusPageVM, StatusPillVM, StatusRowKind,
+    StatusPageGroupVM, StatusPageRowVM, StatusPageVM, StatusPillVM, StatusPreviewVM, StatusRowKind,
     StatusSessionMetricVM, StatusSessionVM, StatusToastVM, StatusVM, UiMode,
 };
 
@@ -76,6 +76,10 @@ pub(super) fn status() -> StatusVM {
                     value: Some("3".into()),
                 }],
             },
+            preview: StatusPreviewVM {
+                label_key: "btn.overlayPreview.off".into(),
+                on: false,
+            },
             footer_tip: true,
             restore_toast: Some(StatusToastVM {
                 id: 1,
@@ -101,6 +105,8 @@ pub(super) fn status() -> StatusVM {
             ready: 1,
             all_done: false,
             ui_mode_pick: Some(UiMode::Normal),
+            preview_mark_due: false,
+            preview_step_value: 0,
             toggles: vec![OnboardToggleVM {
                 key: "memoryReaderEnabled".into(),
                 id: "onboard-memory-reader".into(),

@@ -301,6 +301,9 @@ fn badge(t: &Tracker, id: SpecialCounterId, vis: CounterVis) -> (Option<String>,
         turn: game.turn,
         unknown: &unknown,
         unreachable: &[],
+        my_starship_pool: t.has_starship_pool(true),
+        opp_starship_pool: t.has_starship_pool(false),
+        extra: None,
     });
     let text = |side: CounterSide| {
         badges

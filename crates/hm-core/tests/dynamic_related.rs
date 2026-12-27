@@ -1377,7 +1377,7 @@ fn yogg_box_played_row_keeps_the_deck_condition_at_that_cast() {
         "@31 CARDTYPE=SPELL\n>PLAY 31 0\n@31 z=GRAVEYARD\n>POWER 31 0\n.\n.",
     );
     assert_pool(&t, true, "second cast with a minion");
-    log(&mut t, &mut p, "@41 z=HAND");
+    log(&mut t, &mut p, "~41 M_1\n:t=M\n:p=2\n:z=HAND");
     assert!(!preview_has_four(&t), "minion left after the second cast");
     assert_pool(&t, true, "minion drawn after second cast");
 }
@@ -1492,7 +1492,7 @@ fn dragonqueen_candidates_use_duplicates_at_the_time_of_play() {
     log(
         &mut t,
         &mut p,
-        ">PLAY 30 0\n@30 z=PLAY\n>POWER 30 0\n.\n.\n@41 z=HAND",
+        ">PLAY 30 0\n@30 z=PLAY\n>POWER 30 0\n.\n.\n~41 M_1\n:t=M\n:p=2\n:z=HAND",
     );
     assert_eq!(
         names(&preview(&t, MatchSide::Opp).expect("one duplicate was drawn")),
@@ -2262,7 +2262,7 @@ fn assemble_components_respect_source_constraints_and_hide_unknown_pools() {
     );
     let vm = t.dynamic_related("BE_044").unwrap();
     let metadata = vm.assemble.unwrap();
-    assert_eq!(metadata.game_build, "258741");
+    assert_eq!(metadata.game_build, "260747");
     assert!(!metadata.components["BE_861"].en[0].is_empty());
     assert!(!metadata.components["BE_861"].zh[1].is_empty());
     let branches = vm.branches.unwrap();
@@ -2342,6 +2342,7 @@ fn assemble_follows_observed_stats_when_present() {
         AssembleCardPool {
             bases: games(&[("BE_861", 1), ("EX1_310", 930), ("BE_204", 2100)]),
             donors: games(&[("CATA_458", 0), ("BE_008", 10), ("BE_994", 50)]),
+            ..AssembleCardPool::default()
         },
     );
     db.assemble.insert(
@@ -2349,6 +2350,7 @@ fn assemble_follows_observed_stats_when_present() {
         AssembleCardPool {
             bases: games(&[("BE_008", 5)]),
             donors: games(&[("BE_861", 9), ("BE_994", 3)]),
+            ..AssembleCardPool::default()
         },
     );
     let mut t = Tracker::new(Box::new(db)).with_rules(Box::new(repo_rules()));
@@ -2899,6 +2901,13 @@ impl hm_core::cards_db::CardsDb for VanillaAwareDb {
     }
     fn related_groups_of(&self, card_id: &str) -> hm_core::cards_db::RelatedGroups {
         self.0.related_groups_of(card_id)
+    }
+    fn related_groups_in(
+        &self,
+        card_id: &str,
+        scope: Option<hm_core::cards_db::RelatedParentScope>,
+    ) -> hm_core::cards_db::RelatedGroups {
+        self.0.related_groups_in(card_id, scope)
     }
     fn secrets_of_class(
         &self,

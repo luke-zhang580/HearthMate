@@ -108,6 +108,9 @@ fn badge(t: &Tracker, id: SpecialCounterId, side: CounterSide) -> Option<String>
         turn: 3,
         unknown: &t.unknown_counters(),
         unreachable: &[],
+        my_starship_pool: t.has_starship_pool(true),
+        opp_starship_pool: t.has_starship_pool(false),
+        extra: None,
     });
     badges
         .iter()

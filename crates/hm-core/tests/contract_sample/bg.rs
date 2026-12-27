@@ -126,7 +126,6 @@ pub(super) fn bg() -> BgVM {
             generation_cost: Some(3),
             generation_discount: Some(1),
             generation_stat_bonus: Some([1, 2]),
-            unconfirmed_self_candidate: Some(true),
             finale_bonus: Some([2, 1]),
             card_id: "BG_CS2_029".into(),
             name: "随从".into(),
@@ -137,6 +136,8 @@ pub(super) fn bg() -> BgVM {
             health: Some(4),
             mechanics: Some(vec!["TAUNT".into(), "DEATHRATTLE".into()]),
             pos: Some(2),
+            copies: Some(2),
+            odds_bp: Some(3333),
         }]),
         opp_mmr: Some(vec![BgOppMmrVM {
             name: "Foo".into(),

@@ -1582,6 +1582,30 @@ fn f1_01_parser_assemble_tags_and_diag_notes() {
     );
     let numeric = notes.iter().filter(|n| n.contains("tag=4573")).count();
     assert_eq!(numeric, 1, "每局每标签一次：{notes:?}");
+
+    // 37.2 常规命名标签（含选择哨兵 1 与常规成品）不应刷出「拼装随从」WARN 诊断
+    let mut named_lines = log_head("GT_RANKED");
+    push_lines(
+        &mut named_lines,
+        &[
+            "FULL_ENTITY - Creating ID=71 CardID=BE_013",
+            "    tag=ZONE value=SETASIDE",
+            "    tag=CONTROLLER value=2",
+            "    tag=CRAFTABLE_SECOND_HALF_DBID value=1",
+            "TAG_CHANGE Entity=71 tag=CRAFTABLE_SECOND_HALF_DBID value=126892",
+            "TAG_CHANGE Entity=71 tag=ASSEMBLED_MINION value=1",
+        ],
+    );
+    let mut named_parser = PowerLogParser::new();
+    let mut named_events = Vec::new();
+    for l in &named_lines {
+        named_parser.handle_line_into(l, &mut named_events);
+    }
+    let named_notes = named_parser.take_diag_notes();
+    assert!(
+        !named_notes.iter().any(|n| n.contains("拼装随从")),
+        "命名态 37.2 拼装标签不应产生误报诊断：{named_notes:?}"
+    );
 }
 
 /// 解析器：构筑双人模式（名字或数值 14 / 15）记「未支持的模式」，GameType 统一成名字。
@@ -1630,4 +1654,546 @@ fn f1_01_cthun_abilities_counter_and_synergy() {
     assert_eq!(vm.my_cthun_abilities_synergy, Some(true));
     feed(&mut t, vec![tag(1, 2, 1), tag(1, 4, 1)]);
     assert_eq!(t.counters_vm().expect("对局中").my_cthun_abilities, Some(4));
+}
+
+#[test]
+fn r7_03_magnetized_play_skips_minion_played_secrets() {
+    let cards = vec![
+        secret("EX1_294", 201, "MAGE", "CORE"), // Mirror Entity (MINION_PLAYED)
+        secret("EX1_287", 202, "MAGE", "CORE"), // Counterspell (SPELL_PLAYED)
+        minion("BOT_312", 501, &["MECH"], &["MAGNETIC"]),
+        hero("HERO_08", 901, "MAGE"),
+    ];
+    let mut t = tracker(cards);
+    let mut p = begin(
+        &mut t,
+        "10:BOT_312:1:HAND",
+        "@1 STEP=MAIN_READY\n@1 TURN=3\n@2 CURRENT_PLAYER=1",
+        "HERO_08",
+    );
+    log(&mut t, &mut p, "+50\n:p=2\n:t=S\n:z=SECRET");
+    // 磁力合体打出：附魔带 CREATOR=10 与 tag=849=1（MAGNETIC），随从不进战场或带磁力合体
+    log(
+        &mut t,
+        &mut p,
+        ">PLAY 10 0\n+99\n:p=1\n:t=E\n:CREATOR=10\n:849=1\n:z=PLAY\n@10 z=SETASIDE\n.",
+    );
+    assert!(
+        !t.cs.active_secrets[&50].contains("EX1_294"),
+        "磁力合体不应触发 MINION_PLAYED 排除镜像实体"
+    );
+}
+
+#[test]
+fn r7_03_multi_secret_fixed_point_uniqueness_and_focused_meta() {
+    let cards = vec![
+        secret("EX1_294", 201, "MAGE", "CORE"), // MINION_PLAYED
+        secret("EX1_287", 202, "MAGE", "CORE"), // SPELL_PLAYED
+        secret("EX1_289", 203, "MAGE", "CORE"), // ATTACK_HERO
+        minion("CS2_182", 501, &[], &[]),
+        hero("HERO_08", 901, "MAGE"),
+    ];
+    let (mut t, mut p) = begun(cards, "HERO_08");
+    // 槽位 50 先挂出，被排除掉 EX1_294 和 EX1_289，只剩唯一候选 EX1_287
+    log(&mut t, &mut p, "+50\n:p=2\n:t=S\n:z=SECRET");
+    t.cs.active_secrets
+        .get_mut(&50)
+        .unwrap()
+        .insert("EX1_294".to_owned());
+    t.cs.active_secrets
+        .get_mut(&50)
+        .unwrap()
+        .insert("EX1_289".to_owned());
+    // 槽位 51 后挂出，原本包含全部 3 张，经不动点传播应排除已被槽位 50 锁定的 EX1_287
+    log(&mut t, &mut p, "+51\n:p=2\n:t=S\n:z=SECRET");
+
+    let meta_all = t.secret_cand_meta_focused(None);
+    let cs_meta = meta_all
+        .iter()
+        .find(|m| m.card_id == "EX1_287")
+        .expect("EX1_287 meta");
+    assert_eq!(cs_meta.narrowest_pool, 1, "槽位 50 唯一锁定 EX1_287");
+    assert_eq!(
+        cs_meta.slot_hits, 1,
+        "不动点传播已从槽位 51 划掉 EX1_287，不应再命中 2 个槽位"
+    );
+    let mirror_meta = meta_all
+        .iter()
+        .find(|m| m.card_id == "EX1_294")
+        .expect("EX1_294 meta");
+    assert_eq!(mirror_meta.narrowest_pool, 2, "槽位 51 收缩为 2 选 1");
+    assert_eq!(mirror_meta.slot_hits, 1);
+
+    // 单球聚焦到槽位 51：EX1_287 已排除，且单球 meta 不带多余槽位计数
+    let (focused_vm, slot_info) = t.secrets_vm_focused(Some(51));
+    assert_eq!(slot_info, Some((2, 2)));
+    let vm = focused_vm.expect("focused vm");
+    let cs_cand = vm
+        .candidates
+        .iter()
+        .find(|c| c.card_id == "EX1_287")
+        .expect("EX1_287 in focused");
+    assert!(
+        !cs_cand.possible,
+        "聚焦槽位 51 时被槽位 50 锁定的 EX1_287 应已排除"
+    );
+    let focused_meta = t.secret_cand_meta_focused(Some(51));
+    let f_cs = focused_meta
+        .iter()
+        .find(|m| m.card_id == "EX1_287")
+        .expect("focused EX1_287 meta");
+    assert_eq!(f_cs.slot_hits, 0);
+    assert_eq!(f_cs.narrowest_pool, 999);
+}
+
+#[test]
+fn r7_03_open_the_cages_and_plagiarize_and_arena_unclassified_pool() {
+    // 1. 竞技场未归类来源奥秘同样走当季竞技场池
+    let (mut t, mut p) = begun(format_cards(), "HERO_08");
+    feed(&mut t, vec![meta("GT_ARENA", "FT_STANDARD")]);
+    log(
+        &mut t,
+        &mut p,
+        "+40 UNCLASSIFIED_CREATOR\n:p=2\n:t=M\n:z=SETASIDE\n+50\n:p=2\n:t=S\n:CREATOR=40\n:z=SECRET",
+    );
+    assert_eq!(
+        possible_ids(&t),
+        vec!["CORE_S", "REV_S"],
+        "竞技场未归类来源奥秘应使用竞技场池而非狂野池"
+    );
+
+    // 2. Open the Cages (DMF_123): minionsAtLeast 2（3 个随从仍排除），休眠随从不计入活跃随从数
+    use hm_core::rules::secrets::SecretTrigger;
+    let rules = repo_rules();
+    let ctx_three = hm_core::rules::secrets::SecretTriggerCtx {
+        owner_minions_in_play: Some(3),
+        owner_board_occupancy: Some(3),
+        owner_has_unknown_in_play: Some(false),
+        ..Default::default()
+    };
+    let elim_three = rules.secrets_eliminated_by(SecretTrigger::OwnerTurnStart, Some(&ctx_three));
+    assert!(
+        elim_three.iter().any(|id| id == "DMF_123"),
+        "3 个非休眠随从且未满场应满足 Open the Cages 条件"
+    );
+    assert!(elim_three.iter().any(|id| id == "AV_113t8"));
+
+    // 3. Plagiarize (SCH_706): 对手满手（10 张）时不排除，9 张时排除
+    let ctx_full = hm_core::rules::secrets::SecretTriggerCtx {
+        actor_cards_played_this_turn: Some(1),
+        owner_hand_size: Some(10),
+        ..Default::default()
+    };
+    let elim_full = rules.secrets_eliminated_by(SecretTrigger::EndMyTurn, Some(&ctx_full));
+    assert!(
+        !elim_full.iter().any(|id| id == "SCH_706"),
+        "对手满手 10 张时抄袭不触发、不得自动排除"
+    );
+    let ctx_nine = hm_core::rules::secrets::SecretTriggerCtx {
+        actor_cards_played_this_turn: Some(1),
+        owner_hand_size: Some(9),
+        ..Default::default()
+    };
+    let elim_nine = rules.secrets_eliminated_by(SecretTrigger::EndMyTurn, Some(&ctx_nine));
+    assert!(elim_nine.iter().any(|id| id == "SCH_706"));
+}
+
+#[test]
+fn r7_05_effective_board_atk_and_counter_logic_fixes() {
+    use hm_contract::counters::{CounterSideModes, CounterVis, SpecialCounterId as C};
+    use hm_contract::ipc::CounterSide;
+    use hm_core::counters::badges::{counter_badges, BadgeInput, BadgeSettings};
+
+    // 1. 有效场攻：风怒 ×2、超级风怒 ×4，排除冻结 / 休眠 / 无法攻击 / 未发射星舰 / 当回合无冲锋随从，计入英雄攻击
+    let mut wind = minion("M_WIND", 601, &[], &["WINDFURY"]);
+    wind.cost = 2;
+    let mut mega = minion("M_MEGA", 602, &[], &[]);
+    mega.cost = 4;
+    let mut chg = minion("M_CHG", 603, &[], &["CHARGE"]);
+    chg.cost = 3;
+    let mut norm = minion("M_NORM", 604, &[], &[]);
+    norm.cost = 2;
+    let mut frz = minion("M_FRZ", 605, &[], &[]);
+    frz.cost = 2;
+    let mut yso = minion("EDR_465", 606, &["DRAGON"], &["DEATHRATTLE"]);
+    yso.cost = 7;
+    let mut kael = minion("BT_255", 607, &[], &[]);
+    kael.cost = 7;
+    let mut bonelord = minion("RLK_591", 608, &[], &["DEATHRATTLE"]);
+    bonelord.cost = 6;
+    let mut warp = CardData {
+        id: "SC_751e".into(),
+        dbf_id: 609,
+        name: "Warp Conduit".into(),
+        card_type: Some("ENCHANTMENT".into()),
+        ..Default::default()
+    };
+    warp.cost = 0;
+    let mut ceaseless = minion("GDB_142", 610, &[], &[]);
+    ceaseless.cost = 125; // 验证从卡库读取印刷费而非写死 100
+    let mut sp_piece = minion("GDB_100", 611, &[], &["STARSHIP_PIECE"]);
+    sp_piece.cost = 2;
+    let mut sp_pad = minion("GDB_905", 612, &[], &["STARSHIP"]);
+    sp_pad.cost = 5;
+    let cards = vec![
+        hero("HERO_08", 901, "MAGE"),
+        hero("HERO_07", 902, "WARLOCK"),
+        wind,
+        mega,
+        chg,
+        norm,
+        frz,
+        yso,
+        kael,
+        bonelord,
+        warp,
+        ceaseless,
+        sp_piece,
+        sp_pad,
+    ];
+    let mut t = tracker(cards);
+    let mut p = begin(
+        &mut t,
+        "",
+        "@1 STEP=MAIN_READY\n@1 TURN=3\n@2 CURRENT_PLAYER=1",
+        "HERO_07",
+    );
+    log(
+        &mut t,
+        &mut p,
+        "+10 HERO_08\n:p=1\n:t=H\n:z=PLAY\n\
+         +20 M_WIND\n:p=1\n:t=M\n:z=PLAY\n\
+         +21 M_MEGA\n:p=1\n:t=M\n:z=PLAY\n\
+         +22 M_FRZ\n:p=1\n:t=M\n:z=PLAY\n\
+         @1 TURN=4\n@3 CURRENT_PLAYER=1\n\
+         @1 TURN=5\n@2 CURRENT_PLAYER=1\n\
+         @20 ATK=3\n@21 ATK=2\n@21 MEGA_WINDFURY=1\n@22 ATK=5\n@22 FROZEN=1\n\
+         +23 M_NORM\n:p=1\n:t=M\n:z=PLAY\n@23 ATK=4\n\
+         +24 M_CHG\n:p=1\n:t=M\n:z=PLAY\n@24 ATK=3\n\
+         @10 ATK=2",
+    );
+    let vm = t.counters_vm().expect("counters");
+    // M_WIND(3*2=6) + M_MEGA(2*4=8) + M_CHG(3, 有冲锋) + Hero(2) = 19；M_FRZ(冻结) 与 M_NORM(当回合入场无冲锋) 均排除
+    assert_eq!(
+        vm.my_board_atk, 19,
+        "有效场攻应计入风怒/超级风怒/冲锋/英雄并排除冻结与召唤失调"
+    );
+
+    // 2. Protoss SC_751e 在场期间 -3，离场清除
+    log(&mut t, &mut p, "+70 SC_751e\n:p=1\n:t=ENCHANTMENT\n:z=PLAY");
+    assert_eq!(t.counters_vm().unwrap().my_protoss, Some(3));
+    log(&mut t, &mut p, "@70 z=GRAVEYARD");
+    assert_eq!(t.counters_vm().unwrap().my_protoss, None);
+
+    // 3. Ysondre 统计双方阵亡总和
+    log(
+        &mut t,
+        &mut p,
+        "+80 EDR_465\n:p=1\n:t=M\n:z=PLAY\n@80 z=GRAVEYARD\n\
+         +81 EDR_465\n:p=2\n:t=M\n:z=PLAY\n@81 z=GRAVEYARD",
+    );
+    let vm = t.counters_vm().unwrap();
+    assert_eq!(vm.my_ysondre, Some(2));
+    assert_eq!(vm.opp_ysondre, Some(2));
+
+    // 4. StarshipPieces 包含挂入未发射发射台的零件
+    log(
+        &mut t,
+        &mut p,
+        "+85 GDB_905\n:p=1\n:t=M\n:z=PLAY\n@85 LAUNCHPAD=1\n\
+         +86 GDB_100\n:p=1\n:t=M\n:z=SETASIDE\n@86 PARENT_CARD=85",
+    );
+    assert_eq!(t.counters_vm().unwrap().my_starship_pieces, 1);
+
+    // 5. Ceaseless 统计牌库被摧毁的牌 + 从卡库读基础费 125
+    let before = t.counters_vm().unwrap().ceaseless;
+    log(
+        &mut t,
+        &mut p,
+        "+88 M_NORM\n:p=2\n:t=M\n:z=DECK\n@88 z=GRAVEYARD",
+    );
+    let after = t.counters_vm().unwrap().ceaseless;
+    assert_eq!(after, before + 1, "牌库烧毁应计入无界空宇减费");
+    let extra = t.extra_counters();
+    let mut settings = BadgeSettings {
+        show_counters: true,
+        ..Default::default()
+    };
+    settings.counter_modes.insert(
+        C::Ceaseless,
+        CounterSideModes {
+            mine: CounterVis::Always,
+            opp: CounterVis::Never,
+        },
+    );
+    settings.counter_modes.insert(
+        C::KaelthasSpellCycle,
+        CounterSideModes {
+            mine: CounterVis::Always,
+            opp: CounterVis::Never,
+        },
+    );
+    let cvm = t.counters_vm().unwrap();
+    let badges = counter_badges(&BadgeInput {
+        counters: Some(&cvm),
+        settings: &settings,
+        in_game: true,
+        game_type: Some("GT_RANKED"),
+        my_class: Some("MAGE"),
+        opp_class: Some("WARLOCK"),
+        my_deck_left: Some(20),
+        opp_deck_left: 20,
+        my_spell_results_lost: false,
+        opp_spell_results_lost: false,
+        history_gap: None,
+        turn: 5,
+        unknown: &[],
+        unreachable: &[],
+        my_starship_pool: false,
+        opp_starship_pool: false,
+        extra: Some(&extra),
+    });
+    let cease_badge = badges
+        .iter()
+        .find(|b| b.id == C::Ceaseless && b.side == CounterSide::Mine)
+        .expect("ceaseless badge");
+    let want_cost = 125_i64.saturating_sub(after).max(0);
+    assert_eq!(
+        cease_badge.text.raw.as_deref(),
+        Some(format!("{want_cost} ({after})").as_str())
+    );
+
+    // 6. BonelordFrostwhisper 超过 3 个己方回合（6 半回合）后自动隐藏
+    log(
+        &mut t,
+        &mut p,
+        "+89 RLK_591\n:p=1\n:t=M\n:z=PLAY\n@89 z=GRAVEYARD",
+    );
+    assert_eq!(
+        t.extra_counters().slots[&C::BonelordFrostwhisper]
+            .mine
+            .value,
+        Some(3)
+    );
+    t.cs.game.turn = 11; // 11 - 5 = 6 >= 6 -> 自动隐藏
+    assert_eq!(
+        t.extra_counters().slots[&C::BonelordFrostwhisper]
+            .mine
+            .value,
+        None
+    );
+
+    // 7. KaelthasSpellCycle 仅在场时自动显示（在手牌不拉起），且 3 次施法展示 3/3 而非 0/3
+    t.cs.my_hand.insert(91, "BT_255".to_owned());
+    assert!(
+        !t.extra_counters().slots[&C::KaelthasSpellCycle]
+            .mine
+            .synergy,
+        "凯尔萨斯仅在手牌时不得自动显示"
+    );
+    t.cs.spells_this_turn.mine = 3;
+    let extra2 = t.extra_counters();
+    let cvm2 = t.counters_vm().unwrap();
+    let badges2 = counter_badges(&BadgeInput {
+        counters: Some(&cvm2),
+        settings: &settings,
+        in_game: true,
+        game_type: Some("GT_RANKED"),
+        my_class: Some("MAGE"),
+        opp_class: Some("WARLOCK"),
+        my_deck_left: Some(20),
+        opp_deck_left: 20,
+        my_spell_results_lost: false,
+        opp_spell_results_lost: false,
+        history_gap: None,
+        turn: 5,
+        unknown: &[],
+        unreachable: &[],
+        my_starship_pool: false,
+        opp_starship_pool: false,
+        extra: Some(&extra2),
+    });
+    let kael_b = badges2
+        .iter()
+        .find(|b| b.id == C::KaelthasSpellCycle && b.side == CounterSide::Mine)
+        .expect("kael badge");
+    assert_eq!(kael_b.text.raw.as_deref(), Some("3/3"));
+}
+
+/// R8-00：有效场攻扣除随从当回合已攻击次数（含风怒减半与额外攻击）、排除 `CANNOT_ATTACK_HEROES` 随从/武器/英雄、
+/// `Ceaseless` 预览与徽章共用 `ceaseless_extra_destroyed`、对手圣骑士 ≥2 神圣法术自动显露 `C::Holy`。
+#[test]
+fn r8_00_board_atk_attacks_cannot_attack_heroes_ceaseless_and_holy_opp() {
+    use hm_contract::counters::SpecialCounterId as C;
+    use hm_contract::ipc::CounterSide;
+    use hm_contract::types::{CardQueryContext, MatchSide};
+    use hm_core::counters::badges::{counter_badges, BadgeInput, BadgeSettings};
+
+    let mut wind = card("M_WIND", 9901, "MINION");
+    wind.mechanics = Some(vec!["WINDFURY".to_owned()]);
+    let big = card("M_BIG", 9902, "MINION");
+    let icehowl = card("M_NOFACE", 9903, "MINION");
+    let weapon = card("W_NOFACE", 9904, "WEAPON");
+    let mut ceaseless = card("GDB_142", 9905, "MINION");
+    ceaseless.cost = 125;
+    let mut holy = card("S_HOLY", 9906, "SPELL");
+    holy.spell_school = Some("HOLY".to_owned());
+
+    let mut t = tracker(vec![wind, big, icehowl, weapon, ceaseless, holy]);
+    let mut p = begin(
+        &mut t,
+        "",
+        "@1 STEP=MAIN_READY\n@1 TURN=3\n@2 CURRENT_PLAYER=1",
+        "HERO_04",
+    );
+    log(
+        &mut t,
+        &mut p,
+        "+10 HERO_08\n:p=1\n:t=H\n:z=PLAY\n\
+         +20 M_BIG\n:p=1\n:t=M\n:z=PLAY\n\
+         +21 M_WIND\n:p=1\n:t=M\n:z=PLAY\n\
+         +22 M_NOFACE\n:p=1\n:t=M\n:z=PLAY\n\
+         @1 TURN=4\n@3 CURRENT_PLAYER=1\n\
+         @1 TURN=5\n@2 CURRENT_PLAYER=1\n\
+         @20 ATK=8\n@21 ATK=5\n@22 ATK=10\n@22 413=1",
+    );
+    // M_BIG(8) + M_WIND(5*2=10) = 18；M_NOFACE 带 CANNOT_ATTACK_HEROES(413=1) 排除
+    assert_eq!(t.counters_vm().unwrap().my_board_atk, 18);
+
+    // 随从 M_BIG 攻击 1 次（NUM_ATTACKS_THIS_TURN / 297 = 1）→ 归 0；M_WIND 攻击 1 次 → 剩 5
+    log(&mut t, &mut p, "@20 297=1\n@21 NUM_ATTACKS_THIS_TURN=1");
+    assert_eq!(t.counters_vm().unwrap().my_board_atk, 5);
+
+    // M_WIND 获得额外攻击次数（EXTRA_ATTACKS_THIS_TURN / 444 = 1）→ 5 * (2 - 1 + 1) = 10
+    log(&mut t, &mut p, "@21 444=1");
+    assert_eq!(t.counters_vm().unwrap().my_board_atk, 10);
+
+    // 武器带 CANNOT_ATTACK_HEROES 时英雄攻击力不计入场攻；英雄自身带 CANNOT_ATTACK_HEROES 同理
+    log(
+        &mut t,
+        &mut p,
+        "@10 ATK=3\n+25 W_NOFACE\n:p=1\n:t=WEAPON\n:z=PLAY\n:413=1",
+    );
+    assert_eq!(
+        t.counters_vm().unwrap().my_board_atk,
+        10,
+        "不能打脸的武器在场时英雄攻击力不得计入场攻"
+    );
+    log(&mut t, &mut p, "@25 z=GRAVEYARD");
+    assert_eq!(
+        t.counters_vm().unwrap().my_board_atk,
+        13,
+        "武器摧毁后英雄 3 攻恢复计入场攻"
+    );
+    log(&mut t, &mut p, "@10 413=1");
+    assert_eq!(t.counters_vm().unwrap().my_board_atk, 10);
+
+    // 回合切换后清空当回合已攻击次数
+    log(
+        &mut t,
+        &mut p,
+        "@10 413=0\n@1 TURN=6\n@3 CURRENT_PLAYER=1\n@1 TURN=7\n@2 CURRENT_PLAYER=1",
+    );
+    assert_eq!(
+        t.counters_vm().unwrap().my_board_atk,
+        21,
+        "新回合重置 M_BIG(8) + M_WIND(10) + Hero(3)"
+    );
+
+    // Ceaseless 悬停预览必须包含 ceaseless_extra_destroyed（刚刚摧毁的武器 W_NOFACE + 牌库烧毁）
+    log(
+        &mut t,
+        &mut p,
+        "+88 M_BIG\n:p=2\n:t=M\n:z=DECK\n@88 z=GRAVEYARD",
+    );
+    let ceaseless_val = t.counters_vm().unwrap().ceaseless;
+    let started_at = t
+        .game_vm()
+        .match_started_at
+        .expect("game_vm match_started_at");
+    let preview = t
+        .counter_preview(
+            C::Ceaseless,
+            &CardQueryContext {
+                side: MatchSide::Me,
+                entity_id: None,
+                match_started_at: started_at,
+            },
+        )
+        .expect("ceaseless preview");
+    let preview_cost = preview
+        .dynamic
+        .as_ref()
+        .into_iter()
+        .flat_map(|d| &d.cards)
+        .chain(&preview.related)
+        .chain(preview.related_groups.iter().flat_map(|g| &g.cards))
+        .find(|c| c.card_id == "GDB_142")
+        .map(|c| c.cost)
+        .expect("GDB_142 in preview");
+    assert_eq!(
+        preview_cost,
+        125_i64.saturating_sub(ceaseless_val).max(0),
+        "Ceaseless 预览费用须与徽章计数（含爆牌/武器摧毁）完全一致"
+    );
+
+    // 对手圣骑士施放 2 张神圣法术，无 MIS_918 协同时自动显露 C::Holy
+    let mut holy_lines = Vec::new();
+    push_lines(
+        &mut holy_lines,
+        &[
+            "FULL_ENTITY - Creating ID=90 CardID=S_HOLY",
+            "    tag=ZONE value=HAND",
+            "    tag=CONTROLLER value=2",
+            "    tag=CARDTYPE value=SPELL",
+            "BLOCK_START BlockType=PLAY Entity=90 EffectCardId= EffectIndex=0 Target=0 SubOption=-1",
+            "    TAG_CHANGE Entity=90 tag=ZONE value=PLAY",
+            "    TAG_CHANGE Entity=90 tag=ZONE value=GRAVEYARD",
+            "BLOCK_END",
+            "FULL_ENTITY - Creating ID=91 CardID=S_HOLY",
+            "    tag=ZONE value=HAND",
+            "    tag=CONTROLLER value=2",
+            "    tag=CARDTYPE value=SPELL",
+            "BLOCK_START BlockType=PLAY Entity=91 EffectCardId= EffectIndex=0 Target=0 SubOption=-1",
+            "    TAG_CHANGE Entity=91 tag=ZONE value=PLAY",
+            "    TAG_CHANGE Entity=91 tag=ZONE value=GRAVEYARD",
+            "BLOCK_END",
+        ],
+    );
+    let mut holy_evs = Vec::new();
+    for line in &holy_lines {
+        p.handle_line_into(line, &mut holy_evs);
+    }
+    feed_parsed(&mut t, &holy_evs);
+    let cvm = t.counters_vm().unwrap();
+    assert_eq!(cvm.opp_holy, 2);
+    assert_ne!(cvm.opp_holy_synergy, Some(true));
+    let badges = counter_badges(&BadgeInput {
+        counters: Some(&cvm),
+        settings: &BadgeSettings {
+            show_counters: true,
+            ..Default::default()
+        },
+        in_game: true,
+        game_type: Some("GT_RANKED"),
+        my_class: Some("MAGE"),
+        opp_class: Some("PALADIN"),
+        my_deck_left: Some(20),
+        opp_deck_left: 20,
+        my_spell_results_lost: false,
+        opp_spell_results_lost: false,
+        history_gap: None,
+        turn: 7,
+        unknown: &[],
+        unreachable: &[],
+        my_starship_pool: false,
+        opp_starship_pool: false,
+        extra: None,
+    });
+    assert!(
+        badges
+            .iter()
+            .any(|b| b.id == C::Holy && b.side == CounterSide::Opp && b.visible),
+        "对手圣骑士打出 ≥2 张神圣法术应自动显露 C::Holy 徽章"
+    );
 }

@@ -134,6 +134,9 @@ fn settings() -> AppSettings {
         overlay_pos_arena: anchored(factory.overlay_pos_arena),
         overlay_pos_mulligan: anchored(factory.overlay_pos_mulligan),
         overlay_pos_opp_hand_markers: anchored(factory.overlay_pos_opp_hand_markers),
+        overlay_pos_counters_hub: anchored(factory.overlay_pos_counters_hub),
+        overlay_pos_secret_cands: anchored(factory.overlay_pos_secret_cands),
+        overlay_pos_discover: anchored(factory.overlay_pos_discover),
         ..factory
     }
 }

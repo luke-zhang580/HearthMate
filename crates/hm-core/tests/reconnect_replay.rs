@@ -320,7 +320,7 @@ fn parsed_history_pair() -> (Tracker, PowerLogParser) {
 fn parsed_history_roundtrip_keeps_side_totals_without_restoring_missing_hands() {
     for leave in [false, true] {
         let (mut t, mut p) = parsed_history_pair();
-        log(&mut t, &mut p, ">PLAY 20 0\n@20 z=PLAY\n.\n@20 z=GRAVEYARD\n>PLAY 30 0\n@30 z=PLAY\n.\n@30 z=GRAVEYARD\n@21 CONTROLLER=2");
+        log(&mut t, &mut p, ">PLAY 20 0\n@20 z=PLAY\n.\n@20 z=GRAVEYARD\n>PLAY 30 0\n~30 O\n:p=2\n:t=M\n:z=PLAY\n.\n@30 z=GRAVEYARD\n@21 CONTROLLER=2");
         assert_eq!(
             (
                 t.cs.history.minions_died.mine,
@@ -413,7 +413,7 @@ fn parsed_rollback_restores_nested_opponent_history_without_replaying_mine_twice
     log(
         &mut t,
         &mut p,
-        ">PLAY 30 0\n@30 z=PLAY\n.\n>PLAY 20 0\n@20 z=PLAY\n@30 z=GRAVEYARD\n.",
+        ">PLAY 30 0\n~30 O\n:p=2\n:t=M\n:z=PLAY\n.\n>PLAY 20 0\n@20 z=PLAY\n@30 z=GRAVEYARD\n.",
     );
     assert_eq!(t.cs.history.minions_died.opp, 1);
     let events = scenario::lines(&mut p, ">GAME_RESET 20 0\n>PLAY 20 0\n@20 z=PLAY\n.\n.");
@@ -1164,7 +1164,7 @@ fn deck_with_known_positions(t: &mut Tracker) -> PowerLogParser {
     log(
         t,
         &mut p,
-        "@42 ZONE_POSITION=2\n@43 ZONE_POSITION=3\n@51 ZONE_POSITION=1",
+        "@42 ZONE_POSITION=2\n@43 ZONE_POSITION=3\n~51 X\n:p=2\n:z=DECK\n:ZONE_POSITION=1",
     );
     frame_up_top(t, &mut p, 135, 41, "X");
     assert_eq!(t.cs.counts.deck.mine, 3, "前置：我方牌库 3 张");
@@ -1228,12 +1228,29 @@ fn assert_deck_order_forgotten(t: &Tracker) {
     );
 }
 
-/// 重连之后两方新的位置情报照常记：快照重建的实体表里库牌是暗牌，身份来自保留下来的已知牌表（Y 缺口前只知道
-/// 在中间，现在置顶）。
+/// 重连（历史缺口）之后双侧匿名 `ZONE_POSITION=1` 均不得拿私有实体 ID 泄漏位置（R17.2-08 / R17.14-03），
+/// 公开揭示后再置顶两方均照常记。
 fn assert_new_marks_still_recorded(t: &mut Tracker, p: &mut PowerLogParser) {
     log(t, p, "@42 ZONE_POSITION=1\n@51 ZONE_POSITION=1");
     let deck = t.deck_vm().expect("在局中且有手牌");
-    assert_eq!(ids(&deck.top_known), ["Y"], "重连后新的置顶照常记");
+    assert!(
+        deck.top_known.is_empty(),
+        "缺口后我方匿名 ZONE_POSITION=1 不得关联私有 entity_id 泄漏 Top（R17.14-03）：{:?}",
+        ids(&deck.top_known)
+    );
+    assert!(deck.bottom_known.is_empty(), "旧的牌库底不回来");
+    assert_eq!(
+        opp_known_positions(t),
+        [("X".to_string(), None)],
+        "对手匿名 ZONE_POSITION=1 不得关联私有 entity_id 泄漏 Top（R17.2-08）"
+    );
+    log(
+        t,
+        p,
+        "~42 Y\n:p=1\n:z=DECK\n@42 ZONE_POSITION=1\n~51 X\n:p=2\n:z=DECK\n@51 ZONE_POSITION=1",
+    );
+    let deck = t.deck_vm().expect("在局中且有手牌");
+    assert_eq!(ids(&deck.top_known), ["Y"], "我方侧公开揭示后再置顶照常记");
     assert!(deck.bottom_known.is_empty(), "旧的牌库底不回来");
     assert_eq!(
         opp_known_positions(t),
@@ -1241,7 +1258,7 @@ fn assert_new_marks_still_recorded(t: &mut Tracker, p: &mut PowerLogParser) {
             "X".to_string(),
             Some(DeckPosition::Named(DeckPositionNamed::Top))
         )],
-        "对手侧同样照常记"
+        "对手侧公开揭示后再置顶同样照常记"
     );
 }
 

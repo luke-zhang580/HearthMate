@@ -368,6 +368,7 @@ pub(super) fn counter_badges() -> Vec<CounterBadgeVM> {
         visible: true,
         danger: Some(true),
         zero: Some(true),
+        icon_card_id: Some("CS2_029".into()),
     }]
 }
 

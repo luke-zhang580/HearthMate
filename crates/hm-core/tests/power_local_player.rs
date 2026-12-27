@@ -534,3 +534,62 @@ fn spectating_keeps_weak_lock_without_override() {
     assert!(!local_resolved);
     assert!(notes.is_empty(), "{notes:?}");
 }
+
+/// 真机 2026-12-07 回归：开局阶段对手的 `JAIL_430` / `JAIL_397` 在 `ZONE=DECK` 被揭示（先于本地起手 `ZONE=HAND`），
+/// 天梯与双名好友局均不得把对手误锁为本地玩家，也不得产生弱启发改认诊断。
+#[test]
+fn opponent_setup_deck_reveal_jail430_and_jail397_never_mislocks_local_player() {
+    let opp_deck_reveals: &[&str] = &[
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=20 zone=DECK zonePos=0 cardId= player=1] CardID=JAIL_430",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=DECK",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=20 zone=DECK zonePos=0 cardId= player=1] CardID=JAIL_397",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=DECK",
+    ];
+    let mulligan: &[&str] = &[MULLIGAN];
+
+    // 1) 天梯局：零弱启发冲突诊断，直接由本地起手 HAND 与唯一真名锁定 2 号位
+    let (ranked_parts, ranked_notes) = run_parts(&[
+        HEAD,
+        opp_deck_reveals,
+        REVEAL_P2,
+        NEXT_STEP,
+        META_RANKED,
+        NAMES_RANKED,
+        mulligan,
+        TAIL,
+    ]);
+    let ranked_all: Vec<PowerEvent> = ranked_parts.iter().flatten().cloned().collect();
+    assert_eq!(
+        local_players(&ranked_all),
+        vec![(2, Some("Bob#222".to_owned()))]
+    );
+    let (res, my_name, resolved) = game_over(&ranked_all);
+    assert_eq!(
+        (res.as_str(), my_name.as_deref(), resolved),
+        ("WON", Some("Bob#222"), true)
+    );
+    assert!(
+        ranked_notes.is_empty(),
+        "对手 setup DECK 揭示不得触发弱启发冲突告警：{ranked_notes:?}"
+    );
+
+    // 2) 双名好友局（揭示先于名字，以及名字先于调度期 DECK 揭示）：均稳定锁定 2 号位并正常记战绩
+    let (friendly_parts, friendly_notes) = run_parts(&[
+        HEAD,
+        opp_deck_reveals,
+        REVEAL_P2,
+        NEXT_STEP,
+        META,
+        NAMES,
+        mulligan,
+        TAIL,
+    ]);
+    let friendly_all: Vec<PowerEvent> = friendly_parts.iter().flatten().cloned().collect();
+    assert_eq!(local_player(&friendly_all), 2);
+    let (f_res, f_name, f_resolved) = game_over(&friendly_all);
+    assert_eq!(
+        (f_res.as_str(), f_name.as_deref(), f_resolved),
+        ("WON", Some("Bob#222"), true)
+    );
+    assert!(friendly_notes.is_empty(), "{friendly_notes:?}");
+}

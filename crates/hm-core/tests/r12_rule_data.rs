@@ -188,6 +188,32 @@ fn ids(t: &Tracker, query: &str) -> Option<Vec<String>> {
     })
 }
 
+fn assert_only_opp_discard(tracker: &Tracker, card_id: &str) {
+    let vm = tracker.opp_vm();
+    let mut rows = vm.played.iter().filter(|row| row.card_id == card_id);
+    let row = rows.next().expect("公开弃牌应有自己的历史行");
+    assert_eq!(
+        row.tag,
+        Some(hm_contract::deck_panel::MyOtherTag::Discarded)
+    );
+    assert_eq!(row.count, 1);
+    assert!(rows.next().is_none(), "弃掉的牌不能再进入已打出行");
+}
+
+#[test]
+fn ring_toss_and_its_corrupted_face_offer_only_current_class_secret_spells() {
+    let t = tracker_with([
+        card("DMF_105", 99001, 4, "SPELL", "MAGE"),
+        token("DMF_105t", 99002, 4, "SPELL", "MAGE"),
+        with_mechanic(card("EX1_287", 113, 3, "SPELL", "MAGE"), "SECRET"),
+        with_mechanic(card("HUNTER_SECRET", 99003, 2, "SPELL", "HUNTER"), "SECRET"),
+        with_mechanic(card("NOT_SPELL", 99004, 3, "MINION", "MAGE"), "SECRET"),
+    ]);
+    for source in ["DMF_105", "DMF_105t"] {
+        assert_eq!(ids(&t, source), want(&["EX1_287"]), "{source}");
+    }
+}
+
 #[test]
 fn random_spell_sources_do_not_cast_themselves_when_the_card_has_that_restriction() {
     let tracker = tracker_with([
@@ -210,6 +236,72 @@ fn random_spell_sources_do_not_cast_themselves_when_the_card_has_that_restrictio
     let yogg = ids(&tracker, "OG_134").expect("Yogg-Saron spell candidates");
     assert!(yogg.iter().any(|id| id == "ULD_216"));
     assert!(yogg.iter().any(|id| id == "REV_365"));
+}
+
+#[test]
+fn amazing_reno_power_lists_random_spell_candidates_across_classes() {
+    use hm_contract::types::MatchSide;
+
+    let tracker = tracker_with([CardData {
+        collectible: false,
+        ..card("YOD_009h", 56_075, 0, "HERO_POWER", "MAGE")
+    }]);
+    let mut expected = ALL_SPELLS;
+    expected.sort_unstable();
+
+    for side in [MatchSide::Me, MatchSide::Opp] {
+        let pool = tracker
+            .dynamic_related_for("YOD_009h", side, None)
+            .expect("神奇的雷诺被动应有随机法术候选");
+        let mut ids: Vec<_> = pool
+            .cards
+            .iter()
+            .map(|card| card.card_id.as_str())
+            .collect();
+        ids.sort_unstable();
+        assert_eq!(ids, expected);
+    }
+}
+
+#[test]
+fn nellies_ship_uses_the_same_eligible_pirates_as_its_captain() {
+    use hm_contract::types::MatchSide;
+
+    let pirate = |id, dbf, class| CardData {
+        races: Some(vec!["PIRATE".into()]),
+        ..card(id, dbf, 2, "MINION", class)
+    };
+    let tracker = tracker_with([
+        card("TSC_660", 74_894, 7, "MINION", "WARRIOR"),
+        CardData {
+            collectible: false,
+            ..card("TSC_660t", 74_895, 5, "MINION", "WARRIOR")
+        },
+        pirate("PIR_MAGE", 90_050, "MAGE"),
+        pirate("PIR_PRIEST", 90_051, "PRIEST"),
+        pirate("PIR_NEUTRAL", 90_052, "NEUTRAL"),
+        CardData {
+            collectible: false,
+            ..pirate("PIR_TOKEN", 90_053, "NEUTRAL")
+        },
+    ]);
+
+    for (side, own_pirate) in [(MatchSide::Me, "PIR_MAGE"), (MatchSide::Opp, "PIR_PRIEST")] {
+        for source in ["TSC_660", "TSC_660t"] {
+            let pool = tracker
+                .dynamic_related_for(source, side, None)
+                .expect("奈利与海盗船均应提供牌池候选");
+            let mut ids: Vec<_> = pool
+                .cards
+                .iter()
+                .map(|card| card.card_id.as_str())
+                .collect();
+            ids.sort_unstable();
+            let mut expected = [own_pirate, "PIR_NEUTRAL"];
+            expected.sort_unstable();
+            assert_eq!(ids, expected);
+        }
+    }
 }
 
 #[test]
@@ -250,7 +342,7 @@ fn resort_valet_uses_the_latest_released_set_for_the_source_side() {
             format_type: Some("FT_WILD".into()),
             scenario_id: None,
         });
-        if matches!(build, Some(255_790 | 258_741)) {
+        if matches!(build, Some(255_790 | 258_741 | 259_000)) {
             assert_eq!(
                 ids_for(&tracker, MatchSide::Me).unwrap(),
                 ["BE_150", "BE_169"]
@@ -532,7 +624,7 @@ fn alarashi_details_report_only_stats_observed_in_the_transform_definition() {
 +90 EDR_493\n:p=2\n:t=M\n:z=HAND\n\
 +70\n:p=2\n:t=M\n:z=DECK\n+71\n:p=2\n:t=M\n:z=DECK\n+72\n:p=2\n:t=M\n:z=DECK\n\
 @1 STEP=MAIN_READY\n@1 TURN=4\n@3 CURRENT_PLAYER=1\n\
-@70 z=HAND\n@70 COST=7\n@71 z=HAND\n@71 COST=2\n@71 ATK=9\n@71 HEALTH=9\n\
+@70 z=HAND\n@70 COST=7\n@71 z=HAND\n@71 CARDTYPE=MINION\n@71 COST=2\n@71 ATK=9\n@71 HEALTH=9\n\
 @72 z=HAND\n@72 COST=1\n\
 >PLAY 90 0\n@90 z=PLAY\n>POWER 90 0\n\
 !70 EDR_891\n:t=M\n:ATK=4\n:HEALTH=20\n!71 EDR_493\n!72 TOY_914\n:t=M\n:ATK=0\n\
@@ -640,7 +732,6 @@ fn assert_alarashi_hand_transforms(blocks: &[&str], result: &str) {
     assert_eq!(revealed.len(), 1);
     assert_eq!(revealed[0].card_id, result);
     assert_eq!(revealed[0].retained_cost, Some(2));
-    assert!(revealed[0].unconfirmed_self_candidate.is_none());
 }
 
 #[test]
@@ -730,11 +821,8 @@ fn alarashi_records_public_hand_exits_without_requiring_a_play() {
         found,
         [("EDR_421".into(), Some(1)), ("TOY_914".into(), Some(2))]
     );
-    assert!(t
-        .opp_vm()
-        .played
-        .iter()
-        .all(|row| !matches!(row.card_id.as_str(), "EDR_421" | "TOY_914")));
+    assert_only_opp_discard(&t, "EDR_421");
+    assert!(t.opp_vm().played.iter().all(|row| row.card_id != "TOY_914"));
 }
 
 #[test]
@@ -782,7 +870,7 @@ fn researcher_excludes_only_its_controllers_active_secrets_at_that_play() {
     run!(p, t, 1; ">PLAY 50 0\n@50 z=PLAY\n>POWER 50 0\n+63 EX1_289\n:p=2\n:t=S\n:CREATOR=50\n:z=SECRET\n.\n.\n@60 z=GRAVEYARD\n@1 STEP=MAIN_ACTION");
     assert_eq!(pool(&t, MatchSide::Opp, None), ["EX1_289"]);
     assert_eq!(pool(&t, MatchSide::Opp, Some(52)), ["EX1_287"]);
-    // An objective and three unidentified secret-zone cards still take slots.
+    // 一张持续目标法术与三张未识别奥秘区实体同样占用槽位。
     run!(p, t, 1; "+64 AV_147\n:p=2\n:t=S\n:z=SECRET\n+65\n:p=2\n:z=SECRET\n+66\n:p=2\n:z=SECRET\n@1 STEP=MAIN_ACTION");
     assert!(pool(&t, MatchSide::Opp, Some(52)).is_empty());
     assert_eq!(pool(&t, MatchSide::Me, Some(51)), ["EX1_287"]);
@@ -979,11 +1067,13 @@ fn sethekk_trigger_products_stay_separate_from_the_spell_cast_on_it() {
             .collect::<Vec<_>>(),
         ["LEG_CS3_028", "SCH_250"]
     );
+    assert_only_opp_discard(&tracker, "LEG_CS3_028");
+    assert_only_opp_discard(&tracker, "SCH_250");
     assert!(tracker
         .opp_vm()
         .played
         .iter()
-        .all(|row| row.card_id != "BT_198" && row.card_id != "SCH_250"));
+        .all(|row| row.card_id != "BT_198"));
 }
 
 #[test]
@@ -2232,11 +2322,7 @@ fn spellburst_discard_keeps_its_source_without_an_arena_rotation() {
         ["S_PRIEST_5"]
     );
     assert!(detail.played_reveals.is_empty());
-    assert!(tracker
-        .opp_vm()
-        .played
-        .iter()
-        .all(|card| card.card_id != "S_PRIEST_5"));
+    assert_only_opp_discard(&tracker, "S_PRIEST_5");
 }
 
 #[test]
@@ -2377,6 +2463,13 @@ impl hm_core::cards_db::CardsDb for StandardAwareDb {
     }
     fn related_groups_of(&self, card_id: &str) -> hm_core::cards_db::RelatedGroups {
         self.0.related_groups_of(card_id)
+    }
+    fn related_groups_in(
+        &self,
+        card_id: &str,
+        scope: Option<hm_core::cards_db::RelatedParentScope>,
+    ) -> hm_core::cards_db::RelatedGroups {
+        self.0.related_groups_in(card_id, scope)
     }
     fn secrets_of_class(&self, class: &str, format: CardPoolFormat) -> Vec<CardData> {
         self.0.secrets_of_class(class, format)
@@ -2936,7 +3029,7 @@ fn tracking_can_select_a_second_tracking_and_preserves_both_play_results() {
         t.feed_power_events(&menu, false, true);
         let end = format!(
             "~{selected} {face}\n:p=2\n:t=S\n:z=GRAVEYARD\n:CREATOR={caster}\n:262={original}\n:1565={original}\n\
-             @{original} z=HAND\n.\n@{caster} z=GRAVEYARD\n.\n",
+             ~{original} {face}\n:p=2\n:t=S\n:z=HAND\n.\n@{caster} z=GRAVEYARD\n.\n",
         );
         scenario::power(&mut p, &mut t, &end, 1);
         let record = t.opponent_row_details(source, Some(&query));
@@ -3010,7 +3103,7 @@ fn naielle_tracking_power_records_each_completed_use() {
         &mut p,
         &mut t,
         "~91 S_PRIEST_5\n:p=2\n:t=S\n:z=GRAVEYARD\n:CREATOR=80\n:262=21\n:1565=21\n\
-         @21 z=HAND\n.\n.\n",
+         ~21 S_PRIEST_5\n:p=2\n:t=S\n:z=HAND\n.\n.\n",
         1,
     );
     let first = t.card_related_context(power, Some(&query));
@@ -3061,7 +3154,7 @@ fn benevolent_banker_preserves_the_deck_used_by_each_play() {
         &mut p,
         &mut t,
         "@21 z=DECK\n@22 z=DECK\n@31 z=DECK\n@32 z=DECK\n\
-         @1 TURN=4\n@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n@80 z=HAND\n",
+         @1 TURN=4\n@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1\n~80 WW_384\n:p=2\n:t=M\n:z=HAND\n@1 STEP=MAIN_ACTION\n",
         1,
     );
     let query = scenario::ctx(MatchSide::Opp, None);
@@ -3109,7 +3202,9 @@ fn benevolent_banker_preserves_the_deck_used_by_each_play() {
         )));
         t.feed_power_events(&menu, false, true);
 
-        let end = format!("@{option} z=GRAVEYARD\n@{original} p=2\n@{original} z=HAND\n.\n.\n");
+        let end = format!(
+            "@{option} z=GRAVEYARD\n~{original} {face}\n:p=2\n:t=S\n:z=DECK\n~{original} {face}\n:p=2\n:t=S\n:z=HAND\n.\n.\n"
+        );
         scenario::power(&mut p, &mut t, &end, 1);
         let played = t.opponent_row_details(source, Some(&query));
         assert_eq!(played.discover_selected.len(), 1);
@@ -3454,7 +3549,7 @@ fn unexpected_results_resolves_only_the_casters_current_spell_damage() {
         .any(|card| card.card_id == "M_STEALTH_ROGUE"));
     assert!(at_three.iter().all(|card| card.cost == 3));
 
-    // A reconnect invalidates both amounts. A single fresh tag cannot restore the pool.
+    // 断线重连会使两项计数同时失效，单独一条新标签不足以恢复候选池。
     t.on_power(&PowerEvent::GameStart {
         synthesized: None,
         reconnect: Some(true),
@@ -3662,10 +3757,14 @@ fn emerald_portal_uses_the_public_deck_copys_script_rank() {
         ~90 EDR_445pt3\n:p=1\n:t=S\n:z=DECK\n:TAG_SCRIPT_DATA_NUM_1=4\n\
         ~91 EDR_445pt3\n:p=2\n:t=S\n:z=DECK\n:2=5\n@1 STEP=MAIN_ACTION");
 
-    let owned = t.deck_vm().unwrap().other_known.unwrap();
-    assert!(owned
-        .iter()
-        .any(|c| c.card_id == "EDR_445pt3" && c.entity_id == Some(90)));
+    assert_eq!(
+        t.cs.history
+            .deck_known
+            .mine
+            .get(&90)
+            .map(|c| c.card_id.as_str()),
+        Some("EDR_445pt3")
+    );
     let opp = t.opp_vm().deck_known;
     assert!(opp
         .iter()

@@ -252,6 +252,9 @@ fn badge(t: &Tracker, vis: CounterVis) -> (Option<UiText>, Option<UiText>) {
         turn: game.turn,
         unknown: &unknown,
         unreachable: &[],
+        my_starship_pool: t.has_starship_pool(true),
+        opp_starship_pool: t.has_starship_pool(false),
+        extra: None,
     });
     let text = |side: CounterSide| {
         badges
@@ -764,7 +767,7 @@ fn payer_identity_uses_the_observed_entity_id() {
     );
     log(&mut t, &mut p, "@102 NUM_RESOURCES_SPENT_THIS_GAME=0\n>PLAY 40 0\n@102 NUM_RESOURCES_SPENT_THIS_GAME=2\n@40 z=PLAY\n.");
     assert_eq!(counts(&t), (Some(1), None));
-    assert_eq!(t.cs.two_mana_payers.get(&1), Some(&102));
+    assert_eq!(t.cs.two_mana_payers.get(&1).map(|(p, _)| *p), Some(102));
     log(&mut t, &mut p, "@2 CANT_PLAY=1");
     assert_eq!(counts(&t), (Some(1), None));
     log(&mut t, &mut p, "@102 CANT_PLAY=1");
@@ -776,7 +779,7 @@ fn a_new_game_does_not_keep_a_payer_binding() {
     let mut t = tracker();
     let mut p = begun(&mut t, "40:M_2:1:HAND");
     log(&mut t, &mut p, &play_paying(1, 40, 0, 2));
-    assert_eq!(t.cs.two_mana_payers.get(&1), Some(&2));
+    assert_eq!(t.cs.two_mana_payers.get(&1).map(|(p, _)| *p), Some(2));
     t.on_scene(Some("HUB".into()));
     let mut p = begun(&mut t, "41:M_2:1:HAND");
     assert!(t.cs.two_mana_payers.is_empty());
@@ -1123,11 +1126,32 @@ fn later_two_after_non_two_first_zone_keeps_the_older_payment_cancellable() {
                 PowerEvent::Zone { entity_id: 40, to, block_ctx, .. }
                     if to == "PLAY" && block_ctx.play_payment == first_payment)));
             feed(&mut t, &events);
-            assert_eq!(
-                counts(&t),
-                (None, None),
-                "older pending={older_pending}, first payment={first_payment:?}"
-            );
+            if first_payment == Some(1) {
+                // `first_payment == Some(1)` is a genuine 1-mana payment (Thirsty Drifter):
+                // `@40 z=GRAVEYARD` publishes `40`'s 1-mana play before `@2 CANT_PLAY=1`, so the
+                // cancellation rolls back `40`'s 1-mana count without touching older 2-mana `41`,
+                // and `40`'s later +1 increment never steals 2-mana pending cancellation.
+                assert!(!events.iter().any(|event| matches!(
+                    event,
+                    PowerEvent::EntityTag {
+                        entity_id: 2,
+                        pending_two_mana_cancelled: true,
+                        ..
+                    }
+                )));
+                assert_eq!(
+                    counts(&t),
+                    (Some(1), None),
+                    "older pending={older_pending}, first payment={first_payment:?}"
+                );
+                assert_eq!(t.cs.history.one_mana.mine, 0);
+            } else {
+                assert_eq!(
+                    counts(&t),
+                    (None, None),
+                    "older pending={older_pending}, first payment={first_payment:?}"
+                );
+            }
         }
     }
 }

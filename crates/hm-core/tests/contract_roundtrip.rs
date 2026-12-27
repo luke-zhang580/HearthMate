@@ -268,14 +268,14 @@ fn deck_position_union_roundtrips() {
     }
 }
 
-/// `CounterModes` 是 `Record<SpecialCounterId, …>`：89 项、键是 camelCase 字面量、保序。
+/// `CounterModes` 是 `Record<SpecialCounterId, …>`：122 项、键是 camelCase 字面量、保序。
 #[test]
 fn counter_modes_cover_all_ids_in_order() {
     let modes = default_counter_modes();
-    assert_eq!(modes.len(), 89);
+    assert_eq!(modes.len(), 122);
     let json = serde_json::to_value(&modes).expect("序列化");
     let obj = json.as_object().expect("对象");
-    assert_eq!(obj.len(), 89);
+    assert_eq!(obj.len(), 122);
     let keys: Vec<&str> = obj.keys().map(String::as_str).collect();
     assert_eq!(keys[0], "fatigue");
     assert_eq!(keys[7], "corpsesSpent");
@@ -318,7 +318,40 @@ fn counter_modes_cover_all_ids_in_order() {
             "felSpells",
             "renferal",
             "animalCompanion",
-            "twoMana"
+            "twoMana",
+            "darkGifts",
+            "windrunnerSisters",
+            "animalCompanionAura",
+            "bashana",
+            "starshipsLaunched",
+            "colossusOfTheCold",
+            "cthunCost",
+            "spellweaversBrilliance",
+            "damageTakenThisTurn",
+            "tableFlip",
+            "queensguard",
+            "heroPowerDamage",
+            "totemsSummoned",
+            "outcast",
+            "chainedGuardian",
+            "weaponsEquipped",
+            "frostSpells",
+            "fleshGiant",
+            "gardensGrace",
+            "shirvallah",
+            "lightray",
+            "thirstyDrifter",
+            "overloadCardsPlayed",
+            "overdraft",
+            "spellsOnFriendly",
+            "nonClassCardsAddedToHand",
+            "damageToOpponentThisTurn",
+            "bolner",
+            "bonelordFrostwhisper",
+            "hodir",
+            "freebird",
+            "kaelthasSpellCycle",
+            "crashOfThunder",
         ]
     );
     assert_eq!(
@@ -400,6 +433,8 @@ roundtrip_default!(
     AppSettings,
     ArenaDeckFrameStat,
     ArenaDeckEntry,
+    ArenaLegendaryBucketCardVM,
+    ArenaLegendaryBucketVM,
     ArenaOfferCard,
     ArenaOfferVM,
     ArenaPackageHintVM,
@@ -916,6 +951,7 @@ fn literal_enums_roundtrip_every_value() {
             StatusActionKind::CopyLogConfig,
             StatusActionKind::EnableOverlay,
             StatusActionKind::UnlockOverlay,
+            StatusActionKind::TogglePreview,
             StatusActionKind::RefreshCards,
             StatusActionKind::Explain,
             StatusActionKind::ExportDiagnostics,
@@ -932,6 +968,7 @@ fn literal_enums_roundtrip_every_value() {
             "copyLogConfig",
             "enableOverlay",
             "unlockOverlay",
+            "togglePreview",
             "refreshCards",
             "explain",
             "exportDiagnostics",
@@ -983,8 +1020,66 @@ fn literal_enums_roundtrip_every_value() {
             ArenaStatTone::ImpactPos,
             ArenaStatTone::ImpactNeg,
             ArenaStatTone::ImpactMid,
+            ArenaStatTone::TierS,
+            ArenaStatTone::TierA,
+            ArenaStatTone::TierB,
+            ArenaStatTone::TierC,
+            ArenaStatTone::TierD,
+            ArenaStatTone::TierE,
         ],
-        &["impact-pos", "impact-neg", "impact-mid"],
+        &[
+            "impact-pos",
+            "impact-neg",
+            "impact-mid",
+            "tier-s",
+            "tier-a",
+            "tier-b",
+            "tier-c",
+            "tier-d",
+            "tier-e",
+        ],
+    );
+    check(
+        &[AssemblePoolSort::Appearance, AssemblePoolSort::PickRate],
+        &["appearance", "pickRate"],
+    );
+    check(
+        &[
+            MulliganLingerMode::Off,
+            MulliganLingerMode::Sec5,
+            MulliganLingerMode::Sec10,
+            MulliganLingerMode::Persist,
+        ],
+        &["off", "5", "10", "persist"],
+    );
+    check(
+        &[
+            MulliganCoinFilter::Auto,
+            MulliganCoinFilter::Play,
+            MulliganCoinFilter::Coin,
+            MulliganCoinFilter::All,
+        ],
+        &["auto", "play", "coin", "all"],
+    );
+    check(
+        &[MulliganOppFilter::Current, MulliganOppFilter::All],
+        &["current", "all"],
+    );
+    check(
+        &[
+            MulliganDataSource::Both,
+            MulliganDataSource::Community,
+            MulliganDataSource::Personal,
+        ],
+        &["both", "community", "personal"],
+    );
+    check(
+        &[
+            OppArenaLegendaryBucketsMode::Collapsed,
+            OppArenaLegendaryBucketsMode::Expanded,
+            OppArenaLegendaryBucketsMode::Off,
+        ],
+        &["collapsed", "expanded", "off"],
     );
     // 对手手牌来源 / 入手回合、墓地机制池、副标题 chip
     {

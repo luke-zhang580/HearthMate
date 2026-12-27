@@ -255,6 +255,9 @@ fn badge(t: &Tracker, id: SpecialCounterId, vis: CounterVis) -> (Option<String>,
         turn: game.turn,
         unknown: &unknown,
         unreachable: &[],
+        my_starship_pool: t.has_starship_pool(true),
+        opp_starship_pool: t.has_starship_pool(false),
+        extra: None,
     });
     let text = |side: CounterSide| {
         badges
@@ -333,10 +336,12 @@ fn check(case: &Case) {
         "{:?} 前置：两侧都没有相关卡",
         case.id
     );
+    let opp_without_rel =
+        (case.id == SpecialCounterId::DeathrattleSummons).then(|| case.want_opp.to_owned());
     assert_eq!(
         badge(&t, case.id, CounterVis::Auto),
-        (None, None),
-        "{:?} 两侧都没有相关卡：有值也不自动显示",
+        (None, opp_without_rel.clone()),
+        "{:?} 两侧都没有相关卡（DeathrattleSummons 对手侧 >= 1 自动显现）",
         case.id
     );
     assert_eq!(
@@ -412,8 +417,8 @@ fn check(case: &Case) {
     );
     assert_eq!(
         badge(&t, case.id, CounterVis::Auto),
-        (None, None),
-        "{:?} 导入的对手牌表不算公开：对手侧不出",
+        (None, opp_without_rel.clone()),
+        "{:?} 导入的对手牌表不算公开：对手侧按自身自动阈值判断",
         case.id
     );
     log(
@@ -444,7 +449,10 @@ fn check(case: &Case) {
         (false, false),
         "没有打出，离开公开手牌后五枚协同可收起"
     );
-    assert_eq!(badge(&t, case.id, CounterVis::Auto), (None, None));
+    assert_eq!(
+        badge(&t, case.id, CounterVis::Auto),
+        (None, opp_without_rel)
+    );
     assert_eq!(
         (case.value)(&t.counters_vm().expect("对局中")),
         values_before_reveal,

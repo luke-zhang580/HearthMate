@@ -420,3 +420,28 @@ fn the_opponent_hand_affect_list_hides_on_an_unreadable_half() {
         assert_eq!(pool(&t, "^EX1_612"), want(expected), "{name}");
     }
 }
+
+/// 悬停对手「已打出」列表中的拼装随从行（`query.entity_id == None`）时，应通过最近打出实体 `effect_entity`
+/// 还原双半段文本与 `dynamic_parts`，而不是回退成未拼装印刷卡。
+#[test]
+fn opp_played_assembled_row_resolves_text_and_parts_without_query_entity() {
+    let mut t = tracker();
+    let log = format!(
+        "{};>PLAY 101 0;@101 z=PLAY;.",
+        assembled(101, "AV_337", 2, 3, 0, DOVE)
+    );
+    prepare_pool(&mut t, "H2", "EX1_096:2:2", Some(&log));
+    let detail = t.card_related_context("AV_337", Some(&ctx(MatchSide::Opp, None)));
+    assert!(
+        detail.assemble.is_some(),
+        "对手已打出拼装行无 query.entity_id 也应解析双半段文本"
+    );
+    let parts: Vec<(u8, &str)> = detail
+        .dynamic_parts
+        .as_deref()
+        .expect("对手已打出拼装行应解析 dynamic_parts")
+        .iter()
+        .map(|p| (p.half, p.source.card_id.as_str()))
+        .collect();
+    assert_eq!(parts, vec![(2, "TIME_037")]);
+}

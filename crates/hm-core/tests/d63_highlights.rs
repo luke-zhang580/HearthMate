@@ -1084,7 +1084,9 @@ fn treasuregill_uses_effective_deck_spell_cost_for_each_copy() {
     log(
         &mut t,
         &mut p,
-        "@20 COST=2\n@21 COST=4\n@22 COST=3\n@23 COST=0\n@30 COST=1\n@31 COST=3",
+        "@20 COST=2\n@21 COST=4\n@22 COST=3\n@23 COST=0\n\
+         ~30 DISCOUNTED\n:p=2\n:z=DECK\n:COST=1\n\
+         ~31 DISCOUNTED\n:p=2\n:z=DECK\n:COST=3",
     );
 
     let detail = |t: &Tracker, side, entity| {
@@ -1149,8 +1151,8 @@ fn treasuregill_uses_effective_deck_spell_cost_for_each_copy() {
     log(
         &mut t,
         &mut p,
-        "@3 CURRENT_PLAYER=1\n@31 COST=2\n@11 CARDTYPE=MINION\n@30 CARDTYPE=SPELL\n\
-         >PLAY 11 0\n@11 z=PLAY\n>POWER 11 0\n@30 z=SETASIDE\n@30 z=PLAY\n.\n.",
+        "@3 CURRENT_PLAYER=1\n~31 DISCOUNTED\n:p=2\n:z=DECK\n:COST=2\n@11 CARDTYPE=MINION\n@30 CARDTYPE=SPELL\n\
+         >PLAY 11 0\n@11 z=PLAY\n>POWER 11 0\n@30 z=SETASIDE\n~30 DISCOUNTED\n:p=2\n:t=S\n:z=PLAY\n.\n.",
     );
     let played = t.opponent_row_details(
         SOURCE,
@@ -1682,11 +1684,7 @@ fn bottom_three_demons_follow_the_exact_copies_until_shuffle() {
     assert_eq!(ids(&t), [25].into());
     let deck = t.deck_vm().unwrap();
     assert!(deck.bottom_known.is_empty());
-    assert!(deck
-        .other_known
-        .unwrap()
-        .iter()
-        .any(|c| c.entity_id == Some(25)));
+    assert!(t.cs.history.deck_known.mine.contains_key(&25));
     log(&mut t, &mut p, "@25 ZONE_POSITION=0");
     assert!(ids(&t).is_empty());
     log(&mut t, &mut p, "@23 ZONE=HAND");
@@ -4429,4 +4427,227 @@ fn catchup_and_removed_hand_identity_drop_the_highlight() {
     assert!(no_scoped_marks(
         t.card_related_context("CATA_111", Some(&ctx)).highlight
     ));
+}
+
+#[test]
+fn firestone_20_0_12_distinguishes_zones_types_and_tagged_suppliers() {
+    let mut t = custom_tracker(
+        vec![
+            card("LOOT_044", 9901, "铁刃护手", 2, "WEAPON"),
+            card("CORE_LOOT_044", 9902, "铁刃护手", 2, "WEAPON"),
+            card("TTN_811", 9903, "奥丁", 9, "MINION"),
+            card("BE_554", 9904, "轰炸", 4, "SPELL"),
+            card("WW_809", 9905, "骷髅牛", 3, "MINION"),
+            card("BE_154", 9906, "审判", 1, "SPELL"),
+            card("BE_208", 9907, "型如泰坦", 3, "SPELL"),
+            card("END_022", 9908, "时光扭曲先知", 3, "MINION"),
+            card("CORE_EDR_003", 9909, "法瑞克", 3, "MINION"),
+            card("YOG_514", 9910, "混乱触须", 1, "MINION"),
+            card("YOG_515", 9911, "触须来源", 2, "MINION"),
+            card("GAIN", 9912, "获得残骸", 1, "SPELL"),
+            card("SPEND", 9913, "消耗残骸", 2, "SPELL"),
+            card("SPEND_HAND", 9914, "手牌消耗残骸", 2, "SPELL"),
+            card("BE_730", 9915, "发条群猪", 2, "SPELL"),
+            with_race(card("ROBOT", 9916, "场上机械", 1, "MINION"), "MECHANICAL"),
+            with_race(card("BEAST", 9917, "野兽", 1, "MINION"), "BEAST"),
+            card("ARMOR", 9918, "获得护甲", 2, "MINION"),
+            card("DAMAGE", 9919, "伤害法术", 1, "SPELL"),
+            card("BUFF", 9920, "加攻", 2, "SPELL"),
+            card("ENEMY", 9921, "敌方护甲", 2, "MINION"),
+        ],
+        &[
+            ("GAIN", &["GENERATE_CORPSE"]),
+            ("SPEND", &["SPEND_CORPSE"]),
+            ("SPEND_HAND", &["SPEND_CORPSE"]),
+            ("BE_730", &["SUMMONS_MECH"]),
+            ("ARMOR", &["GIVES_ARMOR", "DEAL_DAMAGE"]),
+            ("ENEMY", &["GIVES_ARMOR"]),
+            ("DAMAGE", &["DEAL_DAMAGE"]),
+            ("BUFF", &["GIVES_MINION_ATTACK"]),
+        ],
+        &[],
+    );
+    import_deck(&mut t, &[(9913, 1), (9917, 1)]);
+    begin(
+        &mut t,
+        "20:GAIN:1:HAND 21:SPEND:1:DECK 22:SPEND_HAND:1:HAND 23:BE_730:1:HAND \
+        24:ROBOT:1:PLAY 25:BEAST:1:DECK 26:ARMOR:1:HAND 27:DAMAGE:1:HAND 28:BUFF:1:HAND \
+        29:ENEMY:2:PLAY 30:YOG_515:1:HAND",
+    );
+    let check = |id: &str, want: &[&str]| {
+        let vm = query(&t, id, MatchSide::Me).expect(id);
+        let mut got: Vec<_> = vm
+            .targets
+            .iter()
+            .map(|target| target.card_id.as_str())
+            .collect();
+        got.sort_unstable();
+        got.dedup();
+        assert_eq!(got, want, "{id}");
+    };
+    for id in ["LOOT_044", "CORE_LOOT_044", "TTN_811"] {
+        check(id, &["ARMOR"]);
+    }
+    check("BE_554", &["BE_730", "ROBOT"]);
+    check("CORE_EDR_003", &["GAIN", "SPEND"]);
+    check("BE_154", &["BEAST"]);
+    check("BE_208", &["BEAST"]);
+    check("WW_809", &["BUFF"]);
+    check("END_022", &["DAMAGE"]);
+    check("YOG_514", &["YOG_515"]);
+}
+
+#[test]
+fn firestone_19_5_14_highlights_and_blank_card_id_guard() {
+    let mut undead = card("UNDEAD_M", 9801, "亡灵随从", 2, "MINION");
+    undead.races = Some(vec!["UNDEAD".into()]);
+    let mut t = custom_tracker(
+        vec![
+            card("LOOT_130", 43483, "奥术统御者", 5, "MINION"),
+            card("BE_259", 129851, "伊西塞特", 6, "MINION"),
+            card("DAL_575", 52502, "卡德加", 2, "MINION"),
+            card("CORE_DAL_575", 126975, "卡德加(核心)", 2, "MINION"),
+            card("BE_270", 129889, "冰带法师", 4, "MINION"),
+            card("CORE_WON_351", 102001, "蹩脚海盗", 1, "MINION"),
+            card("END_026", 120026, "虚无碎片", 3, "MINION"),
+            card("YOG_512", 101512, "病态污垢行者", 4, "MINION"),
+            card("TTN_477", 9802, "熔岩符文", 3, "SPELL"),
+            card("TTN_477t1", 9803, "熔岩符文(锻造)", 3, "SPELL"),
+            card("SPELL_5", 9804, "五费法术", 5, "SPELL"),
+            card("SPELL_3", 9805, "三费法术", 3, "SPELL"),
+            card("TARGET_SPELL", 9806, "指向随从法术", 2, "SPELL"),
+            card("SUMMON_SPELL", 9807, "召唤亡灵法术", 4, "SPELL"),
+            card("SUMMON_MINION", 9808, "召唤随从的随从", 3, "MINION"),
+            card("PLAIN_MINION", 9809, "普通随从", 2, "MINION"),
+            card("PLAIN_WEAPON", 9810, "武器", 2, "WEAPON"),
+            card("YOG_515", 9811, "混乱之眼", 3, "MINION"),
+            card("YOG_523", 9812, "寄生看守", 5, "MINION"),
+            card("YOG_517", 9813, "触须看管者", 1, "MINION"),
+            card("YOG_526", 9814, "触须缠握", 2, "SPELL"),
+            card("TLC_452t33", 9815, "泰坦图师奥斯克衍生物", 3, "MINION"),
+            card("YOG_516", 9816, "释放的尤格-萨隆", 9, "MINION"),
+            card("YOG_516t3", 9817, "触须狂潮", 0, "SPELL"),
+            undead,
+        ],
+        &[
+            ("TARGET_SPELL", &["SYNERGY_TARGETS_MINION"]),
+            ("SUMMON_SPELL", &["SUMMONS_MINIONS", "SUMMONS_UNDEAD"]),
+            ("SUMMON_MINION", &["SUMMONS_MINIONS"]),
+        ],
+        &[],
+    );
+    import_deck(
+        &mut t,
+        &[
+            (9804, 1),
+            (9805, 1),
+            (9807, 1),
+            (9809, 1),
+            (9810, 1),
+            (9811, 1),
+            (9813, 1),
+        ],
+    );
+    let mut p = begin(
+        &mut t,
+        "20:SPELL_5:1:DECK 21:SPELL_3:1:DECK 22:PLAIN_MINION:1:DECK 23:PLAIN_WEAPON:1:DECK \
+         24::1:DECK 25:TTN_477:1:HAND 26:TTN_477t1:1:HAND 27:TARGET_SPELL:1:HAND \
+         28:PLAIN_MINION:1:HAND 29:UNDEAD_M:1:HAND 30:SUMMON_SPELL:1:DECK 31:SUMMON_MINION:1:HAND \
+         32:YOG_515:1:HAND 33:YOG_523:1:HAND 34:YOG_517:1:DECK 35:YOG_526:1:HAND \
+         36:TLC_452t33:1:HAND 37:YOG_516:1:HAND 38:YOG_516t3:1:HAND 39:YOG_515:1:HAND",
+    );
+    // Add an unknown/blank cardId entity in opponent hand and deck to verify zero false highlights.
+    log(&mut t, &mut p, "+40\n:p=1\n:z=HAND\n+41\n:p=2\n:z=DECK");
+
+    // 1. LOOT_130: deck + SPELL + baseCost >= 5
+    let loot130 = query(&t, "LOOT_130", MatchSide::Me).expect("LOOT_130");
+    assert!(loot130.targets.iter().any(|r| r.card_id == "SPELL_5"));
+    assert!(!loot130.targets.iter().any(|r| r.card_id == "SPELL_3"));
+    assert!(!loot130.targets.iter().any(|r| r.card_id == "TARGET_SPELL"));
+
+    // 2. BE_259: deck + SPELL
+    let be259 = t
+        .highlight_related("BE_259", MatchSide::Me, None)
+        .expect("BE_259");
+    assert!(be259.targets.iter().any(|r| r.card_id == "SPELL_5"));
+    assert!(be259.targets.iter().any(|r| r.card_id == "SPELL_3"));
+    assert!(!be259.targets.iter().any(|r| r.card_id == "PLAIN_MINION"));
+
+    // 3. DAL_575 / CORE_DAL_575: hand/deck + SUMMONS_MINIONS
+    for khadgar in ["DAL_575", "CORE_DAL_575"] {
+        let kh = query(&t, khadgar, MatchSide::Me).expect(khadgar);
+        assert!(kh.targets.iter().any(|r| r.card_id == "SUMMON_SPELL"));
+        assert!(kh.targets.iter().any(|r| r.card_id == "SUMMON_MINION"));
+        assert!(!kh.targets.iter().any(|r| r.card_id == "SPELL_5"));
+    }
+
+    // 4. BE_270: deck + type != MINION, NEVER highlights blank/unknown cardId
+    let be270 = t
+        .highlight_related("BE_270", MatchSide::Me, None)
+        .expect("BE_270");
+    assert!(be270.targets.iter().any(|r| r.card_id == "SPELL_5"));
+    assert!(be270.targets.iter().any(|r| r.card_id == "PLAIN_WEAPON"));
+    assert!(!be270.targets.iter().any(|r| r.card_id == "PLAIN_MINION"));
+    assert!(
+        be270
+            .targets
+            .iter()
+            .all(|r| !r.card_id.is_empty() && !matches!(r.entity_id, Some(24 | 40 | 41))),
+        "blank/unknown entity must never be highlighted: {:?}",
+        be270.targets
+    );
+
+    // 5. CORE_WON_351 shares WON_351
+    let core_won = query(&t, "CORE_WON_351", MatchSide::Me).expect("CORE_WON_351");
+    assert!(core_won.targets.iter().any(|r| r.card_id == "PLAIN_WEAPON"));
+
+    // 6. END_026: dual-channel (ch1 primary minion-target spell + TTN_477/TTN_477t1, ch2 secondary MINION)
+    let end026 = query(&t, "END_026", MatchSide::Me).expect("END_026");
+    for id in ["TARGET_SPELL", "TTN_477", "TTN_477t1"] {
+        assert!(
+            end026
+                .targets
+                .iter()
+                .any(|r| r.card_id == id && !r.secondary && r.channel == Some(1)),
+            "END_026 primary ch1 should include {id}: {:?}",
+            end026.targets
+        );
+    }
+    assert!(end026
+        .targets
+        .iter()
+        .any(|r| r.card_id == "PLAIN_MINION" && r.secondary && r.channel == Some(2)));
+    assert!(!end026.targets.iter().any(|r| r.card_id == "SPELL_5"));
+
+    // 7. YOG_512: hand/deck + (UNDEAD OR (SPELL + SUMMONS_UNDEAD))
+    let yog512 = query(&t, "YOG_512", MatchSide::Me).expect("YOG_512");
+    assert!(yog512.targets.iter().any(|r| r.card_id == "UNDEAD_M"));
+    assert!(yog512.targets.iter().any(|r| r.card_id == "SUMMON_SPELL"));
+    assert!(!yog512.targets.iter().any(|r| r.card_id == "SUMMON_MINION"));
+
+    // 8. Chaotic Tendril generators: mutual highlight in hand/deck excluding self
+    let tendrils = [
+        "YOG_515",
+        "YOG_523",
+        "YOG_517",
+        "YOG_526",
+        "TLC_452t33",
+        "YOG_516",
+        "YOG_516t3",
+    ];
+    for src in tendrils {
+        let vm = query(&t, src, MatchSide::Me).expect(src);
+        assert!(
+            vm.targets.iter().all(|r| r.card_id != src),
+            "{src} must exclude itself: {:?}",
+            vm.targets
+        );
+        for other in tendrils.iter().copied().filter(|id| *id != src) {
+            assert!(
+                vm.targets.iter().any(|r| r.card_id == other),
+                "{src} should highlight {other}: {:?}",
+                vm.targets
+            );
+        }
+    }
 }
