@@ -37,7 +37,7 @@
 所有令牌统一定义于 `crates/hm-ui/static/styles/tokens.css`，并由 [`crates/hm-contract/src/skin.rs`](../../crates/hm-contract/src/skin.rs) 与 [`crates/hm-ui/src/skin.rs`](../../crates/hm-ui/src/skin.rs) 注入。下表数值以 [`skin/presets.rs`](../../crates/hm-contract/src/skin/presets.rs) 的 `design_skin`（dusk / alabaster / linked 预设）与 [`skin/vars.rs`](../../crates/hm-contract/src/skin/vars.rs) 的 `design_surfaces` 为准（与 v3 原型一致）；用户自定义皮肤的取值由 `vars.rs` 按同一套规则派生：
 
 | Token 名称 | 风格 C · 素雅宣纸 (`light` 默认) | 风格 E · 暮云水墨 (`dark` 默认) | 用途与派生说明 |
-| :--- | :--- | :--- | :--- |
+| --- | --- | --- | --- |
 | `--hm-base` | `#F4F3EF` | `#181A20` | 主窗页面基底 / 独立面板窗 `body.solo-panel` 背景 |
 | `--hm-base-sidebar` | `#ECEAE3` | `#14161B` | 主窗左侧导航栏 `#sidebar` 底色 |
 | `--hm-base-elevated` | `#E5E2D9` | `#262A33` | 分段控件轨道、区块标题 `.sep`、浮起层底色 |
@@ -225,9 +225,9 @@
 
 > 原双窗全卡大图弹层 `#card-pop`（`overlay/zoom.rs`、`components/card_zoom.rs`）已退役并删除，悬浮层弹层职责由以下三类组件承接：
 
-- **协同与候选池卡图浮窗 `#hm-pool-tooltip` / `#hm-played-pool` (`overlay/synergy.rs`, `overlay/synergy/pool_tooltip.rs` 及 `pool_tooltip/{anchor,dom,fetch,groups}.rs`)**：
-  - 悬停带生成池 / 关联池 / 协同描边规则的卡牌行，或点击对手已使用行时，按需查询宿主详情并在锚点侧边渲染分组卡图网格（大池按每页最多 9 张分页，带翻页与费用 / 机制信息；按住配置键可锁定滚动进入 `#hm-pool-tooltip[data-scroll='1']` 交互）。
-  - 悬停异步请求走 `HoverState` 单飞防重与指数退避负缓存，不因热帧 `power_revision` 抖动反复重建 DOM 或触发无界并发 IPC。
+- **协同与双栏关联卡池浮窗 `#hm-pool-tooltip` / `#hm-played-pool` (`overlay/synergy.rs`, `overlay/synergy/pool_tooltip.rs` 及 `pool_tooltip/{anchor,dom,fetch,groups}.rs`)**：
+  - 悬停带生成池 / 关联池 / 协同描边规则的卡牌行，或点击对手已使用行时，按需查询宿主详情并在锚点侧边渲染 **双栏关联浮层**（`.pt-showcase`：左栏 `.pt-main-card` 展示来源卡高清完整立绘与标题，右栏 `.pt-pool-pane` 渲染宿主下发的衍生牌 `relatedGroups`、已结算结果 `outcomeGroups` 与动态候选池网格；大池按每页最多 9 张分页，带翻页与费用 / 机制信息；按住配置键可锁定滚动进入 `#hm-pool-tooltip[data-scroll='1']` 交互）。
+  - 悬停异步请求走 `HoverState` 单飞防重与指数退避负缓存，不因热帧 `power_revision` 抖动反复重建 DOM、丢失翻页/滚动位置或触发无界并发 IPC。
 - **视觉符号图例弹层 `#legend-pop` (`overlay/legend.rs`)**：承接工具条「图例」按钮唤起的 16 项视觉符号图例（五通道色块、八枚标记图标、三种数据形状 `▲ ▼ ●`）。
 - **文字提示弹层 `#hm-tip`**：承接计数器详细说明、回合耗时预算、手牌胶囊键值明细与辅助状态说明。
 

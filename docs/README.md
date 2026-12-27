@@ -17,8 +17,9 @@
 | [card-support-questions.md](card-support-questions.md) | 台账附件 | 全卡支持中无法从日志或权威资料确定的规则（Q1 起，逐题编号与状态见文首索引）及证据，每题五栏，文首有状态索引 | 结论确定后写在对应 Q 下并回写 ROADMAP §3.14；批次验证记录不写在这里 |
 | [card-support-q26-past-excluded.md](card-support-q26-past-excluded.md) | 台账附件 | Q26 裁定的逐张名单：“来自过去”的随机生成排除的旧版本（当前标准里有同名可收藏牌），列卡号、中英文名与对应的标准同名牌 | 补丁日或标准轮换按补丁日 SOP 第 5b 行逐张复核；裁定若改，随 Q26 更新 |
 | [../bug.md](../bug.md) | 本轮缺陷 | B001 / B002 的规则口径、修复和 G1 回归记录 | 保留供全卡支持查阅 |
-| [firestone-parity-checklist.md](firestone-parity-checklist.md) | 执行清单与证据 | 与 Firestone 19.3.2 的逐卡候选池、协同高亮与行为对照清单（锚点被 `firestone-shared-rule-checklist.md` 与 `bug.md` 引用） | 随规则与全卡支持更新；只保留仓库外可查依据，不引 `target/` 或本机路径 |
-| [firestone-development.md](firestone-development.md) | 执行清单与证据 | 19.5.6 升级、组卡器原始修复、接续改动、安装包与验收顺序 | 随当前开发状态和可复跑证据更新 |
+| [firestone-20.0.12.md](firestone-20.0.12.md) | 版本对照 | 本机 19.5.15 到 20.0.12 的关联卡、高亮、传说卡包推断与组卡器草稿 | 更新随包数据时复核来源、端点和统计样本 |
+| [firestone-parity-checklist.md](firestone-parity-checklist.md) | 执行清单与证据 | 与 Firestone 19.3.2–19.5.14 的逐卡候选池、协同高亮与行为对照清单（锚点被 `firestone-shared-rule-checklist.md` 与 `bug.md` 引用） | 随规则与全卡支持更新；只保留仓库外可查依据，不引 `target/` 或本机路径 |
+| [2026-12-03-工作区全面代码审阅.md](2026-12-03-工作区全面代码审阅.md) | 审阅报告 | `57b21024b..2f1dcc119` 工作区变更全面代码与产品审阅报告（43 项问题定位与闭环整改状态） | 随本轮整改收口更新；分支合入后按 D26 移出项目外归档 |
 | [firestone-shared-rule-checklist.md](firestone-shared-rule-checklist.md) | 执行清单与证据 | 345 个共用生成来源的逐卡规则、四赛制候选差异与对局证据汇总表 | 随 `genPool.json` 与对局取证更新；收口后按 D26 冻结归档 |
 | [firestone-card-service-highlights.tsv](firestone-card-service-highlights.tsv) | 执行清单与证据 | Firestone 卡牌服务协同高亮登记逐项核对表（TSV） | 随 `data/rules/highlights.json` 补录更新 |
 | [Windows真机验收计划-2026-10-11.md](Windows真机验收计划-2026-10-11.md) | 执行清单 | §0–§8 清单与准备；§9–§16 执行记录已移到项目外归档（编号不变） | 结果填在条目的「结果」栏；新缺陷转入 ROADMAP §3 |
