@@ -43,11 +43,15 @@
 {"active":false,"type":"mulligan"}
 {"currentPlayerId":0,"turn":1,"type":"turn"}
 {"currentPlayerId":1,"turn":1,"type":"turn"}
+{"blockSeq":1,"entityId":10,"isPlay":false,"type":"actionCheckpoint"}
 {"attackerController":1,"attackerIsHero":true,"targetController":2,"targetHasDivineShield":false,"targetIsHero":true,"type":"attack"}
+{"blockSeq":2,"entityId":40,"isPlay":false,"type":"actionCheckpoint"}
 {"attackerController":1,"attackerIsHero":false,"targetController":2,"targetHasDivineShield":false,"targetIsHero":true,"type":"attack"}
 {"currentPlayerId":2,"turn":1,"type":"turn"}
 {"currentPlayerId":2,"turn":2,"type":"turn"}
+{"blockSeq":3,"entityId":11,"isPlay":false,"type":"actionCheckpoint"}
 {"attackerController":2,"attackerIsHero":true,"targetController":1,"targetHasDivineShield":false,"targetIsHero":true,"type":"attack"}
+{"blockSeq":4,"entityId":11,"isPlay":false,"type":"actionCheckpoint"}
 {"attackerController":2,"attackerIsHero":true,"targetController":1,"targetHasDivineShield":false,"targetIsHero":false,"type":"attack"}
 {"blockSeq":5,"entityId":30,"type":"actionCheckpoint"}
 {"cardId":"RLK_825","cardType":"INVALID","controller":2,"entityId":30,"tag":"HM_DEFERRED_HAND_EXIT","type":"entityTag","value":1,"zone":"PLAY"}

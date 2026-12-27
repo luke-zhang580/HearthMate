@@ -38,7 +38,5 @@
 {"currentPlayerId":1,"turn":5,"type":"turn"}
 {"cardId":"B2","controller":2,"entityId":60,"premium":0,"type":"reveal","zone":"DECK"}
 {"cardId":"B2","cardType":"MINION","controller":2,"entityId":60,"tag":"COST","type":"entityTag","value":2,"zone":"DECK"}
-{"beingPlayed":false,"cardId":"B2","cardType":"MINION","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":60,"from":"DECK","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
+{"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":60,"from":"DECK","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":2,"2":1},"hand":{"1":0,"2":1},"type":"counts"}
-{"cardId":"B2","cardType":"MINION","controller":2,"entityId":60,"tag":"COST","type":"entityTag","value":2,"zone":"HAND"}
-{"cardId":"B2","cardType":"MINION","controller":2,"entityId":60,"tag":"ATK","type":"entityTag","value":0,"zone":"HAND"}

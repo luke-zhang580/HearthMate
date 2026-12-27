@@ -31,7 +31,7 @@
 {"beingPlayed":false,"cardId":"","cardType":"INVALID","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":32,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"DECK","type":"zone"}
 {"deck":{"1":0,"2":3},"hand":{"1":0,"2":0},"type":"counts"}
 {"active":true,"type":"mulligan"}
-{"beingPlayed":false,"cardId":"","cardType":"INVALID","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":true,"entityId":30,"from":"DECK","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
+{"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":true,"entityId":30,"from":"DECK","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":0,"2":2},"hand":{"1":0,"2":1},"type":"counts"}
 {"active":false,"type":"mulligan"}
 {"currentPlayerId":0,"turn":1,"type":"turn"}

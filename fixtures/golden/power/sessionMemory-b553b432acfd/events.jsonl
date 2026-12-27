@@ -12,9 +12,9 @@
 {"name":"Me#123","playerId":1,"type":"localPlayer"}
 {"beingPlayed":false,"cardId":"CS2_120","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":40,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"PLAY","type":"zone"}
 {"active":true,"type":"mulligan"}
-{"beingPlayed":false,"cardId":"","cardType":"INVALID","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":true,"entityId":30,"from":"DECK","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
+{"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":true,"entityId":30,"from":"DECK","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":1,"2":1},"hand":{"1":0,"2":1},"type":"counts"}
-{"beingPlayed":false,"cardId":"","cardType":"INVALID","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":true,"entityId":31,"from":"DECK","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
+{"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":true,"entityId":31,"from":"DECK","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":1,"2":0},"hand":{"1":0,"2":2},"type":"counts"}
 {"active":false,"type":"mulligan"}
 {"currentPlayerId":0,"turn":1,"type":"turn"}

@@ -79,6 +79,227 @@ fn bundled_event_faces_resolve_with_their_reviewed_flags() {
 }
 
 #[test]
+fn weapon_durability_uses_the_printed_value_but_preserves_live_zero() {
+    let mut tracker = prod();
+    let mut p = P::new();
+    tracker.feed_power_events(&ranked_header(&mut p), false, true);
+    // HSJSON 用 health 表示炽炎战斧的印刷耐久，durability 字段为 0。
+    log(&mut p, &mut tracker, "+20 CS2_106\n:p=1\n:t=WEAPON\n:z=HAND\n:ATK=3\n:DURABILITY=2\n@1 STEP=MAIN_ACTION\n@1 TURN=4");
+    let delta = |t: &Tracker| {
+        t.deck_vm()
+            .unwrap()
+            .hand
+            .unwrap()
+            .iter()
+            .find(|c| c.entity_id == 20)
+            .unwrap()
+            .stat_change
+    };
+    assert_eq!(delta(&tracker), None);
+    log(&mut p, &mut tracker, "@20 DURABILITY=3");
+    assert_eq!(delta(&tracker), Some([0, 1]));
+    log(&mut p, &mut tracker, "@20 DURABILITY=0");
+    assert_eq!(delta(&tracker), Some([0, -2]));
+}
+
+#[test]
+fn mage_studies_and_alter_time_use_the_reviewed_bilingual_pools() {
+    for locale in ["zhCN", "enUS"] {
+        let path = repo_root().join(format!("data/cards-snapshot-{locale}.json.gz"));
+        let cache = tempfile::tempdir().unwrap();
+        let db = hm_golden::cards_fixture::production_snapshot_db(&path, cache.path()).unwrap();
+        for (id, cost) in [("BE_009", 10), ("TIME_713", 6), ("BE_EVENT_106", 5)] {
+            assert_eq!(db.get(id).unwrap().cost, cost, "{locale} {id}");
+        }
+        assert_eq!(db.get("BE_349t").unwrap().health, Some(1));
+        assert!(db.get("JAIL_734").unwrap().has_mechanic("TAUNT"));
+        let mut t = ready(Tracker::new(Box::new(db)).with_rules(rules()));
+        for (game, format, count, sif) in [
+            ("GT_RANKED", Some("FT_STANDARD"), 4, false),
+            ("GT_RANKED", Some("FT_WILD"), 36, true),
+            ("GT_ARENA", None, 4, true),
+            ("GT_UNDERGROUND_ARENA", None, 4, true),
+        ] {
+            let mut p = P::new();
+            let mut events = ranked_header(&mut p);
+            events.push(E::GameMeta {
+                build_number: Some(PAST_SETS_BUILD),
+                game_type: Some(game.into()),
+                format_type: format.map(str::to_owned),
+                scenario_id: None,
+            });
+            events.push(E::Hero {
+                player_id: 1,
+                hero_card_id: "HERO_08".into(),
+                card_class: Some("MAGE".into()),
+            });
+            t.feed_power_events(&events, false, true);
+            let studies = t.dynamic_related("SCH_270").unwrap().cards;
+            assert_eq!(studies.len(), count, "{locale} {game} {format:?}");
+            assert_eq!(studies.iter().any(|c| c.card_id == "TTN_071"), sif);
+            let past = t.dynamic_related("TIME_857").unwrap().cards;
+            assert_eq!(past.len(), 52, "{locale} {game} {format:?}");
+            if format == Some("FT_STANDARD") {
+                // HearthSim hdt-tests 662b364，四局中的法师选项。含后来才公开的实选实体，
+                // 不把它们当作选择时可见的牌，也不猜未公开的实体 107。
+                for id in "AT_004 AT_005 AV_212 BOT_101 BOT_257 BOT_453 BT_002 BT_006 BT_021 \
+                           CFM_620 CFM_623 DAL_177 DAL_608 DED_517 ETC_205 ETC_532 EX1_180 \
+                           EX1_277 EX1_294 FP1_018 GDB_133 MIS_107 NX2_001 OG_090 RLK_544 \
+                           SCH_235 SCH_353 TID_708 TTN_085 ULD_726 UNG_024 UNG_941 WW_425 YOP_019"
+                    .split_whitespace()
+                {
+                    assert!(past.iter().any(|c| c.card_id == id), "{locale} {id}");
+                }
+            }
+            for id in ["SCH_270", "CFM_620", "BT_003"] {
+                assert!(past.iter().any(|c| c.card_id == id), "{locale} {game} {id}");
+            }
+            if game == "GT_UNDERGROUND_ARENA" {
+                check_alter_time_second_choice(&mut t, &mut p);
+            }
+        }
+        check_alter_time_off_class(&mut t);
+    }
+}
+
+// 选择编号、任务、首个实体、按顺序的卡号和原费、实选实体、入手费用。
+type TimeOffer = (i64, i64, i64, &'static [(&'static str, i64)], i64, i64);
+
+fn check_alter_time_off_class(t: &mut Tracker) {
+    // 保留两局标准萨满与一局狂野牧师的原始实体号，按当前随包卡表复验候选。
+    #[rustfmt::skip]
+    const SHAMAN_FIRST: &[TimeOffer] = &[
+        (6, 291, 124, &[("TOY_877", 7), ("SCH_270", 1), ("GDB_479", 9)], 124, 5),
+        (7, 292, 128, &[("TOY_877", 7), ("GDB_479", 9), ("SCH_235", 1)], 129, 7),
+    ];
+    #[rustfmt::skip]
+    const SHAMAN_SECOND: &[TimeOffer] = &[
+        (8, 454, 155, &[("SCH_270", 1), ("SCH_235", 1), ("GDB_479", 9)], 156, 0),
+        (9, 455, 159, &[("SCH_270", 1), ("SCH_235", 1), ("TOY_877", 7)], 160, 0),
+    ];
+    const PRIEST: &[TimeOffer] = &[
+        (37, 1331, 409, &[("TTN_485", 3)], 409, 1),
+        (38, 1338, 411, &[("TTN_485", 3)], 411, 1),
+    ];
+
+    for (hero, class, format, source, turn, offers) in [
+        ("HERO_02c", "SHAMAN", "FT_STANDARD", 116, 9, SHAMAN_FIRST),
+        ("HERO_02bx", "SHAMAN", "FT_STANDARD", 151, 12, SHAMAN_SECOND),
+        ("HERO_09a", "PRIEST", "FT_WILD", 151, 22, PRIEST),
+    ] {
+        let mut p = P::new();
+        let mut events = ranked_header(&mut p);
+        events.push(E::GameMeta {
+            build_number: Some(PAST_SETS_BUILD),
+            game_type: Some("GT_RANKED".into()),
+            format_type: Some(format.into()),
+            scenario_id: None,
+        });
+        events.push(E::Hero {
+            player_id: 1,
+            hero_card_id: hero.into(),
+            card_class: Some(class.into()),
+        });
+        t.feed_power_events(&events, false, true);
+        let mut pool = t
+            .dynamic_related("TIME_857")
+            .unwrap()
+            .cards
+            .into_iter()
+            .map(|card| card.card_id)
+            .collect::<Vec<_>>();
+        pool.sort();
+        if class == "PRIEST" {
+            assert_eq!(pool, ["TTN_485"]);
+        } else {
+            assert_eq!(pool, ["GDB_479", "SCH_235", "SCH_270", "TOY_877"]);
+        }
+        replay_alter_time(t, &mut p, source, turn, offers);
+    }
+}
+
+// 复建 BV1LACuzLEkm 9:13 可见的一组。实体号是测试输入，未选择的研习没有继续施放。
+fn check_alter_time_second_choice(t: &mut Tracker, p: &mut P) {
+    let offer: TimeOffer = (
+        2,
+        33,
+        60,
+        &[("SCH_270", 1), ("CFM_620", 3), ("BT_003", 3)],
+        62,
+        1,
+    );
+    replay_alter_time(t, p, 22, 9, &[offer]);
+}
+
+fn replay_alter_time(t: &mut Tracker, p: &mut P, source: i64, turn: i64, offers: &[TimeOffer]) {
+    log(p, t, &format!("+{source} TIME_857\n:p=1\n:t=S\n:z=HAND\n@1 STEP=MAIN_READY\n@1 TURN={turn}\n>PLAY {source} 0\n@{source} z=PLAY\n>POWER {source} 0"));
+    for &(choice, task, first, cards, pick, cost) in offers {
+        let mut events = Vec::new();
+        for (entity, &(id, _)) in (first..).zip(cards) {
+            events.extend(lines(
+                p,
+                &format!("+{entity} {id}\n:p=1\n:t=S\n:z=SETASIDE"),
+            ));
+        }
+        parse(p, &mut events, "EntityChoices", &format!("id={choice} Player=Alice#111 TaskList={task} ChoiceType=GENERAL CountMin=1 CountMax=1"));
+        parse(
+            p,
+            &mut events,
+            "EntityChoices",
+            &format!(
+                "Source=[entityName=Card id={source} zone=PLAY zonePos=0 cardId=TIME_857 player=1]"
+            ),
+        );
+        for (i, (entity, &(id, _))) in (first..).zip(cards).enumerate() {
+            parse(p, &mut events, "EntityChoices", &format!("Entities[{i}]=[entityName=Card id={entity} zone=SETASIDE zonePos=0 cardId={id} player=1]"));
+        }
+        t.feed_power_events(&events, false, true);
+        // 竞技场用实际选项替换动态池，构筑把它们放在单独的 observed_choices。
+        let result = t.card_related_context("TIME_857", Some(&ctx(Me, Some(source))));
+        let panel = result
+            .observed_choices
+            .or(result.dynamic)
+            .unwrap_or_else(|| panic!("操控时间 {source} 未返回选择 {choice}"));
+        assert_eq!(panel.title_key.as_deref(), Some("pop.arenaObservedChoices"));
+        assert_eq!(
+            panel
+                .cards
+                .iter()
+                .map(|c| (c.card_id.as_str(), c.cost))
+                .collect::<Vec<_>>(),
+            cards
+        );
+        assert!(panel.cards.iter().all(|c| c.generation_discount == Some(2)));
+        let mut chosen = Vec::new();
+        parse(
+            p,
+            &mut chosen,
+            "EntitiesChosen",
+            &format!("id={choice} Player=Alice#111 EntitiesCount=1"),
+        );
+        parse(
+            p,
+            &mut chosen,
+            "EntitiesChosen",
+            &format!("Entities[0]={pick}"),
+        );
+        chosen.extend(lines(p, &format!("@{pick} COST={cost}\n@{pick} z=HAND")));
+        t.feed_power_events(&chosen, false, true);
+        assert!(t.discover_vm().is_none());
+    }
+    log(p, t, ".\n.");
+    for &(_, _, first, cards, pick, cost) in offers {
+        for (entity, &(id, _)) in (first..).zip(cards) {
+            assert_eq!(
+                t.cs.my_hand.get(&entity).map(String::as_str),
+                (entity == pick).then_some(id)
+            );
+        }
+        assert_eq!(t.cs.entity_cost.get(&pick), Some(&cost));
+    }
+}
+
+#[test]
 fn arena_discover_keeps_the_public_result_with_an_incomplete_payment_log() {
     use hm_contract::types::CardQueryContext;
     use std::io::{BufRead, BufReader};
@@ -144,68 +365,114 @@ fn play(eid: i64) -> String {
 
 #[test]
 fn played_discover_keeps_the_acting_hero_when_a_new_copy_uses_the_new_class() {
-    for (source, first_hero, next_hero, first_class, next_class, candidate) in [
-        (
-            "TIME_857", "HERO_04", "HERO_03", "PALADIN", "ROGUE", "LOOT_106",
-        ),
-        ("SCH_270", "HERO_08", "HERO_09", "MAGE", "PRIEST", "TTN_071"),
+    // 模拟换英雄，仅验证历史行与新副本各自的职业。不能据此认定原局出选。
+    for (game, format) in [
+        ("GT_RANKED", Some("FT_STANDARD")),
+        ("GT_RANKED", Some("FT_WILD")),
+        ("GT_ARENA", None),
+        ("GT_UNDERGROUND_ARENA", None),
     ] {
-        let mut tracker = prod();
-        let mut parser = P::new();
-        tracker.feed_power_events(&ranked_header(&mut parser), false, true);
-        tracker.feed_power_events(
-            &[
-                E::GameMeta {
-                    build_number: Some(PAST_SETS_BUILD),
-                    game_type: Some("GT_RANKED".into()),
-                    format_type: Some("FT_WILD".into()),
-                    scenario_id: None,
-                },
-                E::Hero {
-                    player_id: 2,
-                    hero_card_id: first_hero.into(),
-                    card_class: Some(first_class.into()),
-                },
-            ],
-            false,
-            true,
-        );
-        log(
-            &mut parser,
-            &mut tracker,
-            &format!(
-                "@1 STEP=MAIN_READY\n@1 TURN=4\n@3 CURRENT_PLAYER=1\n+100\n:p=2\n:t=S\n:z=HAND\n~100 {source}\n{}",
-                play(100),
-            ),
-        );
-        let played_pool = |t: &Tracker| {
-            t.opponent_row_details(source, Some(&ctx(Opp, None)))
+        let mut cases = Vec::new();
+        if format == Some("FT_WILD") {
+            cases.push((
+                "TIME_857",
+                "HERO_04",
+                "HERO_03",
+                "PALADIN",
+                "ROGUE",
+                Some("LOOT_106"),
+            ));
+        } else {
+            for (hero, class) in [("HERO_03", "ROGUE"), ("HERO_04", "PALADIN")] {
+                cases.push(("GIL_116", hero, "HERO_05", class, "HUNTER", None));
+            }
+        }
+        if format != Some("FT_STANDARD") {
+            cases.push((
+                "SCH_270",
+                "HERO_08",
+                "HERO_09",
+                "MAGE",
+                "PRIEST",
+                Some("TTN_071"),
+            ));
+        }
+        for (source, first_hero, next_hero, first_class, next_class, candidate) in cases {
+            let kind = if source == "GIL_116" { "M" } else { "S" };
+            let mut tracker = prod();
+            let mut parser = P::new();
+            tracker.feed_power_events(&ranked_header(&mut parser), false, true);
+            tracker.feed_power_events(
+                &[
+                    E::GameMeta {
+                        build_number: Some(PAST_SETS_BUILD),
+                        game_type: Some(game.into()),
+                        format_type: format.map(str::to_owned),
+                        scenario_id: None,
+                    },
+                    E::Hero {
+                        player_id: 2,
+                        hero_card_id: first_hero.into(),
+                        card_class: Some(first_class.into()),
+                    },
+                ],
+                false,
+                true,
+            );
+            let start = "@1 STEP=MAIN_READY\n@1 TURN=4\n@3 CURRENT_PLAYER=1";
+            log(
+                &mut parser,
+                &mut tracker,
+                &format!(
+                    "{start}\n+100\n:p=2\n:t={kind}\n:z=HAND\n~100 {source}\n{}",
+                    play(100)
+                ),
+            );
+            let played_pool = |t: &Tracker| {
+                t.opponent_row_details(source, Some(&ctx(Opp, None)))
+                    .dynamic
+                    .unwrap()
+            };
+            let first = played_pool(&tracker);
+            if let Some(candidate) = candidate {
+                assert!(first.cards.iter().any(|card| card.card_id == candidate));
+            } else {
+                assert!(!first.cards.is_empty());
+                assert!(first
+                    .cards
+                    .iter()
+                    .all(|c| tracker.cards.class_of(&c.card_id).as_deref() == Some("MAGE")));
+            }
+
+            tracker.on_power(&E::CurrentHero {
+                player_id: 2,
+                hero_card_id: next_hero.into(),
+                card_class: Some(next_class.into()),
+                keep_prior_class: false,
+            });
+            log(
+                &mut parser,
+                &mut tracker,
+                &format!("+101\n:p=2\n:t={kind}\n:z=HAND\n~101 {source}"),
+            );
+            let next = tracker
+                .card_related_context(source, Some(&ctx(Opp, Some(101))))
                 .dynamic
-                .unwrap()
-        };
-        let first = played_pool(&tracker);
-        assert!(first.cards.iter().any(|card| card.card_id == candidate));
+                .unwrap();
+            if let Some(candidate) = candidate {
+                assert!(next.cards.iter().all(|card| card.card_id != candidate));
+            } else {
+                assert!(!next.cards.is_empty());
+                assert!(next
+                    .cards
+                    .iter()
+                    .all(|c| tracker.cards.class_of(&c.card_id).as_deref() == Some("HUNTER")));
+            }
+            assert_eq!(played_pool(&tracker), first, "first cast of {source}");
 
-        tracker.on_power(&E::CurrentHero {
-            player_id: 2,
-            hero_card_id: next_hero.into(),
-            card_class: Some(next_class.into()),
-            keep_prior_class: false,
-        });
-        log(
-            &mut parser,
-            &mut tracker,
-            &format!("+101\n:p=2\n:t=S\n:z=HAND\n~101 {source}"),
-        );
-        let next = tracker
-            .card_related_context(source, Some(&ctx(Opp, Some(101))))
-            .dynamic
-            .unwrap();
-        assert!(next.cards.iter().all(|card| card.card_id != candidate));
-        assert_eq!(played_pool(&tracker), first, "first cast of {source}");
-
-        log(&mut parser, &mut tracker, &play(101));
-        assert_eq!(played_pool(&tracker), next, "second cast of {source}");
+            log(&mut parser, &mut tracker, &play(101));
+            assert_eq!(played_pool(&tracker), next, "second cast of {source}");
+        }
     }
 }
 
@@ -552,7 +819,7 @@ H1|MEND_100t#100|MEND_100t:3:0:3|?|@100 TAG_SCRIPT_DATA_NUM_1=3junk"
     check_table(cases, |row| {
         let f: Vec<_> = row.split('|').collect();
         prepare_pool(&mut t, f[0], f[2], f.get(4).copied());
-        // This table exercises the rules from the bundled card snapshot.
+        // 本表在随包卡库快照上集中检验各批规则。
         t.cs.meta.build_number = Some(PAST_SETS_BUILD);
         for query in f[1].split_whitespace() {
             pool(&t, query, f[3]);
@@ -1087,7 +1354,7 @@ fn objective_effects() {
                 run!(p,t,1; &input);
                 check(&t, source, charge);
             }
-            send!(t; &[E::ActionCheckpoint { entity_id: 90, block_seq: 9 }]);
+            send!(t; &[E::ActionCheckpoint { entity_id: 90, block_seq: 9, is_play: true }]);
             for (eid, source) in [(101, Some(owner)), (100, None)] {
                 run!(p,t,1; = "@{eid} z=GRAVEYARD");
                 check(&t, source, false);
@@ -1147,12 +1414,9 @@ fn player_effects() {
             ("unique", ""),
         ],
     );
-    eq!(rows.len() => 167);
-    // Inventory lock (HDT EffectSystem list plus the Aviana / Tyrande / Wheel of Death / Anachronos
-    // counters, sorted rows + LF). The lifecycle takes mode / target from this data, so two rows are
-    // pinned to card text: Loatheb (enemy), King Tide (both players).
-    // Additional effects include Stampede, Talanji's Boons, Lock and Load, and Harsh Sentence.
-    eq!(hm_core::util::sha256_hex(format!("{}\n",rows.join("\n")).as_bytes()) => "a9670cd11f2f1bbc1cf4b3abe04081a6b61c74d6c1fc12407179b6b206ce65a2");
+    eq!(rows.len() => 208);
+    // 清单锁定（HDT `EffectSystem` 列表外加 37.2 标准光环与艾维娜 / 泰兰德 / 死亡轮盘 / 阿纳克洛斯 / 窃魂者阿扎莉娜计数器，按行排序 + LF）；生命周期直接读取表内模式与作用方，洛欧塞布（敌方）与潮汐之王（双方）固定对齐卡文，并覆盖奔踏、塔兰吉的恩泽、子弹上膛与严厉判决。
+    eq!(hm_core::util::sha256_hex(format!("{}\n",rows.join("\n")).as_bytes()) => "32fd70e848a246b6f5e802cb44c9a34c7f07f897eac53cf3905bd77855154b6f");
     for (id, want) in rows![("AT_061e", "temporary self"); ("FP1_030e", "temporary enemy"); ("VAC_524e", "temporary both"); ("CAP_404e", "temporary enemy"); ("TIME_EVENT_998e1", "temporary self")]
     {
         eq!(format!("{} {}", field(&rules[id], "mode", ""), field(&rules[id], "target", "self")) => want, "{id}");
@@ -1211,7 +1475,7 @@ fn player_effects() {
                 run!(p,t,1; &log);
                 check(&t, counts(a, b));
             }
-            send!(t; &[E::ActionCheckpoint { entity_id: 90, block_seq: 9 }]);
+            send!(t; &[E::ActionCheckpoint { entity_id: 90, block_seq: 9, is_play: true }]);
             for (log, n) in [("!101 CS2_029\n@1 TURN=3", 1), ("@100 z=GRAVEYARD", 0)] {
                 run!(p,t,1; log);
                 check(&t, counts(n, 1));
@@ -1299,7 +1563,7 @@ fn school_effects() {
             run!(p,t,1; = "+{id} BE_337e2\n:t=ENCHANTMENT\n:p={side}\n:TAG_SCRIPT_DATA_NUM_1={n}\n:z=PLAY\n@1 TURN=3");
         }
         eq!(read(&t,side).as_deref() => Some(all));
-        send!(t; &[E::ActionCheckpoint { entity_id: 90, block_seq: 9 }]);
+        send!(t; &[E::ActionCheckpoint { entity_id: 90, block_seq: 9, is_play: true }]);
         for (n, want) in [
             (6, "ARCANE:1 FIRE:1 FROST:1 NATURE:1 HOLY:1 FEL:1"),
             (2, "ARCANE:1 FROST:1 NATURE:1 HOLY:1 FEL:1"),
@@ -1339,9 +1603,12 @@ fn assembled_matrix() {
     let parts = &rules.assemble().components;
     eq!(parts["EX1_131"].en[0] => "Combo:");
     eq!(parts["BAR_551"].en[1] => "Draw a 1, 2, and 3-Cost spell.");
-    eq!(parts.len() => 314);
-    for id in "CORE_RLK_121 RLK_121 CORE_SW_047 SW_047 MEND_801 TIME_720 TLC_220".split_whitespace()
-    {
+    eq!(parts.len() => 315);
+    assert!(
+        parts.contains_key("CORE_RLK_121"),
+        "CORE_RLK_121 已补录进拼装组件表"
+    );
+    for id in "RLK_121 CORE_SW_047 SW_047 MEND_801 TIME_720 TLC_220".split_whitespace() {
         assert!(!parts.contains_key(id), "{id}");
     }
     eq!(parts["BE_207"].en[1] => "Give all minions in your hand +1 Attack.");
@@ -2002,7 +2269,7 @@ fn assembly_boundaries() {
     assert!(t.discover_vm().is_none(), "concealed choice");
     live!(Some(state.clone()));
     assert!(t.discover_vm().is_some(), "reopen choice");
-    send!(t; &[E::ActionCheckpoint { entity_id: 70, block_seq: 9 }, E::DiscoverEnd { choice_id: Some(7) }]);
+    send!(t; &[E::ActionCheckpoint { entity_id: 70, block_seq: 9, is_play: true }, E::DiscoverEnd { choice_id: Some(7), hidden_discover: None }]);
     log(&mut p, &mut t, "@70 z=HAND");
     live!(Some(state.clone()));
     assert!(t.discover_vm().is_none(), "closed choice");

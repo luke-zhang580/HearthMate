@@ -40,4 +40,4 @@
 {"cardId":"B2","cardType":"MINION","controller":2,"entityId":60,"tag":"COST","type":"entityTag","value":2,"zone":"DECK"}
 {"beingPlayed":false,"cardId":"","cardType":"MINION","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":70,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"DECK","type":"zone"}
 {"deck":{"1":2,"2":3},"hand":{"1":0,"2":0},"type":"counts"}
-{"cardId":"","cardType":"MINION","controller":2,"entityId":70,"tag":"COPIED_FROM_ENTITY_ID","type":"entityTag","value":60,"zone":"DECK"}
+{"cardId":"","controller":2,"entityId":70,"tag":"COPIED_FROM_ENTITY_ID","type":"entityTag","value":60,"zone":"DECK"}

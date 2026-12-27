@@ -34,6 +34,6 @@
 {"active":false,"type":"mulligan"}
 {"currentPlayerId":0,"turn":1,"type":"turn"}
 {"currentPlayerId":1,"turn":1,"type":"turn"}
-{"beingPlayed":false,"cardId":"","cardType":"INVALID","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":30,"from":"DECK","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
+{"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":30,"from":"DECK","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":0,"2":2},"hand":{"1":0,"2":1},"type":"counts"}
 {"cardId":"CS2_120","controller":2,"entityId":30,"identityChanged":true,"premium":0,"type":"reveal","zone":"HAND"}

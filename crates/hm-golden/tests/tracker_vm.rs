@@ -300,6 +300,7 @@ fn run_case_with(
     // 与自动档按本局模式的可用卡池收起的计数（相关卡在本模式都用不了且该侧本局没出现过）
     let unknown = tracker.unknown_counters();
     let unreachable = tracker.unreachable_counters();
+    let extra = tracker.extra_counters();
     let badges = counter_badges(
         &BadgeInput::from_state(&frame, &golden_badge_settings())
             .with_spell_results_lost(
@@ -308,7 +309,12 @@ fn run_case_with(
             )
             .with_history_gap(tracker.history_gap())
             .with_unknown(&unknown)
-            .with_unreachable(&unreachable),
+            .with_unreachable(&unreachable)
+            .with_starship_pool(
+                tracker.has_starship_pool(true),
+                tracker.has_starship_pool(false),
+            )
+            .with_extra_counters(&extra),
     );
     // 卡组面板：逐行口径叠进 `deck` / `opp`，面板级 VM 进第十五个键
     attach_deck_panel(
@@ -365,6 +371,7 @@ fn golden_overlay(vm: &Value) -> Result<Value, String> {
         trackers_in_background: false,
         flags: OverlayFlags {
             overlay_enabled: d.overlay_enabled,
+            overlay_preview: d.overlay_preview,
             extra_windows: d.extra_windows,
             expert: d.ui_mode == UiMode::Expert,
             click_through_locked: false,
@@ -407,6 +414,7 @@ fn golden_opp_panel(vm: &Value) -> Result<Value, String> {
             show_effects: d.show_effects,
             show_play_order: d.show_play_order,
             show_opp_deck_guess: d.show_opp_deck_guess,
+            overlay_preview: d.overlay_preview,
         },
         // 整局告警（`ingestAlerts`）：与卡组面板 / 战棋面板同口径读 `game` 与缺省 `hs`（金标不带 `hs`）
         ingest: IngestAlertFlags::of(&game, &HsVM::default()),

@@ -238,16 +238,25 @@ class Conv:
             ch = "GameState.DebugPrintEntityChoices()"
             raw_ctype = el.get("type")
             ctype = CHOICE_TYPES.get(int(raw_ctype), raw_ctype) if raw_ctype and raw_ctype.isdecimal() else raw_ctype
-            self.out.append(f"D {self.ts} {ch} - id={el.get('id')} Player={self.ref(el.get('entity'))} "
+            player_ref = el.get("player") or el.get("entity")
+            self.out.append(f"D {self.ts} {ch} - id={el.get('id')} Player={self.ref(player_ref)} "
                             f"TaskList={el.get('taskList', '')} ChoiceType={ctype} "
                             f"CountMin={el.get('min')} CountMax={el.get('max')}")
             self.out.append(f"D {self.ts} {ch} -   Source={self.ref(el.get('source'))}")
             for index, c in enumerate(el.findall("Choice")):
                 self.out.append(f"D {self.ts} {ch} -   Entities[{c.get('index', index)}]={self.ref(c.get('entity'))}")
+        elif tag == "SendChoices":
+            ch = "GameState.SendChoices()"
+            raw_ctype = el.get("type")
+            ctype = CHOICE_TYPES.get(int(raw_ctype), raw_ctype) if raw_ctype and raw_ctype.isdecimal() else raw_ctype
+            self.out.append(f"D {self.ts} {ch} - id={el.get('id')} ChoiceType={ctype}")
+            for index, c in enumerate(el.findall("Choice")):
+                self.out.append(f"D {self.ts} {ch} -   m_chosenEntities[{c.get('index', index)}]={self.ref(c.get('entity'))}")
         elif tag == "ChosenEntities":
             ch = "GameState.DebugPrintEntitiesChosen()"
             chosen = el.findall("Choice")
-            self.out.append(f"D {self.ts} {ch} - id={el.get('id')} Player={self.ref(el.get('entity'))} "
+            player_ref = el.get("player") or el.get("entity")
+            self.out.append(f"D {self.ts} {ch} - id={el.get('id')} Player={self.ref(player_ref)} "
                             f"EntitiesCount={len(chosen)}")
             for index, c in enumerate(chosen):
                 self.out.append(f"D {self.ts} {ch} -   Entities[{c.get('index', index)}]={self.ref(c.get('entity'))}")

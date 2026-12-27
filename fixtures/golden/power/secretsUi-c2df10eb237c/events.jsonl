@@ -34,7 +34,7 @@
 {"beingPlayed":false,"cardId":"CS2_120","cardType":"INVALID","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":true,"entityId":20,"from":"DECK","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":1,"2":1},"hand":{"1":1,"2":0},"type":"counts"}
 {"cardId":"CS2_120","controller":1,"entityId":20,"premium":0,"type":"reveal","zone":"HAND"}
-{"beingPlayed":false,"cardId":"","cardType":"INVALID","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":true,"entityId":30,"from":"DECK","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
+{"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":true,"entityId":30,"from":"DECK","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":1,"2":0},"hand":{"1":1,"2":1},"type":"counts"}
 {"active":false,"type":"mulligan"}
 {"currentPlayerId":0,"turn":1,"type":"turn"}
@@ -45,7 +45,10 @@
 {"beingPlayed":false,"cardId":"CS2_120","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":40,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"cardId":"CS2_120","cardType":"MINION","controller":1,"entityId":40,"tag":"COST","type":"entityTag","value":2,"zone":"PLAY"}
 {"currentPlayerId":1,"turn":2,"type":"turn"}
+{"blockSeq":1,"entityId":40,"isPlay":false,"type":"actionCheckpoint"}
 {"attackerController":1,"attackerIsHero":false,"targetController":2,"targetHasDivineShield":false,"targetIsHero":true,"type":"attack"}
+{"blockSeq":2,"entityId":50,"isPlay":false,"type":"actionCheckpoint"}
 {"beingPlayed":false,"cardId":"EX1_289","cardType":"SPELL","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":50,"from":"SECRET","premium":0,"reborn":false,"secretTriggered":true,"setupPhase":false,"to":"GRAVEYARD","type":"zone"}
 {"cardId":"EX1_289","controller":2,"entityId":50,"premium":0,"type":"reveal","zone":"GRAVEYARD"}
+{"blockSeq":3,"entityId":40,"isPlay":false,"type":"actionCheckpoint"}
 {"attackerController":1,"attackerIsHero":false,"targetController":2,"targetHasDivineShield":false,"targetIsHero":true,"type":"attack"}

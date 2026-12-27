@@ -3204,5 +3204,6 @@
 {"beingPlayed":false,"cardId":"A1","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":13198,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"GRAVEYARD","type":"zone"}
 {"beingPlayed":false,"cardId":"A1","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":13199,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"GRAVEYARD","type":"zone"}
 {"currentPlayerId":0,"turn":9,"type":"turn"}
+{"blockSeq":1,"entityId":9000,"isPlay":false,"type":"actionCheckpoint"}
 {"beingPlayed":false,"cardId":"B2","cardType":"MINION","controller":1,"creatorCardId":"A1","deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":9000,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{"1":0,"2":0},"hand":{"1":0,"2":0},"type":"counts"}

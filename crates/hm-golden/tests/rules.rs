@@ -299,10 +299,10 @@ fn rule_tables_carry_the_file_game_build() {
         .any(|(_, t)| t.name == "LIBRAM_REDUCTION_ON_DEATH"));
     assert!(tables
         .iter()
-        .any(|(f, t)| *f == "deckModel.json" && t.game_build.as_deref() == Some("258741")));
+        .any(|(f, t)| *f == "deckModel.json" && t.game_build.as_deref() == Some("260747")));
     assert!(tables
         .iter()
-        .any(|(f, t)| *f == "specialCounters.json" && t.game_build.as_deref() == Some("258741")));
+        .any(|(f, t)| *f == "specialCounters.json" && t.game_build.as_deref() == Some("260747")));
 }
 
 /// `deckModel.json` 逐条核对随包卡库快照：每个 id 都存在、类型符合表语义，
@@ -340,7 +340,7 @@ fn deck_model_ids_exist_in_card_snapshot() {
         }
     }
     assert_eq!(
-        checked, 138,
+        checked, 145,
         "All registered deck-model keys, display endpoints, and Arena sideboard cards exist"
     );
     assert!(model.is_unreliable_creator("TLC_515"));

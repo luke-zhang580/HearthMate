@@ -10,3 +10,125 @@ rules added:=poolKinds[184].genPool.branches[1].filter.randomToBoard
 
 # 粉笔美术家区分牌库抽取与传说随从变形。
 rules changed:=poolKinds[235].genPool
+
+# 副歌乐句保留抽随从的规则，并列上一个已打出的乐句作为尾奏候选。
+rules changed:=poolKinds[138].genPool
+
+# 七份既有回放各补一条公开爆牌、变形或被偷记录。
+power added:=opp.played[0]
+power added:=opp.played[1]
+
+# 恢复全屏悬浮层对局阶段留空、奥秘示例态与我方手牌原地变形获得标记。
+power removed:=overlay.phase
+power added:=oppPanel.secrets.demo
+power added:=deck.hand[0].acquired
+
+# 移除我方记牌器「牌库中其他已知牌」字段，仅保留牌库顶与牌库底已知牌。
+power removed:=deck.otherKnown
+
+# 修正 7 枚特殊计数器的零值标志语义（含星舰待发池非零判定），并为全部计数器徽章补充代表卡插画字段与 33 项新计数器默认模式。
+power added+removed:=counterBadges[*].zero
+power added:=counterBadges[*].iconCardId
+counters added:defaultCounterModes
+counters added:sanitizeCounterModes[*].out
+
+# 场攻改按有效可进攻伤害（含风怒与未冻结英雄/武器、排除召唤失调与不可攻击），无界空宇补计烧牌与武器/地标摧毁，神圣协同收敛至神圣专属卡，星舰减费展示带负号；同步更新尸体计数表与剽窃/打开兽笼的奥秘排除条件。
+power changed:=counters.myBoardAtk
+power changed:=counters.ceaseless
+power changed:=counters.myHolySynergy
+power added+removed+changed:counterBadges[*]
+rules added:=counterTables.CORPSE_COUNTER_CARDS[*]
+rules removed:=eliminations.END_MY_TURN.byCtx[14].ids[0]
+rules added+changed:=eliminations.OWNER_TURN_START.byCtx[1].ids[*]
+
+# 绑架（REV_828）改为条件奥秘（需场上空位且打出随从非免疫）；深渊诅咒徽章格式改为“上次 | 手牌”。
+rules changed:=triggerInfo.REV_828.conditional
+rules removed:=eliminations.MINION_PLAYED.byCtx[*].ids[*]
+rules removed:=eliminations.MINION_PLAYED.noCtx[*]
+
+# 手牌身材变化指示器需要转发手牌区 HEALTH 标签事件。
+raw power/powerLog-e5bb52b72b03/events.jsonl
+
+# Round 12：多根块回溯检查点（Power/Trigger/Attack 发 actionCheckpoint isPlay=false）与在场奥秘回合开始步界（HM_MAIN_START_STEP）。
+raw power/counters-21819a0faf16/events.jsonl
+raw power/counters-9855b4ba9cb4/events.jsonl
+raw power/powerLog-43288a12c551/events.jsonl
+raw power/powerLog-53ffa9e293c4/events.jsonl
+raw power/powerLog-5be732e817d9/events.jsonl
+raw power/powerLog-5df79ef64a70/events.jsonl
+raw power/powerLog-8114799d137e/events.jsonl
+raw power/powerLog-ea460a4194a1/events.jsonl
+raw power/reviewFixes12-3886cf896c82/events.jsonl
+raw power/secretPools-e7323bf32b40/events.jsonl
+raw power/secretsUi-0156f261d515/events.jsonl
+raw power/secretsUi-0a442e10cad6/events.jsonl
+raw power/secretsUi-34a667fd58a6/events.jsonl
+raw power/secretsUi-3d2aa1d7326f/events.jsonl
+raw power/secretsUi-6adc64fe6e7f/events.jsonl
+raw power/secretsUi-6ff79cb79be9/events.jsonl
+raw power/secretsUi-7bb2e30172c8/events.jsonl
+raw power/secretsUi-7ed26e90939b/events.jsonl
+raw power/secretsUi-a22f0693d62c/events.jsonl
+raw power/secretsUi-b95b58e9de96/events.jsonl
+raw power/secretsUi-bdef7b35d009/events.jsonl
+raw power/secretsUi-c2df10eb237c/events.jsonl
+raw power/secretsUi-dcc5ff83c990/events.jsonl
+
+# Round 17.18 (R17.18-01)：未经 SHOW_ENTITY / REVEALED=1 的对手暗抽明牌洗入/牌库揭示牌不再向手牌与悬浮层标记泄露卡面与费用，并对称保留 deckKnown 占位。
+raw power/deckKnown-f6023b1d42fb/events.jsonl
+raw power/oppDeck-1540723d00ff/events.jsonl
+power added:=opp.deckKnown[0]
+power removed:=opp.hand[0].cardId
+power removed:=opp.hand[0].cost
+power removed:=opp.hand[0].known
+power removed:=opp.hand[0].name
+power removed:=overlay.handMarkers.chips[0].cost
+power removed:=overlay.handMarkers.chips[0].name
+
+# Round 17.19 (R17.19-01 / R17.19-02)：对手暗牌库标签与未经 SHOW_ENTITY / REVEALED=1 的暗离库事件无条件抹除 cardType（消除 INVALID/MINION 侧信道，vm.json 零变动）。
+raw power/counters-012148828ed8/events.jsonl
+raw power/deckKnown-8ba905972d2c/events.jsonl
+raw power/matchDetail-a8f515fe9d20/events.jsonl
+raw power/mulligan-0a6bb583a013/events.jsonl
+raw power/mulligan-2c4a7e6efd8d/events.jsonl
+raw power/mulligan-e4241294ed1c/events.jsonl
+raw power/oppDeck-060da46d54d1/events.jsonl
+raw power/oppDeck-11dbc2eb26ed/events.jsonl
+raw power/oppDeck-29799be24830/events.jsonl
+raw power/oppDeck-9bd1156f3b49/events.jsonl
+raw power/oppDeck-b7056c80f517/events.jsonl
+raw power/oppDeck-cb8b48d70db7/events.jsonl
+raw power/oppDeck-da83da60afcb/events.jsonl
+raw power/oppDeck-dd437910ada0/events.jsonl
+raw power/oppDeck-e325b00af7bd/events.jsonl
+raw power/oppDeck-f8a43fa37fca/events.jsonl
+raw power/oppHand-4062fcb32dd0/events.jsonl
+raw power/oppHand-cdce3e8e2392/events.jsonl
+raw power/oppHand-fbf061e067cb/events.jsonl
+raw power/powerLog-25cad712b0f8/events.jsonl
+raw power/powerLog-28b895d4609d/events.jsonl
+raw power/powerLog-92d65f2e2c7c/events.jsonl
+raw power/powerLog-95d736cdd5d1/events.jsonl
+raw power/powerLog-964f6ac82ecd/events.jsonl
+raw power/powerLog-cf01169e1cab/events.jsonl
+raw power/secretPools-a40d77dd4256/events.jsonl
+raw power/secretPools-e7768e5a25d0/events.jsonl
+raw power/secretsUi-088530081db9/events.jsonl
+raw power/secretsUi-089b1baa0a26/events.jsonl
+raw power/secretsUi-0b3d90a9272c/events.jsonl
+raw power/secretsUi-0bcf136cdad3/events.jsonl
+raw power/secretsUi-25b940f436d3/events.jsonl
+raw power/secretsUi-290faf6a230a/events.jsonl
+raw power/secretsUi-343cf6e1ad13/events.jsonl
+raw power/secretsUi-346259ee0dae/events.jsonl
+raw power/secretsUi-61bd32f51a53/events.jsonl
+raw power/secretsUi-64ca8872bcab/events.jsonl
+raw power/secretsUi-8a18ea02a339/events.jsonl
+raw power/secretsUi-a99788b738b7/events.jsonl
+raw power/secretsUi-aa0e2a388972/events.jsonl
+raw power/secretsUi-c2f24e3a22ca/events.jsonl
+raw power/secretsUi-e6b4300aacd3/events.jsonl
+raw power/secretsUi-ee12c32b4dd4/events.jsonl
+raw power/sessionMemory-1e4c7640a6c5/events.jsonl
+raw power/sessionMemory-444e907b93e4/events.jsonl
+raw power/sessionMemory-b553b432acfd/events.jsonl

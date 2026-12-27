@@ -31,5 +31,6 @@
 {"currentPlayerId":0,"turn":1,"type":"turn"}
 {"currentPlayerId":1,"turn":1,"type":"turn"}
 {"cardId":"HERO_01","cardType":"HERO","controller":2,"entityId":11,"tag":"ARMOR","type":"entityTag","value":5,"zone":"PLAY"}
+{"blockSeq":1,"entityId":40,"isPlay":false,"type":"actionCheckpoint"}
 {"attackerController":1,"attackerIsHero":false,"targetController":2,"targetHasDivineShield":false,"targetIsHero":true,"type":"attack"}
 {"cardId":"HERO_01","cardType":"HERO","controller":2,"entityId":11,"tag":"ARMOR","type":"entityTag","value":2,"zone":"PLAY"}

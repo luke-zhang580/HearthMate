@@ -39,7 +39,5 @@
 {"cardId":"CS2_120","cardType":"MINION","controller":2,"entityId":99,"tag":"COST","type":"entityTag","value":2,"zone":"DECK"}
 {"cardId":"CS2_030","controller":2,"entityId":99,"identityChanged":true,"premium":0,"type":"reveal","zone":"DECK"}
 {"cardId":"CS2_030","cardType":"MINION","controller":2,"entityId":99,"tag":"COST","type":"entityTag","value":3,"zone":"DECK"}
-{"beingPlayed":false,"cardId":"CS2_030","cardType":"MINION","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":99,"from":"DECK","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
+{"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":99,"from":"DECK","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":0,"2":3},"hand":{"1":0,"2":1},"type":"counts"}
-{"cardId":"CS2_030","cardType":"MINION","controller":2,"entityId":99,"tag":"COST","type":"entityTag","value":3,"zone":"HAND"}
-{"cardId":"CS2_030","cardType":"MINION","controller":2,"entityId":99,"tag":"ATK","type":"entityTag","value":0,"zone":"HAND"}

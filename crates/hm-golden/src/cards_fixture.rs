@@ -32,7 +32,7 @@ use hm_core::rules::RuleSet;
 // 标准 / 竞技场白名单、不可生成系列与普通生成限制都直接引用 `hm_data` 的常量，不另抄一份。
 use hm_data::cards::db::{
     generatable_printing, generation_restriction_waived, ARENA_GENERATION_RESTRICTED_IDS,
-    ARENA_SETS_37_0, GENERATION_RESTRICTED_IDS, GENERATION_RESTRICTED_MECHANICS, PAST_SETS_258741,
+    ARENA_SETS_37_0, GENERATION_RESTRICTED_IDS, GENERATION_RESTRICTED_MECHANICS, PAST_SETS_260747,
     PAST_SETS_BUILD, RELATED_PARENTS_MAX, STANDARD_SETS,
 };
 use indexmap::IndexMap;
@@ -481,6 +481,7 @@ fn card_from_json(v: &serde_json::Value) -> CardData {
         races: v.get("races").map(string_list),
         attack: i64_field(v, "attack"),
         health: i64_field(v, "health"),
+        durability: i64_field(v, "durability"),
         bg_pool: v
             .get("bgPool")
             .and_then(serde_json::Value::as_bool)
@@ -517,7 +518,7 @@ impl FixtureCardsDb {
                     && (!c
                         .set
                         .as_deref()
-                        .is_some_and(|s| PAST_SETS_258741.contains(&s))
+                        .is_some_and(|s| PAST_SETS_260747.contains(&s))
                         || standard_names.contains(c.name.as_str())))
                 || !self.printing_allowed(c, format)
             {

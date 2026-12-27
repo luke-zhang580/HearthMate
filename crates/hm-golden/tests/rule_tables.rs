@@ -459,14 +459,14 @@ fn generated_genpool_semantics_hold() {
     // 发现、随机获得与随机召唤收藏牌都排除来源；直接施放与已有实体池（牌库/手牌/墓地）保留来源。
     let discover = re(r"(?i)\bDiscover\b");
     let random = re(r"(?i)\brandom\b");
-    let get_or_summon_random =
-        re(r"(?i)\b(?:add|get|summon) (?:(?:an?|two|three|\d+) )?random\b");
+    let get_or_summon_random = re(r"(?i)\b(?:add|get|summon) (?:(?:an?|two|three|\d+) )?random\b");
     let cast_random = re(r"(?i)\bcast (?:(?:an?|two|three|\d+) )?random\b");
+    let self_qualifier = re(r"(?i)\b(?:other|another|(?:a|one) (?:random )?different)\b");
     let mut collection_generation_with_source = Vec::new();
     let mut discover_with_flag = Vec::new();
     let mut existing_or_cast_missing_flag = Vec::new();
-    for (id, f) in g.generated() {
-        if g.manual().contains_key(id) || f.branches.is_some() {
+    for (id, f) in g.rules() {
+        if f.branches.is_some() || f.any.is_some() || f.all.is_some() || f.ids.is_some() {
             continue;
         }
         let text = cards.get(id).and_then(|c| c.text.as_deref()).unwrap_or("");
@@ -478,25 +478,41 @@ fn generated_genpool_semantics_hold() {
                     | GenPoolSource::OppDeck
                     | GenPoolSource::Hand
                     | GenPoolSource::Died
+                    | GenPoolSource::OppDied
+                    | GenPoolSource::Played
+                    | GenPoolSource::OppPlayed
+                    | GenPoolSource::Cast
+                    | GenPoolSource::OppCast
+                    | GenPoolSource::Discarded
+                    | GenPoolSource::SecretsTriggered
+                    | GenPoolSource::StartingHand
             )
         );
         if get_or_summon_random.is_match(text)
             && !cast_random.is_match(text)
             && matches!(
                 f.source,
-                None | Some(GenPoolSource::Collectible | GenPoolSource::OppClass)
+                None | Some(
+                    GenPoolSource::Collectible | GenPoolSource::OppClass | GenPoolSource::Past
+                )
             )
             && f.exclude_self == Some(false)
         {
             collection_generation_with_source.push(id.clone());
         }
-        if is_discover && !random.is_match(text) && f.exclude_self == Some(false) {
+        if is_discover
+            && !random.is_match(text)
+            && !existing_entities
+            && f.exclude_self == Some(false)
+        {
             discover_with_flag.push(id.clone());
         }
         if !is_discover
-            && f.ids.is_none()
-            && (existing_entities
-                || (cast_random.is_match(text) && !get_or_summon_random.is_match(text)))
+            && f.exclude_self != Some(true)
+            && ((existing_entities && !self_qualifier.is_match(text))
+                || (!existing_entities
+                    && cast_random.is_match(text)
+                    && !get_or_summon_random.is_match(text)))
             && f.exclude_self != Some(false)
         {
             existing_or_cast_missing_flag.push(id.clone());
@@ -519,7 +535,11 @@ fn generated_genpool_semantics_hold() {
             assert_ne!(f.any_class, Some(true), "{id} anyClass 与需要职业矛盾");
         }
         if f.no_class_fallback == Some(true) {
-            assert_ne!(f.any_class, Some(true), "{id} anyClass 与 noClassFallback 矛盾");
+            assert_ne!(
+                f.any_class,
+                Some(true),
+                "{id} anyClass 与 noClassFallback 矛盾"
+            );
         }
     }
 }
@@ -574,6 +594,34 @@ fn production_db() -> hm_data::cards::CardsDb {
 
 #[test]
 fn firestone_candidate_differences_keep_their_evidence_boundaries() {
+    for db in [
+        hm_golden::cards_fixture::bundled_production_db(),
+        std::sync::Arc::new(production_db()),
+    ] {
+        check_firestone_candidate_differences(&db);
+    }
+}
+
+// 两份公开合表没有逐局职业和赛制。仅对照有出选和实选的卡号并集。
+fn discover_offers(group: &str, source: &str) -> BTreeSet<String> {
+    let rows: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../fixtures/rules/firestone-discover-260263.json"
+    ))
+    .expect("Firestone 发现统计夹具损坏");
+    rows[group][source]["cards"]
+        .as_object()
+        .unwrap_or_else(|| panic!("缺少合表来源 {group} {source}"))
+        .iter()
+        .map(|(id, counts)| {
+            let [offered, picked]: [u32; 2] = serde_json::from_value(counts.clone())
+                .unwrap_or_else(|_| panic!("缺少出选和实选次数 {group} {source} {id}"));
+            assert!(picked > 0 && picked <= offered, "{group} {source} {id}");
+            id.clone()
+        })
+        .collect()
+}
+
+fn check_firestone_candidate_differences(db: &std::sync::Arc<hm_data::cards::CardsDb>) {
     use hm_contract::types::{CardLiteVM, MatchSide};
     use hm_core::card_id::strip_set_prefix;
     use hm_core::cards_db::{CardPoolFormat, CardsDb};
@@ -581,7 +629,6 @@ fn firestone_candidate_differences_keep_their_evidence_boundaries() {
     use hm_core::tracker::Tracker;
     use std::sync::Arc;
 
-    let db = hm_golden::cards_fixture::bundled_production_db();
     let rules = hm_golden::shared_rules();
     let keysmith = rules.gen_pool_of("GIL_116").expect("Arcane Keysmith rule");
     let uncertain_sources = ["EDR_493", "WON_026", "WON_039", "WON_077"];
@@ -598,9 +645,16 @@ fn firestone_candidate_differences_keep_their_evidence_boundaries() {
         ("GT_ARENA", None, CardPoolFormat::Arena, 9),
         ("GT_UNDERGROUND_ARENA", None, CardPoolFormat::Arena, 9),
     ];
+    // 以来源、赛制、职业为一组。双方与双语分别验证，不重复计算待实盘的组数。
+    let (mut transforms, mut rotated_secrets, mut sif_offers) = (0, 0, 0);
+    let mut constructed_studies = BTreeSet::new();
+    let mut constructed_secrets = BTreeSet::new();
+    // 合表列基础印次。仅本次合表对照允许折叠 CORE_，原始候选仍按精确卡号检查。
+    let base_id = |id: &String| id.strip_prefix("CORE_").unwrap_or(id).to_owned();
     for (game_type, format_type, format, expected_fallbacks) in modes {
-        let mut tracker = Tracker::new(Box::new(Arc::clone(&db)))
-            .with_rules(Box::new(hm_golden::checked_rules()));
+        let mut arena_studies = BTreeSet::new();
+        let mut tracker =
+            Tracker::new(Box::new(Arc::clone(db))).with_rules(Box::new(hm_golden::checked_rules()));
         tracker.feed_power_events(
             &[
                 PowerEvent::GameStart {
@@ -630,20 +684,20 @@ fn firestone_candidate_differences_keep_their_evidence_boundaries() {
         for hero in 1..=11 {
             let hero = format!("HERO_{hero:02}");
             let class = db.class_of(&hero).expect("base hero class");
-            tracker.cs.heroes.insert(1, hero.clone());
-            tracker.cs.heroes.insert(2, hero);
             let class_secrets = db.collectible_pool(keysmith, format, Some(&class));
+            if matches!(class.as_str(), "ROGUE" | "PALADIN") {
+                assert_eq!(
+                    class_secrets.is_empty(),
+                    format != CardPoolFormat::Wild,
+                    "锁匠受轮换影响的职业 {class} {game_type} {format:?}"
+                );
+                rotated_secrets += usize::from(class_secrets.is_empty());
+            }
             let (expected_keysmith, expected_soloist) = if class_secrets.is_empty() {
                 fallbacks += 1;
                 (&mage_secrets, &hunter_secrets)
             } else {
                 (&class_secrets, &class_secrets)
-            };
-            let read_pool = |source, side| {
-                tracker
-                    .dynamic_related_for(source, side, None)
-                    .unwrap_or_else(|| panic!("{source} {side:?} {class} {game_type} {format:?}"))
-                    .cards
             };
             let ids = |cards: Vec<CardLiteVM>| {
                 cards
@@ -651,41 +705,68 @@ fn firestone_candidate_differences_keep_their_evidence_boundaries() {
                     .map(|c| c.card_id)
                     .collect::<BTreeSet<_>>()
             };
-            for side in [MatchSide::Me, MatchSide::Opp] {
+            // 用不同职业对阵，防止误把查看方的职业当成施法者。猎人有自己的奥秘，
+            // 因此潜行者、圣骑士回退法师时，取错一侧会产生不同的候选。
+            let other = if class == "HUNTER" {
+                "HERO_08"
+            } else {
+                "HERO_05"
+            };
+            for (side, owner, opponent) in [(MatchSide::Me, 1, 2), (MatchSide::Opp, 2, 1)] {
+                tracker.cs.heroes.insert(owner, hero.clone());
+                tracker.cs.heroes.insert(opponent, other.into());
+                let read_pool = |source| {
+                    tracker
+                        .dynamic_related_for(source, side, None)
+                        .unwrap_or_else(|| {
+                            panic!("{source} {side:?} {class} {game_type} {format:?}")
+                        })
+                        .cards
+                };
+                let studies = ids(read_pool("SCH_270"));
+                let secrets = ids(read_pool("GIL_116"));
+                let has_sif = studies.contains("TTN_071");
                 assert_eq!(
-                    ids(read_pool("GIL_116", side)),
+                    has_sif,
+                    class == "MAGE" && format != CardPoolFormat::Standard,
+                    "始生研习 → 西芙 {class} {game_type} {format:?} {side:?}"
+                );
+                sif_offers += usize::from(side == MatchSide::Me && has_sif);
+                if matches!(class.as_str(), "MAGE" | "SHAMAN") {
+                    if format == CardPoolFormat::Arena {
+                        arena_studies.extend(studies.iter().map(base_id));
+                    } else {
+                        constructed_studies.extend(studies.iter().map(base_id));
+                    }
+                }
+                if format != CardPoolFormat::Arena && matches!(class.as_str(), "MAGE" | "ROGUE") {
+                    constructed_secrets.extend(secrets.iter().map(base_id));
+                }
+                assert_eq!(
+                    secrets,
                     expected_keysmith.iter().map(|c| c.id.clone()).collect(),
                     "奥术锁匠 {class} {game_type} {format:?} {side:?}",
                 );
                 assert_eq!(
-                    ids(read_pool("ETC_028", side)),
+                    ids(read_pool("ETC_028")),
                     expected_soloist.iter().map(|c| c.id.clone()).collect(),
                     "口琴独演者 {class} {game_type} {format:?} {side:?}",
                 );
                 for source in uncertain_sources {
-                    let candidates = read_pool(source, side);
+                    let candidates = read_pool(source);
                     let self_expected = format == CardPoolFormat::Wild
                         || (format == CardPoolFormat::Standard && source == "EDR_493");
                     let is_source = |card: &CardLiteVM| strip_set_prefix(&card.card_id) == source;
-                    assert_eq!(
-                        candidates.iter().any(is_source),
-                        self_expected,
-                        "{source} {class} {format:?}"
-                    );
-                    assert!(
-                        candidates.iter().all(|card| {
-                            card.unconfirmed_self_candidate == is_source(card).then_some(true)
-                        }),
-                        "{source} {class} {format:?} {side:?}"
-                    );
+                    let includes_self = candidates.iter().any(is_source);
+                    transforms += usize::from(side == MatchSide::Me && includes_self);
+                    assert_eq!(includes_self, self_expected, "{source} {class} {format:?}");
                 }
                 for source in summon_sources {
-                    let candidates = read_pool(source, side);
+                    let candidates = read_pool(source);
                     assert!(
-                        candidates.iter().all(|card| {
-                            strip_set_prefix(&card.card_id) != source
-                                && card.unconfirmed_self_candidate.is_none()
-                        }),
+                        candidates
+                            .iter()
+                            .all(|card| strip_set_prefix(&card.card_id) != source),
                         "{source} {class} {format:?} {side:?}"
                     );
                     if source == "SC_013" {
@@ -695,11 +776,11 @@ fn firestone_candidate_differences_keep_their_evidence_boundaries() {
                     }
                 }
                 for source in rewind_forms {
-                    let candidates = ids(read_pool(source, side));
+                    let candidates = ids(read_pool(source));
                     for form in rewind_forms {
                         assert_eq!(
                             candidates.contains(form),
-                            form != source,
+                            form == "TIME_038" && source != "TIME_038",
                             "{source} -> {form} {class} {format:?} {side:?}"
                         );
                     }
@@ -707,7 +788,25 @@ fn firestone_candidate_differences_keep_their_evidence_boundaries() {
             }
         }
         assert_eq!(fallbacks, expected_fallbacks, "{game_type} {format:?}");
+        if format == CardPoolFormat::Arena {
+            assert_eq!(
+                arena_studies,
+                discover_offers("arena", "SCH_270"),
+                "{game_type}"
+            );
+        }
     }
+    assert_eq!((transforms, rotated_secrets, sif_offers), (55, 6, 3));
+    assert_eq!(
+        constructed_studies,
+        discover_offers("constructed", "SCH_270")
+    );
+    let mut offered = discover_offers("constructed", "GIL_116");
+    // 圆盘的保留与翻转、奥卡尼的两种反制都不属于奥秘。
+    for choice in ["BE_250t", "BE_250t2", "TSC_032t", "TSC_032t2"] {
+        assert!(offered.remove(choice));
+    }
+    assert_eq!(constructed_secrets, offered);
 }
 
 /// 衍生卡补充表（hm-data `data/related-supplement.json`）自检：来源卡与衍生卡的 id、dbfId 都与随包快照一致，衍生卡不是魔法效果；
@@ -1156,7 +1255,7 @@ fn highlight_rules_resolve_and_are_not_self_contradictory() {
     let names = snapshot_en_names();
     let set = rules();
     let table = set.highlights();
-    assert_eq!(table.rules().len(), 927, "协同高亮表的登记数量");
+    assert_eq!(table.rules().len(), 1295, "协同高亮表的登记数量");
     let mut problems = Vec::new();
     for (id, rule) in table.rules() {
         if !names.contains_key(id) {
