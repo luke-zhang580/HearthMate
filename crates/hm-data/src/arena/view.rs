@@ -33,7 +33,6 @@ pub struct ArenaViewBuilder<'a> {
     pub cards: &'a CardsDb,
     pub normal: ArenaStatBundle<'a, ArenaCardCloudStat>,
     pub underground: ArenaStatBundle<'a, ArenaCardCloudStat>,
-    pub hero_guides: Option<&'a crate::cloud::arena_guides::ArenaHeroGuides>,
     pub classes_normal: Option<&'a IndexMap<String, ArenaClassCloudStat>>,
     pub classes_underground: Option<&'a IndexMap<String, ArenaClassCloudStat>>,
 }
@@ -58,22 +57,29 @@ fn arena_class_spread(table: &IndexMap<String, ArenaClassCloudStat>) -> Option<(
 }
 
 fn recommend_hero_choice(cards: &mut [ArenaOfferCard]) {
-    if !cards.iter().all(score::arena_offer_recommendable) {
+    let qualified: Vec<f64> = cards
+        .iter()
+        .filter(|card| score::arena_offer_recommendable(card))
+        .filter_map(|card| card.wr)
+        .collect();
+    if qualified.len() < 2 {
         return;
     }
-    let best = cards
+    let best = qualified.into_iter().max_by(f64::total_cmp);
+    if cards
         .iter()
-        .filter_map(|card| card.wr)
-        .max_by(f64::total_cmp);
-    if cards.iter().filter(|card| card.wr == best).count() == 1 {
+        .filter(|card| score::arena_offer_recommendable(card) && card.wr == best)
+        .count()
+        == 1
+    {
         for card in cards {
-            card.recommended = Some(card.wr == best);
+            card.recommended = Some(score::arena_offer_recommendable(card) && card.wr == best);
         }
     }
 }
 
 fn arena_class_tier(wr: f64, mean: f64, deviation: f64) -> &'static str {
-    if wr >= mean + 3.0 * deviation {
+    if wr >= mean + 1.5 * deviation {
         "S"
     } else if wr >= mean + deviation {
         "A"
@@ -81,26 +87,49 @@ fn arena_class_tier(wr: f64, mean: f64, deviation: f64) -> &'static str {
         "B"
     } else if wr >= mean - deviation {
         "C"
-    } else if wr >= mean - 2.0 * deviation {
+    } else if wr >= mean - 1.5 * deviation {
         "D"
     } else {
         "E"
     }
 }
 
+/// 将 `HERO_SKINS`（及经典 `CS2_102_H3`）异画基础英雄技能（`*bp` / `*hp` / `CS2_*_H*` / `_gold` / `_Copy` 等）
+/// 归一化回对应职业基础技能卡号大写（如 `HERO_08BP`），同时排除升级 2 级技能（`*bp2` / `*hp2` / `*_AT_132`）。
+fn basic_power_skin_key(cards: &CardsDb, id: &str) -> Option<String> {
+    let skin = cards.get(id)?;
+    let root = hm_contract::deck_rules::basic_hero_card_id(skin.card_class.as_deref()?)?;
+    let base = cards.get(&format!("{root}bp"))?;
+    let lower_id = id.to_ascii_lowercase();
+    let upgraded = lower_id.ends_with("bp2")
+        || lower_id.ends_with("hp2")
+        || lower_id.contains("bp2_")
+        || lower_id.contains("hp2_")
+        || lower_id.contains("_at_132");
+    (skin.card_type.as_deref() == Some("HERO_POWER")
+        && matches!(skin.set.as_deref(), Some("HERO_SKINS" | "LEGACY"))
+        && !skin.id.eq_ignore_ascii_case(&base.id)
+        && !upgraded
+        && skin.cost == base.cost
+        && skin.name == base.name)
+        .then(|| base.id.to_ascii_uppercase())
+}
+
+/// 归一化后的竞技场「职业-英雄技能」分表键（异画皮肤先映射回基础技能，避免 404）。
+#[must_use]
+pub fn normalized_arena_hero_power_context(
+    cards: &CardsDb,
+    hero_class: Option<&str>,
+    hero_power_card_id: Option<&str>,
+) -> Option<String> {
+    let power = hero_power_card_id.filter(|s| !s.is_empty())?;
+    let normalized = basic_power_skin_key(cards, power);
+    score::arena_hero_power_context(hero_class, Some(normalized.as_deref().unwrap_or(power)))
+}
+
 impl ArenaViewBuilder<'_> {
     fn basic_power_skin_key(&self, id: &str) -> Option<String> {
-        let skin = self.cards.get(id)?;
-        let root = hm_contract::deck_rules::basic_hero_card_id(skin.card_class.as_deref()?)?;
-        let suffix = id.strip_prefix(root)?.strip_suffix("bp")?;
-        let base = self.cards.get(&format!("{root}bp"))?;
-        (skin.set.as_deref() == Some("HERO_SKINS")
-            && skin.card_type.as_deref() == Some("HERO_POWER")
-            && !suffix.is_empty()
-            && suffix.bytes().all(|b| b.is_ascii_alphabetic())
-            && skin.cost == base.cost
-            && skin.name == base.name)
-            .then(|| base.id.to_ascii_uppercase())
+        basic_power_skin_key(self.cards, id)
     }
 
     /// 优先使用主职业和已选技能的胜负记录；没有这组记录时使用主职业全部对局。
@@ -121,37 +150,73 @@ impl ArenaViewBuilder<'_> {
             (sample.games.is_finite()
                 && sample.wins.is_finite()
                 && sample.games >= cloud::ARENA_MIN_WR_SAMPLE)
-                .then_some((
-                    100.0 * sample.wins / sample.games,
-                    sample.games,
-                    Some(name),
-                ))
+                .then_some((100.0 * sample.wins / sample.games, sample.games, Some(name)))
         });
         power.unwrap_or((row.wr, row.games, None))
+    }
+
+    fn power_stat_contexts(
+        &self,
+        hero_class: Option<&str>,
+        hero_power_card_id: Option<&str>,
+    ) -> Vec<String> {
+        let mut out = Vec::new();
+        let Some(power) = hero_power_card_id.filter(|s| !s.is_empty()) else {
+            return out;
+        };
+        if let Some(ctx) = score::arena_hero_power_context(hero_class, Some(power)) {
+            out.push(ctx);
+        }
+        if let Some(base) = self.basic_power_skin_key(power) {
+            if let Some(ctx) = score::arena_hero_power_context(hero_class, Some(&base)) {
+                if !out.contains(&ctx) {
+                    out.push(ctx);
+                }
+            }
+        }
+        out
     }
 
     pub(super) fn attach_ready_deck_stats(
         &self,
         run: &ArenaRun,
+        selected_mode: Option<ArenaMode>,
         rows: &mut [hm_contract::arena_draft::ArenaDraftedCardVM],
     ) {
-        let Some(mode) = run.mode else { return };
-        let (bundle, overview) = match mode {
-            ArenaMode::Normal => (&self.normal, self.classes_normal),
-            ArenaMode::Underground => (&self.underground, self.classes_underground),
-        };
+        let stats_mode = selected_mode.or(run.mode).map(|m| match m {
+            ArenaMode::Underground => score::ArenaStatsMode::Underground,
+            ArenaMode::Normal => score::ArenaStatsMode::Normal,
+        });
         let class =
             score::arena_hero_card_class(run.hero_card_id.as_deref(), |id| self.cards.class_of(id));
-        let Some(context) = score::arena_class_context(class.as_deref()) else {
-            return;
+        let power_ctxs =
+            self.power_stat_contexts(class.as_deref(), run.hero_power_card_id.as_deref());
+        let picked = score::pick_arena_stat_bundle_with_power(
+            stats_mode,
+            class.as_deref(),
+            &power_ctxs,
+            &self.normal,
+            &self.underground,
+            true,
+        );
+        let Some(stats) = picked.map else { return };
+        let global_stats = match picked.stats_context.as_deref() {
+            Some(ctx) if ctx != "global" => match picked.stats_mode {
+                Some(score::ArenaStatsMode::Underground) => self.underground.global,
+                _ => self.normal.global,
+            },
+            _ => None,
         };
-        let Some(stats) = bundle.by_class.and_then(|tables| tables.get(&context)) else {
-            return;
+        let overview = match picked.stats_mode {
+            Some(score::ArenaStatsMode::Underground) => self.classes_underground,
+            _ => self.classes_normal,
         };
-        let baseline = cloud::arena_class_row(overview, Some(&context))
+        let baseline = cloud::arena_class_row(overview, class.as_deref())
             .map(|row| self.scoring_baseline(row, run.hero_power_card_id.as_deref()));
         for row in rows {
-            if let Some(stat) = score::lookup_arena_stat(stats, &row.card_id) {
+            if let (Some(stat), _) =
+                score::lookup_arena_stat_for_offer(&row.card_id, stats, global_stats)
+            {
                 row.pick_rate = stat.pick_rate_high_wins.or(stat.pick_rate);
                 row.pick_rate_tip = if stat.pick_rate_high_wins.is_some() {
                     Some(hm_contract::arena_draft::high_pick_rate_label(
@@ -216,9 +281,12 @@ impl ArenaViewBuilder<'_> {
             ArenaMode::Underground => score::ArenaStatsMode::Underground,
             ArenaMode::Normal => score::ArenaStatsMode::Normal,
         });
-        let picked = score::pick_arena_stat_bundle(
+        let power_ctxs =
+            self.power_stat_contexts(hero_class.as_deref(), run.hero_power_card_id.as_deref());
+        let picked = score::pick_arena_stat_bundle_with_power(
             mode,
             hero_class.as_deref(),
+            &power_ctxs,
             &self.normal,
             &self.underground,
             true,
@@ -286,10 +354,11 @@ impl ArenaViewBuilder<'_> {
             .collect();
         let ref_cards = if run.done != Some(true) && picked.map.is_some() {
             hero_class.as_deref().map(|klass| {
+                let class_context = score::arena_class_context(Some(klass));
                 cloud::top_arena_cards_for_class(
-                    stats
-                        .iter()
-                        .filter(|(id, _)| !cards.arena_draft_reference_excludes(id)),
+                    stats.iter().filter(|(id, _)| {
+                        !cards.arena_draft_reference_excludes(id, class_context.as_deref())
+                    }),
                     |id| arena_lookup_info(cards, id),
                     Some(klass),
                     30,
@@ -440,7 +509,8 @@ pub fn arena_stats_mode_vm(mode: score::ArenaStatsMode) -> ArenaStatsMode {
 
 #[must_use]
 pub fn arena_stats_context_vm(context: &str) -> Option<ArenaStatContext> {
-    Some(match context {
+    let base = context.split('-').next().unwrap_or(context);
+    Some(match base {
         "global" => ArenaStatContext::Global,
         "deathknight" => ArenaStatContext::Deathknight,
         "demonhunter" => ArenaStatContext::Demonhunter,
@@ -469,6 +539,7 @@ pub fn arena_lookup_card(cards: &CardsDb, id: &str) -> Option<score::ArenaOfferL
         card_type: c.card_type.clone(),
         races: c.races.clone().unwrap_or_default(),
         rarity: c.rarity.clone(),
+        can_not_be_redrafted: c.has_mechanic("CAN_NOT_BE_REDRAFTED") || c.has_mechanic("4620"),
     })
 }
 
@@ -513,9 +584,14 @@ impl ArenaViewBuilder<'_> {
             ArenaMode::Underground => score_mod::ArenaStatsMode::Underground,
             ArenaMode::Normal => score_mod::ArenaStatsMode::Normal,
         });
-        let picked = score_mod::pick_arena_stat_bundle(
+        let power_ctxs = self.power_stat_contexts(
+            hero_class.as_deref(),
+            active.and_then(|run| run.hero_power_card_id.as_deref()),
+        );
+        let picked = score_mod::pick_arena_stat_bundle_with_power(
             stats_mode,
             hero_class.as_deref(),
+            &power_ctxs,
             normal_bundle,
             ug_bundle,
             true,
@@ -686,8 +762,6 @@ impl ArenaViewBuilder<'_> {
                         card_id: id.clone(),
                         name: cards.get(id).map_or_else(|| id.clone(), |c| c.name.clone()),
                         wr: row.map(|r| r.wr),
-                        class_guide: score_mod::arena_class_context(klass.as_deref())
-                            .and_then(|class| self.hero_guides?.get(&class).cloned()),
                         class_tier: row
                             .filter(|r| r.games >= cloud::ARENA_MIN_WR_SAMPLE)
                             .and_then(|r| {
@@ -832,7 +906,6 @@ mod tests {
             cards: &cards,
             normal: stats_bundle(),
             underground: stats_bundle(),
-            hero_guides: None,
             classes_normal: Some(&tiny_sample),
             classes_underground: Some(&tiny_sample),
         };
@@ -863,7 +936,6 @@ mod tests {
             cards: &cards,
             normal: stats_bundle(),
             underground: stats_bundle(),
-            hero_guides: None,
             classes_normal: Some(&normal),
             classes_underground: Some(&underground),
         };
@@ -932,7 +1004,6 @@ mod tests {
             cards: &cards,
             normal: stats_bundle(),
             underground: stats_bundle(),
-            hero_guides: None,
             classes_normal: None,
             classes_underground: None,
         };
@@ -1020,12 +1091,11 @@ mod tests {
                 global: Some(&underground_stats),
                 by_class: None,
             },
-            hero_guides: None,
             classes_normal: None,
             classes_underground: None,
         };
-        assert!(cards.arena_draft_reference_excludes("CORE_CS2_008"));
-        assert!(!cards.arena_draft_reference_excludes("CS2_008"));
+        assert!(cards.arena_draft_reference_excludes("CORE_CS2_008", None));
+        assert!(!cards.arena_draft_reference_excludes("CS2_008", None));
         for (mode, expected_wr) in [(ArenaMode::Normal, 68.0), (ArenaMode::Underground, 80.0)] {
             let run = ArenaRun {
                 hero_card_id: Some("HERO_06".into()),
@@ -1119,7 +1189,6 @@ mod tests {
                 global: Some(&underground),
                 by_class: None,
             },
-            hero_guides: None,
             classes_normal: None,
             classes_underground: None,
         };
@@ -1148,6 +1217,75 @@ mod tests {
             assert_eq!(hero_card.offered_n, offered);
             assert!(reference.iter().any(|c| c.card_id == "CORE_EX1_096"));
             assert_eq!(row.picks[0].card_id, "EX1_323");
+        }
+    }
+
+    #[test]
+    fn patch_37_2_2_references_follow_hero_in_both_modes_and_keep_observed_cards() {
+        let cache = tempfile::tempdir().unwrap();
+        let mut cards = CardsDb::new(cache.path(), Default::default());
+        let ids = ["BE_996", "WW_025", "WW_435"];
+        let rows = json!([
+            {"id":"BE_996", "dbfId":131432, "name":"锋线铁裔", "cost":5, "type":"MINION", "cardClass":"NEUTRAL", "set":"BE", "collectible":true},
+            {"id":"WW_025", "dbfId":100234, "name":"艾泽里特巨人", "cost":8, "type":"MINION", "cardClass":"NEUTRAL", "set":"WILD_WEST", "collectible":true},
+            {"id":"WW_435", "dbfId":101971, "name":"飞踏野兔", "cost":2, "type":"MINION", "cardClass":"NEUTRAL", "set":"WILD_WEST", "collectible":true}
+        ]);
+        cards.load_from_array_with_build(serde_json::from_value(rows).unwrap(), Some(260_747));
+        let stats = IndexMap::from(ids.map(|id| {
+            (
+                id.to_owned(),
+                ArenaCardCloudStat {
+                    deck_wr: Some(56.0),
+                    deck_n: Some(800.0),
+                    offered_n: Some(200.0),
+                    ..Default::default()
+                },
+            )
+        }));
+        let bundle = || ArenaStatBundle {
+            global: Some(&stats),
+            by_class: None,
+        };
+        let builder = ArenaViewBuilder {
+            cards: &cards,
+            normal: bundle(),
+            underground: bundle(),
+            classes_normal: None,
+            classes_underground: None,
+        };
+        for mode in [ArenaMode::Normal, ArenaMode::Underground] {
+            for (hero, expected) in [("HERO_08", "WW_025"), ("HERO_05", "WW_435")] {
+                let run = ArenaRun {
+                    hero_card_id: Some(hero.into()),
+                    mode: Some(mode),
+                    picks: vec![hm_contract::types::ArenaPick {
+                        card_id: "BE_996".into(),
+                        name: "锋线铁裔".into(),
+                    }],
+                    ..Default::default()
+                };
+                let record = runs::ArenaRunRecord {
+                    observed_mode: Some(mode),
+                    ..Default::default()
+                };
+                let (row, _) = builder.run_row(&run, &record);
+                let refs = row.ref_cards.unwrap();
+                assert_eq!(refs.len(), 1);
+                assert_eq!(refs[0].card_id, expected);
+                assert_eq!(row.picks[0].card_id, "BE_996");
+                let input = ArenaOfferInput {
+                    choices: Some(ids.map(str::to_owned).into()),
+                    scene: Some("DRAFT".into()),
+                    selected_mode: Some(mode),
+                    ..Default::default()
+                };
+                let offer = builder.score_offer(&input, Some(&run)).unwrap();
+                assert_eq!(offer.cards.len(), ids.len());
+                for (card, id) in offer.cards.iter().zip(ids) {
+                    assert_eq!(card.card_id, id);
+                    assert_eq!(card.offered_n, Some(200));
+                }
+            }
         }
     }
 
@@ -1184,7 +1322,6 @@ mod tests {
                     global: Some(&stats),
                     by_class: None,
                 },
-                hero_guides: None,
                 classes_normal: None,
                 classes_underground: None,
             };
@@ -1223,6 +1360,63 @@ mod tests {
                 assert_eq!(offer.cards[0].card_id, "BE_090");
                 assert_eq!(offer.cards[0].offered_n, Some(200));
             }
+        }
+    }
+
+    #[test]
+    fn basic_power_skin_key_normalizes_all_skin_families_and_excludes_upgraded() {
+        let cache = tempfile::tempdir().unwrap();
+        let mut cards = CardsDb::new(cache.path(), Default::default());
+        let rows = serde_json::json!([
+            { "id": "HERO_01bp", "dbfId": 1, "name": "Armor Up!", "cost": 2, "type": "HERO_POWER", "set": "LEGACY", "cardClass": "WARRIOR" },
+            { "id": "HERO_01aabp", "dbfId": 2, "name": "Armor Up!", "cost": 2, "type": "HERO_POWER", "set": "HERO_SKINS", "cardClass": "WARRIOR" },
+            { "id": "HERO_01aphp", "dbfId": 3, "name": "Armor Up!", "cost": 2, "type": "HERO_POWER", "set": "HERO_SKINS", "cardClass": "WARRIOR" },
+            { "id": "HERO_01bkhp_gold", "dbfId": 4, "name": "Armor Up!", "cost": 2, "type": "HERO_POWER", "set": "HERO_SKINS", "cardClass": "WARRIOR" },
+            { "id": "CS2_102_H1", "dbfId": 5, "name": "Armor Up!", "cost": 2, "type": "HERO_POWER", "set": "HERO_SKINS", "cardClass": "WARRIOR" },
+            { "id": "CS2_102_H3", "dbfId": 6, "name": "Armor Up!", "cost": 2, "type": "HERO_POWER", "set": "LEGACY", "cardClass": "WARRIOR" },
+            { "id": "HERO_01aphp2", "dbfId": 7, "name": "Tank Up!", "cost": 2, "type": "HERO_POWER", "set": "HERO_SKINS", "cardClass": "WARRIOR" },
+            { "id": "HERO_01aabp2", "dbfId": 8, "name": "Armor Up!", "cost": 2, "type": "HERO_POWER", "set": "HERO_SKINS", "cardClass": "WARRIOR" },
+            { "id": "HERO_08bp", "dbfId": 9, "name": "Fireblast", "cost": 2, "type": "HERO_POWER", "set": "LEGACY", "cardClass": "MAGE" },
+            { "id": "CS2_034_H1", "dbfId": 10, "name": "Fireblast", "cost": 2, "type": "HERO_POWER", "set": "HERO_SKINS", "cardClass": "MAGE" },
+            { "id": "HERO_08cshp_bigglesworth", "dbfId": 11, "name": "Fireblast", "cost": 2, "type": "HERO_POWER", "set": "HERO_SKINS", "cardClass": "MAGE" },
+            { "id": "CS2_034_H1_AT_132", "dbfId": 12, "name": "Fireblast Rank 2", "cost": 2, "type": "HERO_POWER", "set": "HERO_SKINS", "cardClass": "MAGE" },
+            { "id": "HERO_02bp", "dbfId": 13, "name": "Totemic Call", "cost": 2, "type": "HERO_POWER", "set": "LEGACY", "cardClass": "SHAMAN" },
+            { "id": "HERO_02ajbp_Copy", "dbfId": 14, "name": "Totemic Call", "cost": 2, "type": "HERO_POWER", "set": "HERO_SKINS", "cardClass": "SHAMAN" }
+        ]);
+        cards.load_from_array_with_build(serde_json::from_value(rows).unwrap(), Some(258_741));
+
+        for id in [
+            "HERO_01aabp",
+            "HERO_01aphp",
+            "HERO_01bkhp_gold",
+            "CS2_102_H1",
+            "CS2_102_H3",
+        ] {
+            assert_eq!(
+                basic_power_skin_key(&cards, id).as_deref(),
+                Some("HERO_01BP"),
+                "{id}"
+            );
+        }
+        assert_eq!(
+            basic_power_skin_key(&cards, "CS2_034_H1").as_deref(),
+            Some("HERO_08BP")
+        );
+        assert_eq!(
+            basic_power_skin_key(&cards, "HERO_08cshp_bigglesworth").as_deref(),
+            Some("HERO_08BP")
+        );
+        assert_eq!(
+            basic_power_skin_key(&cards, "HERO_02ajbp_Copy").as_deref(),
+            Some("HERO_02BP")
+        );
+        for excluded in [
+            "HERO_01bp",
+            "HERO_01aphp2",
+            "HERO_01aabp2",
+            "CS2_034_H1_AT_132",
+        ] {
+            assert_eq!(basic_power_skin_key(&cards, excluded), None, "{excluded}");
         }
     }
 }

@@ -35,7 +35,11 @@ impl ShellFrameInput {
             page_settings: settings.page_settings,
             client_config_error: c.onboard.client_config_error.clone(),
             overlay_flags: settings.overlay_flags,
-            trackers_in_background: crate::overlay::trackers_in_background(c),
+            trackers_in_background: crate::overlay::trackers_in_background(
+                c,
+                settings.overlay_hide_when_unfocused,
+                settings.overlay_flags.overlay_preview,
+            ),
         }
     }
 }
@@ -76,6 +80,15 @@ pub fn compose_frame(
         unknown_counters,
         unreachable_counters,
         client_table,
+        focused_secret_slot,
+        starship_pool,
+        extra_counters,
+        my_other,
+        deck_live_costs,
+        board_stage,
+        secret_cand_meta,
+        discover_conditions,
+        mulligan_linger_hand,
         power_revision,
         ..
     } = engine;
@@ -84,6 +97,47 @@ pub fn compose_frame(
     attach_store_lookups(&mut snapshot, &data.lookups);
     if let Some(discover) = &data.arena_discover {
         snapshot.discover = Some(discover.clone());
+    }
+    if let Some(discover) = snapshot.discover.as_mut() {
+        let is_arena = hm_contract::game_type::is_arena_type(snapshot.game.game_type.as_deref());
+        let deck_base_wr = (!is_arena)
+            .then(|| {
+                snapshot.deck.as_ref().and_then(|d| {
+                    let mut sum = 0.0;
+                    let mut cnt = 0_i64;
+                    for c in d.cards.iter().filter(|c| c.initial > 0) {
+                        if let Some((w, _)) = data
+                            .lookups
+                            .discover_wr_of(&c.card_id)
+                            .filter(|(w, _)| w.is_finite())
+                        {
+                            sum += w * (c.initial as f64);
+                            cnt += c.initial;
+                        }
+                    }
+                    (cnt > 0).then(|| sum / (cnt as f64))
+                })
+            })
+            .flatten();
+        for card in &mut discover.cards {
+            if let Some((_, reason)) = discover_conditions
+                .iter()
+                .find(|(eid, _)| *eid == card.entity_id)
+            {
+                card.condition_ready = Some(reason.clone());
+            }
+            card.wr_delta = if is_arena {
+                card.arena_drawn_delta
+                    .filter(|d| d.is_finite())
+                    .map(|d| (d * 10.0).round() / 10.0)
+            } else {
+                card.arena_drawn_delta.or_else(|| {
+                    let wr = card.wr.filter(|w| w.is_finite())?;
+                    let base = deck_base_wr?;
+                    Some(((wr - base) * 10.0).round() / 10.0)
+                })
+            };
+        }
     }
     // 对手传说组提示：本机表锁外取好，卡名取引擎手上的不可变卡库快照
     // compose_frame 不访问 Ctx，卡库由 EngineFrameInput 带入。
@@ -133,25 +187,56 @@ pub fn compose_frame(
     {
         overlay.power_revision = Some(power_revision);
     }
-    // 留牌贴牌舞台的逐格评分（门在上一步的 `overlay.panels.mulliganStage`），读 metaStats 分片
-    attach_mulligan_stage(&mut snapshot, data);
+    // 留牌贴牌舞台的逐格评分（门在上一步的 `overlay.panels.mulliganStage`），读 metaStats 分片与当前切片设置
+    attach_mulligan_stage(
+        &mut snapshot,
+        mulligan_linger_hand.as_deref(),
+        &shell.settings.1,
+        data,
+    );
     // 悬浮层计数徽章，读本帧 `counters` / `game` / `opp` / `deck` 与下发的那份设置分片
     attach_counter_badges(
         &mut snapshot,
         &shell.settings.1,
-        spell_results_lost,
-        history_gap,
-        &unknown_counters,
-        &unreachable_counters,
+        CounterBadgeEngineFacts {
+            spell_results_lost,
+            history_gap,
+            unknown: &unknown_counters,
+            unreachable: &unreachable_counters,
+            starship_pool,
+            extra_counters: &extra_counters,
+        },
     );
     // 竞技场选秀悬浮层的展示投影，读本帧 `hs` 的三选一 / 重抽 / 侧车与设置分片里的两个开关
-    attach_arena_draft(&mut snapshot, &shell.settings.1, &data.arena_drafted);
+    attach_arena_draft(
+        &mut snapshot,
+        &shell.settings.1,
+        &data.arena_drafted,
+        cards.as_deref(),
+    );
     // 原型云端胜率（`opp.archetype.cloudWr`）与对手面板 VM——读脱敏之后的对手名、本帧
     // `opp` / `secrets` / `game`、云统计分片与下发的那份设置分片
-    attach_opp_panel(&mut snapshot, &shell.settings.1, &data.cloud.value);
+    attach_opp_panel(
+        &mut snapshot,
+        &shell.settings.1,
+        &data.cloud.value,
+        focused_secret_slot,
+        secret_cand_meta,
+        cards.as_deref(),
+    );
     // 构筑·卡组面板的逐行口径与面板级 VM，读本帧 `deck` / `opp` / `game` / `hs` / `session`、
     // 下发的设置分片与 meta / 云统计分片原值
     attach_deck_panel(&mut snapshot, &shell.settings.1, data);
+    if let Some(dp) = snapshot.deck_panel.as_mut() {
+        dp.vs_class = hm_data::state_view::vs_class_record_of(
+            &data.lookups,
+            snapshot.deck.as_ref().and_then(|d| d.code.as_deref()),
+            snapshot.opp.klass.as_deref(),
+        );
+        dp.my_other = my_other;
+        dp.live_costs = deck_live_costs;
+        dp.board_stage = board_stage;
+    }
     // 战棋面板，读本帧已叠好云端 / 榜单并已脱敏的 `bg`、引擎带出的随从池（直接构造的输入退回
     // `snapshot.bg_pool`）与本局置顶、下发的那份设置分片
     attach_bg_panel(
@@ -392,22 +477,216 @@ pub(super) static LAST_MULLIGAN_MISS: std::sync::Mutex<String> =
 /// 同一组分片——`metaStats` / `metaStatsSources` / `metaStatsSample` 与云统计分片的 `constructed`（`aggregate` 定可信，
 /// 整段给「留牌一句」的来源句）——所以要在数据面到手之后叠，不能放进对局态
 /// VM。纯计算、不读时钟。
-pub(super) fn attach_mulligan_stage(snapshot: &mut hm_contract::types::AppState, data: &DataPlane) {
+fn parse_mull_coin_filter(settings: &Value) -> hm_contract::types::MulliganCoinFilter {
+    use hm_contract::types::MulliganCoinFilter;
+    match settings.get("mulliganCoinFilter").and_then(Value::as_str) {
+        Some("all") => MulliganCoinFilter::All,
+        Some("play") => MulliganCoinFilter::Play,
+        Some("coin") => MulliganCoinFilter::Coin,
+        _ => MulliganCoinFilter::Auto,
+    }
+}
+
+fn parse_mull_opp_filter(settings: &Value) -> hm_contract::types::MulliganOppFilter {
+    use hm_contract::types::MulliganOppFilter;
+    match settings.get("mulliganOppFilter").and_then(Value::as_str) {
+        Some("all") => MulliganOppFilter::All,
+        _ => MulliganOppFilter::Current,
+    }
+}
+
+fn parse_mull_data_source(settings: &Value) -> hm_contract::types::MulliganDataSource {
+    use hm_contract::types::MulliganDataSource;
+    match settings.get("mulliganDataSource").and_then(Value::as_str) {
+        Some("community") => MulliganDataSource::Community,
+        Some("personal") => MulliganDataSource::Personal,
+        _ => MulliganDataSource::Both,
+    }
+}
+
+fn build_mulligan_filter_pills(
+    is_arena: bool,
+    settings: &Value,
+    game: &hm_contract::types::GameVM,
+    opp_cls: Option<&str>,
+    coin_filter: hm_contract::types::MulliganCoinFilter,
+    opp_filter: hm_contract::types::MulliganOppFilter,
+    data_source: hm_contract::types::MulliganDataSource,
+) -> Vec<hm_contract::overlay_stage::MulliganFilterPillVM> {
+    use hm_contract::overlay_stage::MulliganFilterPillVM;
+    use hm_contract::presentation::UiText;
+    use hm_contract::types::{CoinPlay, MulliganCoinFilter, MulliganDataSource, MulliganOppFilter};
+
+    let mut pills = Vec::with_capacity(5);
+    if !is_arena {
+        let (label, next) = match coin_filter {
+            MulliganCoinFilter::Auto => {
+                let lbl = match game.coin_play {
+                    Some(CoinPlay::Play) => UiText::key("overlay.mullCoinAutoPlay"),
+                    Some(CoinPlay::Coin) => UiText::key("overlay.mullCoinAutoCoin"),
+                    None => UiText::key("overlay.mullCoinAuto"),
+                };
+                (lbl, "play")
+            }
+            MulliganCoinFilter::Play => (UiText::key("matches.filter.play"), "coin"),
+            MulliganCoinFilter::Coin => (UiText::key("matches.filter.coin"), "all"),
+            MulliganCoinFilter::All => (UiText::key("overlay.mullCoinAll"), "auto"),
+        };
+        pills.push(MulliganFilterPillVM {
+            setting_key: "mulliganCoinFilter".to_owned(),
+            next_value: next.to_owned(),
+            label,
+            active: (coin_filter != MulliganCoinFilter::Auto).then_some(true),
+            tip: Some(UiText::key("overlay.mullCoinTip")),
+        });
+    }
+    let clean_opp = opp_cls.filter(|c| !c.is_empty() && !c.eq_ignore_ascii_case("NEUTRAL"));
+    let (opp_lbl, opp_next) = match (opp_filter, clean_opp) {
+        (MulliganOppFilter::Current, Some(cls)) => (
+            UiText::with_vars(
+                "overlay.mullArenaVs",
+                [(
+                    "class",
+                    UiText::key(format!("class.{}", cls.to_ascii_uppercase())),
+                )],
+            ),
+            "all",
+        ),
+        (MulliganOppFilter::Current, None) => (UiText::key("overlay.mullOppCurrent"), "all"),
+        (MulliganOppFilter::All, _) => (UiText::key("overlay.mullOppAll"), "current"),
+    };
+    pills.push(MulliganFilterPillVM {
+        setting_key: "mulliganOppFilter".to_owned(),
+        next_value: opp_next.to_owned(),
+        label: opp_lbl,
+        active: (opp_filter == MulliganOppFilter::All).then_some(true),
+        tip: Some(UiText::key("overlay.mullOppTip")),
+    });
+    if is_arena {
+        let cur_time = settings
+            .get("arenaTimeSlice")
+            .and_then(Value::as_str)
+            .unwrap_or("last-patch");
+        let (time_key, next_time) = match cur_time {
+            "current-season" => ("slice.current-season", "past-7"),
+            "past-7" => ("slice.past-7", "past-3"),
+            "past-3" => ("slice.past-3", "last-patch"),
+            "past-20" => ("slice.past-20", "last-patch"),
+            _ => ("slice.last-patch", "current-season"),
+        };
+        pills.push(MulliganFilterPillVM {
+            setting_key: "arenaTimeSlice".to_owned(),
+            next_value: next_time.to_owned(),
+            label: UiText::key(time_key),
+            active: None,
+            tip: Some(UiText::key("overlay.mullSliceTip")),
+        });
+    } else {
+        let cur_rank = settings
+            .get("constructedRank")
+            .and_then(Value::as_str)
+            .unwrap_or("legend-diamond");
+        let (rank_key, next_rank) = if cur_rank == "legend" {
+            ("slice.legend", "legend-diamond")
+        } else {
+            ("slice.legend-diamond", "legend")
+        };
+        pills.push(MulliganFilterPillVM {
+            setting_key: "constructedRank".to_owned(),
+            next_value: next_rank.to_owned(),
+            label: UiText::key(rank_key),
+            active: None,
+            tip: Some(UiText::key("overlay.mullSliceTip")),
+        });
+        let cur_time = settings
+            .get("constructedTime")
+            .and_then(Value::as_str)
+            .unwrap_or("last-patch");
+        let (time_key, next_time) = match cur_time {
+            "past-seven" => ("slice.past-seven", "past-three"),
+            "past-three" => ("slice.past-three", "last-patch"),
+            _ => ("slice.last-patch", "past-seven"),
+        };
+        pills.push(MulliganFilterPillVM {
+            setting_key: "constructedTime".to_owned(),
+            next_value: next_time.to_owned(),
+            label: UiText::key(time_key),
+            active: None,
+            tip: Some(UiText::key("overlay.mullSliceTip")),
+        });
+    }
+    if !is_arena {
+        let (src_key, src_next) = match data_source {
+            MulliganDataSource::Both => ("overlay.mullSourceBoth", "community"),
+            MulliganDataSource::Community => ("overlay.mullSourceCommunity", "personal"),
+            MulliganDataSource::Personal => ("overlay.mullSourcePersonal", "both"),
+        };
+        pills.push(MulliganFilterPillVM {
+            setting_key: "mulliganDataSource".to_owned(),
+            next_value: src_next.to_owned(),
+            label: UiText::key(src_key),
+            active: (data_source != MulliganDataSource::Both).then_some(true),
+            tip: Some(UiText::key("overlay.mullSourceTip")),
+        });
+    }
+    pills
+}
+
+pub(super) fn attach_mulligan_stage(
+    snapshot: &mut hm_contract::types::AppState,
+    mulligan_linger_hand: Option<&[hm_contract::types::CardLiteVM]>,
+    settings: &Value,
+    data: &DataPlane,
+) {
+    use hm_contract::types::{CoinPlay, MulliganCoinFilter, MulliganDataSource, MulliganOppFilter};
+
     let Some(overlay) = snapshot.overlay.as_mut() else {
         return;
     };
-    if !overlay.panels.mulligan_stage {
+    let linger_enabled = settings
+        .get("mulliganLingerMode")
+        .and_then(Value::as_str)
+        .is_none_or(|s| s != "off");
+    let allow_linger = linger_enabled
+        && snapshot.game.in_game
+        && (snapshot.game.mulligan_submitted == Some(true) || mulligan_linger_hand.is_some())
+        && !overlay.trackers_in_background
+        && overlay.scene != hm_contract::overlay::OverlayScene::Wait
+        && !overlay.panels.arena_stage
+        && !overlay.panels.bg;
+    if !overlay.panels.mulligan_stage && !allow_linger {
         return;
     }
-    let hand = snapshot
-        .deck
-        .as_ref()
-        .and_then(|d| d.mulligan_hand.as_deref())
-        .unwrap_or_default();
+    let hand = if overlay.panels.mulligan_stage {
+        snapshot
+            .deck
+            .as_ref()
+            .and_then(|d| d.mulligan_hand.as_deref())
+            .or(mulligan_linger_hand)
+            .unwrap_or_default()
+    } else {
+        mulligan_linger_hand
+            .or_else(|| {
+                snapshot
+                    .deck
+                    .as_ref()
+                    .and_then(|d| d.mulligan_hand.as_deref())
+            })
+            .unwrap_or_default()
+    };
+    let coin_filter = parse_mull_coin_filter(settings);
+    let opp_filter = parse_mull_opp_filter(settings);
     let is_arena = hm_contract::game_type::is_arena_type(snapshot.game.game_type.as_deref());
+    let data_source = if is_arena {
+        MulliganDataSource::Community
+    } else {
+        parse_mull_data_source(settings)
+    };
     let empty_arena = indexmap::IndexMap::new();
     let arena = is_arena.then(|| data.arena_mulligan.as_ref().unwrap_or(&empty_arena));
-    let miss_key = if data.cloud_stats_enabled == Some(false) {
+    let miss_key = if data_source == MulliganDataSource::Personal {
+        None
+    } else if data.cloud_stats_enabled == Some(false) {
         Some("overlay.mullMissDisabled")
     } else if is_arena {
         Some(if data.arena_mulligan.is_some() {
@@ -420,16 +699,54 @@ pub(super) fn attach_mulligan_stage(snapshot: &mut hm_contract::types::AppState,
     } else {
         None
     };
+    let eff_coin: Option<bool> = match coin_filter {
+        MulliganCoinFilter::Auto => snapshot.game.coin_play.map(|p| p == CoinPlay::Coin),
+        MulliganCoinFilter::Play => Some(false),
+        MulliganCoinFilter::Coin => Some(true),
+        MulliganCoinFilter::All => None,
+    };
+    let eff_opp: Option<&str> = match opp_filter {
+        MulliganOppFilter::Current => snapshot.opp.klass.as_deref(),
+        MulliganOppFilter::All => None,
+    };
+    let resliced_constructed = (!is_arena)
+        .then(|| {
+            let raw = data.constructed_detail_raw.as_deref()?;
+            let custom_filter =
+                coin_filter != MulliganCoinFilter::Auto || opp_filter != MulliganOppFilter::Current;
+            if !custom_filter {
+                return None;
+            }
+            let coin_str = eff_coin.map(|c| if c { "coin" } else { "play" });
+            let slice = hm_data::cloud::parse::constructed_mulligan_slice_from(coin_str, eff_opp);
+            Some(hm_data::cloud::service::constructed_mulligan_observations_for_raw(raw, &slice))
+        })
+        .flatten();
+    let constructed_observations = resliced_constructed
+        .as_ref()
+        .or(data.constructed_mulligan.as_deref());
+
+    let mut all_card_ids: Vec<&str> = hand.iter().map(|c| c.card_id.as_str()).collect();
+    if let Some(deck) = snapshot.deck.as_ref() {
+        for c in &deck.cards {
+            if !c.card_id.is_empty() && !all_card_ids.contains(&c.card_id.as_str()) {
+                all_card_ids.push(c.card_id.as_str());
+            }
+        }
+    }
     let personal = snapshot
         .deck
         .as_ref()
         .and_then(|d| d.code.as_deref())
         .and_then(|code| {
-            data.lookups.personal_mulligan.for_opening(
+            data.lookups.personal_mulligan.for_opening_filtered(
                 &snapshot.game,
                 code,
-                snapshot.opp.klass.as_deref(),
-                hand.iter().map(|card| card.card_id.as_str()),
+                eff_opp,
+                eff_coin,
+                opp_filter == MulliganOppFilter::All,
+                coin_filter != MulliganCoinFilter::Auto,
+                all_card_ids.iter().copied(),
             )
         })
         .map(|rows| {
@@ -437,7 +754,7 @@ pub(super) fn attach_mulligan_stage(snapshot: &mut hm_contract::types::AppState,
             use hm_core::overlay_stage::PersonalMulliganStageStat;
 
             rows.into_iter()
-                .map(|(id, (counts, scope))| {
+                .map(|(id, (counts, scope, baseline_wr))| {
                     let opponent = scope.opponent.map_or_else(
                         || UiText::key("overlay.mullPersonalAllOpponents"),
                         |class| {
@@ -463,26 +780,190 @@ pub(super) fn attach_mulligan_stage(snapshot: &mut hm_contract::types::AppState,
                             kept: counts.kept,
                             kept_wins: counts.kept_wins,
                             kept_decided: counts.kept_decided,
+                            baseline_wr,
                             source,
                         },
                     )
                 })
                 .collect::<indexmap::IndexMap<_, _>>()
         });
-    overlay.mulligan =
-        hm_core::overlay_stage::mulligan_stage_vm(&hm_core::overlay_stage::MulliganStageInput {
-            hand,
-            meta: &data.meta.value,
-            sources: &data.meta_sources.value,
-            sample: data.meta_sample,
-            // 「留牌一句」的云统计来源句读取本帧 cloud.constructed。
-            cloud: Some(&*data.cloud.value),
-            has_local: personal.is_some(),
-            personal: personal.as_ref(),
-            arena,
-            constructed_observations: data.constructed_mulligan.as_deref(),
-            miss_key,
-        });
+    let mull_in = hm_core::overlay_stage::MulliganStageInput {
+        hand,
+        meta: &data.meta.value,
+        sources: &data.meta_sources.value,
+        sample: data.meta_sample,
+        // 「留牌一句」的云统计来源句读取本帧 cloud.constructed。
+        cloud: Some(&*data.cloud.value),
+        has_local: personal.is_some(),
+        personal: personal.as_ref(),
+        arena,
+        constructed_observations,
+        miss_key,
+        data_source,
+    };
+    let mut mull_vm = hm_core::overlay_stage::mulligan_stage_vm(&mull_in);
+    if let Some(vm) = mull_vm.as_mut() {
+        if let Some(deck) = snapshot.deck.as_ref() {
+            vm.deck = hm_core::overlay_stage::mulligan_deck_rows(deck, &mull_in);
+        }
+        vm.filters = build_mulligan_filter_pills(
+            is_arena,
+            settings,
+            &snapshot.game,
+            snapshot.opp.klass.as_deref(),
+            coin_filter,
+            opp_filter,
+            data_source,
+        );
+        let is_aggregate = data
+            .cloud
+            .value
+            .get("constructed")
+            .and_then(|c| c.get("aggregate"))
+            .and_then(Value::as_bool)
+            == Some(true);
+        let scope_base = (data_source != MulliganDataSource::Personal)
+            .then(|| {
+                arena
+                    .and_then(|map| {
+                        map.values()
+                            .find_map(|r| {
+                                (r.entry.mull_keep_sliced == Some(true)
+                                    || r.entry.mull_wr_sliced == Some(true))
+                                .then_some(r.baseline)
+                                .flatten()
+                            })
+                            .or_else(|| map.values().find_map(|r| r.baseline))
+                    })
+                    .or_else(|| {
+                        (!is_aggregate)
+                            .then(|| {
+                                constructed_observations.and_then(|map| {
+                                    map.values()
+                                        .find_map(|r| {
+                                            (r.entry.mull_keep_sliced == Some(true)
+                                                || r.entry.mull_wr_sliced == Some(true))
+                                            .then_some(r.baseline)
+                                            .flatten()
+                                        })
+                                        .or_else(|| map.values().find_map(|r| r.baseline))
+                                })
+                            })
+                            .flatten()
+                    })
+            })
+            .flatten();
+        if let Some((base_wr, base_n)) = scope_base.filter(|&(_, n)| n > 0) {
+            let wr_str = format!(
+                "{}%",
+                hm_contract::jsfmt::js_number_to_string(
+                    hm_contract::jsfmt::js_round(base_wr * 10.0) / 10.0
+                )
+            );
+            vm.sample_pill = Some(hm_contract::presentation::UiText::with_vars(
+                "overlay.mullSampleSummary",
+                [
+                    (
+                        "n",
+                        hm_contract::presentation::UiText::raw(hm_contract::jsfmt::compact_count(
+                            base_n as f64,
+                        )),
+                    ),
+                    ("wr", hm_contract::presentation::UiText::raw(wr_str)),
+                ],
+            ));
+        }
+        use hm_contract::presentation::UiText;
+        if is_arena {
+            let cur_time = settings
+                .get("arenaTimeSlice")
+                .and_then(Value::as_str)
+                .unwrap_or("last-patch");
+            let time_key = match cur_time {
+                "current-season" => "slice.current-season",
+                "past-3" => "slice.past-3",
+                "past-7" => "slice.past-7",
+                "past-20" => "slice.past-20",
+                _ => "slice.last-patch",
+            };
+            let mode_key = if snapshot.game.game_type.as_deref() == Some("GT_UNDERGROUND_ARENA") {
+                "arena.seasonMode.underground"
+            } else {
+                "arena.seasonMode.normal"
+            };
+            let mut parts = vec![UiText::key(mode_key)];
+            if let Some(opp_cls) = snapshot
+                .opp
+                .klass
+                .as_deref()
+                .filter(|c| !c.is_empty() && !c.eq_ignore_ascii_case("NEUTRAL"))
+            {
+                parts.push(UiText::with_vars(
+                    "overlay.mullArenaVs",
+                    [(
+                        "class",
+                        UiText::key(format!("class.{}", opp_cls.to_ascii_uppercase())),
+                    )],
+                ));
+            }
+            parts.push(UiText::key(time_key));
+            vm.slice = Some(UiText::join(parts, " · "));
+            vm.slice_key = Some("arenaTimeSlice".to_owned());
+            vm.slice_next = Some(
+                if cur_time == "last-patch" {
+                    "current-season"
+                } else {
+                    "last-patch"
+                }
+                .to_owned(),
+            );
+        } else {
+            let cur_rank = settings
+                .get("constructedRank")
+                .and_then(Value::as_str)
+                .unwrap_or("legend-diamond");
+            let rank_key = if cur_rank == "legend" {
+                "slice.legend"
+            } else {
+                "slice.legend-diamond"
+            };
+            let cur_time = settings
+                .get("constructedTime")
+                .and_then(Value::as_str)
+                .unwrap_or("last-patch");
+            let time_key = match cur_time {
+                "past-seven" => "slice.past-seven",
+                "past-three" => "slice.past-three",
+                _ => "slice.last-patch",
+            };
+            let mut parts = vec![UiText::key(rank_key), UiText::key(time_key)];
+            if let Some(opp_cls) = snapshot
+                .opp
+                .klass
+                .as_deref()
+                .filter(|c| !c.is_empty() && !c.eq_ignore_ascii_case("NEUTRAL"))
+            {
+                parts.push(UiText::with_vars(
+                    "overlay.mullArenaVs",
+                    [(
+                        "class",
+                        UiText::key(format!("class.{}", opp_cls.to_ascii_uppercase())),
+                    )],
+                ));
+            }
+            vm.slice = Some(UiText::join(parts, " · "));
+            vm.slice_key = Some("constructedRank".to_owned());
+            vm.slice_next = Some(
+                if cur_rank == "legend" {
+                    "legend-diamond"
+                } else {
+                    "legend"
+                }
+                .to_owned(),
+            );
+        }
+    }
+    overlay.mulligan = mull_vm;
     // 真机缺陷 #9 诊断：整排无留牌率时记一次原因与云端构筑摘要（同一组候选只记一次，热帧不重复）
     let Some(miss) = overlay.mulligan.as_ref().and_then(|m| m.miss.as_ref()) else {
         return;
@@ -521,24 +1002,53 @@ pub(super) fn attach_mulligan_stage(snapshot: &mut hm_contract::types::AppState,
 /// 以及引擎锁内带出的两侧「施放结果丢失」、本局历史缺口与「不知道」的计数（快照里都没有）；
 /// 另有自动档按本局模式的可用卡池收起的计数（`Tracker::unreachable_counters`，快照里同样没有）；
 /// 不读时钟，内容不变时热帧去重照常生效。渲染层的「+N」展开态是窗口里的会话记忆，不进宿主。
+pub(super) struct CounterBadgeEngineFacts<'a> {
+    pub spell_results_lost: (bool, bool),
+    pub history_gap: Option<hm_core::counters::badges::HistoryGap>,
+    pub unknown: &'a [hm_core::counters::badges::UnknownCounter],
+    pub unreachable: &'a [hm_core::counters::badges::UnreachableCounter],
+    pub starship_pool: (bool, bool),
+    pub extra_counters: &'a hm_core::counters::ExtraCounters,
+}
+
 pub(super) fn attach_counter_badges(
     snapshot: &mut hm_contract::types::AppState,
     settings: &Value,
-    (mine_lost, opp_lost): (bool, bool),
-    history_gap: Option<hm_core::counters::badges::HistoryGap>,
-    unknown: &[hm_core::counters::badges::UnknownCounter],
-    unreachable: &[hm_core::counters::badges::UnreachableCounter],
+    facts: CounterBadgeEngineFacts<'_>,
 ) {
     use hm_core::counters::badges::{counter_badges, BadgeInput, BadgeSettings};
     let settings = BadgeSettings::from_settings_json(settings);
-    let badges = counter_badges(
-        &BadgeInput::from_state(snapshot, &settings)
-            .with_spell_results_lost(mine_lost, opp_lost)
-            .with_history_gap(history_gap)
-            .with_unknown(unknown)
-            .with_unreachable(unreachable),
-    );
+    let (mine_lost, opp_lost) = facts.spell_results_lost;
+    let (mine_starship_pool, opp_starship_pool) = facts.starship_pool;
+    let has_extra =
+        !facts.extra_counters.icons.is_empty() || !facts.extra_counters.slots.is_empty();
+    let mut input = BadgeInput::from_state(snapshot, &settings)
+        .with_spell_results_lost(mine_lost, opp_lost)
+        .with_history_gap(facts.history_gap)
+        .with_unknown(facts.unknown)
+        .with_unreachable(facts.unreachable)
+        .with_starship_pool(mine_starship_pool, opp_starship_pool);
+    if has_extra {
+        input = input.with_extra_counters(facts.extra_counters);
+    }
+    let badges = counter_badges(&input);
     snapshot.counter_badges = Some(badges);
+}
+
+fn arena_drafted_runes(
+    drafted: &[hm_contract::arena_draft::ArenaDraftedCardVM],
+    cards: Option<&hm_data::cards::CardsDb>,
+) -> Option<hm_contract::types::DeckRunes> {
+    let db = cards?;
+    let mut r = hm_contract::types::DeckRunes::default();
+    for c in drafted {
+        if let Some(rc) = db.get_by_alias(&c.card_id).and_then(|d| d.rune_cost) {
+            r.blood = r.blood.max(rc.blood);
+            r.frost = r.frost.max(rc.frost);
+            r.unholy = r.unholy.max(rc.unholy);
+        }
+    }
+    ((r.blood + r.frost + r.unholy) > 0).then_some(r)
 }
 
 /// 竞技场局外悬浮层。选秀读取当前选项与重抽参考，待战读取当前轮次的套牌。
@@ -546,6 +1056,7 @@ pub(super) fn attach_arena_draft(
     snapshot: &mut hm_contract::types::AppState,
     settings: &Value,
     drafted: &[hm_contract::arena_draft::ArenaDraftedCardVM],
+    cards: Option<&hm_data::cards::CardsDb>,
 ) {
     use hm_data::arena::draft_view::{arena_draft_vm, ArenaDraftInput};
     use hm_data::arena_pick_score::{arena_draft_active, arena_draft_panel_visible};
@@ -560,6 +1071,7 @@ pub(super) fn attach_arena_draft(
         hs.arena_draft_mode.as_deref(),
         snapshot.game.in_game,
     );
+    let runes = arena_drafted_runes(drafted, cards);
     if ready {
         snapshot.arena_draft = Some(hm_contract::arena_draft::ArenaDraftVM {
             list: hm_contract::arena_draft::ArenaDraftListVM {
@@ -567,6 +1079,7 @@ pub(super) fn attach_arena_draft(
                 ..Default::default()
             },
             drafted: drafted.to_vec(),
+            runes,
             ..Default::default()
         });
         return;
@@ -582,8 +1095,23 @@ pub(super) fn attach_arena_draft(
         mem_reader: hs.mem_reader.as_ref(),
         memory_reader_enabled: flag("memoryReaderEnabled") == Some(true),
         cloud_stats_enabled: flag("cloudStatsEnabled") != Some(false),
+        cards,
     });
     vm.drafted = drafted.to_vec();
+    vm.runes = runes;
+    for w in &mut vm.stage.cards {
+        let linked: i64 = drafted
+            .iter()
+            .filter(|d| {
+                d.linked_options.iter().any(|id| id == &w.card_id)
+                    || d.conditional_options.iter().any(|c| c.card_id == w.card_id)
+            })
+            .map(|d| d.count.max(1))
+            .sum();
+        if linked > 0 {
+            w.synergy_count = Some(w.synergy_count.unwrap_or(0).max(linked));
+        }
+    }
     snapshot.arena_draft = Some(vm);
 }
 
@@ -592,18 +1120,23 @@ pub(super) fn attach_arena_draft(
 ///
 /// 纯计算，读本帧已叠好的 `opp`（历史交手已叠、对手名已按主播模式脱敏——所以必须在 `mask_opponent_names` 之后）、
 /// `secrets` / `game`，云统计分片原值（`archetypes` / `constructed`，关着时分片是 `null`）与下发给
-/// 渲染层的那份脱敏设置分片（`uiMode` / `show*` 都不是密钥）；不读时钟，内容不变时热帧去重照常生效。
+/// 渲染层的那份脱敏设置分片（`uiMode` / `show*` / `overlayPreview` 都不是密钥）；不读时钟，内容不变时热帧去重照常生效。
 pub(super) fn attach_opp_panel(
     snapshot: &mut hm_contract::types::AppState,
     settings: &Value,
     cloud: &Value,
+    focused_secret_slot: Option<(usize, usize)>,
+    secret_cand_meta: Vec<hm_contract::opp_panel::SecretCandMetaVM>,
+    cards: Option<&hm_data::cards::CardsDb>,
 ) {
+    use hm_contract::opp_panel::{SecretCandMetaVM, DEMO_SECRETS};
+    use hm_contract::types::UiText;
     use hm_core::deck_panel::IngestAlertFlags;
     use hm_core::opp_panel::{cloud_wr_of, opp_panel_vm, CloudSlice, OppPanelFlags, OppPanelInput};
     if let Some(archetype) = snapshot.opp.archetype.as_mut() {
         archetype.cloud_wr = cloud_wr_of(archetype, cloud);
     }
-    let panel = opp_panel_vm(&OppPanelInput {
+    let mut panel = opp_panel_vm(&OppPanelInput {
         opp: &snapshot.opp,
         secrets: snapshot.secrets.as_ref(),
         game: &snapshot.game,
@@ -612,6 +1145,70 @@ pub(super) fn attach_opp_panel(
         // `oppPanel.ingestAlerts`：读叠好的 `game` / `hs`（`attach_shell_vm` 之后才有 `hs.logIngestError`）
         ingest: IngestAlertFlags::of(&snapshot.game, &snapshot.hs),
     });
+    if let Some(sec) = panel.secrets.as_mut() {
+        if let Some((idx, total)) = focused_secret_slot {
+            sec.filter_hint = Some(if total > 1 {
+                UiText::with_vars(
+                    "overlay.secretFocusing",
+                    [
+                        ("i", UiText::raw(idx.to_string())),
+                        ("n", UiText::raw(total.to_string())),
+                    ],
+                )
+            } else {
+                UiText::key("overlay.secretFocusingSingle")
+            });
+        }
+        sec.active_slots = if focused_secret_slot.is_some() {
+            Some(1)
+        } else {
+            snapshot
+                .secrets
+                .as_ref()
+                .map(|s| s.count)
+                .filter(|&n| n > 0)
+        };
+        if sec.demo {
+            sec.cand_meta = DEMO_SECRETS
+                .iter()
+                .map(|d| SecretCandMetaVM {
+                    card_id: d.card_id.to_owned(),
+                    card_class: cards
+                        .and_then(|db| db.get_by_alias(d.card_id))
+                        .and_then(|c| c.card_class.clone())
+                        .or_else(|| Some("MAGE".to_owned())),
+                    slot_hits: i64::from(d.possible),
+                    narrowest_pool: 2,
+                })
+                .collect();
+        } else if !secret_cand_meta.is_empty() {
+            sec.cand_meta = secret_cand_meta;
+        } else if let (Some(live), Some(db)) = (snapshot.secrets.as_ref(), cards) {
+            sec.cand_meta = live
+                .known
+                .iter()
+                .flatten()
+                .map(|k| SecretCandMetaVM {
+                    card_id: k.card_id.clone(),
+                    card_class: db
+                        .get_by_alias(&k.card_id)
+                        .and_then(|c| c.card_class.clone()),
+                    slot_hits: 1,
+                    narrowest_pool: 1,
+                })
+                .chain(live.candidates.iter().map(|c| {
+                    SecretCandMetaVM {
+                        card_id: c.card_id.clone(),
+                        card_class: db
+                            .get_by_alias(&c.card_id)
+                            .and_then(|card| card.card_class.clone()),
+                        slot_hits: i64::from(c.possible),
+                        narrowest_pool: 999,
+                    }
+                }))
+                .collect();
+        }
+    }
     snapshot.opp_panel = Some(panel);
 }
 
@@ -679,7 +1276,12 @@ pub(super) fn attach_arena_package_hints(
     cards: Option<&hm_data::cards::CardsDb>,
 ) {
     snapshot.opp.arena_package_hints = None;
-    if index.is_empty()
+    if snapshot
+        .opp
+        .arena_legendary_buckets
+        .as_ref()
+        .is_some_and(|v| !v.is_empty())
+        || index.is_empty()
         || !hm_contract::game_type::is_arena_type(snapshot.game.game_type.as_deref())
         || snapshot.opp.played.is_empty()
     {
@@ -725,6 +1327,7 @@ pub(super) fn arena_match_meta(
     game: &hm_contract::types::GameVM,
     cloud: &hm_data::cloud::runtime::CloudState,
     cloud_enabled: bool,
+    power_context: Option<String>,
 ) -> Option<crate::stores::ArenaMetaInput> {
     let mode = hm_data::arena::runs::arena_mode_from_game_type(game.game_type.as_deref())?;
     let predates_window = cloud.arena_class_time_slice == "last-patch"
@@ -735,6 +1338,7 @@ pub(super) fn arena_match_meta(
     Some(crate::stores::ArenaMetaInput {
         mode,
         hero_class: game.my_class.clone(),
+        power_context,
         // Keep Arena mode in the frame so Constructed stats cannot fall through.
         cloud_enabled: cloud_enabled && !predates_window,
     })
@@ -789,10 +1393,11 @@ pub(super) fn arena_mulligan_stats(
     cloud: &hm_data::cloud::runtime::CloudState,
     input: &crate::stores::ArenaMetaInput,
     opp: &hm_contract::types::OppVM,
-    hand: &[hm_contract::types::CardLiteVM],
+    card_ids: &[String],
+    opp_filter: hm_contract::types::MulliganOppFilter,
 ) -> Option<indexmap::IndexMap<String, hm_core::overlay_stage::ArenaMulliganStageStat>> {
     use hm_contract::presentation::UiText;
-    use hm_contract::types::{ArenaMode, MetaStatEntry};
+    use hm_contract::types::{ArenaMode, MetaStatEntry, MulliganOppFilter};
     use hm_core::overlay_stage::ArenaMulliganStageStat;
     use hm_data::arena_pick_score::{arena_class_context, lookup_arena_stat};
     use hm_data::cloud::parse::{arena_class_row, ARENA_MIN_WR_SAMPLE};
@@ -800,17 +1405,20 @@ pub(super) fn arena_mulligan_stats(
     let (class, global) = crate::stores::Stores::arena_stat_tables(cloud, input);
     class.or(global)?;
     let player_class = arena_class_context(input.hero_class.as_deref());
-    let opponent_class = arena_class_context(opp.klass.as_deref());
+    let opponent_class = (opp_filter == MulliganOppFilter::Current)
+        .then(|| arena_class_context(opp.klass.as_deref()))
+        .flatten();
     let class_table = arena_class_overview(cloud, input.mode);
     let mode_key = match input.mode {
         ArenaMode::Normal => "arena.seasonMode.normal",
         ArenaMode::Underground => "arena.seasonMode.underground",
     };
     Some(
-        hand.iter()
-            .filter_map(|card| {
+        card_ids
+            .iter()
+            .filter_map(|card_id| {
                 let select = |table, player_class: Option<&str>| {
-                    let row = lookup_arena_stat(table?, &card.card_id)?;
+                    let row = lookup_arena_stat(table?, card_id)?;
                     let matchup = opponent_class
                         .as_deref()
                         .and_then(|opponent| row.mulligan_matchups.get(opponent));
@@ -840,9 +1448,12 @@ pub(super) fn arena_mulligan_stats(
                     });
                     Some(ArenaMulliganStageStat {
                         entry: MetaStatEntry {
+                            wr: row.drawn_wr,
+                            wr_n: row.drawn_n.map(|n| n as i64),
                             mull_keep: Some(rates.keep_pct),
                             mull_keep_n: Some(rates.offered_n as i64),
                             mull_keep_reliable: Some(rates.offered_n >= ARENA_MIN_WR_SAMPLE),
+                            mull_keep_sliced: matchup.is_some().then_some(true),
                             mull_wr: rates.opening_wr,
                             mull_wr_n: rates.opening_n.map(|n| n as i64),
                             ..MetaStatEntry::default()
@@ -853,7 +1464,7 @@ pub(super) fn arena_mulligan_stats(
                 };
                 let row =
                     select(class, player_class.as_deref()).or_else(|| select(global, None))?;
-                Some((card.card_id.clone(), row))
+                Some((card_id.clone(), row))
             })
             .collect(),
     )
@@ -865,14 +1476,41 @@ impl DataPlane {
     /// 竞技场键与三选一候选来自本帧已经捕获的引擎输入，不另读其它修订的事实。
     #[must_use]
     pub fn collect(ctx: &AppContext, engine: &EngineFrameInput) -> Self {
-        let cloud_input = ctx.read_settings(|c| crate::stores::CloudShardInput::of(&c.settings));
+        let (cloud_input, mull_opp_filter) = ctx.read_settings(|c| {
+            let opp_f = if c.settings.text("mulliganOppFilter") == "all" {
+                hm_contract::types::MulliganOppFilter::All
+            } else {
+                hm_contract::types::MulliganOppFilter::Current
+            };
+            (crate::stores::CloudShardInput::of(&c.settings), opp_f)
+        });
         let cloud_enabled = cloud_input.enabled;
         let stores = ctx.stores();
         let cloud = stores.cloud_snapshot();
-        let arena_meta = arena_match_meta(&engine.snapshot.game, &cloud.state, cloud_enabled);
         let matches = stores.match_snapshot();
         let (cards_db, cards) = stores.cards_frame_view();
         let cards_revision = cards_db.revision;
+        let arena_power_id = engine.my_hero_power.clone().or_else(|| {
+            let my_cls = hm_data::arena_pick_score::arena_class_context(
+                engine.snapshot.game.my_class.as_deref(),
+            )?;
+            let run = stores.arena().current()?;
+            let run_cls = crate::stores::current_arena_hero_class(&stores)?;
+            (hm_data::arena_pick_score::arena_class_context(Some(&run_cls)).as_deref()
+                == Some(my_cls.as_str()))
+            .then_some(run.hero_power_card_id)?
+        });
+        let arena_power_context = hm_data::arena::view::normalized_arena_hero_power_context(
+            &cards,
+            engine.snapshot.game.my_class.as_deref(),
+            arena_power_id.as_deref(),
+        );
+        let arena_meta = arena_match_meta(
+            &engine.snapshot.game,
+            &cloud.state,
+            cloud_enabled,
+            arena_power_context,
+        );
         let arena_view =
             stores.arena_runs_view_at(&cloud, &matches, cards_revision, &cards, cloud_enabled);
         let arena_draft_mode = stores.arena().draft_mode();
@@ -899,8 +1537,12 @@ impl DataPlane {
                 cards_revision,
                 cards: &cards,
                 offer: arena_offer.as_ref().filter(|_| !ready),
+                selected_mode: engine
+                    .hs
+                    .mem_reader
+                    .as_ref()
+                    .and_then(|m| m.arena_selection_mode),
                 rules: engine.rules.as_deref(),
-                ready,
                 cloud_enabled,
             })
         } else {
@@ -910,8 +1552,20 @@ impl DataPlane {
         let fetched_at = cloud.state.stats_fetched_at.map(|v| v as i64);
         let stale_at = cloud.state.stats_stale_at.map(|v| v as i64);
         let arena_mulligan = arena_meta.as_ref().and_then(|input| {
-            let hand = engine.snapshot.deck.as_ref()?.mulligan_hand.as_deref()?;
-            arena_mulligan_stats(&cloud.state, input, &engine.snapshot.opp, hand)
+            let ids = collect_arena_mulligan_card_ids(
+                engine.mulligan_linger_hand.as_deref(),
+                engine.snapshot.deck.as_ref(),
+            );
+            if ids.is_empty() {
+                return None;
+            }
+            arena_mulligan_stats(
+                &cloud.state,
+                input,
+                &engine.snapshot.opp,
+                &ids,
+                mull_opp_filter,
+            )
         });
         let arena_discover = arena_meta.as_ref().and_then(|input| {
             arena_discover_stats(&cloud.state, input, engine.snapshot.discover.as_ref()?)
@@ -931,6 +1585,9 @@ impl DataPlane {
                 && !cloud.state.constructed_fetch_complete,
             constructed_mulligan: (cloud_enabled && !cloud.state.constructed_mulligan.is_empty())
                 .then(|| std::sync::Arc::clone(&cloud.state.constructed_mulligan)),
+            constructed_detail_raw: cloud_enabled
+                .then(|| cloud.state.constructed_detail_raw.clone())
+                .flatten(),
             arena_mulligan,
             arena_discover,
             matches_revision: matches.revision as i64,
@@ -1063,5 +1720,82 @@ pub fn build_hs_vm_with(
         // 注册失败的全部热键（设置页挂到各自那一行）
         hotkey_register_failures: (!c.hotkey_register_failures.is_empty())
             .then(|| c.hotkey_register_failures.clone()),
+    }
+}
+
+fn collect_arena_mulligan_card_ids(
+    linger: Option<&[hm_contract::types::CardLiteVM]>,
+    deck: Option<&hm_contract::types::DeckVM>,
+) -> Vec<String> {
+    let mut seen = indexmap::IndexSet::<String>::new();
+    if let Some(linger) = linger {
+        for c in linger {
+            if !c.card_id.is_empty() {
+                seen.insert(c.card_id.clone());
+            }
+        }
+    }
+    if let Some(deck) = deck {
+        if let Some(hand) = deck.mulligan_hand.as_deref() {
+            for c in hand {
+                if !c.card_id.is_empty() {
+                    seen.insert(c.card_id.clone());
+                }
+            }
+        }
+        for c in &deck.cards {
+            if !c.card_id.is_empty() {
+                seen.insert(c.card_id.clone());
+            }
+        }
+    }
+    seen.into_iter().collect()
+}
+
+#[cfg(test)]
+mod r14_tests {
+    use super::collect_arena_mulligan_card_ids;
+    use hm_contract::types::{CardLiteVM, CardVM, DeckVM};
+
+    #[test]
+    fn arena_mulligan_card_ids_preserve_linger_when_deck_or_mulligan_hand_empty() {
+        let linger = vec![
+            CardLiteVM {
+                card_id: "LINGER_ONLY".into(),
+                ..Default::default()
+            },
+            CardLiteVM {
+                card_id: "SHARED_CARD".into(),
+                ..Default::default()
+            },
+        ];
+        // Deck unbound (None): linger cards still collected for Arena mulligan stats!
+        assert_eq!(
+            collect_arena_mulligan_card_ids(Some(&linger), None),
+            vec!["LINGER_ONLY".to_owned(), "SHARED_CARD".to_owned()]
+        );
+        // Deck bound with mulligan_hand=None after submission: merges linger + deck.cards uniquely.
+        let deck = DeckVM {
+            mulligan_hand: None,
+            cards: vec![
+                CardVM {
+                    card_id: "SHARED_CARD".into(),
+                    ..Default::default()
+                },
+                CardVM {
+                    card_id: "DECK_ONLY".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            collect_arena_mulligan_card_ids(Some(&linger), Some(&deck)),
+            vec![
+                "LINGER_ONLY".to_owned(),
+                "SHARED_CARD".to_owned(),
+                "DECK_ONLY".to_owned(),
+            ]
+        );
     }
 }

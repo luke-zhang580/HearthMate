@@ -186,6 +186,7 @@ impl MatchService {
                         deck_code: r.deck_code.clone(),
                         deck_fingerprint: fp,
                         opp_name: r.opp_name.clone(),
+                        opp_class: r.opp_class.clone(),
                         result: r.result.clone(),
                         game_type: r.game_type.clone(),
                     }

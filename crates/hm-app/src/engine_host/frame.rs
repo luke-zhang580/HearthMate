@@ -68,6 +68,26 @@ pub struct EngineFrameInput {
     /// 客户端牌桌是否已出现（[`crate::engine::Engine::client_table`]）：留牌舞台的门。直接构造的输入为
     /// `Unknown`，不拦
     pub client_table: hm_core::overlay_vm::ClientTable,
+    /// 局内鼠标悬停命中的敌方活跃奥秘球 `(1-based 序号, 在场奥秘总数)`。
+    pub focused_secret_slot: Option<(usize, usize)>,
+    /// （我方, 对手）是否存在可预览的星舰池（含发射台待发组件）。
+    pub starship_pool: (bool, bool),
+    /// 新增专用计数器快照与代表卡插画映射。
+    pub extra_counters: hm_core::counters::ExtraCounters,
+    /// 我方「已使用 / 其他」区条目。
+    pub my_other: Vec<hm_contract::deck_panel::MyOtherCardVM>,
+    /// 我方牌库实时费用修正。
+    pub deck_live_costs: Vec<hm_contract::deck_panel::DeckLiveCostVM>,
+    /// 战场随从登场序舞台槽位。
+    pub board_stage: Option<hm_contract::deck_panel::BoardStageVM>,
+    /// 奥秘候选职业与多奥秘槽位收窄元数据。
+    pub secret_cand_meta: Vec<hm_contract::opp_panel::SecretCandMetaVM>,
+    /// 局内发现候选在当前对局状态下已满足的主动条件 `(entity_id, reason)`。
+    pub discover_conditions: Vec<(i64, hm_contract::presentation::UiText)>,
+    /// 我方当前英雄技能卡号（竞技场局内优先查 `{class}-{heroPower}` 专属分表）。
+    pub my_hero_power: Option<String>,
+    /// 留牌确认或离开调度后用于悬浮层驻留期 / `persist` 模式重算筛选切片的初始起手快照。
+    pub mulligan_linger_hand: Option<Vec<hm_contract::types::CardLiteVM>>,
 }
 
 impl EngineFrameInput {
@@ -82,6 +102,18 @@ impl EngineFrameInput {
         let mut snapshot = e.state_snapshot();
         let bg_pool = snapshot.bg_pool.take().map(std::sync::Arc::new);
         let bg_pool_shard = Some(e.bg_pool_shard(bg_pool.as_deref()));
+        let discover_conditions = snapshot
+            .discover
+            .as_ref()
+            .map(|d| {
+                d.cards
+                    .iter()
+                    .filter_map(|c| {
+                        Some((c.entity_id, e.tracker().condition_met_reason(&c.card_id)?))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         Self {
             local_player_name: e.local_player_name(),
             hs: EngineHsInput::of(e, now),
@@ -99,6 +131,19 @@ impl EngineFrameInput {
             unknown_counters: e.tracker().unknown_counters(),
             unreachable_counters: e.tracker().unreachable_counters(),
             client_table: e.client_table(),
+            focused_secret_slot: e.focused_secret_slot(),
+            starship_pool: (
+                e.tracker().has_starship_pool(true),
+                e.tracker().has_starship_pool(false),
+            ),
+            extra_counters: e.tracker().extra_counters(),
+            my_other: e.tracker().my_other_cards_vm(),
+            deck_live_costs: e.tracker().deck_live_costs(),
+            board_stage: e.tracker().board_stage_vm(),
+            secret_cand_meta: e.focused_secret_cand_meta(),
+            discover_conditions,
+            my_hero_power: e.my_hero_power_card_id(),
+            mulligan_linger_hand: e.tracker().mulligan_linger_hand(),
             revision,
             power_revision: e.power_revision(),
         }

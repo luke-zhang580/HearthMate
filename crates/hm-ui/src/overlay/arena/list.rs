@@ -11,19 +11,25 @@
 //! `two_line_row_view`）。
 //! 面板根节点的 style（独立窗铺满、字号）归 `layout::bind_panel`，这里不写。
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use hm_contract::arena_draft::{
     ArenaDraftCondition, ArenaDraftConditionalOption, ArenaDraftListKind, ArenaDraftListVM,
     ArenaDraftRedraftRowVM, ArenaDraftRedraftVM, ArenaDraftRowVM, ArenaDraftedCardVM,
 };
+use hm_contract::types::DeckRunes;
 use leptos::prelude::*;
+use wasm_bindgen::JsCast;
+use web_sys::Element;
 
 use super::{text, text_opt};
-use crate::components::card_row::{row_shell, single_mark, RowAttrs, RowRef, RowSlots};
 use crate::i18n::Tr;
 use crate::overlay::ctx::{panel_root_class, use_overlay, PanelName};
 use crate::overlay::frame::OvlHs as HsVM;
 use crate::overlay::frame::{OvlOfferCard as ArenaOfferCard, OvlRedraftCard as ArenaRedraftCardVM};
 use crate::overlay::layout::bind_panel;
+use crate::overlay::stage::{dom_card_row, dom_el, dom_svg_use, dom_text, dom_tip};
 
 /* ───────────────────────── 模型（纯函数，原生单测） ───────────────────────── */
 
@@ -156,11 +162,7 @@ fn offer_row(tr: Tr, lang: &str, row: &ArenaDraftRowVM, card: Option<&ArenaOffer
         class,
         card_id: Some(row.card_id.clone()).filter(|id| !id.is_empty()),
         redraft: false,
-        tip: row
-            .tip
-            .as_ref()
-            .filter(|_| row.card_id.starts_with("HERO_") || row.pct.is_none())
-            .and_then(|tip| text_opt(tr, lang, Some(tip))),
+        tip: None,
         gem: gem_class(card.and_then(|c| c.rarity.as_deref())),
         cost: card.map_or(0, |c| c.cost).to_string(),
         name: card.map_or_else(
@@ -178,7 +180,7 @@ fn offer_row(tr: Tr, lang: &str, row: &ArenaDraftRowVM, card: Option<&ArenaOffer
     }
 }
 
-/// 重抽参考卡牌转换为列表行。
+/// 重抽参考卡牌转换为列表行：保留稀有度宝石着色、评分色阶及不可重抽标记。
 fn redraft_row(
     tr: Tr,
     lang: &str,
@@ -186,26 +188,47 @@ fn redraft_row(
     card: Option<&ArenaRedraftCardVM>,
 ) -> ListRow {
     let replace = card.and_then(|c| c.replace_count).unwrap_or(0) > 0;
-    let class = if replace {
-        "row arena-redraft-replace".to_owned()
-    } else {
-        "row".to_owned()
-    };
+    let locked = card.and_then(|c| c.unredraftable) == Some(true);
+    let mut class = String::from("row");
+    if replace {
+        class.push_str(" arena-redraft-replace");
+    }
+    if locked {
+        class.push_str(" arena-redraft-locked");
+    }
+    let mut pct_class = String::from("pct");
+    if let Some(tone) = card.and_then(|c| c.wr_tone) {
+        pct_class.push(' ');
+        pct_class.push_str(tone.as_str());
+    }
+    let right = text_opt(tr, lang, row.right.as_ref()).unwrap_or_else(|| {
+        if locked {
+            tr.get("arena.redraftLocked")
+        } else {
+            String::new()
+        }
+    });
     ListRow {
         class,
         card_id: Some(row.card_id.clone()).filter(|id| !id.is_empty()),
         redraft: true,
         tip: text_opt(tr, lang, row.tip.as_ref()),
-        gem: gem_class(None),
+        gem: gem_class(card.and_then(|c| c.rarity.as_deref())),
         cost: card.map_or(0, |c| c.cost).to_string(),
         name: card.map_or_else(
             || row.card_id.clone(),
             |c| display_name(&c.name, &c.card_id),
         ),
-        mark: replace.then_some("#i-warn-f"),
-        right: text_opt(tr, lang, row.right.as_ref()).unwrap_or_default(),
+        mark: if replace {
+            Some("#i-warn-f")
+        } else if locked {
+            Some("#i-lock")
+        } else {
+            None
+        },
+        right,
         pct: text(tr, lang, &row.pct),
-        pct_class: "pct".to_owned(),
+        pct_class,
         pct_tip: None,
         package_mark: None,
         package_score: None,
@@ -288,76 +311,6 @@ pub(super) fn list_model(
 
 /* ───────────────────────── 视图 ───────────────────────── */
 
-/// 卡牌行的槽位顺序为 `[.shade][.gem][.name > span][.marks][.cnt][.pct]`，随后接两枚尾部 span。
-#[inline(never)]
-fn row_view(r: ListRow) -> AnyView {
-    let ListRow {
-        class: row_class,
-        card_id,
-        redraft,
-        tip,
-        gem,
-        cost,
-        name,
-        mark,
-        right,
-        pct,
-        pct_class,
-        pct_tip,
-        package_mark,
-        package_score,
-    } = r;
-    // Hero rows already carry the full guide. Let the name inherit that anchor,
-    // while keeping truncated name tooltips active on regular Arena cards.
-    let is_hero = card_id
-        .as_deref()
-        .is_some_and(|id| id.starts_with("HERO_") && !id.ends_with("bp"));
-    let name_tip = (redraft || tip.is_none() || !is_hero)
-        .then(|| name.clone())
-        .filter(|n| !n.is_empty());
-    let pct_title = pct_tip.clone();
-    let package_mark =
-        package_mark.map(|t| view! { <span class="arena-offer-package-mark">{t}</span> });
-    let package_score = package_score.map(|(score, score_tip)| {
-        let score_title = score_tip.clone();
-        view! {
-            <span class="arena-offer-package-score" data-tip=score_tip title=score_title>
-                {score}
-            </span>
-        }
-    });
-    let tail = view! {
-        <div class=pct_class data-tip=pct_tip title=pct_title>
-            {pct}
-        </div>
-        {package_mark}
-        {package_score}
-    };
-    row_shell(
-        RowAttrs {
-            class: row_class,
-            card_id,
-            tip: tip.clone(),
-            title: tip,
-            redraft,
-            ..RowAttrs::default()
-        },
-        RowSlots {
-            gem_class: gem,
-            gem: Some(cost),
-            after_gem: None,
-            name,
-            name_tip,
-            marks: mark.map(|href| single_mark(href.to_owned()).into_any()),
-            before_cnt: None,
-            cnt: Some(("cnt".to_owned(), right)),
-            tail: Some(tail.into_any()),
-        },
-        RowRef::default(),
-    )
-    .into_any()
-}
-
 #[derive(Clone, Default, PartialEq)]
 struct DraftLink {
     drafted: bool,
@@ -402,21 +355,10 @@ impl DraftLink {
     }
 }
 
-#[derive(Clone, Copy)]
-struct DraftHover {
-    pointer: RwSignal<Option<DraftLink>>,
-    focus: RwSignal<Option<DraftLink>>,
-    game: Memo<Option<DraftLink>>,
-    tr: Tr,
-}
-
-#[inline(never)]
-fn linked_row(mut row: ListRow, link: DraftLink, hover: DraftHover) -> AnyView {
-    let id = row.card_id.clone();
-    let drafted = !link.drafted;
+fn link_notes(link: &DraftLink, tr: Tr) -> Vec<String> {
     let mut notes = Vec::new();
     if !link.discard_ids.is_empty() {
-        notes.push(hover.tr.get("arena.discardLink"));
+        notes.push(tr.get("arena.discardLink"));
     }
     for (condition, key) in [
         (ArenaDraftCondition::WeaponSlot, "arena.weaponSlotLink"),
@@ -461,84 +403,144 @@ fn linked_row(mut row: ListRow, link: DraftLink, hover: DraftHover) -> AnyView {
             .iter()
             .any(|option| option.condition == condition)
         {
-            notes.push(hover.tr.get(key));
+            notes.push(tr.get(key));
         }
     }
-    if !notes.is_empty() {
-        if let Some(tip) = row.tip.take() {
-            notes.insert(0, tip);
-        }
-        row.tip = Some(notes.join(" · "));
-    }
-    let link =
-        (!link.ids.is_empty() || !link.discard_ids.is_empty() || !link.conditional.is_empty())
-            .then_some(link);
-    let focus = link.clone();
-    let tab = link.is_some().then_some("0");
-    let class = move || {
-        hover.pointer.with(|pointer| {
-            hover.focus.with(|focus| {
-                let game = hover.game.read();
-                let mut cls = String::from("arena-draft-link");
-                if let Some((active, id)) = pointer
-                    .as_ref()
-                    .or(game.as_ref())
-                    .or(focus.as_ref())
-                    .filter(|l| l.drafted == drafted)
-                    .zip(id.as_ref())
-                {
-                    let condition = active.conditional.iter().find(|o| &o.card_id == id);
-                    let slot_conflict =
-                        condition.is_some_and(|o| o.condition == ArenaDraftCondition::WeaponSlot);
-                    let supports = active.ids.contains(id);
-                    if supports {
-                        cls.push_str(" arena-draft-linked");
-                    }
-                    if active.discard_ids.contains(id) {
-                        cls.push_str(" arena-draft-discard");
-                    }
-                    if slot_conflict {
-                        cls.push_str(" arena-draft-weapon-slot");
-                    }
-                    if condition.is_some() && !slot_conflict && !supports {
-                        cls.push_str(" arena-draft-conditional");
-                    }
-                }
-                cls
-            })
-        })
-    };
-    view! {
-        <div
-            class=class
-            tabindex=tab
-            on:pointerenter=move |_| hover.pointer.set(link.clone())
-            on:pointerleave=move |_| hover.pointer.set(None)
-            on:focus=move |_| hover.focus.set(focus.clone())
-            on:blur=move |_| hover.focus.set(None)
-        >
-            {row_view(row)}
-        </div>
-    }
-    .into_any()
+    notes
 }
 
-fn drafted_row(card: ArenaDraftedCardVM) -> ListRow {
-    ListRow {
-        class: "row".to_owned(),
-        card_id: Some(card.card_id),
-        redraft: false,
-        tip: None,
-        gem: gem_class(card.rarity.as_deref()),
-        cost: card.cost.to_string(),
-        name: card.name,
-        mark: None,
-        right: card.count.to_string(),
-        pct: String::new(),
-        pct_class: "pct".to_owned(),
-        pct_tip: None,
-        package_mark: None,
-        package_score: None,
+type LinkSlot = (Option<String>, bool, Option<DraftLink>);
+
+#[inline(never)]
+fn build_list_row_dom(doc: &web_sys::Document, r: &ListRow) -> Option<Element> {
+    let row_el = dom_card_row(
+        doc,
+        &r.class,
+        r.card_id.as_deref(),
+        &r.gem,
+        &r.cost,
+        &r.name,
+        r.tip.as_deref(),
+    )?;
+    if r.redraft {
+        let _ = row_el.set_attribute("data-redraft-card", "1");
+    }
+    if let Some(href) = r.mark {
+        if let Some(marks) = dom_el(doc, "span", "marks") {
+            if let Some(svg) = dom_svg_use(doc, "ic", href) {
+                let _ = marks.append_child(&svg);
+            }
+            let _ = row_el.append_child(&marks);
+        }
+    }
+    if let Some(cnt) = dom_text(doc, "div", "cnt", &r.right) {
+        let _ = row_el.append_child(&cnt);
+    }
+    if let Some(pct_el) = dom_text(doc, "div", &r.pct_class, &r.pct) {
+        dom_tip(&pct_el, r.pct_tip.as_deref());
+        let _ = row_el.append_child(&pct_el);
+    }
+    if let Some(pm) = &r.package_mark {
+        if let Some(el) = dom_text(doc, "span", "arena-offer-package-mark", pm) {
+            let _ = row_el.append_child(&el);
+        }
+    }
+    if let Some((score, score_tip)) = &r.package_score {
+        if let Some(el) = dom_text(doc, "span", "arena-offer-package-score", score) {
+            dom_tip(&el, Some(score_tip));
+            let _ = row_el.append_child(&el);
+        }
+    }
+    Some(row_el)
+}
+
+#[inline(never)]
+fn wrap_linked_dom(
+    doc: &web_sys::Document,
+    inner: Element,
+    id: Option<String>,
+    link: DraftLink,
+    links: &mut Vec<LinkSlot>,
+) -> Option<Element> {
+    let is_drafted = !link.drafted;
+    let link_opt =
+        (!link.ids.is_empty() || !link.discard_ids.is_empty() || !link.conditional.is_empty())
+            .then_some(link);
+    let idx = links.len();
+    let wrap = dom_el(doc, "div", "arena-draft-link")?;
+    let _ = wrap.set_attribute("data-link-idx", &idx.to_string());
+    if link_opt.is_some() {
+        let _ = wrap.set_attribute("tabindex", "0");
+    }
+    let _ = wrap.append_child(&inner);
+    links.push((id, is_drafted, link_opt));
+    Some(wrap)
+}
+
+#[inline(never)]
+fn append_linked_list_row(
+    doc: &web_sys::Document,
+    parent: &Element,
+    mut row: ListRow,
+    link: DraftLink,
+    tr: Tr,
+    links: &mut Vec<LinkSlot>,
+) {
+    let id = row.card_id.clone();
+    let notes = link_notes(&link, tr);
+    if !notes.is_empty() {
+        let mut all = notes;
+        if let Some(tip) = row.tip.take() {
+            all.insert(0, tip);
+        }
+        row.tip = Some(all.join(" · "));
+    }
+    let Some(inner) = build_list_row_dom(doc, &row) else {
+        return;
+    };
+    if let Some(wrap) = wrap_linked_dom(doc, inner, id, link, links) {
+        let _ = parent.append_child(&wrap);
+    }
+}
+
+#[inline(never)]
+fn sync_link_classes(host: &Element, links: &[LinkSlot], active: Option<&DraftLink>) {
+    let Ok(nodes) = host.query_selector_all(".arena-draft-link[data-link-idx]") else {
+        return;
+    };
+    for i in 0..nodes.length() {
+        let Some(el) = nodes.get(i).and_then(|n| n.dyn_into::<Element>().ok()) else {
+            continue;
+        };
+        let Some(idx) = el
+            .get_attribute("data-link-idx")
+            .and_then(|s| s.parse::<usize>().ok())
+        else {
+            continue;
+        };
+        let Some((id, is_drafted, _)) = links.get(idx) else {
+            continue;
+        };
+        let mut cls = String::from("arena-draft-link");
+        if let Some((act, id)) = active.filter(|l| l.drafted == *is_drafted).zip(id.as_ref()) {
+            let condition = act.conditional.iter().find(|o| &o.card_id == id);
+            let slot_conflict =
+                condition.is_some_and(|o| o.condition == ArenaDraftCondition::WeaponSlot);
+            let supports = act.ids.contains(id);
+            if supports {
+                cls.push_str(" arena-draft-linked");
+            }
+            if act.discard_ids.contains(id) {
+                cls.push_str(" arena-draft-discard");
+            }
+            if slot_conflict {
+                cls.push_str(" arena-draft-weapon-slot");
+            }
+            if condition.is_some() && !slot_conflict && !supports {
+                cls.push_str(" arena-draft-conditional");
+            }
+        }
+        el.set_class_name(&cls);
     }
 }
 
@@ -550,46 +552,249 @@ enum ReadySort {
 }
 
 #[inline(never)]
-fn ready_sort_button(
-    column: ReadySort,
-    label: String,
+fn make_sort_btn(
+    doc: &web_sys::Document,
+    col: ReadySort,
+    act: &str,
+    label: &str,
     order: ReadySort,
-    descending: bool,
-    sort: RwSignal<(ReadySort, bool)>,
-) -> AnyView {
-    let direction = if column != order {
+    desc: bool,
+) -> Option<Element> {
+    let arrow = if col != order {
         "↕"
-    } else if descending {
+    } else if desc {
         "↓"
     } else {
         "↑"
     };
-    view! {
-        <button type="button" aria-pressed=(column == order).to_string()
-            on:click=move |_| sort.update(|(active, descending)| {
-                *descending = if *active == column { !*descending } else { column != ReadySort::Card };
-                *active = column;
-            })>{label}<span aria-hidden="true">{direction}</span></button>
+    let btn = dom_text(doc, "button", "", label)?;
+    let _ = btn.set_attribute("type", "button");
+    let _ = btn.set_attribute("data-ready-sort", act);
+    let _ = btn.set_attribute("aria-pressed", if col == order { "true" } else { "false" });
+    if let Some(sp) = dom_text(doc, "span", "", arrow) {
+        let _ = sp.set_attribute("aria-hidden", "true");
+        let _ = btn.append_child(&sp);
     }
-    .into_any()
+    Some(btn)
 }
 
 #[inline(never)]
-fn ready_deck_view(
+fn append_arena_summary(
+    doc: &web_sys::Document,
+    parent: &Element,
+    tr: Tr,
+    drafted: &[ArenaDraftedCardVM],
+    runes: Option<&DeckRunes>,
+) {
+    let mut buckets = [0_i64; 8];
+    let mut total = 0_i64;
+    let mut cost_sum = 0_i64;
+    let mut impact_sum = 0.0_f64;
+    let mut impact_cnt = 0_i64;
+    let (mut minions, mut spells, mut weapons, mut locations) = (0_i64, 0_i64, 0_i64, 0_i64);
+    for c in drafted {
+        let cnt = c.count.max(0);
+        total += cnt;
+        cost_sum += c.cost.max(0) * cnt;
+        if let Some(imp) = c.deck_impact.filter(|v| v.is_finite()) {
+            impact_sum += imp * (cnt as f64);
+            impact_cnt += cnt;
+        }
+        let idx = usize::try_from(c.cost.max(0)).unwrap_or(7).min(7);
+        buckets[idx] += cnt;
+        match c.card_type.as_deref() {
+            Some("MINION") => minions += cnt,
+            Some("SPELL") => spells += cnt,
+            Some("WEAPON") => weapons += cnt,
+            Some("LOCATION") => locations += cnt,
+            _ => {}
+        }
+    }
+    let peak = buckets.into_iter().max().unwrap_or(0).max(1);
+    let Some(box_el) = dom_el(doc, "div", "arena-deck-summary") else {
+        return;
+    };
+    if let Some(hd) = dom_el(doc, "div", "sep arena-drafted-heading") {
+        if let Some(l) = dom_text(doc, "span", "", &tr.get("arena.manaCurve")) {
+            let _ = hd.append_child(&l);
+        }
+        let right_txt = if total > 0 {
+            let avg = crate::pages::to_fixed(cost_sum as f64 / total as f64, 1);
+            format!(
+                "{} · {total}/30",
+                tr.fmt("arena.avgCost", &[("n", avg.as_str())])
+            )
+        } else {
+            format!("{total}/30")
+        };
+        if let Some(r) = dom_text(doc, "span", "", &right_txt) {
+            let _ = hd.append_child(&r);
+        }
+        let _ = box_el.append_child(&hd);
+    }
+    if minions + spells + weapons + locations > 0 {
+        if let Some(types_el) = dom_el(doc, "div", "arena-type-summary") {
+            let mut items = vec![
+                tr.fmt("arena.typeMinion", &[("n", &minions.to_string())]),
+                tr.fmt("arena.typeSpell", &[("n", &spells.to_string())]),
+            ];
+            if weapons > 0 {
+                items.push(tr.fmt("arena.typeWeapon", &[("n", &weapons.to_string())]));
+            }
+            if locations > 0 {
+                items.push(tr.fmt("arena.typeLocation", &[("n", &locations.to_string())]));
+            }
+            for item in items {
+                if let Some(chip) = dom_text(doc, "span", "arena-type-chip", &item) {
+                    let _ = types_el.append_child(&chip);
+                }
+            }
+            if impact_cnt > 0 {
+                let avg_imp = impact_sum / (impact_cnt as f64);
+                let num = crate::pages::to_fixed(avg_imp, 1);
+                let signed = if num.starts_with('-') || num == "0.0" {
+                    num
+                } else {
+                    format!("+{num}")
+                };
+                let cls = if avg_imp >= 0.5 {
+                    "arena-type-chip arena-deck-impact-pill pos"
+                } else if avg_imp <= -0.5 {
+                    "arena-type-chip arena-deck-impact-pill neg"
+                } else {
+                    "arena-type-chip arena-deck-impact-pill"
+                };
+                let lbl = tr.fmt("arena.avgDeckImpact", &[("val", signed.as_str())]);
+                if let Some(chip) = dom_text(doc, "span", cls, &lbl) {
+                    let _ = types_el.append_child(&chip);
+                }
+            }
+            let _ = box_el.append_child(&types_el);
+        }
+    }
+    if let Some(r) = runes {
+        let mut items = Vec::new();
+        if r.blood > 0 {
+            items.push((
+                "arena-rune-chip blood",
+                tr.fmt("arena.runeBlood", &[("count", &r.blood.to_string())]),
+            ));
+        }
+        if r.frost > 0 {
+            items.push((
+                "arena-rune-chip frost",
+                tr.fmt("arena.runeFrost", &[("count", &r.frost.to_string())]),
+            ));
+        }
+        if r.unholy > 0 {
+            items.push((
+                "arena-rune-chip unholy",
+                tr.fmt("arena.runeUnholy", &[("count", &r.unholy.to_string())]),
+            ));
+        }
+        if !items.is_empty() {
+            if let Some(runes_el) = dom_el(doc, "div", "arena-runes") {
+                for (cls, txt) in items {
+                    if let Some(ch) = dom_text(doc, "span", cls, &txt) {
+                        let _ = runes_el.append_child(&ch);
+                    }
+                }
+                let _ = box_el.append_child(&runes_el);
+            }
+        }
+    }
+    if let Some(curve) = dom_el(doc, "div", "arena-curve") {
+        for (cnt, lbl) in buckets
+            .into_iter()
+            .zip(["0", "1", "2", "3", "4", "5", "6", "7+"])
+        {
+            let step = if cnt <= 0 {
+                0
+            } else {
+                ((cnt * 8 + peak - 1) / peak).clamp(1, 8)
+            };
+            if let Some(col) = dom_el(doc, "div", "arena-curve-col") {
+                let cnt_txt = if cnt > 0 {
+                    cnt.to_string()
+                } else {
+                    String::new()
+                };
+                if let Some(c_el) = dom_text(doc, "span", "arena-curve-cnt", &cnt_txt) {
+                    let _ = col.append_child(&c_el);
+                }
+                if let Some(track) = dom_el(doc, "div", "arena-curve-track") {
+                    if let Some(bar) = dom_el(doc, "div", "arena-curve-bar") {
+                        let _ = bar.set_attribute("data-fill", &step.to_string());
+                        let _ = track.append_child(&bar);
+                    }
+                    let _ = col.append_child(&track);
+                }
+                if let Some(l_el) = dom_text(doc, "span", "arena-curve-lbl", lbl) {
+                    let _ = col.append_child(&l_el);
+                }
+                let _ = curve.append_child(&col);
+            }
+        }
+        let _ = box_el.append_child(&curve);
+    }
+    let _ = parent.append_child(&box_el);
+}
+
+struct DraftedSecOpts<'a> {
+    runes: Option<&'a DeckRunes>,
+    heading_override: Option<String>,
+    with_hover: bool,
+    sort: (ReadySort, bool),
+}
+
+#[inline(never)]
+fn append_drafted_section(
+    doc: &web_sys::Document,
+    parent: &Element,
     tr: Tr,
     mut drafted: Vec<ArenaDraftedCardVM>,
-    sort: RwSignal<(ReadySort, bool)>,
-) -> AnyView {
+    opts: DraftedSecOpts<'_>,
+    links: &mut Vec<LinkSlot>,
+) {
+    let (order, descending) = opts.sort;
+    append_arena_summary(doc, parent, tr, &drafted, opts.runes);
     let total: i64 = drafted.iter().map(|card| card.count).sum();
-    let pick_label = tr.get("arena.offerPickRateLabel");
-    let impact_label = tr.get("arena.readyDeckImpact");
-    let complete = total >= 30;
-    let heading = if complete {
-        tr.fmt("arena.readyDeckCount", &[("n", &total.to_string())])
-    } else {
-        tr.get("arena.readyDeckIncomplete")
-    };
-    let (order, descending) = sort.get();
+    let heading = opts.heading_override.unwrap_or_else(|| {
+        if total >= 30 {
+            tr.fmt("arena.readyDeckCount", &[("n", &total.to_string())])
+        } else {
+            tr.get("arena.readyDeckIncomplete")
+        }
+    });
+    if let Some(hd) = dom_el(doc, "div", "sep arena-ready-heading") {
+        if let Some(b) = make_sort_btn(doc, ReadySort::Card, "card", &heading, order, descending) {
+            let _ = hd.append_child(&b);
+        }
+        if let Some(st) = dom_el(doc, "div", "arena-ready-stats") {
+            if let Some(b) = make_sort_btn(
+                doc,
+                ReadySort::PickRate,
+                "pick",
+                &tr.get("arena.offerPickRateLabel"),
+                order,
+                descending,
+            ) {
+                let _ = st.append_child(&b);
+            }
+            if let Some(b) = make_sort_btn(
+                doc,
+                ReadySort::Impact,
+                "impact",
+                &tr.get("arena.readyDeckImpact"),
+                order,
+                descending,
+            ) {
+                let _ = st.append_child(&b);
+            }
+            let _ = hd.append_child(&st);
+        }
+        let _ = parent.append_child(&hd);
+    }
     if order == ReadySort::Card {
         if descending {
             drafted.reverse();
@@ -599,7 +804,7 @@ fn ready_deck_view(
             ReadySort::PickRate => row.pick_rate,
             _ => row.deck_impact,
         };
-        drafted.sort_by(|a, b| match (value(a), value(b)) {
+        crate::pages::sort_by(&mut drafted, |a, b| match (value(a), value(b)) {
             (Some(a), Some(b)) if descending => b.total_cmp(&a),
             (Some(a), Some(b)) => a.total_cmp(&b),
             (Some(_), None) => std::cmp::Ordering::Less,
@@ -607,175 +812,217 @@ fn ready_deck_view(
             (None, None) => std::cmp::Ordering::Equal,
         });
     }
-    let rows = drafted
-        .into_iter()
-        .map(|card| {
-            let pick = card.pick_rate.map_or_else(
-                || "—".to_owned(),
-                |v| format!("{}%", crate::pages::to_fixed(v, 1)),
-            );
-            let impact = card.deck_impact.map_or_else(
-                || "—".to_owned(),
-                |v| {
-                    let body = crate::pages::to_fixed(v, 2);
-                    if body.starts_with('-') {
-                        body
-                    } else {
-                        format!("+{body}")
-                    }
-                },
-            );
-            let impact_tip = text_opt(tr, "", card.deck_impact_tip.as_ref())
-                .or_else(|| card.deck_impact.map(|_| tr.get("arena.readyDeckImpactTip")));
-            let pick_tip = text_opt(tr, "", card.pick_rate_tip.as_ref());
-            let pick_title = pick_tip.clone();
-            let impact_title = impact_tip.clone();
-            let tail = view! {
-                <div class="arena-ready-stats">
-                    <span data-tip=pick_tip title=pick_title>{pick}</span>
-                    <span class:wr-high=card.deck_impact.is_some_and(|v| v >= 1.0)
-                          class:wr-low=card.deck_impact.is_some_and(|v| v <= -1.0)
-                          data-tip=impact_tip title=impact_title>{impact}</span>
-                </div>
+    for card in drafted {
+        let link = opts.with_hover.then(|| DraftLink::from_drafted(&card));
+        let pick = card.pick_rate.map_or_else(
+            || "—".to_owned(),
+            |v| format!("{}%", crate::pages::to_fixed(v, 1)),
+        );
+        let impact = card.deck_impact.map_or_else(
+            || "—".to_owned(),
+            |v| {
+                let body = crate::pages::to_fixed(v, 2);
+                if body.starts_with('-') {
+                    body
+                } else {
+                    format!("+{body}")
+                }
+            },
+        );
+        let impact_tip = text_opt(tr, "", card.deck_impact_tip.as_ref())
+            .or_else(|| card.deck_impact.map(|_| tr.get("arena.readyDeckImpactTip")));
+        let pick_tip = text_opt(tr, "", card.pick_rate_tip.as_ref());
+        let link_tip = link
+            .as_ref()
+            .map(|l| link_notes(l, tr))
+            .filter(|n| !n.is_empty())
+            .map(|n| n.join(" · "));
+        let gem = gem_class(card.rarity.as_deref());
+        let cost = card.cost.to_string();
+        let Some(row_el) = dom_card_row(
+            doc,
+            "row arena-ready-card",
+            Some(&card.card_id),
+            &gem,
+            &cost,
+            &card.name,
+            link_tip.as_deref(),
+        ) else {
+            continue;
+        };
+        if card.count > 1 {
+            if let Some(cnt) = dom_text(doc, "div", "cnt", &format!("×{}", card.count)) {
+                let _ = row_el.append_child(&cnt);
+            }
+        }
+        if let Some(tail) = dom_el(doc, "div", "arena-ready-stats") {
+            if let Some(p_el) = dom_text(doc, "span", "", &pick) {
+                dom_tip(&p_el, pick_tip.as_deref());
+                let _ = tail.append_child(&p_el);
+            }
+            let imp_cls = match card.deck_impact {
+                Some(v) if v >= 1.0 => "wr-high",
+                Some(v) if v <= -1.0 => "wr-low",
+                _ => "",
             };
-            let count = (complete && card.count > 1)
-                .then(|| ("cnt".to_owned(), format!("×{}", card.count)));
-            let row = drafted_row(card);
-            let name_tip = Some(row.name.clone());
-            row_shell(
-                RowAttrs {
-                    class: "row arena-ready-card".to_owned(),
-                    card_id: row.card_id,
-                    ..Default::default()
-                },
-                RowSlots {
-                    gem_class: row.gem,
-                    gem: Some(row.cost),
-                    after_gem: None,
-                    name: row.name,
-                    name_tip,
-                    marks: None,
-                    before_cnt: None,
-                    cnt: count,
-                    tail: Some(tail.into_any()),
-                },
-                RowRef::default(),
-            )
-        })
-        .collect_view();
-    view! {
-        <div class="sep arena-ready-heading">
-            {ready_sort_button(ReadySort::Card, heading, order, descending, sort)}
-            <div class="arena-ready-stats">
-                {ready_sort_button(ReadySort::PickRate, pick_label, order, descending, sort)}
-                {ready_sort_button(ReadySort::Impact, impact_label, order, descending, sort)}
-            </div>
-        </div>
-        {rows}
+            if let Some(i_el) = dom_text(doc, "span", imp_cls, &impact) {
+                dom_tip(&i_el, impact_tip.as_deref());
+                let _ = tail.append_child(&i_el);
+            }
+            let _ = row_el.append_child(&tail);
+        }
+        match link {
+            Some(lk) => {
+                if let Some(wrap) = wrap_linked_dom(doc, row_el, Some(card.card_id), lk, links) {
+                    let _ = parent.append_child(&wrap);
+                }
+            }
+            None => {
+                let _ = parent.append_child(&row_el);
+            }
+        }
     }
-    .into_any()
 }
 
-/// 重抽参考分节。
 #[inline(never)]
-fn section_view(s: RedraftSection, drafted: &[ArenaDraftedCardVM], hover: DraftHover) -> AnyView {
-    let RedraftSection {
-        title,
-        tip,
-        sub,
-        rows,
-    } = s;
-    let tip_title = tip.clone();
-    let rows = rows
-        .into_iter()
-        .map(|row| {
-            let link = drafted
-                .iter()
-                .find(|card| Some(&card.card_id) == row.card_id.as_ref())
-                .map_or_else(DraftLink::default, DraftLink::from_drafted);
-            linked_row(row, link, hover)
-        })
-        .collect_view();
-    (
-        view! { <div class="sep" data-tip=tip title=tip_title>{title}</div> },
-        view! { <div class="arena-redraft-sub">{sub}</div> },
-        rows,
-    )
-        .into_any()
+fn append_redraft_section(
+    doc: &web_sys::Document,
+    parent: &Element,
+    s: RedraftSection,
+    drafted: &[ArenaDraftedCardVM],
+    tr: Tr,
+    links: &mut Vec<LinkSlot>,
+) {
+    if let Some(sep) = dom_text(doc, "div", "sep", &s.title) {
+        dom_tip(&sep, s.tip.as_deref());
+        let _ = parent.append_child(&sep);
+    }
+    if let Some(sub) = dom_text(doc, "div", "arena-redraft-sub", &s.sub) {
+        let _ = parent.append_child(&sub);
+    }
+    for row in s.rows {
+        let link = drafted
+            .iter()
+            .find(|card| Some(&card.card_id) == row.card_id.as_ref())
+            .map_or_else(DraftLink::default, DraftLink::from_drafted);
+        append_linked_list_row(doc, parent, row, link, tr, links);
+    }
 }
 
-/// `#arena-draft-body` 的内容（四支在这里汇合，各支 `.into_any()`）。
-fn list_body_view(
+struct ListSyncSpec {
     body: ListBody,
     drafted: Vec<ArenaDraftedCardVM>,
+    runes: Option<DeckRunes>,
     heading: String,
-    hover: DraftHover,
-    ready_sort: RwSignal<(ReadySort, bool)>,
-) -> AnyView {
-    let has_redraft = matches!(
-        &body,
-        ListBody::Redraft(_)
-            | ListBody::Offer {
-                redraft: Some(_),
-                ..
-            }
-    );
-    let options = match body {
-        ListBody::Ready => return ready_deck_view(hover.tr, drafted, ready_sort),
-        ListBody::Empty => ().into_any(),
-        ListBody::Waiting { title, state } => view! {
-            <div class="waiting-card">
-                <div class="head">
-                    <svg class="ic" aria-hidden="true">
-                        <use href="#i-hourglass"></use>
-                    </svg>
-                    <span class="t">{title}</span>
-                </div>
-                <div class="state">{state}</div>
-            </div>
+    ready_sort: (ReadySort, bool),
+    stage_shown: bool,
+    show_current_options: bool,
+}
+
+#[inline(never)]
+fn sync_list_body(host: &Element, spec: ListSyncSpec, tr: Tr, links_out: &mut Vec<LinkSlot>) {
+    let ListSyncSpec {
+        body,
+        drafted,
+        runes,
+        heading,
+        ready_sort,
+        stage_shown,
+        show_current_options,
+    } = spec;
+    host.set_text_content(None);
+    links_out.clear();
+    let Some(doc) = host.owner_document() else {
+        return;
+    };
+    match body {
+        ListBody::Ready => {
+            append_drafted_section(
+                &doc,
+                host,
+                tr,
+                drafted,
+                DraftedSecOpts {
+                    runes: runes.as_ref(),
+                    heading_override: None,
+                    with_hover: false,
+                    sort: ready_sort,
+                },
+                links_out,
+            );
+            return;
         }
-        .into_any(),
+        ListBody::Empty => {}
+        ListBody::Waiting { title, state } => {
+            if let Some(card) = dom_el(&doc, "div", "waiting-card") {
+                if let Some(hd) = dom_el(&doc, "div", "head") {
+                    if let Some(svg) = dom_svg_use(&doc, "ic", "#i-hourglass") {
+                        let _ = hd.append_child(&svg);
+                    }
+                    if let Some(t) = dom_text(&doc, "span", "t", &title) {
+                        let _ = hd.append_child(&t);
+                    }
+                    let _ = card.append_child(&hd);
+                }
+                if let Some(st) = dom_text(&doc, "div", "state", &state) {
+                    let _ = card.append_child(&st);
+                }
+                let _ = host.append_child(&card);
+            }
+        }
         ListBody::Offer {
             stats_miss,
             rows,
             redraft,
         } => {
-            let note = stats_miss.map(|t| {
-                view! { <div class="placeholder arena-draft-miss-note" data-state="info">{t}</div> }
-            });
-            let rows = rows
-                .into_iter()
-                .map(|row| {
+            if let Some(t) = stats_miss {
+                if let Some(note) = dom_text(&doc, "div", "placeholder arena-draft-miss-note", &t) {
+                    let _ = note.set_attribute("data-state", "info");
+                    let _ = host.append_child(&note);
+                }
+            }
+            if (!stage_shown || show_current_options) && !rows.is_empty() {
+                if stage_shown {
+                    if let Some(hd) = dom_text(
+                        &doc,
+                        "div",
+                        "sep arena-current-options-hd",
+                        &tr.get("arena.currentOptions"),
+                    ) {
+                        let _ = host.append_child(&hd);
+                    }
+                }
+                for row in rows {
                     let link = row.card_id.as_ref().map_or_else(DraftLink::default, |id| {
                         DraftLink::from_option(id, &drafted)
                     });
-                    linked_row(row, link, hover)
-                })
-                .collect_view();
-            (
-                note,
-                rows,
-                redraft.map(|section| section_view(section, &drafted, hover)),
-            )
-                .into_any()
+                    append_linked_list_row(&doc, host, row, link, tr, links_out);
+                }
+            }
+            if let Some(section) = redraft {
+                append_redraft_section(&doc, host, section, &drafted, tr, links_out);
+            }
         }
-        ListBody::Redraft(section) => section_view(section, &drafted, hover),
-    };
-    let deck = (!has_redraft && !drafted.is_empty()).then(|| {
-        let total: i64 = drafted.iter().map(|card| card.count).sum();
-        let rows = drafted
-            .into_iter()
-            .map(|card| {
-                let link = DraftLink::from_drafted(&card);
-                linked_row(drafted_row(card), link, hover)
-            })
-            .collect_view();
-        view! {
-            <div class="sep arena-drafted-heading">{heading}<span>{total}</span></div>
-            {rows}
+        ListBody::Redraft(section) => {
+            append_redraft_section(&doc, host, section, &drafted, tr, links_out);
         }
-    });
-    (options, deck).into_any()
+    }
+    // 重抽阶段同样保留法力曲线、牌型摘要、死骑符文与完整已选套牌列表
+    if !drafted.is_empty() {
+        append_drafted_section(
+            &doc,
+            host,
+            tr,
+            drafted,
+            DraftedSecOpts {
+                runes: runes.as_ref(),
+                heading_override: Some(heading),
+                with_hover: true,
+                sort: ready_sort,
+            },
+            links_out,
+        );
+    }
 }
 
 /// 面板根节点（`ArenaDraftPanel` 组件体）。
@@ -789,9 +1036,10 @@ pub(super) fn list_root() -> impl IntoView {
 
     // 只投影两张卡表：`hs` 其余字段（内存读卡心跳等）变化时投影等值不通知，不重算整张 ListModel。
     // 只在 `model` 读到时才算。
-    let offer_cards = Memo::new(move |_| frame.hs.with(|hs| offer_cards_of(hs.as_ref())));
-    let redraft_cards = Memo::new(move |_| frame.hs.with(|hs| redraft_cards_of(hs.as_ref())));
-    let drafted = Memo::new(move |_| {
+    let offer_cards = crate::state::memo(move |_| frame.hs.with(|hs| offer_cards_of(hs.as_ref())));
+    let redraft_cards =
+        crate::state::memo(move |_| frame.hs.with(|hs| redraft_cards_of(hs.as_ref())));
+    let drafted = crate::state::memo(move |_| {
         if !ctx.panel_live(PanelName::Arena) {
             return Vec::new();
         }
@@ -799,7 +1047,15 @@ pub(super) fn list_root() -> impl IntoView {
             .arena_draft
             .with(|vm| vm.as_ref().map_or_else(Vec::new, |vm| vm.drafted.clone()))
     });
-    let game_option = Memo::new(move |_| {
+    let runes = crate::state::memo(move |_| {
+        if !ctx.panel_live(PanelName::Arena) {
+            return None;
+        }
+        frame
+            .arena_draft
+            .with(|vm| vm.as_ref().and_then(|vm| vm.runes.clone()))
+    });
+    let game_option = crate::state::memo(move |_| {
         if !ctx.panel_live(PanelName::Arena) {
             return None;
         }
@@ -815,21 +1071,24 @@ pub(super) fn list_root() -> impl IntoView {
             visible.contains(id).then(|| id.clone())
         })
     });
-    let game = Memo::new(move |_| {
-        game_option.with(|id| {
-            id.as_ref()
-                .map(|id| drafted.with(|cards| DraftLink::from_option(id, cards)))
-        })
+    let stage_shown = crate::state::memo(move |_| {
+        ctx.solo.is_none()
+            && frame
+                .overlay
+                .with(|o| o.as_ref().is_some_and(|o| o.panels.arena_stage))
     });
-    let hover = DraftHover {
-        game,
-        pointer: RwSignal::new(None),
-        focus: RwSignal::new(None),
-        tr,
-    };
+    let game = crate::state::memo(move |_| {
+        let stage_id = ctx.ui.arena_stage_hover.get();
+        let active_id = stage_id.or_else(|| game_option.get());
+        active_id.map(|id| drafted.with(|cards| DraftLink::from_option(&id, cards)))
+    });
+    let hover_pointer = RwSignal::new(None::<DraftLink>);
+    let hover_focus = RwSignal::new(None::<DraftLink>);
     let ready_sort = RwSignal::new((ReadySort::Card, false));
+    let body_ref = NodeRef::<leptos::html::Div>::new();
+    let links_store: Rc<RefCell<Vec<LinkSlot>>> = Rc::new(RefCell::new(Vec::new()));
     // 宿主判定面板可见时更新内容，隐藏时保留上一份。
-    let model = Memo::new(move |prev: Option<&Option<ListModel>>| {
+    let model = crate::state::memo(move |prev: Option<&Option<ListModel>>| {
         if ctx.panel_live(PanelName::Arena) {
             let fresh = frame.arena_draft.with(|d| {
                 d.as_ref().map(|d| {
@@ -855,25 +1114,225 @@ pub(super) fn list_root() -> impl IntoView {
                 .is_some_and(|m| matches!(m.body, ListBody::Ready))
         })
     };
-    Effect::new(move |_| {
+    crate::state::fx(move |_| {
         model.with(|_| ());
         drafted.with(|_| ());
-        hover.pointer.set(None);
-        hover.focus.set(None);
+        hover_pointer.set(None);
+        hover_focus.set(None);
+        ctx.ui.arena_stage_hover.set(None);
     });
-    let body = move || {
-        list_body_view(
-            model.with(|m| m.as_ref().map(|m| m.body.clone()).unwrap_or_default()),
-            drafted.get(),
-            tr.get("arena.draftedCards"),
-            hover,
-            ready_sort,
-        )
+    {
+        let links_store = Rc::clone(&links_store);
+        crate::state::fx(move |_| {
+            let _dict = tr.tracked();
+            let b = model.with(|m| m.as_ref().map(|m| m.body.clone()).unwrap_or_default());
+            let dr = drafted.get();
+            let rn = runes.get();
+            let rs = ready_sort.get();
+            let st = stage_shown.get();
+            let show_opts = frame
+                .settings
+                .with(|s| s.as_ref().is_none_or(|x| x.arena_show_current_options));
+            if let Some(el) = body_ref.get() {
+                let host: Element = el.into();
+                let mut links = links_store.borrow_mut();
+                sync_list_body(
+                    &host,
+                    ListSyncSpec {
+                        body: b,
+                        drafted: dr,
+                        runes: rn,
+                        heading: tr.get("arena.draftedCards"),
+                        ready_sort: rs,
+                        stage_shown: st,
+                        show_current_options: show_opts,
+                    },
+                    tr,
+                    &mut links,
+                );
+                hover_pointer.with_untracked(|p| {
+                    hover_focus.with_untracked(|f| {
+                        let g = game.get_untracked();
+                        let act = p.as_ref().or(g.as_ref()).or(f.as_ref());
+                        sync_link_classes(&host, &links, act);
+                    });
+                });
+            }
+        });
+    }
+    // 双向协同联动：同步更新面板行与中央 `#arena-draft-stage` 中存在协同关系的候选框。
+    {
+        let links_store = Rc::clone(&links_store);
+        crate::state::fx(move |_| {
+            hover_pointer.with(|pointer| {
+                hover_focus.with(|focus| {
+                    let g = game.get();
+                    if let Some(el) = body_ref.get() {
+                        let host: Element = el.into();
+                        let links = links_store.borrow();
+                        let act = pointer.as_ref().or(g.as_ref()).or(focus.as_ref());
+                        sync_link_classes(&host, &links, act);
+                    }
+                    let Some(doc) = crate::bridge::document() else {
+                        return;
+                    };
+                    let Ok(widgets) = doc.query_selector_all(
+                        "#arena-draft-stage .arena-draft-card-widget[data-card-id]",
+                    ) else {
+                        return;
+                    };
+                    let active = pointer.as_ref().or(focus.as_ref()).filter(|l| !l.drafted);
+                    for i in 0..widgets.length() {
+                        let Some(el) = widgets.get(i).and_then(|n| n.dyn_into::<Element>().ok())
+                        else {
+                            continue;
+                        };
+                        let id = el.get_attribute("data-card-id").unwrap_or_default();
+                        let matched = active.is_some_and(|l| {
+                            l.ids.contains(&id)
+                                || l.discard_ids.contains(&id)
+                                || l.conditional.iter().any(|c| c.card_id == id)
+                        });
+                        if matched {
+                            let _ = el.class_list().add_1("synergy");
+                        } else {
+                            let _ = el.class_list().remove_1("synergy");
+                        }
+                    }
+                });
+            });
+        });
+    }
+    let on_body_click = move |ev: web_sys::MouseEvent| {
+        let Some(act) = ev
+            .target()
+            .and_then(|t| t.dyn_into::<Element>().ok())
+            .and_then(|el| el.closest("button[data-ready-sort]").ok().flatten())
+            .and_then(|el| el.get_attribute("data-ready-sort"))
+        else {
+            return;
+        };
+        let col = match act.as_str() {
+            "card" => ReadySort::Card,
+            "pick" => ReadySort::PickRate,
+            "impact" => ReadySort::Impact,
+            _ => return,
+        };
+        ready_sort.update(|(active, desc)| {
+            *desc = if *active == col {
+                !*desc
+            } else {
+                col != ReadySort::Card
+            };
+            *active = col;
+        });
     };
-    let root_class = panel_root_class(PanelName::Arena, "");
+    let on_over = {
+        let links_store = Rc::clone(&links_store);
+        move |ev: web_sys::PointerEvent| {
+            let link = ev
+                .target()
+                .and_then(|t| t.dyn_into::<Element>().ok())
+                .and_then(|el| {
+                    el.closest(".arena-draft-link[data-link-idx]")
+                        .ok()
+                        .flatten()
+                })
+                .and_then(|el| el.get_attribute("data-link-idx"))
+                .and_then(|s| s.parse::<usize>().ok())
+                .and_then(|idx| links_store.borrow().get(idx).and_then(|s| s.2.clone()));
+            hover_pointer.set(link);
+        }
+    };
+    let on_out = move |ev: web_sys::PointerEvent| {
+        let Some(wrap) = ev
+            .target()
+            .and_then(|t| t.dyn_into::<Element>().ok())
+            .and_then(|el| {
+                el.closest(".arena-draft-link[data-link-idx]")
+                    .ok()
+                    .flatten()
+            })
+        else {
+            return;
+        };
+        let inside = ev
+            .related_target()
+            .and_then(|rt| rt.dyn_into::<web_sys::Node>().ok())
+            .is_some_and(|rt| wrap.contains(Some(&rt)));
+        if !inside {
+            hover_pointer.set(None);
+        }
+    };
+    let on_focus_in = {
+        let links_store = Rc::clone(&links_store);
+        move |ev: web_sys::FocusEvent| {
+            let link = ev
+                .target()
+                .and_then(|t| t.dyn_into::<Element>().ok())
+                .and_then(|el| {
+                    el.closest(".arena-draft-link[data-link-idx]")
+                        .ok()
+                        .flatten()
+                })
+                .and_then(|el| el.get_attribute("data-link-idx"))
+                .and_then(|s| s.parse::<usize>().ok())
+                .and_then(|idx| links_store.borrow().get(idx).and_then(|s| s.2.clone()));
+            hover_focus.set(link);
+        }
+    };
+    let on_focus_out = move |ev: web_sys::FocusEvent| {
+        let Some(wrap) = ev
+            .target()
+            .and_then(|t| t.dyn_into::<Element>().ok())
+            .and_then(|el| {
+                el.closest(".arena-draft-link[data-link-idx]")
+                    .ok()
+                    .flatten()
+            })
+        else {
+            return;
+        };
+        let inside = ev
+            .related_target()
+            .and_then(|rt| rt.dyn_into::<web_sys::Node>().ok())
+            .is_some_and(|rt| wrap.contains(Some(&rt)));
+        if !inside {
+            hover_focus.set(None);
+        }
+    };
+    // 全屏选牌第 1 抓时：开启「常驻当前候选项」且有候选项时保持右侧面板常显；关闭时若无已选套牌、无重抽且无提示则隐藏空壳。
+    let empty_during_stage = crate::state::memo(move |_| {
+        let show_opts = frame
+            .settings
+            .with(|s| s.as_ref().is_none_or(|x| x.arena_show_current_options));
+        stage_shown.get()
+            && drafted.with(Vec::is_empty)
+            && model.with(|m| match m.as_ref().map(|m| &m.body) {
+                None | Some(ListBody::Empty) => true,
+                Some(ListBody::Offer {
+                    stats_miss,
+                    rows,
+                    redraft,
+                }) => stats_miss.is_none() && redraft.is_none() && (!show_opts || rows.is_empty()),
+                _ => false,
+            })
+    });
+    let root_class = move || {
+        if empty_during_stage.get() {
+            "panel hidden".to_owned()
+        } else {
+            panel_root_class(PanelName::Arena, "")()
+        }
+    };
 
     view! {
-        <div id="arena-draft-panel" class=root_class node_ref=panel_ref>
+        <div
+            id="arena-draft-panel"
+            class=root_class
+            data-card-side="me"
+            node_ref=panel_ref
+        >
             <div class="panel-header" class:arena-ready-header=ready>
                 <div class="panel-title-row">
                     <span class="panel-title" id="arena-draft-title">{title}</span>
@@ -882,7 +1341,17 @@ pub(super) fn list_root() -> impl IntoView {
                     <span class="panel-sub" id="arena-draft-sub">{sub}</span>
                 </div>
             </div>
-            <div class="panel-body" id="arena-draft-body">{body}</div>
+            <div
+                class="panel-body"
+                id="arena-draft-body"
+                on:scroll=move |_| crate::overlay::hit::opponent_body_scrolled()
+                on:click=on_body_click
+                on:pointerover=on_over
+                on:pointerout=on_out
+                on:focusin=on_focus_in
+                on:focusout=on_focus_out
+                node_ref=body_ref
+            ></div>
         </div>
     }
 }

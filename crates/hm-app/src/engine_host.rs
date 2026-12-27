@@ -85,6 +85,8 @@ pub struct EngineFacts {
     pub deck_code: Option<String>,
     /// 竞技场对局的（模式, 我方职业）：`metaStats` 叠竞技场胜率的键
     pub arena_meta_keys: Option<(ArenaMode, Option<String>)>,
+    /// 我方当前英雄技能卡号（竞技场局内优先预取 `{class}-{heroPower}` 专属分表）
+    pub arena_hero_power: Option<String>,
     /// 内存侧车那一帧的三选一候选 / 礼包子卡 / 礼包弹层（`hs.arenaOffer` 的入参）
     pub arena_choices: Option<Vec<String>>,
     pub arena_packages: Option<Vec<Vec<String>>>,
@@ -112,6 +114,7 @@ impl EngineFacts {
             game_type,
             deck_code: engine.deck_code(),
             arena_meta_keys: engine.arena_meta_keys(),
+            arena_hero_power: engine.my_hero_power_card_id(),
             arena_choices: mem.and_then(|m| m.arena_choices.clone()),
             arena_packages: mem.and_then(|m| m.arena_packages.clone()),
             arena_package_popup: mem.and_then(|m| m.arena_package_popup.clone()),
@@ -220,7 +223,10 @@ enum Command {
     Import(String, bool),
     Clear(bool),
     Secret(String),
-    ExcavatePreview(hm_contract::types::CardQueryContext),
+    CounterPreview(
+        hm_contract::counters::SpecialCounterId,
+        hm_contract::types::CardQueryContext,
+    ),
     CardRelated(String, Option<hm_contract::types::CardQueryContext>, bool),
     SessionPins(hm_core::bg::panel::BgPins),
     Tick(i64),
@@ -249,6 +255,7 @@ enum Reply {
     Offset(hm_core::log::time::LocalOffset),
     Poison(Option<crate::line_guard::LineSource>),
     CardRelated(Box<hm_core::tracker::card_details::CardRelatedContext>),
+    CounterDetail(Box<Option<hm_contract::types::CardDetailVM>>),
     Drains(Vec<EngineDrain>),
     PersistFallback(Vec<EngineDrain>, crate::engine_persist::PersistJob),
     #[cfg(test)]
@@ -260,6 +267,11 @@ struct Envelope {
     reply: oneshot::Sender<CommandResult>,
 }
 
+type ArenaLegendaryBucketsPair = (
+    Arc<hm_core::tracker::ArenaBucketReference>,
+    Arc<hm_core::tracker::ArenaBucketReference>,
+);
+
 /// 仅派生快照可覆盖旧值：它们不含日志事件或需要落库的内存帧。
 #[derive(Default)]
 struct PendingInputs {
@@ -267,6 +279,7 @@ struct PendingInputs {
     rows: Option<(i64, Arc<Vec<SessionRow>>)>,
     cards: Option<(u64, Arc<hm_data::cards::CardsDb>, String)>,
     discover: Option<Arc<ArenaDiscoverSamples>>,
+    arena_legendary_buckets: Option<ArenaLegendaryBucketsPair>,
 }
 
 pub struct EngineHost {
@@ -451,6 +464,20 @@ impl EngineHost {
             self.wake();
         }
     }
+    pub fn set_arena_legendary_buckets(
+        &self,
+        normal: Option<Arc<hm_core::tracker::ArenaBucketReference>>,
+        underground: Option<Arc<hm_core::tracker::ArenaBucketReference>>,
+    ) {
+        if normal.is_some() || underground.is_some() {
+            self.pending
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .arena_legendary_buckets =
+                Some((normal.unwrap_or_default(), underground.unwrap_or_default()));
+            self.wake();
+        }
+    }
     pub fn next_deck(&self, codes: Vec<String>) -> Result<bool, IpcErrorCode> {
         match self.call(Command::NextDeck(codes)) {
             Some(Reply::NextDeck(result)) => result,
@@ -479,13 +506,14 @@ impl EngineHost {
             _ => fallback,
         }
     }
-    pub async fn excavate_preview_async(
+    pub async fn counter_preview_async(
         &self,
+        id: hm_contract::counters::SpecialCounterId,
         query: hm_contract::types::CardQueryContext,
-    ) -> hm_core::tracker::card_details::CardRelatedContext {
-        match self.request(Command::ExcavatePreview(query)).await {
-            Some(Reply::CardRelated(detail)) => *detail,
-            _ => Default::default(),
+    ) -> Option<hm_contract::types::CardDetailVM> {
+        match self.request(Command::CounterPreview(id, query)).await {
+            Some(Reply::CounterDetail(detail)) => *detail,
+            _ => None,
         }
     }
 
@@ -746,6 +774,12 @@ impl Actor {
                 .set_arena_discover_samples(&samples.card_ids, samples.patch);
             changed = true;
         }
+        if let Some((normal, underground)) = pending.arena_legendary_buckets {
+            engine
+                .tracker_mut()
+                .set_arena_bucket_references(normal, underground);
+            changed = true;
+        }
         if changed {
             self.mark_changed();
         }
@@ -921,16 +955,28 @@ impl Actor {
             Command::NoteLinePanic => return Reply::Poison(engine.note_line_panic()),
             Command::Memory(update) => {
                 let (vm, deck) = *update;
+                let hover_changed = engine
+                    .mem_reader()
+                    .map(|m| (&m.hover_card_id, &m.hover_context, &m.hover_anchor))
+                    != vm
+                        .as_ref()
+                        .map(|m| (&m.hover_card_id, &m.hover_context, &m.hover_anchor));
                 engine.set_mem_reader(vm, deck);
-                Reply::Changed(engine.take_changed())
+                let changed = engine.take_changed();
+                force = changed && hover_changed;
+                Reply::Changed(changed)
             }
             Command::Assembly(state) => {
                 engine.set_live_assembly(state.map(|s| *s));
-                Reply::Changed(engine.take_changed())
+                let changed = engine.take_changed();
+                force = changed;
+                Reply::Changed(changed)
             }
             Command::ClearAssembly => {
                 engine.clear_live_assembly();
-                Reply::Changed(engine.take_changed())
+                let changed = engine.take_changed();
+                force = changed;
+                Reply::Changed(changed)
             }
             Command::NextDeck(codes) => {
                 force = true;
@@ -963,8 +1009,10 @@ impl Actor {
                 engine.toggle_secret(&id);
                 Reply::Unit
             }
-            Command::ExcavatePreview(query) => {
-                return Reply::CardRelated(Box::new(engine.tracker().excavate_preview(&query)));
+            Command::CounterPreview(id, query) => {
+                return Reply::CounterDetail(Box::new(
+                    engine.tracker().counter_preview(id, &query),
+                ));
             }
             Command::CardRelated(id, query, opponent_row) => {
                 return Reply::CardRelated(Box::new(if opponent_row {

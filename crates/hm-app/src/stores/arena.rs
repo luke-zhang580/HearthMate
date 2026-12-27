@@ -242,8 +242,8 @@ pub(crate) struct ArenaDraftedCardsInput<'a> {
     pub cards_revision: u64,
     pub cards: &'a CardsDb,
     pub offer: Option<&'a hm_contract::types::ArenaOfferVM>,
+    pub selected_mode: Option<hm_contract::types::ArenaMode>,
     pub rules: Option<&'a hm_core::rules::RuleSet>,
-    pub ready: bool,
     pub cloud_enabled: bool,
 }
 
@@ -252,7 +252,7 @@ impl Stores {
         &self,
         input: &ArenaDraftedCardsInput<'_>,
     ) -> Arc<Vec<hm_contract::arena_draft::ArenaDraftedCardVM>> {
-        let stats = input.ready.then(|| {
+        let stats = input.cloud_enabled.then(|| {
             let (token, _) = Self::arena_cloud_token(input.cloud, input.cloud_enabled);
             let mut builder =
                 arena_view_builder(input.cards, &input.cloud.state, input.cloud_enabled);
@@ -271,6 +271,7 @@ impl Stores {
         });
         self.arena.drafted_cards(
             input.offer,
+            input.selected_mode,
             input.cards,
             input.cards_revision,
             input.rules,
@@ -312,7 +313,6 @@ pub(super) fn arena_view_builder<'a>(
         cards,
         normal: arena_stat_bundle(cloud, enabled, false),
         underground: arena_stat_bundle(cloud, enabled, true),
-        hero_guides: cloud.arena_hero_guides.as_deref().filter(|_| enabled),
         classes_normal: cloud.arena_class_normal.as_deref().filter(|_| enabled),
         classes_underground: cloud.arena_class_ug.as_deref().filter(|_| enabled),
     }
@@ -343,6 +343,20 @@ pub fn current_arena_hero_class(stores: &Stores) -> Option<String> {
         hm_data::arena_pick_score::arena_hero_card_class(Some(&hero), |id: &str| {
             db.get(id).and_then(|c| c.card_class.clone())
         })
+    })
+}
+
+/// 当前轮次的「职业-英雄技能」复合统计键（如 `mage-hero_08bp`），选完英雄技能后供优先预取专属分表。
+#[must_use]
+pub fn current_arena_hero_power_context(stores: &Stores) -> Option<String> {
+    let run = stores.arena.current()?;
+    let power = run
+        .hero_power_card_id
+        .as_deref()
+        .filter(|s| !s.is_empty())?;
+    let cls = current_arena_hero_class(stores)?;
+    stores.with_cards(|db| {
+        hm_data::arena::view::normalized_arena_hero_power_context(db, Some(&cls), Some(power))
     })
 }
 

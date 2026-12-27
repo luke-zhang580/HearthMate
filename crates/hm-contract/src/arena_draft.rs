@@ -24,9 +24,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::presentation::UiText;
+use crate::presentation::{DeckRunes, UiText};
 
-/// Label the actual draft sample. Older frames may only identify it as high-win.
+/// 标注实际轮抽胜场档样本；旧版帧可能仅标识为高胜档。
 pub fn high_pick_rate_label(threshold: Option<i64>) -> UiText {
     threshold.map_or_else(
         || UiText::key("arena.refPickRateHigh"),
@@ -91,6 +91,24 @@ pub enum ArenaStatTone {
     /// 影响值恰为 0
     #[serde(rename = "impact-mid")]
     ImpactMid,
+    /// 英雄分级 S
+    #[serde(rename = "tier-s")]
+    TierS,
+    /// 英雄分级 A
+    #[serde(rename = "tier-a")]
+    TierA,
+    /// 英雄分级 B
+    #[serde(rename = "tier-b")]
+    TierB,
+    /// 英雄分级 C
+    #[serde(rename = "tier-c")]
+    TierC,
+    /// 英雄分级 D
+    #[serde(rename = "tier-d")]
+    TierD,
+    /// 英雄分级 E
+    #[serde(rename = "tier-e")]
+    TierE,
 }
 
 arena_draft_contract! {
@@ -123,6 +141,15 @@ arena_draft_contract! {
         /// 整组分格（`.arena-draft-package`）的数值：`52.3 / 47.0`，部分组员有数据时补 ` · 2/3`；不是传说组父卡时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub package: Option<String>,
+        /// 样本偏少告警标记（三选一舞台显著提示）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub low_data: Option<bool>,
+        /// 与当前已选套牌产生的实时协同张数（>0 时在舞台格上展示）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub synergy_count: Option<i64>,
+        /// 选英雄阶段的职业选牌策略短评（非英雄选择时缺省）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub hero_tip: Option<UiText>,
     }
 }
 
@@ -144,6 +171,9 @@ arena_draft_contract! {
         /// kind = miss：原因胶囊（`.arena-draft-miss`）的全文；读不到候选时带主窗参考榜指引，统计全缺时不带
         #[serde(skip_serializing_if = "Option::is_none")]
         pub miss: Option<UiText>,
+        /// 当前展示的是地下竞技场传说包竖排弹层子卡（触发 `.is-package-popup` 竖排定位）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub package_popup: Option<bool>,
     }
 }
 
@@ -224,6 +254,9 @@ arena_draft_contract! {
         pub count: i64,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub rarity: Option<String>,
+        /// 卡牌类型（`MINION` / `SPELL` / `WEAPON` / `LOCATION` 等），供选牌摘要统计构成。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub card_type: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pick_rate: Option<f64>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -278,6 +311,9 @@ arena_draft_contract! {
         pub list: ArenaDraftListVM,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub drafted: Vec<ArenaDraftedCardVM>,
+        /// 死亡骑士已选套牌符文需求（非死骑或 0 符文时缺省）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub runes: Option<DeckRunes>,
     }
 }
 
@@ -292,6 +328,12 @@ mod tests {
             (ArenaStatTone::ImpactPos, "impact-pos"),
             (ArenaStatTone::ImpactNeg, "impact-neg"),
             (ArenaStatTone::ImpactMid, "impact-mid"),
+            (ArenaStatTone::TierS, "tier-s"),
+            (ArenaStatTone::TierA, "tier-a"),
+            (ArenaStatTone::TierB, "tier-b"),
+            (ArenaStatTone::TierC, "tier-c"),
+            (ArenaStatTone::TierD, "tier-d"),
+            (ArenaStatTone::TierE, "tier-e"),
         ];
         for (tone, want) in tones {
             assert_eq!(serde_json::to_value(tone).expect("序列化"), want);

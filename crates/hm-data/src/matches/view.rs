@@ -1389,6 +1389,7 @@ pub struct MatchLite {
     /// 帧里只剩字符串比较。
     pub deck_fingerprint: Option<String>,
     pub opp_name: Option<String>,
+    pub opp_class: Option<String>,
     pub result: String,
     /// 对局类型：战棋 / 佣兵的旧记录可能带着上一局构筑的卡组码，
     /// 卡组战绩读时按它排除；战棋「前四记 WON」也不进重逢战绩。

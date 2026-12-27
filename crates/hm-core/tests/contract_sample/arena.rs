@@ -24,11 +24,15 @@ pub(super) fn arena_draft() -> ArenaDraftVM {
                     tone: Some(ArenaStatTone::ImpactPos),
                 }],
                 package: Some("52.3 / 47.0 · 2/3".into()),
+                low_data: Some(true),
+                synergy_count: Some(2),
+                hero_tip: Some(ui_text("arena.heroTip.MAGE")),
             }],
             with_head: true,
             note: Some(ui_text("status.health.errors")),
             redraft: Some(ui_text("status.health.errors")),
             miss: Some(ui_text("status.health.errors")),
+            package_popup: Some(false),
         },
         list: ArenaDraftListVM {
             kind: ArenaDraftListKind::Offer,
@@ -58,6 +62,7 @@ pub(super) fn arena_draft() -> ArenaDraftVM {
             cost: 3,
             count: 1,
             rarity: Some("FREE".into()),
+            card_type: Some("WEAPON".into()),
             pick_rate: Some(42.5),
             pick_rate_tip: Some(ui_text("arena.pickRateAllRuns")),
             deck_impact: Some(1.2),
@@ -69,5 +74,10 @@ pub(super) fn arena_draft() -> ArenaDraftVM {
                 condition: ArenaDraftCondition::WeaponSlot,
             }],
         }],
+        runes: Some(hm_contract::types::DeckRunes {
+            blood: 2,
+            frost: 1,
+            unholy: 0,
+        }),
     }
 }

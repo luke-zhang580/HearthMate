@@ -68,6 +68,7 @@ impl ArenaService {
     pub fn drafted_cards(
         &self,
         offer: Option<&hm_contract::types::ArenaOfferVM>,
+        selected_mode: Option<hm_contract::types::ArenaMode>,
         cards: &crate::cards::CardsDb,
         cards_revision: u64,
         rules: Option<&hm_core::rules::RuleSet>,
@@ -79,6 +80,18 @@ impl ArenaService {
         let Some(run) = live::arena_active_draft_run(run.as_ref()) else {
             return Arc::default();
         };
+        let effective_mode = selected_mode
+            .or_else(|| lock(&self.state).store.select_live_offer_mode(None))
+            .or_else(|| {
+                offer.and_then(|o| o.stats_mode).map(|m| match m {
+                    hm_contract::types::ArenaStatsMode::Underground => {
+                        hm_contract::types::ArenaMode::Underground
+                    }
+                    hm_contract::types::ArenaStatsMode::Normal => {
+                        hm_contract::types::ArenaMode::Normal
+                    }
+                })
+            });
         let options: Vec<_> = offer
             .into_iter()
             .flat_map(|offer| &offer.cards)
@@ -89,6 +102,9 @@ impl ArenaService {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         hash_serialized(&mut hasher, run);
         options.hash(&mut hasher);
+        effective_mode
+            .map(|m| matches!(m, hm_contract::types::ArenaMode::Underground))
+            .hash(&mut hasher);
         cards_revision.hash(&mut hasher);
         rules.map(std::ptr::from_ref).hash(&mut hasher);
         ready_stats.map(|(revision, _)| revision).hash(&mut hasher);
@@ -102,7 +118,7 @@ impl ArenaService {
         }
         let mut rows = draft_view::drafted_cards(run, &options, cards, rules);
         if let Some((_, builder)) = ready_stats {
-            builder.attach_ready_deck_stats(run, &mut rows);
+            builder.attach_ready_deck_stats(run, effective_mode, &mut rows);
         }
         let rows = Arc::new(rows);
         lock(&self.cache).drafted = Some((key, Arc::clone(&rows)));

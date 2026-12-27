@@ -432,8 +432,7 @@ pub fn parse_arena_card_stats(
                 sample.picked_n = Some(picked);
                 sample.pick_rate = Some(100.0 * picked / offered_n);
             }
-            // Prefer the six-win reference. Normal Arena also publishes a four-win
-            // bucket; older responses use three, and Underground can include eight.
+            // 优先采用 6 胜参考桶；普通竞技场另发布 4 胜桶（旧响应为 3 胜），地下竞技场可包含 8 胜桶。
             for (wins, key) in [(6, "6"), (4, "4"), (3, "3"), (8, "8")] {
                 let Some(high) = bucket(buckets, key) else {
                     continue;
@@ -707,7 +706,7 @@ pub fn arena_class_row<'a>(
     (row.games > 0.0 && row.wr.is_finite()).then_some(row)
 }
 
-/// 非法 context 回退 `global`，避免拼出不存在的 URL。
+/// 非法 context 回退 `global`，避免拼出不存在的 URL；支持 `global`、`{class}` 与 `{class}-{heroPower}`。
 #[must_use]
 pub fn normalize_arena_stat_context(value: Option<&str>) -> String {
     let Some(v) = value else {
@@ -715,10 +714,19 @@ pub fn normalize_arena_stat_context(value: Option<&str>) -> String {
     };
     let ctx = v.to_lowercase();
     if ctx == "global" || ARENA_CLASS_CONTEXTS.contains(&ctx.as_str()) {
-        ctx
-    } else {
-        "global".into()
+        return ctx;
     }
+    if let Some((cls, power)) = ctx.split_once('-') {
+        let power_ok = !power.is_empty()
+            && power.len() <= 40
+            && power
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        if ARENA_CLASS_CONTEXTS.contains(&cls) && power_ok {
+            return ctx;
+        }
+    }
+    "global".into()
 }
 
 /// 端点路径是否支持职业分表。
@@ -759,6 +767,85 @@ pub fn is_valid_arena_discover_payload(json: &Value) -> bool {
     !parse_arena_discover_pool(json).is_empty()
 }
 
+/* ═════════════════════════ 竞技场传说卡牌包 ═════════════════════════ */
+
+/// 用于排除单选来源时，缺一行也会把可单选的牌误判为礼包专属。
+/// 因此这里比展示胜率用的解析器严格。只认 0 胜档且要求分项与总数完全相等。
+pub(super) fn arena_standalone_offers(json: &Value) -> Option<Vec<String>> {
+    let points = json.get("dataPoints")?.as_u64()?;
+    if points < 100_000 {
+        return None;
+    }
+    let mut total = 0u64;
+    let mut ids = Vec::new();
+    for row in json.get("stats")?.as_array()? {
+        let id = row.get("cardId")?.as_str()?;
+        if id.trim().is_empty() || id.len() > 80 {
+            return None;
+        }
+        let offered = row.pointer("/statsByWins/0/offered")?.as_u64()?;
+        total = total.checked_add(offered)?;
+        if offered > 0 {
+            ids.push(id.to_owned());
+        }
+    }
+    (total == points).then_some(ids)
+}
+
+/// Firestone 竞技场传说卡牌包（`arena/stats/legendary-buckets/{mode}/last-patch.gz.json`）。
+#[must_use]
+pub(super) fn parse_arena_legendary_buckets(
+    json: &Value,
+) -> Vec<hm_core::tracker::ArenaLegendaryBucketSpec> {
+    let Some(rows) = json.get("buckets").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let Some(obj) = row.as_object() else {
+            continue;
+        };
+        let Some(legendary_card_id) = obj
+            .get("legendaryCardId")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty() && id.len() <= 80)
+        else {
+            continue;
+        };
+        let Some(player_class) = obj
+            .get("playerClass")
+            .and_then(Value::as_str)
+            .filter(|cls| !cls.is_empty() && cls.len() <= 40)
+        else {
+            continue;
+        };
+        let package_card_ids: Vec<String> = obj
+            .get("packageCardIds")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .filter(|id| !id.is_empty() && id.len() <= 80)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let offered = obj.get("offered").and_then(Value::as_u64).unwrap_or(0);
+        out.push(hm_core::tracker::ArenaLegendaryBucketSpec {
+            legendary_card_id: legendary_card_id.to_owned(),
+            package_card_ids,
+            player_class: player_class.to_owned(),
+            offered,
+        });
+    }
+    out
+}
+
+#[must_use]
+pub(super) fn is_valid_arena_legendary_buckets_payload(json: &Value) -> bool {
+    !parse_arena_legendary_buckets(json).is_empty()
+}
+
 /* ═════════════════════════ Wilson 与参考榜 ═════════════════════════ */
 
 /// 二项比例的 Wilson 95% 下界；百分比输入 / 输出均为 0–100。
@@ -785,14 +872,14 @@ pub use hm_contract::ipc::ArenaRefCard;
 /// [`top_arena_cards_for_class`] 的卡面查询结果。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ArenaCardLookupInfo {
-    /// Card catalog ID when the statistics use a different spelling of the same printing.
+    /// 统计数据对同一印次使用不同拼写时对应的卡库标准卡号。
     pub canonical_card_id: Option<String>,
     pub name: Option<String>,
     pub cost: Option<f64>,
     pub card_class: Option<String>,
     pub classes: Vec<String>,
     pub card_type: Option<String>,
-    /// True for a card that can belong to a deck, including collectible hero cards.
+    /// 可编入套牌的卡牌（含可收藏英雄牌）返回真。
     pub is_deck_card: bool,
 }
 
@@ -890,7 +977,7 @@ where
             offered_n,
             wr_lower_bound: wilson_lower_bound(wr, n, WILSON_Z95),
         };
-        // Use the exact catalog row when it has enough samples. Alias rows provide a fallback.
+        // 精确卡库行样本充足时直接采用，否则回退到同名别名行。
         if card_id == &printing {
             rows.insert(printing, row);
         } else {
@@ -1639,7 +1726,9 @@ pub fn merge_constructed_slice_fallback(
     out
 }
 
-fn as_constructed_card_rows(value: Option<&Value>) -> Option<Vec<ConstructedCardDataRow>> {
+pub(super) fn as_constructed_card_rows(
+    value: Option<&Value>,
+) -> Option<Vec<ConstructedCardDataRow>> {
     let arr = value?.as_array().filter(|a| !a.is_empty())?;
     Some(
         arr.iter()
@@ -2521,5 +2610,134 @@ mod tests {
         ] })),
             "id 改成字符串同样拒收"
         );
+    }
+
+    #[test]
+    fn r10_constructed_raw_reslice_and_arena_hero_power_context() {
+        use crate::arena_pick_score::arena_hero_power_context;
+        use crate::cloud::service::constructed_mulligan_observations_for_raw;
+
+        let raw = json!({
+            "cardsData": [
+                { "cardId": "A", "inHandAfterMulligan": 100, "inHandAfterMulliganThenWin": 55, "keptInMulligan": 70, "drawnBeforeMulligan": 100, "drawn": 200, "drawnThenWin": 110 }
+            ],
+            "coinPlayInfo": [
+                {
+                    "coinPlay": "play",
+                    "cardsData": [
+                        { "cardId": "A", "inHandAfterMulligan": 50, "inHandAfterMulliganThenWin": 32, "keptInMulligan": 40, "drawnBeforeMulligan": 50, "drawn": 100, "drawnThenWin": 60 }
+                    ]
+                },
+                {
+                    "coinPlay": "coin",
+                    "cardsData": [
+                        { "cardId": "A", "inHandAfterMulligan": 50, "inHandAfterMulliganThenWin": 23, "keptInMulligan": 30, "drawnBeforeMulligan": 50, "drawn": 100, "drawnThenWin": 50 }
+                    ]
+                }
+            ]
+        });
+        let play_obs = constructed_mulligan_observations_for_raw(
+            &raw,
+            &ConstructedMulliganSlice {
+                coin_play: Some("play".into()),
+                opponent_class: None,
+            },
+        );
+        let coin_obs = constructed_mulligan_observations_for_raw(
+            &raw,
+            &ConstructedMulliganSlice {
+                coin_play: Some("coin".into()),
+                opponent_class: None,
+            },
+        );
+        let all_obs =
+            constructed_mulligan_observations_for_raw(&raw, &ConstructedMulliganSlice::default());
+        assert!(
+            play_obs["A"].entry.mull_keep.expect("play kept")
+                > coin_obs["A"].entry.mull_keep.expect("coin kept")
+        );
+        assert_eq!(all_obs["A"].entry.wr_n, Some(200));
+
+        assert_eq!(
+            normalize_arena_stat_context(Some("MAGE-HERO_08bp")),
+            "mage-hero_08bp"
+        );
+        assert_eq!(
+            arena_hero_power_context(Some("MAGE"), Some("HERO_08bp")).as_deref(),
+            Some("mage-hero_08bp")
+        );
+        assert_eq!(arena_hero_power_context(Some("MAGE"), None), None);
+    }
+
+    #[test]
+    fn standalone_offers_require_complete_global_counts() {
+        let mut sample = json!({"dataPoints":100000, "stats":[
+            {"cardId":"CORE_A", "statsByWins":{"0":{"offered":100000}}},
+            {"cardId":"B", "statsByWins":{"0":{"offered":0},"1":{"offered":1}}}
+        ]});
+        assert_eq!(
+            arena_standalone_offers(&sample),
+            Some(vec!["CORE_A".into()])
+        );
+        sample["dataPoints"] = json!(100001);
+        assert!(arena_standalone_offers(&sample).is_none());
+        sample["dataPoints"] = json!(99999);
+        sample["stats"][0]["statsByWins"]["0"]["offered"] = json!(99999);
+        assert!(arena_standalone_offers(&sample).is_none());
+        sample["dataPoints"] = json!(100000);
+        sample["stats"][0]["statsByWins"]["0"]["offered"] = json!(100000);
+        for invalid in [
+            json!(-1),
+            json!(null),
+            json!("0"),
+            json!(0.1),
+            json!(u64::MAX),
+        ] {
+            sample["stats"][1]["statsByWins"]["0"]["offered"] = invalid;
+            assert!(arena_standalone_offers(&sample).is_none());
+        }
+        sample["stats"][1] = json!({"cardId":"", "statsByWins":{"0":{"offered":0}}});
+        assert!(arena_standalone_offers(&sample).is_none());
+    }
+
+    #[test]
+    fn arena_legendary_buckets_payload_parses_and_skips_malformed_rows() {
+        let raw = json!({
+            "lastUpdateDate": "2026-12-09T09:36:21Z",
+            "buckets": [
+                {
+                    "legendaryCardId": "BE_784",
+                    "packageCardIds": ["BE_044", "BE_327", "BE_861"],
+                    "playerClass": "MAGE",
+                    "offered": 420
+                },
+                {
+                    "legendaryCardId": "",
+                    "packageCardIds": ["X"],
+                    "playerClass": "MAGE",
+                    "offered": 10
+                },
+                {
+                    "legendaryCardId": "BE_013",
+                    "packageCardIds": ["BE_014", "BE_014"],
+                    "playerClass": "ALL",
+                    "offered": 5292
+                }
+            ]
+        });
+        assert!(is_valid_arena_legendary_buckets_payload(&raw));
+        let parsed = parse_arena_legendary_buckets(&raw);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].legendary_card_id, "BE_784");
+        assert_eq!(
+            parsed[0].package_card_ids,
+            vec!["BE_044", "BE_327", "BE_861"]
+        );
+        assert_eq!(parsed[0].player_class, "MAGE");
+        assert_eq!(parsed[0].offered, 420);
+        assert_eq!(parsed[1].player_class, "ALL");
+        assert!(!is_valid_arena_legendary_buckets_payload(
+            &json!({ "buckets": [] })
+        ));
     }
 }

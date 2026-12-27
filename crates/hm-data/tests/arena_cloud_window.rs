@@ -1,3 +1,5 @@
+//! 竞技场云端统计时间窗切换回归：验证 `past-3` 滚动窗升级到 `last-patch` 时的分批拉取保留、失败冷却、请求槽释放与旧轮次乱序保护。
+
 use hm_contract::types::ArenaMode;
 use hm_data::clock::Clock;
 use hm_data::cloud::runtime::{CloudConfig, CloudService, ARENA_CLASS_FETCH_COOLDOWN_MS};
@@ -86,7 +88,7 @@ fn partial_refresh_drops_prior_window_but_keeps_same_window_cards() {
     assert!(state.arena_ug_cards.is_none());
     assert!(state.arena_class_ug.is_none());
 
-    // With no usable response or on-disk fallback, keep already-published same-window data.
+    // 无可用新响应且无本地磁盘兜底时，保留同一时间窗内已发布的数据。
     std::fs::remove_file(dir.path().join("arena-draft-arena-last-patch-global.json")).unwrap();
     std::fs::remove_file(dir.path().join("arena-classes-arena-last-patch.json")).unwrap();
     assert!(
@@ -108,19 +110,19 @@ fn class_fetch_preserves_prior_window_until_new_data_arrives() {
     let fetch = cloud
         .claim_arena_class_fetch("mage", LAST_PATCH_MS)
         .unwrap();
-    // Claiming alone must not wipe prior-window Arena stats before new data actually lands.
+    // 仅认领职业抓取槽位但尚未收到新窗口数据时，不得清空上一窗口的竞技场统计。
     let snapshot = cloud.snapshot();
     assert_eq!(snapshot.arena_revision, before);
     assert_eq!(snapshot.state.arena_class_time_slice, "past-3");
     assert!(snapshot.state.arena_cards.is_some());
     assert!(snapshot.state.arena_ug_cards.is_some());
 
-    // Offline RetryAll round across window boundary also preserves prior-window Arena stats.
+    // 离线跨越窗口边界的重试轮次同样保留上一窗口已发布的统计。
     let retry_round = cloud.refresh(&StubHttpClient::new(), LAST_PATCH_MS + 500);
     assert!(!retry_round.committed || cloud.snapshot().state.arena_cards.is_some());
     assert_eq!(cloud.snapshot().state.arena_class_time_slice, "past-3");
 
-    // Once new-window data actually arrives, the window advances and stale tables clear.
+    // 新时间窗的数据真正落地后，推进时间窗并清理过期的旧表。
     classes(&http, "arena-underground", "last-patch", 95);
     assert!(cloud.refresh(&http, LAST_PATCH_MS + 1_000).committed);
     let snapshot = cloud.snapshot();
@@ -167,23 +169,19 @@ fn class_failures_cool_down_before_and_after_the_new_window_is_published() {
 }
 
 #[test]
-fn dropped_claims_release_guide_and_class_fetch_slots() {
+fn dropped_claims_release_class_fetch_slots() {
     let (_dir, cloud, _http) = rolling_window();
-    let guide_job = cloud.claim_arena_guides(LAST_PATCH_MS).expect("first guide claim");
-    assert!(cloud.claim_arena_guides(LAST_PATCH_MS).is_none());
-    drop(guide_job);
-    assert!(
-        cloud.claim_arena_guides(LAST_PATCH_MS).is_some(),
-        "dropping ArenaGuideFetch must restore arena_guides_due"
-    );
-
     let class_job = cloud
         .claim_arena_class_fetch("mage", LAST_PATCH_MS)
         .expect("first class claim");
-    assert!(cloud.claim_arena_class_fetch("mage", LAST_PATCH_MS).is_none());
+    assert!(cloud
+        .claim_arena_class_fetch("mage", LAST_PATCH_MS)
+        .is_none());
     drop(class_job);
     assert!(
-        cloud.claim_arena_class_fetch("mage", LAST_PATCH_MS).is_some(),
+        cloud
+            .claim_arena_class_fetch("mage", LAST_PATCH_MS)
+            .is_some(),
         "dropping ArenaClassFetch must release in-flight request slot"
     );
 }

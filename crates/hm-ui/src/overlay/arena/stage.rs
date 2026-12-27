@@ -13,15 +13,19 @@ use hm_contract::arena_draft::{
 };
 use hm_contract::types::OverlayPixelPos;
 use leptos::prelude::*;
+use wasm_bindgen::JsCast;
+use web_sys::Element;
 
 use super::{text, text_opt};
 use crate::i18n::Tr;
 use crate::overlay::ctx::{use_overlay, PanelName};
+use crate::overlay::dom::dom_svg_use;
 use crate::overlay::drag::{bind_stage_drag, pending_pixel_untracked, pointer_held, StageKey};
 use crate::overlay::geometry::{
     arena_draft_stage_pos, arena_draft_stage_rect, overlay_stage_scale,
 };
 use crate::overlay::layout::{px, use_viewport};
+use crate::overlay::stage::{append_miss_chip, dom_el, dom_text, dom_tip};
 use crate::pages::js_num;
 
 /// 拖过的舞台夹进视口时至少保留 60 像素可抓取区域。
@@ -32,7 +36,6 @@ const STAGE_GRAB_MARGIN: f64 = 60.0;
 /// 一格评分（`.arena-draft-stat`）。
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct StatCell {
-    pub guide: bool,
     /// `.label`
     pub label: String,
     /// `.value` 的文字（宿主已格式化）
@@ -53,6 +56,10 @@ pub(super) struct CardHead {
 /// 一张父卡（`.arena-draft-card-widget`）。
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Widget {
+    /// 候选卡牌 ID（供面板与舞台双向协同高亮识别；舞台本身维持 `pointer-events: none` 穿透）
+    pub card_id: String,
+    /// 卡名（供 `#hm-pool-tooltip` 异步加载期间立即展示标题，不退回空头或 "Related"）
+    pub name: String,
     /// `arena-draft-card-widget` + `arena-offer-best`
     pub class: String,
     /// 整块的 `data-tip` / `title`；空串不挂
@@ -65,6 +72,12 @@ pub(super) struct Widget {
     pub stats: Vec<StatCell>,
     /// 整组分格（`.arena-draft-stat.arena-draft-package`）：(标签, 数值)
     pub package: Option<(String, String)>,
+    /// 样本偏少告警标签
+    pub low_data: Option<String>,
+    /// 实时套牌协同张数标签
+    pub synergy: Option<String>,
+    /// 选英雄阶段的职业策略短评
+    pub hero_tip: Option<String>,
 }
 
 /// `#arena-draft-options` 里画什么。
@@ -92,6 +105,12 @@ pub(super) const fn stat_tone_class(tone: ArenaStatTone) -> &'static str {
         ArenaStatTone::ImpactPos => "impact-pos",
         ArenaStatTone::ImpactNeg => "impact-neg",
         ArenaStatTone::ImpactMid => "impact-mid",
+        ArenaStatTone::TierS => "tier-s",
+        ArenaStatTone::TierA => "tier-a",
+        ArenaStatTone::TierB => "tier-b",
+        ArenaStatTone::TierC => "tier-c",
+        ArenaStatTone::TierD => "tier-d",
+        ArenaStatTone::TierE => "tier-e",
     }
 }
 
@@ -110,7 +129,6 @@ fn stat_cell(tr: Tr, lang: &str, s: &ArenaDraftStatVM) -> StatCell {
         None => "value".to_owned(),
     };
     StatCell {
-        guide: s.label.key.as_deref() == Some("arena.classGuide"),
         label: text(tr, lang, &s.label),
         value: s.value.clone(),
         class,
@@ -118,14 +136,34 @@ fn stat_cell(tr: Tr, lang: &str, s: &ArenaDraftStatVM) -> StatCell {
     }
 }
 
-fn widget(tr: Tr, lang: &str, w: &ArenaDraftWidgetVM, with_head: bool) -> Widget {
+fn widget(
+    tr: Tr,
+    lang: &str,
+    w: &ArenaDraftWidgetVM,
+    with_head: bool,
+    offer_name: Option<&str>,
+) -> Widget {
     let mut class = String::from("arena-draft-card-widget");
     if w.recommended {
         class.push_str(" arena-offer-best");
     }
+    let tip = text_opt(tr, lang, Some(&w.tip));
+    let name = offer_name
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            tip.as_deref()
+                .and_then(|t| t.lines().next())
+                .and_then(|t| t.split(" · ").next())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or_default()
+        .to_owned();
     Widget {
+        card_id: w.card_id.clone(),
+        name,
         class,
-        tip: text_opt(tr, lang, Some(&w.tip)),
+        tip,
         badge: w.recommended.then(|| tr.get("arena.offerRecommended")),
         head: with_head.then(|| CardHead {
             sample: w
@@ -139,18 +177,40 @@ fn widget(tr: Tr, lang: &str, w: &ArenaDraftWidgetVM, with_head: bool) -> Widget
             .package
             .clone()
             .map(|value| (tr.get("arena.packageCellLabel"), value)),
+        low_data: (w.low_data == Some(true)).then(|| tr.get("arena.lowDataBadge")),
+        synergy: w
+            .synergy_count
+            .filter(|&n| n > 0)
+            .map(|n| tr.fmt("arena.synergyCount", &[("n", &n.to_string())])),
+        hero_tip: text_opt(tr, lang, w.hero_tip.as_ref()),
     }
 }
 
 /// `ArenaDraftStageVM` 转换为舞台内容。分支由宿主指定，Redraft 消费建议、Miss 消费原因；
 /// 真缺了 redraft 行就留空（不在前端改判成原因胶囊——那是宿主口径）。
+#[cfg(test)]
 pub(super) fn stage_body(tr: Tr, lang: &str, vm: &ArenaDraftStageVM) -> StageBody {
+    stage_body_with_offer(tr, lang, vm, &[])
+}
+
+fn stage_body_with_offer(
+    tr: Tr,
+    lang: &str,
+    vm: &ArenaDraftStageVM,
+    offer_cards: &[crate::overlay::OvlOfferCard],
+) -> StageBody {
     match vm.kind {
         ArenaDraftStageKind::Offer => StageBody::Offer {
             widgets: vm
                 .cards
                 .iter()
-                .map(|w| widget(tr, lang, w, vm.with_head))
+                .map(|w| {
+                    let offer_name = offer_cards
+                        .iter()
+                        .find(|c| c.card_id == w.card_id)
+                        .map(|c| c.name.as_str());
+                    widget(tr, lang, w, vm.with_head, offer_name)
+                })
                 .collect(),
             note: text_opt(tr, lang, vm.note.as_ref()),
             redraft: text_opt(tr, lang, vm.redraft.as_ref()),
@@ -216,90 +276,151 @@ fn stage_layout(
 
 /* ───────────────────────── 视图 ───────────────────────── */
 
-fn stat_view(c: StatCell) -> impl IntoView {
-    let StatCell {
-        guide,
-        label,
-        value,
-        class: value_class,
-        shape,
-    } = c;
-    let shape = shape.map(|cls| view! { <span class=cls aria-hidden="true"></span> });
-    view! {
-        <div class="arena-draft-stat">
-            <span class="label" class:arena-guide-label=guide tabindex=guide.then_some("0")>{label}</span>
-            <span class=value_class>{value}{shape}</span>
-        </div>
-    }
-}
-
 /// `span.sample` 的子节点：无样本量时不写文本节点；模型仍用空串表示，头行节点保留。
 fn sample_text(sample: String) -> Option<String> {
     (!sample.is_empty()).then_some(sample)
 }
 
-fn widget_view(w: Widget) -> impl IntoView {
-    let Widget {
-        class: widget_class,
-        tip,
-        badge,
-        head,
-        stats,
-        package,
-    } = w;
-    let title = tip.clone();
-    let badge = badge.map(|b| view! { <div class="arena-draft-card-badge">{b}<span class="shape good" aria-hidden="true"></span></div> });
-    let head = head.map(|h| {
-        view! {
-            <div class="arena-draft-card-head">
-                // 没有样本量时不创建空文本节点。
-                <span class="sample">{sample_text(h.sample)}</span>
-            </div>
-        }
-    });
-    let stats = stats
-        .into_iter()
-        .map(|c| stat_view(c).into_any())
-        .collect_view();
-    let package = package.map(|(label, value)| {
-        view! {
-            <div class="arena-draft-stat arena-draft-package">
-                <span class="label">{label}</span>
-                <span class="value">{value}</span>
-            </div>
-        }
-    });
-    view! {
-        <section class=widget_class data-tip=tip title=title>
-            {badge}
-            <div class="arena-draft-card-stats">{head}{stats}{package}</div>
-        </section>
-    }
-}
-
-/// 重抽建议行 `.arena-draft-redraft`。
-fn redraft_line(text: String) -> impl IntoView {
-    view! { <div class="arena-draft-redraft" role="status">{text}</div> }
-}
-
-/// `#arena-draft-options` 的内容（四支在这里汇合，各支 `.into_any()`）。
-fn options_view(body: StageBody) -> AnyView {
+#[inline(never)]
+fn sync_stage_options(host: &Element, body: &StageBody) {
+    host.set_text_content(None);
+    let Some(doc) = host.owner_document() else {
+        return;
+    };
     match body {
-        StageBody::Empty => ().into_any(),
+        StageBody::Empty => {}
         StageBody::Offer {
             widgets,
             note,
             redraft,
         } => {
-            let widgets = widgets
-                .into_iter()
-                .map(|w| widget_view(w).into_any())
-                .collect_view();
-            let note = note.map(|t| view! { <div class="arena-draft-note">{t}</div> });
-            (widgets, note, redraft.map(redraft_line)).into_any()
+            for w in widgets {
+                let Some(sec) = dom_el(&doc, "section", &w.class) else {
+                    continue;
+                };
+                let _ = sec.set_attribute("data-card-side", "me");
+                if !w.card_id.is_empty() {
+                    let _ = sec.set_attribute("data-card-id", &w.card_id);
+                }
+                if !w.name.is_empty() {
+                    let _ = sec.set_attribute("data-card-name", &w.name);
+                }
+                dom_tip(&sec, w.tip.as_deref());
+                if let Some(b) = &w.badge {
+                    if let Some(badge_el) = dom_text(&doc, "div", "arena-draft-card-badge", b) {
+                        if let Some(sh) = dom_el(&doc, "span", "shape good") {
+                            let _ = sh.set_attribute("aria-hidden", "true");
+                            let _ = badge_el.append_child(&sh);
+                        }
+                        let _ = sec.append_child(&badge_el);
+                    }
+                }
+                if let Some(stats_el) = dom_el(&doc, "div", "arena-draft-card-stats") {
+                    if let Some(h) = &w.head {
+                        if let Some(head_el) = dom_el(&doc, "div", "arena-draft-card-head") {
+                            let sample_el = match sample_text(h.sample.clone()) {
+                                Some(txt) => dom_text(&doc, "span", "sample", &txt),
+                                None => dom_el(&doc, "span", "sample"),
+                            };
+                            if let Some(sp) = sample_el {
+                                let _ = head_el.append_child(&sp);
+                            }
+                            if w.low_data.is_some() || w.synergy.is_some() {
+                                if let Some(tags) = dom_el(&doc, "span", "arena-draft-head-tags") {
+                                    if let Some(syn) = &w.synergy {
+                                        if let Some(pill) =
+                                            dom_el(&doc, "span", "arena-draft-synergy-pill")
+                                        {
+                                            if let Some(ic) =
+                                                dom_svg_use(&doc, "ic xs", "#i-sparkle")
+                                            {
+                                                let _ = pill.append_child(&ic);
+                                            }
+                                            if let Some(t) = dom_text(&doc, "span", "", syn) {
+                                                let _ = pill.append_child(&t);
+                                            }
+                                            let _ = tags.append_child(&pill);
+                                        }
+                                    }
+                                    if let Some(warn) = &w.low_data {
+                                        if let Some(pill) =
+                                            dom_el(&doc, "span", "arena-draft-low-data")
+                                        {
+                                            if let Some(ic) =
+                                                dom_svg_use(&doc, "ic xs", "#i-warn-f")
+                                            {
+                                                let _ = pill.append_child(&ic);
+                                            }
+                                            if let Some(t) = dom_text(&doc, "span", "", warn) {
+                                                let _ = pill.append_child(&t);
+                                            }
+                                            let _ = tags.append_child(&pill);
+                                        }
+                                    }
+                                    let _ = head_el.append_child(&tags);
+                                }
+                            }
+                            let _ = stats_el.append_child(&head_el);
+                        }
+                    }
+                    for c in &w.stats {
+                        if let Some(row) = dom_el(&doc, "div", "arena-draft-stat") {
+                            if let Some(lbl) = dom_text(&doc, "span", "label", &c.label) {
+                                let _ = row.append_child(&lbl);
+                            }
+                            if let Some(val) = dom_text(&doc, "span", &c.class, &c.value) {
+                                if let Some(sh_cls) = c.shape {
+                                    if let Some(sh) = dom_el(&doc, "span", sh_cls) {
+                                        let _ = sh.set_attribute("aria-hidden", "true");
+                                        let _ = val.append_child(&sh);
+                                    }
+                                }
+                                let _ = row.append_child(&val);
+                            }
+                            let _ = stats_el.append_child(&row);
+                        }
+                    }
+                    if let Some((label, value)) = &w.package {
+                        if let Some(row) =
+                            dom_el(&doc, "div", "arena-draft-stat arena-draft-package")
+                        {
+                            if let Some(lbl) = dom_text(&doc, "span", "label", label) {
+                                let _ = row.append_child(&lbl);
+                            }
+                            if let Some(val) = dom_text(&doc, "span", "value", value) {
+                                let _ = row.append_child(&val);
+                            }
+                            let _ = stats_el.append_child(&row);
+                        }
+                    }
+                    if let Some(tip_txt) = &w.hero_tip {
+                        if let Some(ht) = dom_text(&doc, "div", "arena-draft-hero-tip", tip_txt) {
+                            let _ = stats_el.append_child(&ht);
+                        }
+                    }
+                    let _ = sec.append_child(&stats_el);
+                }
+                let _ = host.append_child(&sec);
+            }
+            if let Some(t) = note {
+                if let Some(n) = dom_text(&doc, "div", "arena-draft-note", t) {
+                    let _ = host.append_child(&n);
+                }
+            }
+            if let Some(t) = redraft {
+                if let Some(r) = dom_text(&doc, "div", "arena-draft-redraft", t) {
+                    let _ = r.set_attribute("role", "status");
+                    let _ = host.append_child(&r);
+                }
+            }
         }
-        StageBody::Redraft(t) => redraft_line(t).into_any(),
-        StageBody::Miss(t) => crate::overlay::stage::miss_chip(t),
+        StageBody::Redraft(t) => {
+            if let Some(r) = dom_text(&doc, "div", "arena-draft-redraft", t) {
+                let _ = r.set_attribute("role", "status");
+                let _ = host.append_child(&r);
+            }
+        }
+        StageBody::Miss(t) => append_miss_chip(&doc, host, t),
     }
 }
 
@@ -313,20 +434,30 @@ pub(super) fn stage_root() -> impl IntoView {
 
     // 全屏层且宿主允许选秀舞台时保持内容更新；独立窗不启用舞台，热键隐藏不改变 active。
     // 内容仍按 active 跟帧；热键再次显示时无需等下一帧才更新。
-    let active = Memo::new(move |_| {
+    let active = crate::state::memo(move |_| {
         solo.is_none()
             && frame
                 .overlay
                 .with(|o| o.as_ref().is_some_and(|o| o.panels.arena_stage))
     });
-    let shown = Memo::new(move |_| active.get() && !ui.panel_hidden_by_hotkey(PanelName::Arena));
+    let shown =
+        crate::state::memo(move |_| active.get() && !ui.panel_hidden_by_hotkey(PanelName::Arena));
 
     // 舞台启用时跟宿主 VM 更新；停用时保留上一份内容。
-    let body = Memo::new(move |prev: Option<&StageBody>| {
+    let body = crate::state::memo(move |prev: Option<&StageBody>| {
         if active.get() {
             let fresh = frame.arena_draft.with(|d| {
-                d.as_ref()
-                    .map(|d| frame.lang.with(|lang| stage_body(tr, lang, &d.stage)))
+                d.as_ref().map(|d| {
+                    frame.hs.with(|hs| {
+                        let offer = hs
+                            .as_ref()
+                            .and_then(|h| h.arena_offer.as_ref())
+                            .map_or(&[][..], |o| o.cards.as_slice());
+                        frame
+                            .lang
+                            .with(|lang| stage_body_with_offer(tr, lang, &d.stage, offer))
+                    })
+                })
             });
             if let Some(body) = fresh {
                 return body;
@@ -337,7 +468,7 @@ pub(super) fn stage_root() -> impl IntoView {
 
     // 落位输入跟踪启用状态、视口与 `overlayPosArena`，未变的输入不通知下游。
     let viewport = use_viewport();
-    let input = Memo::new(move |_| {
+    let input = crate::state::memo(move |_| {
         if !active.get() {
             return None;
         }
@@ -348,7 +479,7 @@ pub(super) fn stage_root() -> impl IntoView {
         Some((vp.w, vp.h, saved))
     });
     // 格内字号倍率 = 字号 × 悬浮层大小
-    let font_scale = Memo::new(move |_| {
+    let font_scale = crate::state::memo(move |_| {
         if !active.get() {
             return None;
         }
@@ -360,12 +491,58 @@ pub(super) fn stage_root() -> impl IntoView {
 
     let stage_ref = NodeRef::<leptos::html::Div>::new();
     let handle_ref = NodeRef::<leptos::html::Div>::new();
+    let opts_ref = NodeRef::<leptos::html::Div>::new();
     bind_stage_drag(StageKey::Arena, stage_ref, handle_ref);
+    crate::state::fx(move |_| {
+        let b = body.get();
+        if let Some(el) = opts_ref.get() {
+            let host: Element = el.into();
+            sync_stage_options(&host, &b);
+        }
+    });
+    let on_over = move |ev: web_sys::PointerEvent| {
+        let Some(id) = ev
+            .target()
+            .and_then(|t| t.dyn_into::<Element>().ok())
+            .and_then(|el| el.closest(".arena-draft-card-stats").ok().flatten())
+            .and_then(|stats| stats.parent_element())
+            .and_then(|sec| sec.get_attribute("data-card-id"))
+            .filter(|id| !id.is_empty())
+        else {
+            return;
+        };
+        ui.arena_stage_hover.set(Some(id));
+    };
+    let on_out = move |ev: web_sys::PointerEvent| {
+        let Some(stats) = ev
+            .target()
+            .and_then(|t| t.dyn_into::<Element>().ok())
+            .and_then(|el| el.closest(".arena-draft-card-stats").ok().flatten())
+        else {
+            return;
+        };
+        let inside = ev
+            .related_target()
+            .and_then(|rt| rt.dyn_into::<web_sys::Node>().ok())
+            .is_some_and(|rt| stats.contains(Some(&rt)));
+        if inside {
+            return;
+        }
+        let leave_id = stats
+            .parent_element()
+            .and_then(|sec| sec.get_attribute("data-card-id"))
+            .unwrap_or_default();
+        ui.arena_stage_hover.update(|cur| {
+            if cur.as_deref() == Some(leave_id.as_str()) {
+                *cur = None;
+            }
+        });
+    };
 
     // 停用时不改舞台 style；拖动期间位置由指针操作处理。
     // （`pointer_held` 早退，同时订阅拖拽纪元：松手提交、待回显超时都会再排一次）；松手到回显之间用提交值，宿主拒写 /
     // 夹取时超时后回到设置值（1.5 s）；写入前比较节点当前样式，相同则不写。
-    Effect::new(move |_| {
+    crate::state::fx(move |_| {
         let Some(input) = input.get() else {
             return;
         };
@@ -385,7 +562,7 @@ pub(super) fn stage_root() -> impl IntoView {
             }
         }
     });
-    Effect::new(move |prev: Option<Option<f64>>| {
+    crate::state::fx(move |prev: Option<Option<f64>>| {
         let last = prev.flatten();
         let Some(scale) = font_scale.get() else {
             return last;
@@ -404,6 +581,13 @@ pub(super) fn stage_root() -> impl IntoView {
         Some(scale)
     });
 
+    let package_popup = crate::state::memo(move |_| {
+        active.get()
+            && frame.arena_draft.with(|d| {
+                d.as_ref()
+                    .is_some_and(|d| d.stage.package_popup == Some(true))
+            })
+    });
     let hidden = move || !shown.get();
     let aria_hidden = move || if shown.get() { "false" } else { "true" };
     view! {
@@ -411,6 +595,7 @@ pub(super) fn stage_root() -> impl IntoView {
             id="arena-draft-stage"
             class="arena-draft-stage"
             class:hidden=hidden
+            class:is-package-popup=move || package_popup.get()
             aria-hidden=aria_hidden
             node_ref=stage_ref
         >
@@ -418,8 +603,10 @@ pub(super) fn stage_root() -> impl IntoView {
                 class="arena-draft-handle"
                 id="arena-draft-handle"
                 role="button"
+                tabindex="0"
                 data-i18n-aria="a11y.dragArenaScores"
                 aria-label=tr.t("a11y.dragArenaScores")
+                title=tr.t("a11y.dragArenaScores")
                 node_ref=handle_ref
             >
                 <svg class="ic xs" aria-hidden="true">
@@ -429,9 +616,13 @@ pub(super) fn stage_root() -> impl IntoView {
                     {tr.t("overlay.handleLabel.arena")}
                 </span>
             </div>
-            <div id="arena-draft-options" class="arena-draft-options">
-                {move || options_view(body.get())}
-            </div>
+            <div
+                id="arena-draft-options"
+                class="arena-draft-options"
+                on:pointerover=on_over
+                on:pointerout=on_out
+                node_ref=opts_ref
+            ></div>
         </div>
     }
 }
@@ -493,6 +684,9 @@ mod tests {
             )),
             stats: four_stats("1.20", ArenaStatTone::ImpactPos),
             package: package.map(str::to_owned),
+            low_data: None,
+            synergy_count: None,
+            hero_tip: None,
         }
     }
 
@@ -503,6 +697,12 @@ mod tests {
             ArenaStatTone::ImpactPos,
             ArenaStatTone::ImpactNeg,
             ArenaStatTone::ImpactMid,
+            ArenaStatTone::TierS,
+            ArenaStatTone::TierA,
+            ArenaStatTone::TierB,
+            ArenaStatTone::TierC,
+            ArenaStatTone::TierD,
+            ArenaStatTone::TierE,
         ] {
             let wire = serde_json::to_value(tone).expect("序列化");
             assert_eq!(wire.as_str(), Some(stat_tone_class(tone)));
@@ -564,6 +764,7 @@ mod tests {
                 [("names", UiText::raw("弱卡一 ×2 · 弱卡二"))],
             )),
             miss: None,
+            package_popup: None,
         };
         let StageBody::Offer {
             widgets,
@@ -713,7 +914,7 @@ mod tests {
         let mut silent = card("X", false, None);
         silent.tip = UiText::raw("");
         assert_eq!(
-            widget(tr, "zh-CN", &silent, false).tip,
+            widget(tr, "zh-CN", &silent, false, None).tip,
             None,
             "空提示摘除对应属性"
         );
@@ -847,5 +1048,38 @@ mod tests {
         assert_eq!(px(-216.0), "-216px");
         assert_eq!(px(12.5), "12.5px");
         assert_eq!(px(0.0), "0px");
+    }
+
+    #[test]
+    fn arena_stage_widgets_carry_card_name_from_offer_or_tip_fallback() {
+        let tr = tr_with(&[]);
+        let mut c1 = card("CS2_029", true, Some("54.2%"));
+        c1.tip = UiText::raw("Fireball Tip");
+        let mut c2 = card("CS2_032", false, Some("51.0%"));
+        c2.tip = UiText::raw("Flamestrike\nMore details");
+        let mut c3 = card("EX1_559", false, None);
+        c3.tip = UiText::raw("");
+        let vm = ArenaDraftStageVM {
+            kind: ArenaDraftStageKind::Offer,
+            cards: vec![c1, c2, c3],
+            ..ArenaDraftStageVM::default()
+        };
+        let offer = vec![crate::overlay::OvlOfferCard {
+            card_id: "CS2_029".to_owned(),
+            name: "火球术".to_owned(),
+            cost: 4,
+            rarity: None,
+            wr: None,
+            wr_tone: None,
+            recommended: None,
+            is_package_card: None,
+        }];
+        let StageBody::Offer { widgets, .. } = stage_body_with_offer(tr, "zh-CN", &vm, &offer)
+        else {
+            panic!("expected offer");
+        };
+        assert_eq!(widgets[0].name, "火球术");
+        assert_eq!(widgets[1].name, "Flamestrike");
+        assert_eq!(widgets[2].name, "");
     }
 }

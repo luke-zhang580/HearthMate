@@ -173,8 +173,6 @@ re!(
     RE_SESSION_DIR_START,
     r"Hearthstone_(20[0-9]{2})_([0-9]{2})_([0-9]{2})_([0-9]{2})_([0-9]{2})_([0-9]{2})"
 );
-// 英雄技能 id（`HERO_06bp` / `HERO_03bp2` 之类）：不是英雄也不是卡组牌。
-re!(RE_HERO_POWER_ID, r"(?i)^HERO_.*bp[0-9]*$");
 
 /// `path.basename(path.normalize(dir))`：末段目录名（同时吃 `/` 与 `\`）。
 fn basename(dir: &str) -> &str {
@@ -644,7 +642,7 @@ fn draft_run_key(line: &str) -> Option<String> {
 }
 
 fn is_hero_power_id(card_id: &str) -> bool {
-    RE_HERO_POWER_ID.is_match(card_id)
+    hm_contract::types::is_arena_hero_power_id(card_id)
 }
 
 #[cfg(test)]
@@ -728,9 +726,22 @@ mod tests {
         // 回显：同 key、2s 窗口内 → 吞掉
         let ev = p.handle_line("D 10:00:00.5 Client chooses: 火球术 (CS2_029)", false, now);
         assert!(ev.is_empty());
-        // 英雄技能忽略
-        let ev = p.handle_line("D 10:00:02.0 Client chooses: 技能 (HERO_06bp)", false, now);
-        assert!(ev.is_empty());
+        // 英雄技能忽略（含皮肤变体与经典基础技能，与 hm_contract::types::is_arena_hero_power_id 统一口径）
+        for hp_id in [
+            "HERO_06bp",
+            "HERO_08cshp_necro",
+            "HERO_01bkhp_gold",
+            "HERO_09ce_metahp2",
+            "CS2_034",
+            "CS2_034_H2",
+        ] {
+            let line = format!("D 10:00:02.0 Client chooses: 技能 ({hp_id})");
+            let ev = p.handle_line(&line, false, now);
+            assert!(
+                ev.is_empty(),
+                "hero power {hp_id} should be ignored as non-card pick: {ev:?}"
+            );
+        }
         let ev = p.handle_line(
             "D 10:00:03.0 DraftManager.OnHeroChosen - Hero Card = HERO_06",
             false,

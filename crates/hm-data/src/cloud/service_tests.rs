@@ -347,6 +347,53 @@ fn invalid_payload_is_not_written_to_disk() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn arena_legendary_reference_uses_only_fresh_same_mode_last_patch_offers() {
+    let dir = tmp_dir("arena-bucket-offers");
+    let mut svc = service(&dir, fixed(NOW));
+    svc.endpoints.arena_legendary_buckets_path =
+        "arena/stats/legendary-buckets/{mode}/{time}.gz.json?v=1".into();
+    let stub = StubHttpClient::new();
+    let raw = json!({"buckets":[{"legendaryCardId":"L","packageCardIds":["X","Y"],"playerClass":"MAGE","offered":40}]});
+    let rows = parse::parse_arena_legendary_buckets(&raw);
+    for (mode, id) in [("arena", "X"), ("arena-underground", "Y")] {
+        let url = svc.endpoint_url(
+            EndpointField::ArenaLegendaryBucketsPath,
+            &[("mode", mode), ("time", "last-patch")],
+        );
+        stub.route_json(url, &raw);
+        let draft = svc.endpoint_url(
+            EndpointField::ArenaDraftPath,
+            &[
+                ("mode", mode),
+                ("time", "last-patch"),
+                ("context", "global"),
+            ],
+        );
+        stub.route_json(
+            append_query_if_bare(&draft, "v=6"),
+            &json!({
+                "dataPoints":100000,"stats":[{"cardId":id,"statsByWins":{"0":{"offered":100000}}}]
+            }),
+        );
+    }
+    for (mode, id) in [("arena", "X"), ("underground", "Y")] {
+        assert_eq!(
+            svc.arena_legendary_buckets(&stub, mode),
+            Some(hm_core::tracker::ArenaBucketReference::new(
+                rows.clone(),
+                &[id.into()]
+            ))
+        );
+    }
+    advance(&mut svc, CLOUD_CACHE_TTL_MS as f64 + 1.0);
+    assert_eq!(
+        svc.arena_legendary_buckets(&StubHttpClient::new(), "arena"),
+        Some(hm_core::tracker::ArenaBucketReference::new(rows, &[]))
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// draft 的 `statsByWins` 漂移（没有解析器读的 "0" 档）时——旧校验放行：好缓存被覆盖、
 /// 端点记健康、选取率整列消失。现在拒收：旧缓存原样保留并回落、端点记降级（状态页报数据源异常）。
 #[test]
@@ -598,12 +645,19 @@ fn assemble_pools_fetch_cache_and_reject_noise() {
         keys[10]
     );
     assert_eq!(
-        &keys[12..],
+        &keys[12..16],
         &[
             "assemble-card-pools-constructed".to_string(),
             "assemble-card-pools-arena".to_string(),
             "assemble-card-pools-brawl".to_string(),
             "assemble-card-pools-all".to_string(),
+        ]
+    );
+    assert_eq!(
+        &keys[16..],
+        &[
+            "arena-legendary-buckets-arena-last-patch".to_string(),
+            "arena-legendary-buckets-arena-underground-last-patch".to_string(),
         ]
     );
 
@@ -1111,6 +1165,7 @@ fn complete_deck_mulligan_shows_verified_cold_archetype_observations() {
         arena: None,
         constructed_observations: Some(&result.mulligan_observations),
         miss_key: None,
+        data_source: hm_contract::types::MulliganDataSource::Both,
     };
     let overlay = mulligan_stage_vm(&input).unwrap();
     assert!(overlay.miss.is_none());

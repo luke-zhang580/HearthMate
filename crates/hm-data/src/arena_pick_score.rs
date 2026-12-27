@@ -65,7 +65,7 @@ pub struct ArenaStatBundle<'a, T> {
     pub by_class: Option<&'a IndexMap<String, std::sync::Arc<IndexMap<String, T>>>>,
 }
 
-/// [`pick_arena_stat_bundle`] 的结果。
+/// [`pick_arena_stat_bundle_with_power`] 的结果。
 #[derive(Debug)]
 pub struct ArenaStatPick<'a, T> {
     pub map: Option<&'a IndexMap<String, T>>,
@@ -74,11 +74,50 @@ pub struct ArenaStatPick<'a, T> {
     pub stats_context: Option<String>,
 }
 
-/// 职业分表优先（与 Firestone overlay 同源），缺表回退 global。
+/// 组合「职业-英雄技能」分表键（如 `mage-hero_08bp`），与 Firestone 地下/双职业分表同口径。
 #[must_use]
-pub fn pick_arena_stat_bundle<'a, T>(
+pub fn arena_hero_power_context(
+    hero_class: Option<&str>,
+    hero_power_card_id: Option<&str>,
+) -> Option<String> {
+    let cls = arena_class_context(hero_class)?;
+    let power = hero_power_card_id
+        .map(str::trim)
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 40
+                && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        })?
+        .to_ascii_lowercase();
+    Some(format!("{cls}-{power}"))
+}
+
+/// 职业分表优先（与 Firestone overlay 同源），缺表回退 global。
+#[cfg(test)]
+#[must_use]
+fn pick_arena_stat_bundle<'a, T>(
     run_mode: Option<ArenaStatsMode>,
     hero_class: Option<&str>,
+    normal: &'a ArenaStatBundle<'a, T>,
+    underground: &'a ArenaStatBundle<'a, T>,
+    fallback_when_unknown: bool,
+) -> ArenaStatPick<'a, T> {
+    pick_arena_stat_bundle_with_power(
+        run_mode,
+        hero_class,
+        &[],
+        normal,
+        underground,
+        fallback_when_unknown,
+    )
+}
+
+/// 按 `{class}-{heroPower}` → `{class}` → `global` 顺序选用竞技场卡表。
+#[must_use]
+pub fn pick_arena_stat_bundle_with_power<'a, T>(
+    run_mode: Option<ArenaStatsMode>,
+    hero_class: Option<&str>,
+    power_contexts: &[String],
     normal: &'a ArenaStatBundle<'a, T>,
     underground: &'a ArenaStatBundle<'a, T>,
     fallback_when_unknown: bool,
@@ -101,17 +140,24 @@ pub fn pick_arena_stat_bundle<'a, T>(
         Some(ArenaStatsMode::Normal) => Some(normal),
         None => None,
     };
-    if let Some(ctx) = arena_class_context(hero_class) {
-        if let Some(class_map) = bundle
-            .and_then(|b| b.by_class)
-            .and_then(|by_class| by_class.get(&ctx))
-            .filter(|m| !m.is_empty())
-        {
-            return ArenaStatPick {
-                map: Some(class_map),
-                stats_mode: mode,
-                stats_context: Some(ctx),
-            };
+    if let Some(by_class) = bundle.and_then(|b| b.by_class) {
+        for pctx in power_contexts {
+            if let Some(class_map) = by_class.get(pctx).filter(|m| !m.is_empty()) {
+                return ArenaStatPick {
+                    map: Some(class_map),
+                    stats_mode: mode,
+                    stats_context: Some(pctx.clone()),
+                };
+            }
+        }
+        if let Some(ctx) = arena_class_context(hero_class) {
+            if let Some(class_map) = by_class.get(&ctx).filter(|m| !m.is_empty()) {
+                return ArenaStatPick {
+                    map: Some(class_map),
+                    stats_mode: mode,
+                    stats_context: Some(ctx),
+                };
+            }
         }
     }
     ArenaStatPick {
@@ -333,6 +379,8 @@ pub struct ArenaOfferLookupCard {
     pub races: Vec<String>,
     /// 稀有度（卡库原值）：只透传到 [`ArenaOfferCard::rarity`] 给宝石着色，不参与打分
     pub rarity: Option<String>,
+    /// 是否携带 `CAN_NOT_BE_REDRAFTED`（tag 4620）不可重抽替换标记。
+    pub can_not_be_redrafted: bool,
 }
 
 fn cost_of(info: Option<&ArenaOfferLookupCard>) -> f64 {
@@ -847,40 +895,55 @@ fn redraft_order(a: &ArenaRedraftCardVM, b: &ArenaRedraftCardVM) -> std::cmp::Or
     }
 }
 
-/// 能不能标「可考虑替换」：要有评分、样本够（与三选一推荐同一个门槛）、不是「样本少」。
+/// 能不能标「可考虑替换」：要有评分、样本够（与三选一推荐同一个门槛）、不是「样本少」、且非不可重抽牌（tag 4620）。
 /// 缺样本不下伪分，也不拿它劝人砍牌。
 fn redraft_replace_eligible(row: &ArenaRedraftCardVM) -> bool {
-    row.score.is_some()
+    row.unredraftable != Some(true)
+        && row.score.is_some()
         && row.low_data != Some(true)
         && row.n.unwrap_or(0) as f64 >= ARENA_MIN_WR_SAMPLE
 }
 
 /// 地下竞技场输后重抽的整副排序。
 ///
-/// 每张牌按**空牌组**单独打分（与三选一 `rankScore` 同口径：有职业均值时 = 职业均值 + 入组影响，
-/// 即入组胜率；没有时 = 主胜率），同 id 合并计数，按分从低到高排；再从最低的往上，
-/// 给够格的牌（有评分、样本够、不是「样本少」）标「可考虑替换」，累计张数到 `replace_n` 为止
-/// （一张两份的牌可能只标其中一份）。
-///
-/// 纯函数：给定评分表即可复现。只按云端分排序——曲线、协同、重复这些牌组语境不进分数，
-/// 所以界面上只能是「建议」，由玩家结合牌组自己取舍。
+/// 每张牌在**真实其余套牌语境**下打分（传其余牌作 `picked_card_ids`，带曲线 / 重复 / 同族修正，
+/// 同时保留云端主胜率 / 入组影响与稀有度 / 色阶），跳过携带 `CAN_NOT_BE_REDRAFTED`（tag 4620）的牌，
+/// 按分从低到高给够格牌标「可考虑替换」，累计张数到 `replace_n` 为止。
 #[must_use]
 pub fn rank_arena_redraft(input: &ArenaRedraftInput<'_>) -> Vec<ArenaRedraftCardVM> {
+    let mut all_ids: Vec<String> = Vec::with_capacity(input.deck_card_ids.len());
     let mut counts: IndexMap<String, i64> = IndexMap::new();
     for id in input.deck_card_ids {
         let id = id.trim();
         if id.is_empty() {
             continue;
         }
+        all_ids.push(id.to_string());
         *counts.entry(id.to_string()).or_insert(0) += 1;
     }
     let mut rows: Vec<ArenaRedraftCardVM> = counts
         .into_iter()
         .map(|(card_id, count)| {
             let ids = [card_id.clone()];
+            // 传入真实套牌其余牌（移除自身一份）以评估保留本牌时的曲线 / 重复 / 协同语境
+            let mut removed_one = false;
+            let others: Vec<String> = all_ids
+                .iter()
+                .filter(|id| {
+                    if !removed_one && *id == &card_id {
+                        removed_one = true;
+                        false
+                    } else {
+                        true
+                    }
+                })
+                .cloned()
+                .collect();
+            let lookup_info = (input.lookup)(&card_id);
+            let unredraftable = lookup_info.as_ref().is_some_and(|i| i.can_not_be_redrafted);
             let card = score_arena_offer(&ScoreArenaOfferInput {
                 card_ids: &ids,
-                picked_card_ids: &[],
+                picked_card_ids: &others,
                 stats: input.stats,
                 global_stats: input.global_stats,
                 class_winrate: input.class_winrate,
@@ -890,6 +953,23 @@ pub fn rank_arena_redraft(input: &ArenaRedraftInput<'_>) -> Vec<ArenaRedraftCard
             .into_iter()
             .next()
             .unwrap_or_default();
+            let base_score = card
+                .deck_impact
+                .and_then(|imp| {
+                    input
+                        .class_winrate
+                        .filter(|w| w.is_finite())
+                        .map(|cw| cw + imp)
+                })
+                .or(card.wr);
+            let score = base_score.map(|base| {
+                let adj = if lookup_info.is_some() {
+                    card.deck_adj.unwrap_or(0.0)
+                } else {
+                    0.0
+                };
+                round1(base + adj)
+            });
             ArenaRedraftCardVM {
                 name: if card.name.is_empty() {
                     card_id.clone()
@@ -898,13 +978,16 @@ pub fn rank_arena_redraft(input: &ArenaRedraftInput<'_>) -> Vec<ArenaRedraftCard
                 },
                 cost: card.cost,
                 count,
-                score: offer_card_score(&card),
+                score,
                 wr: card.wr,
                 wr_kind: card.wr_kind,
                 n: card.n,
                 deck_impact: card.deck_impact,
                 low_data: card.low_data,
                 replace_count: None,
+                rarity: card.rarity,
+                wr_tone: card.wr_tone,
+                unredraftable: unredraftable.then_some(true),
                 card_id,
             }
         })
@@ -945,7 +1028,7 @@ fn arena_id_shape(id: &str) -> bool {
 
 pub(crate) use hm_contract::types::is_arena_hero_power_id;
 
-/// Three arena hero portraits, including alternate skins. Basic hero powers share the HERO_ prefix.
+/// 三位竞技场英雄头像（含异画皮肤）；基础英雄技能共用 `HERO_` 前缀。
 #[must_use]
 pub fn is_arena_hero_choice(ids: &[String]) -> bool {
     ids.len() == 3
@@ -1975,5 +2058,94 @@ mod tests {
             .iter()
             .all(|r| r.replace_count.is_none()));
         assert!(redraft(&stats, &[], None, 5).is_empty());
+    }
+
+    #[test]
+    fn r7_04_redraft_propagates_rarity_tone_real_deck_context_and_skips_unredraftable() {
+        let stats = stats_of(&[
+            ("LOCKED_LOW", stat(41.0, 5000.0)),
+            ("REPLACE_ME", stat(44.5, 5000.0)),
+            ("KEEP_SYNERGY", stat(44.5, 5000.0)),
+            ("TRIBE_MATE_1", stat(54.0, 5000.0)),
+            ("TRIBE_MATE_2", stat(55.0, 5000.0)),
+        ]);
+        let lookup = |id: &str| {
+            Some(match id {
+                "LOCKED_LOW" => ArenaOfferLookupCard {
+                    name: Some("不可重抽传说".into()),
+                    cost: Some(5.0),
+                    card_type: Some("MINION".into()),
+                    rarity: Some("LEGENDARY".into()),
+                    can_not_be_redrafted: true,
+                    ..Default::default()
+                },
+                "REPLACE_ME" => ArenaOfferLookupCard {
+                    name: Some("普通弱牌".into()),
+                    cost: Some(3.0),
+                    card_type: Some("MINION".into()),
+                    rarity: Some("COMMON".into()),
+                    ..Default::default()
+                },
+                "KEEP_SYNERGY" => ArenaOfferLookupCard {
+                    name: Some("同族协同牌".into()),
+                    cost: Some(3.0),
+                    card_type: Some("MINION".into()),
+                    races: vec!["MECH".into()],
+                    rarity: Some("RARE".into()),
+                    ..Default::default()
+                },
+                "TRIBE_MATE_1" | "TRIBE_MATE_2" => ArenaOfferLookupCard {
+                    name: Some(id.into()),
+                    cost: Some(2.0),
+                    card_type: Some("MINION".into()),
+                    races: vec!["MECH".into()],
+                    rarity: Some("RARE".into()),
+                    ..Default::default()
+                },
+                _ => return None,
+            })
+        };
+        let deck: Vec<String> = [
+            "LOCKED_LOW",
+            "REPLACE_ME",
+            "KEEP_SYNERGY",
+            "TRIBE_MATE_1",
+            "TRIBE_MATE_2",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        let rows = rank_arena_redraft(&ArenaRedraftInput {
+            deck_card_ids: &deck,
+            stats: &stats,
+            global_stats: None,
+            class_winrate: Some(50.0),
+            lookup: &lookup,
+            replace_n: 1,
+        });
+        let locked = rows
+            .iter()
+            .find(|r| r.card_id == "LOCKED_LOW")
+            .expect("LOCKED_LOW");
+        assert_eq!(locked.unredraftable, Some(true));
+        assert_eq!(locked.rarity.as_deref(), Some("LEGENDARY"));
+        assert!(locked.wr_tone.is_some());
+        assert_eq!(
+            locked.replace_count, None,
+            "携带 CAN_NOT_BE_REDRAFTED (tag 4620) 的牌分再低也不得标为替换"
+        );
+        let replaced = rows
+            .iter()
+            .find(|r| r.card_id == "REPLACE_ME")
+            .expect("REPLACE_ME");
+        assert_eq!(replaced.replace_count, Some(1), "顺延到下一张可重抽低分牌");
+        let syn = rows
+            .iter()
+            .find(|r| r.card_id == "KEEP_SYNERGY")
+            .expect("KEEP_SYNERGY");
+        assert!(
+            syn.score.unwrap() > replaced.score.unwrap(),
+            "带真实牌组同族协同的牌评分应高于无协同牌"
+        );
     }
 }

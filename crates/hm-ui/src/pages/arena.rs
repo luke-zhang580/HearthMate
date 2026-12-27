@@ -630,12 +630,6 @@ fn offer_kv(tr: Tr, p: &ArenaOfferCard, wr_label: String) -> Vec<(String, String
             ));
         }
     }
-    if let Some(guide) = &p.class_guide {
-        kv.push((
-            tr.get("arena.classGuide"),
-            crate::ui_text::render(tr, guide, ""),
-        ));
-    }
     kv
 }
 

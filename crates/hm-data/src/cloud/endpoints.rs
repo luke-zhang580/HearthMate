@@ -27,13 +27,8 @@ pub struct CloudEndpointsConfig {
     pub arena_discover_path: String,
     /// 战棋饰品统计。覆盖文件里没有这个键（老用户）→ 用内置。
     pub bg_trinket_stats_path: String,
-    /// 竞技场职业选英雄攻略绝对 URL；覆盖文件里缺省 → 用内置。
-    #[serde(default = "default_arena_hero_guides_url")]
-    pub arena_hero_guides_url: String,
-}
-
-fn default_arena_hero_guides_url() -> String {
-    super::arena_guides::URL.into()
+    /// 竞技场传说组统计（区分 `arena` / `arena-underground`）。
+    pub arena_legendary_buckets_path: String,
 }
 
 /// 用户覆盖文件名（`userData` 下）。
@@ -62,7 +57,9 @@ pub fn default_cloud_endpoints() -> CloudEndpointsConfig {
         arena_discover_path: "arena/stats/discover/latest.gz.json".into(),
         // Firestone 客户端 `BGS_TRINKETS_URL` 同一路径（mmr 分层在载荷里，URL 只带时间窗）
         bg_trinket_stats_path: "bgs/trinket-stats/{time}/overview-from-hourly.gz.json".into(),
-        arena_hero_guides_url: default_arena_hero_guides_url(),
+        // Firestone `ArenaRefService` `LEGENDARY_BUCKETS_URL`
+        arena_legendary_buckets_path: "arena/stats/legendary-buckets/{mode}/last-patch.gz.json?v=1"
+            .into(),
     }
 }
 
@@ -79,6 +76,8 @@ pub enum EndpointField {
     ArenaDiscoverPath,
     /// 战棋饰品统计（后加的键，老覆盖文件里可以没有）。
     BgTrinketStatsPath,
+    /// 竞技场传说组统计（后加的键，老覆盖文件里可以没有）。
+    ArenaLegendaryBucketsPath,
 }
 
 impl EndpointField {
@@ -95,6 +94,7 @@ impl EndpointField {
             Self::ConstructedArchetypePath => "constructedArchetypePath",
             Self::ArenaDiscoverPath => "arenaDiscoverPath",
             Self::BgTrinketStatsPath => "bgTrinketStatsPath",
+            Self::ArenaLegendaryBucketsPath => "arenaLegendaryBucketsPath",
         }
     }
 
@@ -110,12 +110,13 @@ impl EndpointField {
             Self::ConstructedOverviewPath => &["{format}", "{rank}", "{time}"],
             Self::ConstructedArchetypePath => &["{format}", "{rank}", "{time}", "{id}"],
             Self::BgTrinketStatsPath => &["{time}"],
+            Self::ArenaLegendaryBucketsPath => &["{mode}"],
         }
     }
 }
 
-/// 路径字段（不含 `base`）；后加的饰品统计排在末尾。
-pub const ENDPOINT_PATH_FIELDS: [EndpointField; 8] = [
+/// 路径字段（不含 `base`）；后加字段排在末尾。
+pub const ENDPOINT_PATH_FIELDS: [EndpointField; 9] = [
     EndpointField::BgHeroOverviewPath,
     EndpointField::ArenaCardsPath,
     EndpointField::ArenaDraftPath,
@@ -124,6 +125,7 @@ pub const ENDPOINT_PATH_FIELDS: [EndpointField; 8] = [
     EndpointField::ConstructedArchetypePath,
     EndpointField::ArenaDiscoverPath,
     EndpointField::BgTrinketStatsPath,
+    EndpointField::ArenaLegendaryBucketsPath,
 ];
 
 impl CloudEndpointsConfig {
@@ -140,6 +142,7 @@ impl CloudEndpointsConfig {
             EndpointField::ConstructedArchetypePath => &self.constructed_archetype_path,
             EndpointField::ArenaDiscoverPath => &self.arena_discover_path,
             EndpointField::BgTrinketStatsPath => &self.bg_trinket_stats_path,
+            EndpointField::ArenaLegendaryBucketsPath => &self.arena_legendary_buckets_path,
         }
     }
 
@@ -154,6 +157,7 @@ impl CloudEndpointsConfig {
             EndpointField::ConstructedArchetypePath => self.constructed_archetype_path = value,
             EndpointField::ArenaDiscoverPath => self.arena_discover_path = value,
             EndpointField::BgTrinketStatsPath => self.bg_trinket_stats_path = value,
+            EndpointField::ArenaLegendaryBucketsPath => self.arena_legendary_buckets_path = value,
         }
     }
 }
@@ -187,21 +191,6 @@ pub fn is_valid_endpoint_path(v: &str, placeholders: &[&str]) -> bool {
         return false;
     }
     placeholders.iter().all(|p| v.contains(p))
-}
-
-/// `arenaHeroGuidesUrl` 必须 https、无空白 / 控制符且不超长（允许 `?v=2` 之类的查询串）。
-#[must_use]
-pub fn is_valid_endpoint_url(v: &str) -> bool {
-    if v.is_empty() || v.len() > 2048 {
-        return false;
-    }
-    if v.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return false;
-    }
-    let Some(rest) = v.strip_prefix("https://") else {
-        return false;
-    };
-    !rest.is_empty() && !rest.starts_with('/') && !rest.starts_with('?') && !rest.starts_with('#')
 }
 
 /// [`load_cloud_endpoints_config`] 的结果。
@@ -253,15 +242,6 @@ pub fn load_cloud_endpoints_config(
             _ => rejected.push(field.key()),
         }
     }
-    if let Some(guides_url) = o.get("arenaHeroGuidesUrl") {
-        match guides_url.as_str() {
-            Some(s) if is_valid_endpoint_url(s) => {
-                config.arena_hero_guides_url = s.to_string();
-                overridden.push("arenaHeroGuidesUrl");
-            }
-            _ => rejected.push("arenaHeroGuidesUrl"),
-        }
-    }
     CloudEndpointsLoadResult {
         config,
         overridden,
@@ -299,8 +279,9 @@ pub fn append_query_if_bare(url: &str, query: &str) -> String {
 
 const FIRESTONE_API_PREFIX: &str = "https://static.zerotoheroes.com/api/";
 
-const FIRESTONE_PLACEHOLDERS: [(&str, &str); 8] = [
+const FIRESTONE_PLACEHOLDERS: [(&str, &str); 9] = [
     ("%modeFilter%", "{mode}"),
+    ("%mode%", "{mode}"),
     ("%timePeriod%", "{time}"),
     ("%timeSuffix%", "{time}"),
     ("%context%", "{context}"),
@@ -344,7 +325,7 @@ pub fn cloud_endpoints_from_firestone_pack(
     let Some(endpoints) = pack.and_then(|p| p.endpoints.as_ref()) else {
         return (applied, None);
     };
-    let fields: [(Option<&String>, EndpointField); 5] = [
+    let fields: [(Option<&String>, EndpointField); 6] = [
         (
             endpoints.arena_cards.as_ref(),
             EndpointField::ArenaCardsPath,
@@ -356,6 +337,10 @@ pub fn cloud_endpoints_from_firestone_pack(
         (
             endpoints.arena_classes.as_ref(),
             EndpointField::ArenaClassesPath,
+        ),
+        (
+            endpoints.arena_legendary_buckets.as_ref(),
+            EndpointField::ArenaLegendaryBucketsPath,
         ),
         (
             endpoints.discovery_pool.as_ref(),
@@ -563,17 +548,25 @@ mod tests {
             arena_cards: Some(
                 "https://static.zerotoheroes.com/api/arena/v2/cards/%modeFilter%/%timePeriod%/%context%.gz.json".into(),
             ),
+            arena_legendary_buckets: Some(
+                "https://static.zerotoheroes.com/api/arena/stats/legendary-buckets/%mode%/last-patch.gz.json?v=1".into(),
+            ),
             bg_hero: Some("https://github.com/not-a-cdn".into()),
             ..FirestonePackEndpoints::default()
         });
         let (applied, base) = cloud_endpoints_from_firestone_pack(Some(&pack));
-        assert_eq!(applied.len(), 1);
+        assert_eq!(applied.len(), 2);
         assert_eq!(applied[0].0, EndpointField::ArenaCardsPath);
+        assert_eq!(applied[1].0, EndpointField::ArenaLegendaryBucketsPath);
         assert_eq!(base.as_deref(), Some("https://static.zerotoheroes.com/api"));
         let merged = merge_cloud_endpoints(&default_cloud_endpoints(), &applied, base.as_deref());
         assert_eq!(
             merged.arena_cards_path,
             "arena/v2/cards/{mode}/{time}/{context}.gz.json"
+        );
+        assert_eq!(
+            merged.arena_legendary_buckets_path,
+            "arena/stats/legendary-buckets/{mode}/last-patch.gz.json?v=1"
         );
         // 无解包 → 无覆盖
         let (none, no_base) = cloud_endpoints_from_firestone_pack(None);

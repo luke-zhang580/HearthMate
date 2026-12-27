@@ -47,6 +47,9 @@ struct_readers! {
         opt deck_impact,
         opt low_data,
         opt replace_count,
+        opt rarity,
+        opt wr_tone: enums::wr_tone,
+        opt unredraftable,
     }
 
 }

@@ -78,8 +78,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use hm_contract::bg::BgPoolVM;
 use hm_contract::ipc::IpcErrorCode;
 use hm_contract::types::{
-    AppSettings, AppState, ArenaMode, CardLiteVM, CardsDbStatus, CardsDbVM, CatchupVM,
-    MatchRecord, MemReaderVM, RankDetail, RankMedal,
+    AppSettings, AppState, ArenaMode, CardLiteVM, CardsDbStatus, CardsDbVM, CatchupVM, MatchRecord,
+    MemReaderVM, RankDetail, RankMedal,
 };
 use hm_core::bg::BgOps;
 use hm_core::log::arena::{ArenaEvent, ArenaLogParser, SessionAnchor};
@@ -1292,6 +1292,12 @@ impl Engine {
         ))
     }
 
+    /// 我方当前英雄技能卡号（竞技场局内预取 / 命中 `{class}-{heroPower}` 分表用）。
+    #[must_use]
+    pub(crate) fn my_hero_power_card_id(&self) -> Option<String> {
+        self.tracker.my_hero_power_card_id()
+    }
+
     /// 一拍的全部产出，由 actor 一次取齐并投递到持久化队列。
     #[must_use]
     pub fn drain(&mut self) -> EngineDrain {
@@ -1547,7 +1553,10 @@ impl Engine {
             deck: self.tracker.deck_vm(),
             // 叠加点：`opp.history`（重逢战绩）同上
             opp: self.tracker.opp_vm(),
-            secrets: self.tracker.secrets_vm(),
+            secrets: self
+                .tracker
+                .secrets_vm_focused(self.focused_opp_secret_eid())
+                .0,
             grave: self.tracker.grave_vm(),
             board: self.tracker.board_vm(),
             counters: self.tracker.counters_vm(),
@@ -1627,6 +1636,30 @@ impl Engine {
     #[must_use]
     pub fn local_player_name(&self) -> Option<String> {
         self.tracker.local_player_name().map(str::to_owned)
+    }
+
+    /// 内存读卡正在悬停的敌方奥秘实体 ID（含未揭示与已知奥秘球；`secrets_vm_focused` 内部校验 `active_secrets` 归属）。
+    #[must_use]
+    pub fn focused_opp_secret_eid(&self) -> Option<i64> {
+        self.mem_reader()
+            .and_then(|m| m.hover_context.as_ref())
+            .filter(|ctx| ctx.side == hm_contract::types::MatchSide::Opp)
+            .and_then(|ctx| ctx.entity_id)
+    }
+
+    /// 当前悬停命中的敌方活跃奥秘球槽位 `(1-based 序号, 在场奥秘总数)`。
+    #[must_use]
+    pub fn focused_secret_slot(&self) -> Option<(usize, usize)> {
+        self.tracker
+            .secrets_vm_focused(self.focused_opp_secret_eid())
+            .1
+    }
+
+    /// 按当前悬停聚焦的敌方奥秘球计算候选元数据（未聚焦时为全部活跃槽位汇总）。
+    #[must_use]
+    pub fn focused_secret_cand_meta(&self) -> Vec<hm_contract::opp_panel::SecretCandMetaVM> {
+        self.tracker
+            .secret_cand_meta_focused(self.focused_opp_secret_eid())
     }
 
     /// 当前场景（`LoadingScreen` 的 `scene`）。

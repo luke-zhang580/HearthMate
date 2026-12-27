@@ -73,7 +73,6 @@ pub enum CloudEndpointKind {
     BgTrinket,
     ArenaCards,
     ArenaDraft,
-    ArenaHeroGuides,
     /// `patches.json` 配置端点：既不是卡表也不是榜单，单列一类。
     ArenaMetaPatch,
     ConstructedOverview,
@@ -132,6 +131,8 @@ pub struct ConstructedStatsOutcome {
     pub stats: Option<IndexMap<String, ConstructedCardCloudStat>>,
     pub mulligan_observations:
         IndexMap<String, hm_core::overlay_stage::ConstructedMulliganStageStat>,
+    /// 本轮命中的单一原型原始 JSON，供留牌舞台即时切换先后手/对手切片而无需重新拉网。
+    pub detail_raw: Option<std::sync::Arc<Value>>,
     /// 本轮命中的是单一原型还是跨原型聚合。
     pub selection: Option<ConstructedSelection>,
     /// 本轮构筑数据对应的本地抓取 / 缓存时间。
@@ -390,6 +391,8 @@ impl CloudStatsService {
             "assemble-card-pools-arena".into(),
             "assemble-card-pools-brawl".into(),
             "assemble-card-pools-all".into(),
+            "arena-legendary-buckets-arena-last-patch".into(),
+            "arena-legendary-buckets-arena-underground-last-patch".into(),
         ]
     }
 
@@ -854,32 +857,6 @@ impl CloudStatsService {
         (!map.is_empty()).then_some(map)
     }
 
-    pub(super) fn arena_hero_guides(
-        &mut self,
-        http: &dyn HttpClient,
-    ) -> Option<(super::arena_guides::ArenaHeroGuides, Option<i64>)> {
-        use super::arena_guides;
-        if !self.enabled {
-            return None;
-        }
-        let loaded = self.load_raw_result(
-            http,
-            "arena-hero-strategies",
-            &self.endpoints.arena_hero_guides_url.clone(),
-            arena_guides::valid,
-            CloudEndpointKind::ArenaHeroGuides,
-        )?;
-        let patch_config =
-            self.load_meta_patch(http, |v| slices::parse_arena_meta_patch(v).is_some());
-        let valid_until = loaded
-            .fresh
-            .then(|| loaded.fetched_at as i64 + parse::CLOUD_CACHE_TTL_MS);
-        Some((
-            arena_guides::parse(&loaded.data, patch_config.as_ref()),
-            valid_until,
-        ))
-    }
-
     /// Firestone 竞技场发现样本及其统计补丁号。
     pub fn arena_discover_pool(&mut self, http: &dyn HttpClient) -> Option<ArenaDiscoverSamples> {
         if !self.enabled {
@@ -901,6 +878,63 @@ impl CloudStatsService {
                 .and_then(Value::as_i64)
                 .filter(|patch| *patch > 0),
         })
+    }
+
+    /// Firestone 竞技场 / 地下竞技场传说卡牌包统计（固定拉取 `last-patch`，区分 `arena` / `arena-underground`）。
+    pub(super) fn arena_legendary_buckets(
+        &mut self,
+        http: &dyn HttpClient,
+        mode: &str,
+    ) -> Option<hm_core::tracker::ArenaBucketReference> {
+        if !self.enabled {
+            return None;
+        }
+        let mode_filter = if mode == "underground" || mode == "arena-underground" {
+            "arena-underground"
+        } else {
+            "arena"
+        };
+        let url = self.endpoint_url(
+            EndpointField::ArenaLegendaryBucketsPath,
+            // 部分 20.x 解包缓存来自统计页，路径里还带有 {time}。
+            &[("mode", mode_filter), ("time", "last-patch")],
+        );
+        let name = format!("arena-legendary-buckets-{mode_filter}-last-patch");
+        let result = self.load_raw_result(
+            http,
+            &name,
+            &url,
+            parse::is_valid_arena_legendary_buckets_payload,
+            CloudEndpointKind::ArenaCards,
+        )?;
+        let buckets = parse::parse_arena_legendary_buckets(&result.data);
+        // 与全局选牌统计共享缓存。只用同模式、同 last-patch 切片的新鲜样本作排除证据。
+        let standalone = if result.fresh {
+            let vars = [
+                ("mode", mode_filter),
+                ("time", "last-patch"),
+                ("context", "global"),
+            ];
+            let draft_url = append_query_if_bare(
+                &self.endpoint_url(EndpointField::ArenaDraftPath, &vars),
+                "v=6",
+            );
+            self.load_raw_result(
+                http,
+                &format!("arena-draft-{mode_filter}-last-patch-global"),
+                &draft_url,
+                parse::is_valid_arena_draft_payload,
+                CloudEndpointKind::ArenaDraft,
+            )
+            .filter(|draft| draft.fresh)
+            .and_then(|draft| parse::arena_standalone_offers(&draft.data))
+        } else {
+            None
+        };
+        Some(hm_core::tracker::ArenaBucketReference::new(
+            buckets,
+            standalone.as_deref().unwrap_or_default(),
+        ))
     }
 
     /// Firestone 拼装观测统计原文件。`mode` 为 `constructed` / `arena` / `brawl` / `all`。
@@ -1385,6 +1419,7 @@ fn constructed_archetype_outcome(
             &picked,
             !applied.is_empty(),
         ),
+        detail_raw: Some(std::sync::Arc::new(selected.raw.clone())),
         selection: Some(ConstructedSelection::Archetype {
             archetype_id: selected.id,
             archetype_name: selected.name.clone(),
@@ -1400,8 +1435,29 @@ fn constructed_archetype_outcome(
     })
 }
 
+/// 基于已缓存的原型原始 JSON 即时按任意先后手 / 对手切片生成留牌观测表（零网络开销）。
+#[must_use]
+pub fn constructed_mulligan_observations_for_raw(
+    raw: &Value,
+    slice: &ConstructedMulliganSlice,
+) -> IndexMap<String, hm_core::overlay_stage::ConstructedMulliganStageStat> {
+    let base_rows = parse::as_constructed_card_rows(raw.get("cardsData")).unwrap_or_default();
+    let picked = parse::pick_constructed_slice_rows(raw, Some(slice));
+    let sliced = !picked.applied.is_empty();
+    build_constructed_mulligan_observations(raw, &base_rows, &picked, sliced)
+}
+
 fn constructed_mulligan_observations(
     detail: &ConstructedArchetypeDetail,
+    picked: &parse::PickedSliceRows,
+    sliced: bool,
+) -> IndexMap<String, hm_core::overlay_stage::ConstructedMulliganStageStat> {
+    build_constructed_mulligan_observations(&detail.raw, &detail.rows, picked, sliced)
+}
+
+fn build_constructed_mulligan_observations(
+    raw: &Value,
+    base_rows: &[ConstructedCardDataRow],
     picked: &parse::PickedSliceRows,
     sliced: bool,
 ) -> IndexMap<String, hm_core::overlay_stage::ConstructedMulliganStageStat> {
@@ -1428,19 +1484,10 @@ fn constructed_mulligan_observations(
             })
     };
     if !sliced {
-        return build_rows(
-            &detail.rows,
-            parse::constructed_mulligan_baseline(&detail.raw),
-            false,
-        )
-        .collect();
+        return build_rows(base_rows, parse::constructed_mulligan_baseline(raw), false).collect();
     }
-    let mut observations: IndexMap<_, _> = build_rows(
-        &detail.rows,
-        parse::constructed_mulligan_baseline(&detail.raw),
-        false,
-    )
-    .collect();
+    let mut observations: IndexMap<_, _> =
+        build_rows(base_rows, parse::constructed_mulligan_baseline(raw), false).collect();
     for (id, scoped) in build_rows(&picked.rows, picked.baseline, true) {
         let base = observations.entry(id).or_insert_with(|| scoped.clone());
         let scoped_entry = &scoped.entry;

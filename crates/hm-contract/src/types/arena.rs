@@ -36,8 +36,6 @@ contract! {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub class_tier: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        pub class_guide: Option<UiText>,
-        #[serde(skip_serializing_if = "Option::is_none")]
         pub wr_kind: Option<ArenaWrKind>,
         /// `wr` 的色阶；`wr` 缺省时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -192,15 +190,46 @@ pub enum ArenaChoiceKind {
     HeroPower,
 }
 
-/// 竞技场基础英雄技能 ID（`HERO_*bp[0-9]*`，如 `HERO_01bp`、`HERO_08bp`、`HERO_11cbp`），
-/// 排除含字母后缀的衍生物 / 附魔（如 `HERO_10bpe`、`HERO_11bpt`）。
+/// 竞技场基础 / 异画 / 经典英雄技能 ID 判定（与普通卡和英雄牌互斥）：
+/// - `^HERO_.*(?:bp|hp)[0-9]*(?:_[A-Za-z0-9]+)?$`（兼容 `_gold` / `_Copy` / `_bigglesworth` / `_necro` 等任意单段变体后缀，排除 `bpe`/`bpt`/`hpe`/`hpt` 附魔与衍生物）
+/// - 经典基础英雄技能及其英雄皮肤变体：`CS2_017`、`CS2_034`、`CS2_049`、`CS2_056`、`CS2_083b`、`CS2_101`、`CS2_102`、
+///   `CS2_*_H*`（含 `_HS*` / `_H*_AT_132`）、`CS1h_001*`、`DS1h_292*`。
 #[must_use]
 pub fn is_arena_hero_power_id(id: &str) -> bool {
-    let upper = id.to_ascii_uppercase();
-    upper.starts_with("HERO_")
-        && upper
-            .rsplit_once("BP")
-            .is_some_and(|(_, suffix)| suffix.bytes().all(|b| b.is_ascii_digit()))
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let upper = trimmed.to_ascii_uppercase();
+    const CLASSIC_BASE: &[&str] = &[
+        "CS2_017", "CS2_034", "CS2_049", "CS2_056", "CS2_083B", "CS2_101", "CS2_102", "CS1H_001",
+        "DS1H_292",
+    ];
+    for base in CLASSIC_BASE {
+        if upper == *base {
+            return true;
+        }
+        if let Some(rest) = upper.strip_prefix(base) {
+            if rest.starts_with("_H") {
+                return true;
+            }
+        }
+    }
+    let Some(rest) = upper.strip_prefix("HERO_") else {
+        return false;
+    };
+    let Some(idx) = rest.rfind("BP").into_iter().chain(rest.rfind("HP")).max() else {
+        return false;
+    };
+    let tail = &rest[idx + 2..];
+    match tail.split_once('_') {
+        None => tail.bytes().all(|b| b.is_ascii_digit()),
+        Some((digits, variant)) => {
+            digits.bytes().all(|b| b.is_ascii_digit())
+                && !variant.is_empty()
+                && variant.bytes().all(|b| b.is_ascii_alphanumeric())
+        }
+    }
 }
 
 impl ArenaOfferVM {
@@ -209,9 +238,10 @@ impl ArenaOfferVM {
         if self.hero_power_choice == Some(true)
             || (self.hero_power_choice.is_none()
                 && self.cards.len() == 3
-                && self.cards.iter().all(|c| {
-                    is_arena_hero_power_id(&c.card_id) && c.is_package_card != Some(true)
-                }))
+                && self
+                    .cards
+                    .iter()
+                    .all(|c| is_arena_hero_power_id(&c.card_id) && c.is_package_card != Some(true)))
         {
             ArenaChoiceKind::HeroPower
         } else if self.cards.len() == 3
@@ -256,6 +286,15 @@ contract! {
         /// 只是按分数给的建议：样本不足或无数据的牌一律不标
         #[serde(skip_serializing_if = "Option::is_none")]
         pub replace_count: Option<i64>,
+        /// 稀有度（供重抽列表宝石着色）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub rarity: Option<String>,
+        /// 胜率 / 评分色阶（供重抽列表评分着色）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub wr_tone: Option<WrTone>,
+        /// 携带 `CAN_NOT_BE_REDRAFTED`（tag 4620）不可被重抽替换的卡牌。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub unredraftable: Option<bool>,
     }
 }
 
@@ -404,10 +443,49 @@ mod tests {
 
     #[test]
     fn choice_kind_distinguishes_hero_powers_from_heroes_without_explicit_flag() {
-        for id in ["HERO_01bp", "HERO_08bp", "HERO_11cbp", "HERO_01aabp2"] {
+        for id in [
+            "HERO_01bp",
+            "HERO_08bp",
+            "HERO_11cbp",
+            "HERO_01aabp2",
+            "HERO_01bkhp_gold",
+            "HERO_02ajbp_Copy",
+            "HERO_08cshp_bigglesworth",
+            "HERO_08cshp_necro",
+            "HERO_11behp_necro",
+            "HERO_02cd_metahp",
+            "HERO_09ce_metahp2",
+            "CS2_017",
+            "CS2_034",
+            "CS2_049",
+            "CS2_056",
+            "CS2_083b",
+            "CS2_101",
+            "CS2_102",
+            "CS2_034_H2",
+            "CS2_017_HS1",
+            "CS2_102_H1_AT_132",
+            "CS1h_001",
+            "CS1h_001_H1",
+            "DS1h_292",
+            "DS1h_292_H3_AT_132",
+        ] {
             assert!(is_arena_hero_power_id(id), "{id} should be hero power");
         }
-        for id in ["HERO_01", "HERO_08a", "HERO_10bpe", "HERO_11bpt", "CS2_029"] {
+        for id in [
+            "HERO_01",
+            "HERO_08a",
+            "HERO_07aq_ZailStarfallen_h",
+            "HERO_10bpe",
+            "HERO_11bpt",
+            "HERO_07amhpe",
+            "HERO_07amhpt",
+            "HERO_08bpt_gold",
+            "HERO_08bp_a_b",
+            "CS2_017o",
+            "CS2_101t",
+            "CS2_029",
+        ] {
             assert!(!is_arena_hero_power_id(id), "{id} should not be hero power");
         }
         let offer = |ids: [&str; 3], flag: Option<bool>| ArenaOfferVM {
@@ -423,6 +501,15 @@ mod tests {
         };
         assert_eq!(
             offer(["HERO_01bp", "HERO_08bp", "HERO_11cbp"], None).choice_kind(),
+            ArenaChoiceKind::HeroPower
+        );
+        // 双职业混杂皮肤（经典皮肤 + 异画 gold/bigglesworth）在 arena.json 重载缺失 hero_power_choice 时仍准确归类为技能三选一
+        assert_eq!(
+            offer(
+                ["CS2_034_H2", "HERO_08cshp_bigglesworth", "HERO_01bkhp_gold"],
+                None
+            )
+            .choice_kind(),
             ArenaChoiceKind::HeroPower
         );
         assert_eq!(

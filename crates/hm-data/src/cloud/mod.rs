@@ -1,6 +1,5 @@
 //! Firestone 公开统计抓取与解析（12 h 信封缓存、端点覆盖文件）。
 
-pub mod arena_guides;
 pub mod bg_trinkets;
 pub mod endpoints;
 pub mod leaderboard;

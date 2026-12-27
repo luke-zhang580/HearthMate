@@ -429,7 +429,9 @@ fn draft_effect(rules: Option<&RuleSet>, source: &str, target: &CardData) -> boo
     match effect {
         E::Spell => spell,
         E::TribalMinion => minion && target.races.as_ref().is_some_and(|races| !races.is_empty()),
-        E::SchooledSpell => spell && school.is_some_and(|school| school != "NONE" && !school.is_empty()),
+        E::SchooledSpell => {
+            spell && school.is_some_and(|school| school != "NONE" && !school.is_empty())
+        }
         E::DeathrattleMinion => minion && target.has_mechanic("DEATHRATTLE"),
         E::ShadowSpell => spell && school == Some("SHADOW"),
         E::HolySpell => spell && school == Some("HOLY"),

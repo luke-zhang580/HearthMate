@@ -116,8 +116,21 @@ pub struct PersonalMulliganScope {
     pub coin: Option<bool>,
 }
 
+#[derive(Debug, Default)]
+struct PersonalScopeBucket {
+    cards: HashMap<String, PersonalMulliganCounts>,
+    deck_wins: i64,
+    deck_decided: i64,
+}
+
+impl PersonalScopeBucket {
+    fn baseline_wr(&self) -> Option<f64> {
+        (self.deck_decided > 0).then(|| 100.0 * self.deck_wins as f64 / self.deck_decided as f64)
+    }
+}
+
 type PersonalMulliganDecks = HashMap<(FormatType, GameType, String), PersonalMulliganDeck>;
-type PersonalMulliganDeck = HashMap<PersonalMulliganScope, HashMap<String, PersonalMulliganCounts>>;
+type PersonalMulliganDeck = HashMap<PersonalMulliganScope, PersonalScopeBucket>;
 
 /// Active match history, partitioned by deck list, format and queue. Built with
 /// the match snapshot so opening-hand frames only look up the offered cards.
@@ -164,6 +177,10 @@ fn personal_scopes(
     .flatten()
 }
 
+/// 个人留牌查表结果：`card_id -> (起手留牌计数, 命中的最细维度, 该维度全局基线胜率)`。
+pub type PersonalMulliganLookup =
+    IndexMap<String, (PersonalMulliganCounts, PersonalMulliganScope, Option<f64>)>;
+
 impl PersonalMulliganIndex {
     pub(crate) fn record(&mut self, record: &MatchRecord, fingerprint: Option<&str>) {
         let Some((format, mode)) =
@@ -193,44 +210,86 @@ impl PersonalMulliganIndex {
             .0
             .entry((format, mode, deck_key.to_owned()))
             .or_default();
+        let won = i64::from(record.result == "WON");
+        let decided = i64::from(matches!(record.result.as_str(), "WON" | "LOST"));
         for scope in personal_scopes(record.opp_class.as_deref(), coin) {
-            let cards = deck.entry(scope).or_default();
+            let bucket = deck.entry(scope).or_default();
+            bucket.deck_wins += won;
+            bucket.deck_decided += decided;
             for decision in &decisions {
-                let counts = cards.entry(decision.card_id.to_owned()).or_default();
+                let counts = bucket.cards.entry(decision.card_id.to_owned()).or_default();
                 counts.offered += decision.offered;
                 counts.kept += decision.kept;
                 if decision.kept > 0 {
-                    counts.kept_wins += i64::from(record.result == "WON");
-                    counts.kept_decided +=
-                        i64::from(matches!(record.result.as_str(), "WON" | "LOST"));
+                    counts.kept_wins += won;
+                    counts.kept_decided += decided;
                 }
             }
         }
     }
 
-    pub fn for_opening<'a>(
+    /// 个人留牌查表单项：(起手留牌计数, 命中的最细维度, 该维度全局基线胜率)。
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "个人留牌按模式、牌表、对手与先后手筛选条件及严格模式查表"
+    )]
+    pub fn for_opening_filtered<'a>(
         &self,
         game: &GameVM,
         code: &str,
         opponent: Option<&str>,
+        coin: Option<bool>,
+        exact_opp: bool,
+        exact_coin: bool,
         cards: impl IntoIterator<Item = &'a str>,
-    ) -> Option<IndexMap<String, (PersonalMulliganCounts, PersonalMulliganScope)>> {
+    ) -> Option<PersonalMulliganLookup> {
         let (format, mode) =
             constructed_scope(game.format_type.as_deref(), game.game_type.as_deref())?;
         let key = hm_core::deckstring::deck_list_fingerprint(Some(code))
             .unwrap_or_else(|| code.to_owned());
         let deck = self.0.get(&(format, mode, key))?;
-        let scopes: Vec<_> = personal_scopes(opponent, game.coin_play.map(|p| p == CoinPlay::Coin))
-            .filter_map(|scope| Some((deck.get(&scope)?, scope)))
-            .collect();
+        let scopes: Vec<_> = if exact_opp || exact_coin {
+            let opp = opponent
+                .filter(|s| !s.is_empty())
+                .map(str::to_ascii_uppercase);
+            let mut candidates = Vec::new();
+            let primary = PersonalMulliganScope {
+                opponent: opp.clone(),
+                coin,
+            };
+            candidates.push(primary);
+            if !exact_coin && coin.is_some() {
+                candidates.push(PersonalMulliganScope {
+                    opponent: opp.clone(),
+                    coin: None,
+                });
+            }
+            if !exact_opp && opp.is_some() {
+                candidates.push(PersonalMulliganScope {
+                    opponent: None,
+                    coin,
+                });
+            }
+            if !exact_opp && !exact_coin {
+                candidates.push(PersonalMulliganScope::default());
+            }
+            candidates
+                .into_iter()
+                .filter_map(|scope| Some((deck.get(&scope)?, scope)))
+                .collect()
+        } else {
+            personal_scopes(opponent, coin)
+                .filter_map(|scope| Some((deck.get(&scope)?, scope)))
+                .collect()
+        };
         Some(
             cards
                 .into_iter()
                 .filter_map(|card| {
-                    let (counts, scope) = scopes
-                        .iter()
-                        .find_map(|(counts, scope)| Some((*counts.get(card)?, scope)))?;
-                    Some((card.to_owned(), (counts, scope.clone())))
+                    let (counts, scope, base_wr) = scopes.iter().find_map(|(bucket, scope)| {
+                        Some((*bucket.cards.get(card)?, scope, bucket.baseline_wr()))
+                    })?;
+                    Some((card.to_owned(), (counts, scope.clone(), base_wr)))
                 })
                 .collect(),
         )
@@ -826,5 +885,74 @@ mod tests {
 
         // 旧记录 / 战棋：起手为空不占行
         assert!(match_mulligan_view(&MatchMulligan::default()).is_none());
+    }
+
+    #[test]
+    fn r10_personal_mulligan_filtered_baseline_and_exact_filters() {
+        use super::PersonalMulliganIndex;
+        use hm_contract::types::{CoinPlay, GameVM};
+
+        let mut g1 = game(1, Some("D1"), "MAGE", "WON", vec![card("C1", None)], &[]);
+        g1.format_type = Some("FT_STANDARD".into());
+        g1.game_type = Some("GT_RANKED".into());
+        g1.coin_play = Some(CoinPlay::Play);
+        g1.mulligan.as_mut().expect("m1").coin = false;
+
+        let mut g2 = game(
+            2,
+            Some("D1"),
+            "MAGE",
+            "LOST",
+            vec![card("C1", None)],
+            &["C1"],
+        );
+        g2.format_type = Some("FT_STANDARD".into());
+        g2.game_type = Some("GT_RANKED".into());
+        g2.coin_play = Some(CoinPlay::Play);
+        g2.mulligan.as_mut().expect("m2").coin = false;
+
+        let mut g3 = game(3, Some("D1"), "WARRIOR", "WON", vec![card("C1", None)], &[]);
+        g3.format_type = Some("FT_STANDARD".into());
+        g3.game_type = Some("GT_RANKED".into());
+        g3.coin_play = Some(CoinPlay::Coin);
+        g3.mulligan.as_mut().expect("m3").coin = true;
+
+        let mut idx = PersonalMulliganIndex::default();
+        idx.record(&g1, Some("D1"));
+        idx.record(&g2, Some("D1"));
+        idx.record(&g3, Some("D1"));
+
+        let gm = GameVM {
+            format_type: Some("FT_STANDARD".into()),
+            game_type: Some("GT_RANKED".into()),
+            coin_play: Some(CoinPlay::Play),
+            ..GameVM::default()
+        };
+
+        // 精确筛选 MAGE + 先手：1 胜 1 负 → 基线 50%，C1 留 1 胜 1 → 留牌胜率 100%
+        let exact = idx
+            .for_opening_filtered(&gm, "D1", Some("MAGE"), Some(false), true, true, ["C1"])
+            .expect("exact bucket");
+        let (counts, scope, base_wr) = exact.get("C1").expect("C1");
+        assert_eq!(scope.opponent.as_deref(), Some("MAGE"));
+        assert_eq!(scope.coin, Some(false));
+        assert_eq!(counts.offered, 2);
+        assert_eq!(counts.kept, 1);
+        assert_eq!(counts.kept_wins, 1);
+        assert_eq!(*base_wr, Some(50.0));
+
+        // 精确筛选不存在的对阵 PRIEST：不回退
+        let miss = idx
+            .for_opening_filtered(&gm, "D1", Some("PRIEST"), Some(false), true, true, ["C1"])
+            .expect("deck exists");
+        assert!(miss.is_empty(), "exact_opp=true 不应回退到全局");
+
+        // 全局维度（全部对阵 + 全部先后手）：2 胜 1 负 → 基线 ≈ 66.7%
+        let all = idx
+            .for_opening_filtered(&gm, "D1", None, None, false, false, ["C1"])
+            .expect("all bucket");
+        let (all_c, _, all_base) = all.get("C1").expect("C1 all");
+        assert_eq!(all_c.offered, 3);
+        assert!((all_base.expect("base") - (200.0 / 3.0)).abs() < 1e-6);
     }
 }
