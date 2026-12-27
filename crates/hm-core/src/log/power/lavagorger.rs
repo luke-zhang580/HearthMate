@@ -1,9 +1,8 @@
-//! Igneous Lavagorger's Dredge chooses a temporary option, then moves the original deck entity.
+//! 火成熔岩吞食者的探底先选中临时选项实体，随后移动原牌库实体并结算护甲。
 
 use super::*;
 
 pub(super) const IGNEOUS_LAVAGORGER: &str = "TID_714";
-const ARMOR_GAIN_PREFAB: &str = "ReuseFX_Physical_BuffImpact_Armor_Super_Midair";
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct LavagorgerDredge {
@@ -147,37 +146,49 @@ impl PowerLogParser {
         }) else {
             return;
         };
+        // R17.17-01：对手熔岩吞食者若目标无 `REVEALED=1`，仅允许使用探底备选项自身公开揭示的卡面与费用，
+        // 严禁回退读取牌库实体缓存卡面或缓存费用（防明牌洗入/拼点已见牌泄露）。
+        let opp_unrevealed = self.local_player_id > 0
+            && controller != self.local_player_id
+            && self.tag_by_alias(entity_id, &["REVEALED", "410"]) != Some("1");
         let original_card = self.card_id_str(entity_id);
         let option_card = self.card_id_str(option);
         if !original_card.is_empty() && !option_card.is_empty() && original_card != option_card {
             return;
         }
-        let card_id = if original_card.is_empty() {
-            option_card
+        let card_id = if opp_unrevealed || original_card.is_empty() {
+            option_card.to_owned()
         } else {
-            original_card
-        }
-        .to_owned();
+            original_card.to_owned()
+        };
         let reported_cost = |id| {
-            // Full definitions can synthesize omitted zeros. A temporary Dredge
-            // option needs a logged cost before it can override the Armor evidence.
+            // 完整实体定义可能合成省略的零值；临时探底选项必须带有明确记录的费用标签才能覆盖护甲证据。
             let entity = self
                 .entities
                 .get(&id)
                 .filter(|entity| !entity.omitted_cost)?;
             strict_int(entity.tags.get("COST")?).filter(|&cost| cost >= 0)
         };
-        let observed_cost =
+        let observed_cost = if opp_unrevealed && option_card.is_empty() {
+            dredge.armor_gain
+        } else if opp_unrevealed {
+            match (reported_cost(option), dredge.armor_gain) {
+                (Some(shown), Some(gain)) if shown != gain => None,
+                (shown, gain) => shown.or(gain),
+            }
+        } else {
             reported_cost(entity_id).or_else(|| match (reported_cost(option), dredge.armor_gain) {
                 (Some(shown), Some(gain)) if shown != gain => None,
                 (shown, gain) => shown.or(gain),
-            });
+            })
+        };
         self.emit(PowerEvent::DeckEdge {
             entity_id,
             controller,
             card_id,
             edge: hm_contract::types::DeckPositionNamed::Top,
             observed_cost,
+            dredged: true,
         });
     }
 }

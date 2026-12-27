@@ -1,9 +1,9 @@
 {
   "schema": "hearthmate.rules.deckAffect/1",
-  "gameBuild": "258741",
+  "gameBuild": "260747",
   "generatedAt": "2026-09-19",
   "src": "HSJSON enUS cards.json; delta reviewed against HSJSON 256589 and https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml; variant identities: HDT@2698623dc0e91491671a614ae176f9db68831aa7 and HSJSON 256589 card text (2026-11-05); deck highlights: HDT@2698623dc0e91491671a614ae176f9db68831aa7 ICardWithHighlight and HSJSON 256589 enUS/zhCN card text (2026-11-06); Rafaams for TIME_005t2: CardDefs 256589 tag 3928 (the 11 TIME_005 cards, 2026-11-07); TD-E-109 (2026-11-07): passiveHeroPowers BE_004p (HSJSON 256589 HERO_POWER), formerly hardcoded in hm-core tracker/constructed.rs; grantedMechanics (H-119): HSJSON 256589 enUS card text of DRG_235e / LOOT_500e and their sources DRG_235 / LOOT_500, cross-checked against Firestone CDN cards_zhCN; every ENCHANTMENT whose text has Deathrattle and whose source card says \"in your hand\" was reviewed, the two are the only ones in constructed (2026-11-07); turn counters TOY_529e1 / RLK_919e (progress without / with a total, target both): HDT@2698623dc0e91491671a614ae176f9db68831aa7 Counters/WheelOfDeathTurnsCounter.cs and Counters/AnachronosTurnCounter.cs, HSJSON 256589 card text, no local Power.log sample yet (2026-11-08)",
-  "verified": "2026-12-02",
+  "verified": "2026-12-26",
   "rules": {
     "EX1_145": {
       "affect": "costReduce",
@@ -107,26 +107,120 @@
       "type": "SPELL",
       "spellSchool": "SHADOW"
     },
-    "CATA_820t2": {"affect": "buff", "source": "hand", "type": "MINION"},
-    "GDB_304": {"affect": "buff", "source": "deck", "type": "MINION", "race": "ELEMENTAL"},
-    "DEEP_036": {"affect": "buff", "source": "deck", "type": "MINION", "race": "ELEMENTAL"},
-    "WORK_013": {"affect": "buff", "source": "deck", "type": "MINION", "mechanic": "BATTLECRY", "excludeSelf": true},
-    "ETC_417": {"affect": "buff", "source": "deck", "type": "MINION"},
-    "ETC_085t4": {"affect": "buff", "source": "deck", "type": "MINION"},
-    "GDB_852": {"affect": "costReduce", "source": "deck", "type": "SPELL"},
-    "EDR_844": {"affect": "costReduce", "source": "deck", "type": "MINION", "race": "DRAGON"},
-    "OG_044": {"source": "deck", "mechanic": "CHOOSE_ONE"},
-    "TOY_809": {"source": "deck", "ids": ["BE_146", "CATA_480", "END_011", "GDB_140", "JAIL_327", "LEG_TTN_908", "TIME_700", "TOY_808", "TTN_851", "TTN_854", "TTN_908", "VAC_922", "WW_341"]},
-    "REV_946": {"source": "deck", "notInInitialDeck": true},
-    "DMF_709": {"affect": "buff", "source": "deck", "type": "MINION", "race": "TOTEM", "excludeSelf": true},
-    "DEEP_999t4": {"affect": "buff", "source": "deck", "type": "MINION", "excludeSelf": true},
-    "TSC_039t": {"affect": "buff", "source": "deck", "type": "MINION", "race": "MURLOC", "excludeSelf": true},
-    "TIME_005t2": {"affect": "buff", "source": "hand", "ids": ["TIME_005", "TIME_005t1", "TIME_005t3", "TIME_005t4", "TIME_005t5", "TIME_005t6", "TIME_005t7", "TIME_005t8", "TIME_005t9", "TIME_005t9t"]}
+    "CATA_820t2": {
+      "affect": "buff",
+      "source": "hand",
+      "type": "MINION"
+    },
+    "GDB_304": {
+      "affect": "buff",
+      "source": "deck",
+      "type": "MINION",
+      "race": "ELEMENTAL"
+    },
+    "DEEP_036": {
+      "affect": "buff",
+      "source": "deck",
+      "type": "MINION",
+      "race": "ELEMENTAL"
+    },
+    "WORK_013": {
+      "affect": "buff",
+      "source": "deck",
+      "type": "MINION",
+      "mechanic": "BATTLECRY",
+      "excludeSelf": true
+    },
+    "ETC_417": {
+      "affect": "buff",
+      "source": "deck",
+      "type": "MINION"
+    },
+    "ETC_085t4": {
+      "affect": "buff",
+      "source": "deck",
+      "type": "MINION"
+    },
+    "GDB_852": {
+      "affect": "costReduce",
+      "source": "deck",
+      "type": "SPELL"
+    },
+    "EDR_844": {
+      "affect": "costReduce",
+      "source": "deck",
+      "type": "MINION",
+      "race": "DRAGON"
+    },
+    "OG_044": {
+      "source": "deck",
+      "mechanic": "CHOOSE_ONE"
+    },
+    "TOY_809": {
+      "source": "deck",
+      "ids": [
+        "BE_146",
+        "CATA_480",
+        "END_011",
+        "GDB_140",
+        "JAIL_327",
+        "LEG_TTN_908",
+        "TIME_700",
+        "TOY_808",
+        "TTN_851",
+        "TTN_854",
+        "TTN_908",
+        "VAC_922",
+        "WW_341"
+      ]
+    },
+    "REV_946": {
+      "source": "deck",
+      "notInInitialDeck": true
+    },
+    "DMF_709": {
+      "affect": "buff",
+      "source": "deck",
+      "type": "MINION",
+      "race": "TOTEM",
+      "excludeSelf": true
+    },
+    "DEEP_999t4": {
+      "affect": "buff",
+      "source": "deck",
+      "type": "MINION",
+      "excludeSelf": true
+    },
+    "TSC_039t": {
+      "affect": "buff",
+      "source": "deck",
+      "type": "MINION",
+      "race": "MURLOC",
+      "excludeSelf": true
+    },
+    "TIME_005t2": {
+      "affect": "buff",
+      "source": "hand",
+      "ids": [
+        "TIME_005",
+        "TIME_005t1",
+        "TIME_005t3",
+        "TIME_005t4",
+        "TIME_005t5",
+        "TIME_005t6",
+        "TIME_005t7",
+        "TIME_005t8",
+        "TIME_005t9",
+        "TIME_005t9t"
+      ]
+    }
   },
   "playerEffects": {
-    "TIME_619e": { "cardId": "TIME_619t3", "unique": false, "mode": "permanent" },
-    "TIME_619e2": { "cardId": "TIME_619t4", "unique": false, "mode": "permanent" },
-    "TIME_619e3": { "cardId": "TIME_619t5", "unique": false, "mode": "permanent" },
+    "AT_061e": {
+      "cardId": "AT_061",
+      "unique": false,
+      "mode": "temporary"
+    },
     "AT_086e": {
       "cardId": "AT_086",
       "unique": false,
@@ -158,6 +252,16 @@
       "cardId": "BE_009t1",
       "unique": false,
       "mode": "temporary"
+    },
+    "BE_090e1": {
+      "cardId": "BE_090t3",
+      "unique": false,
+      "mode": "permanent"
+    },
+    "BE_090e2": {
+      "cardId": "BE_090",
+      "unique": true,
+      "mode": "permanent"
     },
     "BE_209e2": {
       "cardId": "BE_209",
@@ -220,6 +324,11 @@
       "unique": true,
       "mode": "temporary"
     },
+    "BE_EVENT_108e": {
+      "cardId": "BE_EVENT_108",
+      "unique": false,
+      "mode": "permanent"
+    },
     "BT_416e": {
       "cardId": "CORE_BT_416",
       "unique": false,
@@ -251,6 +360,16 @@
       "unique": false,
       "mode": "conditional"
     },
+    "CATA_213e": {
+      "cardId": "CATA_213",
+      "unique": false,
+      "mode": "permanent"
+    },
+    "CATA_213e2": {
+      "cardId": "CATA_213",
+      "unique": false,
+      "mode": "permanent"
+    },
     "CATA_216e": {
       "cardId": "CATA_216",
       "unique": false
@@ -265,9 +384,19 @@
       "unique": false,
       "mode": "conditional"
     },
+    "CATA_458e": {
+      "cardId": "CATA_458",
+      "unique": false,
+      "mode": "permanent"
+    },
     "CATA_553e": {
       "cardId": "CATA_553",
       "unique": false
+    },
+    "CATA_553e2": {
+      "cardId": "CATA_553t",
+      "unique": false,
+      "mode": "permanent"
     },
     "CATA_591e": {
       "cardId": "CATA_591",
@@ -286,6 +415,16 @@
     "DEEP_020e": {
       "cardId": "DEEP_020",
       "unique": false
+    },
+    "DINO_417e": {
+      "cardId": "DINO_417",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "DINO_421e": {
+      "cardId": "DINO_421",
+      "unique": false,
+      "mode": "permanent"
     },
     "DMF_511e": {
       "cardId": "DMF_511",
@@ -308,11 +447,24 @@
       "mode": "temporary",
       "target": "both"
     },
+    "EDR_270e": {
+      "cardId": "EDR_270",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "EDR_449e": {
+      "cardId": "EDR_449",
+      "unique": false,
+      "mode": "temporary"
+    },
     "EDR_464e2": {
       "cardId": "EDR_464",
       "unique": false,
       "mode": "conditional",
-      "progress": { "tag": "TAG_SCRIPT_DATA_NUM_1", "total": 3 }
+      "progress": {
+        "tag": "TAG_SCRIPT_DATA_NUM_1",
+        "total": 3
+      }
     },
     "EDR_482e": {
       "cardId": "EDR_482",
@@ -324,21 +476,55 @@
       "unique": false,
       "mode": "conditional"
     },
+    "EDR_489e1": {
+      "cardId": "EDR_489",
+      "unique": true,
+      "mode": "conditional"
+    },
     "EDR_489e2": {
       "cardId": "EDR_489",
       "unique": true,
       "mode": "conditional"
+    },
+    "EDR_520e": {
+      "cardId": "EDR_520",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "EDR_845e1": {
+      "cardId": "EDR_845",
+      "unique": true,
+      "mode": "permanent"
     },
     "EDR_847e": {
       "cardId": "EDR_847",
       "unique": false,
       "mode": "conditional"
     },
+    "EDR_895e": {
+      "cardId": "EDR_895",
+      "unique": true,
+      "mode": "permanent"
+    },
     "EDR_895t": {
       "cardId": "EDR_895",
       "unique": false,
       "mode": "temporary",
-      "progress": { "tag": "TAG_SCRIPT_DATA_NUM_1", "total": 3, "countdown": true }
+      "progress": {
+        "tag": "TAG_SCRIPT_DATA_NUM_1",
+        "total": 3,
+        "countdown": true
+      }
+    },
+    "END_006e": {
+      "cardId": "END_006",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "END_025e": {
+      "cardId": "END_025",
+      "unique": false,
+      "mode": "temporary"
     },
     "ETC_106e": {
       "cardId": "ETC_106",
@@ -383,6 +569,16 @@
       "unique": false,
       "mode": "temporary"
     },
+    "FIR_919e": {
+      "cardId": "FIR_919",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "FIR_921e": {
+      "cardId": "FIR_927",
+      "unique": false,
+      "mode": "temporary"
+    },
     "FP1_030e": {
       "cardId": "FP1_030",
       "unique": false,
@@ -402,6 +598,11 @@
       "cardId": "GDB_135",
       "unique": false,
       "mode": "conditional"
+    },
+    "GDB_138e2": {
+      "cardId": "GDB_138",
+      "unique": false,
+      "mode": "temporary"
     },
     "GDB_229e": {
       "cardId": "GDB_229",
@@ -432,6 +633,11 @@
       "cardId": "GDB_455",
       "unique": false,
       "mode": "conditional"
+    },
+    "GDB_470e": {
+      "cardId": "GDB_470",
+      "unique": false,
+      "mode": "temporary"
     },
     "GDB_720e": {
       "cardId": "GDB_720",
@@ -479,9 +685,24 @@
       "cardId": "JAIL_122",
       "unique": false
     },
+    "JAIL_430e1": {
+      "cardId": "JAIL_430",
+      "unique": true,
+      "mode": "permanent"
+    },
     "JAIL_509e": {
       "cardId": "JAIL_509",
       "unique": false
+    },
+    "JAIL_719e2": {
+      "cardId": "JAIL_719",
+      "unique": true,
+      "mode": "permanent"
+    },
+    "JAIL_860e": {
+      "cardId": "JAIL_860",
+      "unique": true,
+      "mode": "temporary"
     },
     "JAM_006e": {
       "cardId": "JAM_006",
@@ -505,6 +726,18 @@
       "unique": false,
       "mode": "temporary",
       "target": "enemy"
+    },
+    "MAW_024e2": {
+      "cardId": "MAW_024",
+      "unique": false,
+      "mode": "permanent",
+      "target": "both"
+    },
+    "MAW_024e3": {
+      "cardId": "MAW_024",
+      "unique": false,
+      "mode": "permanent",
+      "target": "both"
     },
     "MIS_902e": {
       "cardId": "MIS_902",
@@ -544,6 +777,16 @@
       "unique": true,
       "mode": "temporary"
     },
+    "RLK_591e": {
+      "cardId": "RLK_591",
+      "unique": true,
+      "mode": "temporary"
+    },
+    "RLK_591e1": {
+      "cardId": "RLK_591",
+      "unique": true,
+      "mode": "temporary"
+    },
     "RLK_656e": {
       "cardId": "RLK_656",
       "unique": false,
@@ -558,7 +801,11 @@
       "unique": false,
       "mode": "temporary",
       "target": "both",
-      "progress": { "tag": "TAG_SCRIPT_DATA_NUM_2", "total": 2 }
+      "progress": {
+        "tag": "TAG_SCRIPT_DATA_NUM_2",
+        "total": 2,
+        "dangerRemLe": 1
+      }
     },
     "SCH_158e": {
       "cardId": "SCH_158",
@@ -648,10 +895,40 @@
       "unique": false,
       "mode": "conditional"
     },
+    "TIME_024e2": {
+      "cardId": "TIME_024",
+      "unique": false,
+      "mode": "temporary"
+    },
     "TIME_446e": {
       "cardId": "TIME_446",
       "unique": false,
       "mode": "conditional"
+    },
+    "TIME_609t2e": {
+      "cardId": "TIME_609t2",
+      "unique": false,
+      "mode": "permanent"
+    },
+    "TIME_618e": {
+      "cardId": "TIME_618",
+      "unique": true,
+      "mode": "conditional"
+    },
+    "TIME_619e": {
+      "cardId": "TIME_619t3",
+      "unique": false,
+      "mode": "permanent"
+    },
+    "TIME_619e2": {
+      "cardId": "TIME_619t4",
+      "unique": false,
+      "mode": "permanent"
+    },
+    "TIME_619e3": {
+      "cardId": "TIME_619t5",
+      "unique": false,
+      "mode": "permanent"
     },
     "TIME_716e3": {
       "cardId": "TIME_716",
@@ -659,10 +936,35 @@
       "mode": "temporary",
       "target": "enemy"
     },
+    "TIME_861e1": {
+      "cardId": "TIME_861",
+      "unique": false,
+      "mode": "conditional"
+    },
     "TIME_EVENT_998e1": {
       "cardId": "TIME_EVENT_998",
       "unique": true,
       "mode": "temporary"
+    },
+    "TLC_100t12e": {
+      "cardId": "TLC_100t12",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "TLC_100t22e": {
+      "cardId": "TLC_100t22",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "TLC_100t32e": {
+      "cardId": "TLC_100t32",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "TLC_110e": {
+      "cardId": "TLC_110",
+      "unique": false,
+      "mode": "permanent"
     },
     "TLC_232e": {
       "cardId": "TLC_232",
@@ -700,6 +1002,11 @@
       "unique": false,
       "mode": "conditional"
     },
+    "TLC_513e2": {
+      "cardId": "TLC_513t",
+      "unique": true,
+      "mode": "permanent"
+    },
     "TLC_631e": {
       "cardId": "TLC_631t",
       "unique": false
@@ -708,6 +1015,11 @@
       "cardId": "TLC_823",
       "unique": false,
       "mode": "temporary"
+    },
+    "TLC_828e": {
+      "cardId": "TLC_828",
+      "unique": false,
+      "mode": "permanent"
     },
     "TOY_383e": {
       "cardId": "TOY_383",
@@ -733,7 +1045,10 @@
       "unique": false,
       "mode": "temporary",
       "target": "both",
-      "progress": { "tag": "TAG_SCRIPT_DATA_NUM_1" }
+      "progress": {
+        "tag": "TAG_SCRIPT_DATA_NUM_1",
+        "dangerLe": 2
+      }
     },
     "TOY_800e1": {
       "cardId": "TOY_800",
@@ -785,7 +1100,12 @@
     "TTN_752e": {
       "cardId": "TTN_752",
       "unique": false,
-      "mode": "conditional"
+      "mode": "conditional",
+      "progress": {
+        "tag": "TAG_SCRIPT_DATA_NUM_1",
+        "total": 3,
+        "countdown": true
+      }
     },
     "TTN_811e": {
       "cardId": "TTN_811",
@@ -831,11 +1151,6 @@
       "mode": "temporary",
       "target": "enemy"
     },
-    "AT_061e": {
-      "cardId": "AT_061",
-      "unique": false,
-      "mode": "temporary"
-    },
     "UNG_916e": {
       "cardId": "UNG_916",
       "unique": false,
@@ -853,7 +1168,12 @@
     },
     "VAC_426e": {
       "cardId": "VAC_426",
-      "unique": false
+      "unique": true
+    },
+    "VAC_427e": {
+      "cardId": "VAC_427",
+      "unique": false,
+      "mode": "temporary"
     },
     "VAC_443e": {
       "cardId": "VAC_443",
@@ -886,10 +1206,20 @@
       "unique": false,
       "mode": "conditional"
     },
+    "WORK_013e": {
+      "cardId": "WORK_013",
+      "unique": false,
+      "mode": "permanent"
+    },
     "WORK_022e": {
       "cardId": "WORK_022",
       "unique": false,
       "mode": "temporary"
+    },
+    "WORK_041e": {
+      "cardId": "WORK_041",
+      "unique": false,
+      "mode": "conditional"
     },
     "WW_324e": {
       "cardId": "WW_324",
@@ -1019,6 +1349,22 @@
     "DEATHRATTLE": {
       "DRG_235e": "Rider Talritha 骑士塔瑞萨：龙骑士塔瑞萨（DRG_235）的亡语给手牌中的一张龙 +3/+3 以及此亡语",
       "LOOT_500e": "Wielding Val'anyr 装备瓦兰奈尔：瓦兰奈尔（LOOT_500）的亡语给手牌中的一张随从 +4/+2 以及「亡语：装备一把 4/2 的瓦兰奈尔」"
+    }
+  },
+  "playedGlobalEffects": {
+    "BE_728": {
+      "unique": false,
+      "mode": "permanent"
+    },
+    "JAIL_504": {
+      "unique": true,
+      "mode": "permanent",
+      "startOfGame": true
+    },
+    "CATA_EVENT_110": {
+      "unique": true,
+      "mode": "permanent",
+      "startOfGame": true
     }
   }
 }

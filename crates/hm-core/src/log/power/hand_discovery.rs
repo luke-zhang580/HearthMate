@@ -1,3 +1,5 @@
+//! 手牌发现与牌库检视追踪：追踪术、月光指引、交织宿命、锻造复制与药剂调配的入手法则。
+
 use super::*;
 use crate::card_id::{
     deck_discover_copy_limit, discovers_into_hand_from_deck, is_basic_concoction, strip_set_prefix,
@@ -6,7 +8,6 @@ use crate::card_id::{
 };
 use crate::events::{HandDiscoveryCard, HandDiscoveryKind, OriginDefinition};
 
-pub(super) const CONCOCTION_MIX_PREFAB: &str = "BARFX_RankedSpell_Upgrade_Impact_Sneaky_Rogue";
 const PATH_OF_THE_MOON: &str = "DED_002e";
 
 impl PowerLogParser {
@@ -16,6 +17,7 @@ impl PowerLogParser {
         controller: i64,
         from: &str,
         to: &str,
+        revealed_by_block: bool,
     ) {
         let enters = to == "HAND" && matches!(from, "CREATED" | "SETASIDE");
         let consumed = from == "HAND" && to == "SETASIDE";
@@ -40,7 +42,12 @@ impl PowerLogParser {
         let source_card = self.card_id_str(frame.entity_id);
         if draws {
             if frame.block_type == BlockType::Trigger && source_card == PATH_OF_THE_MOON {
-                self.note_moonlit_original_draw(frame.entity_id, entity, controller);
+                self.note_moonlit_original_draw(
+                    frame.entity_id,
+                    entity,
+                    controller,
+                    revealed_by_block,
+                );
                 return;
             }
             if frame.block_type == BlockType::Power
@@ -198,8 +205,7 @@ impl PowerLogParser {
                 return;
             }
         }
-        // An observed Tracking use can finish without a confirmed draw. Preserve
-        // its sequence so the previous use is not shown as the latest result.
+        // 已观测到的追踪术使用可能在未确认抽牌的情况下结束；保留其序号，避免把上一次结果误作最新结果展示。
         if tracking_used || !cards.is_empty() {
             let source_card_id = source_card.to_owned();
             if source_card == MOONLIT_GUIDANCE {
@@ -295,7 +301,13 @@ impl PowerLogParser {
         }
     }
 
-    fn note_moonlit_original_draw(&mut self, path: i64, original: i64, controller: i64) {
+    fn note_moonlit_original_draw(
+        &mut self,
+        path: i64,
+        original: i64,
+        controller: i64,
+        revealed_by_block: bool,
+    ) {
         let copy = self.tag_int(path, "TAG_SCRIPT_DATA_NUM_1");
         let Some(binding) = self
             .entities
@@ -320,7 +332,7 @@ impl PowerLogParser {
                 frame.root_hand_play
                     && frame.entity_id == copy
                     && frame.actor_controller == controller
-                    // The trigger can draw before the enclosing PLAY publishes its zone move.
+                    // 触发器可能在外层 `PLAY` 发布自身移区之前就先完成抽牌。
                     && (binding.played || self.pending_play_zones.iter().any(|zone| {
                         zone.entity_id == copy
                             && zone.block_seq == frame.seq
@@ -337,7 +349,17 @@ impl PowerLogParser {
         if let Some(entity) = self.entity_mut(copy) {
             entity.moonlit_copy = None;
         }
-        let face = self.card_id_str(original);
+        let face = if !revealed_by_block
+            && !self.is_bg()
+            && self.local_player_id > 0
+            && controller > 0
+            && controller != self.local_player_id
+            && self.tag_by_alias(original, &["REVEALED", "410"]) != Some("1")
+        {
+            ""
+        } else {
+            self.visible_discover_face(original, controller)
+        };
         self.emit(PowerEvent::HandDiscoveryResult {
             source: binding.source,
             source_card_id: MOONLIT_GUIDANCE.to_owned(),
@@ -364,7 +386,7 @@ impl PowerLogParser {
         if selected == frame.entity_id || self.controller_of(selected) != controller {
             return None;
         }
-        let option_face = self.card_id_str(selected);
+        let option_face = self.visible_discover_face(selected, controller);
         let kind = HandDiscoveryKind::Selected;
         if !option_face.is_empty() && !kind.matches_face(source_card, option_face) {
             return None;
@@ -372,7 +394,7 @@ impl PowerLogParser {
         let entity = if receipt.deck_arrivals.contains(&selected) {
             selected
         } else {
-            // The offered copy can be revealed only after the choice window closes.
+            // 展示的复制项可能在选择窗口关闭后才被揭示。
             let original = self.deck_discover_linked_entity(selected, frame.entity_id)?;
             if !receipt.deck_arrivals.contains(&original)
                 || !matches!(
@@ -384,7 +406,7 @@ impl PowerLogParser {
             }
             original
         };
-        let actual_face = self.card_id_str(entity);
+        let actual_face = self.visible_discover_face(entity, controller);
         if strip_set_prefix(source_card) == BENEVOLENT_BANKER
             && [selected, entity].into_iter().any(|id| {
                 self.tag_of(id, "CARDTYPE")
@@ -412,6 +434,24 @@ impl PowerLogParser {
             card_id: (!face.is_empty()).then(|| face.to_owned()),
             deck_controller: None,
         })
+    }
+
+    fn visible_discover_face(&self, id: i64, controller: i64) -> &str {
+        // R17.18-01：对手牌库内未经 `REVEALED=1` 的实体（含明牌洗入的瘟疫/炸弹与拼点已见牌）在月光指引等发现中同样不透卡面。
+        if !self.is_bg()
+            && self.local_player_id > 0
+            && controller > 0
+            && controller != self.local_player_id
+            && (self.tag_of(id, "ZONE") == Some("DECK")
+                || self
+                    .entities
+                    .get(&id)
+                    .is_some_and(|e| e.hidden_in_deck || e.concealed_face))
+            && self.tag_by_alias(id, &["REVEALED", "410"]) != Some("1")
+        {
+            return "";
+        }
+        self.card_id_str(id)
     }
 
     fn deck_discover_linked_entity(&self, option: i64, source: i64) -> Option<i64> {
@@ -489,8 +529,7 @@ impl PowerLogParser {
         if limit == 1 {
             return vec![picked];
         }
-        // Forge brings in one additional physical copy. The live logs do not
-        // always link that second card or reveal its face at this point.
+        // 锻造版会额外带入第二张物理复制；实时日志此时未必关联第二张牌或揭示其卡面。
         let mut extra = arrivals.into_iter().filter(|card| {
             card.recipient == picked.recipient
                 && !options.contains(&card.entity_id)
@@ -520,7 +559,7 @@ impl PowerLogParser {
         let Some(id) = original else {
             return !self.has_deck_discover_link(picked.entity_id);
         };
-        let face = self.card_id_str(id);
+        let face = self.visible_discover_face(id, self.controller_of(id));
         id != picked.entity_id
             && id != source
             && self.tag_of(id, "ZONE").is_none_or(|zone| zone == "DECK")
@@ -542,8 +581,7 @@ impl PowerLogParser {
             entity.and_then(|entity| self.deck_discover_option_owner(entity, source))
         });
         let order = [Some(actor), opponent];
-        // With both choices observed, the two menus are caster deck then enemy deck.
-        // One unlinked menu alone could be either deck if the other menu was skipped.
+        // 两次选择均被观测到时，两个菜单依次对应施法方牌库与对手牌库；若只见单个未关联菜单，另一菜单可能被跳过而无法区分归属。
         let paired = selections[1].is_some()
             && opponent.is_some()
             && owners
@@ -582,7 +620,7 @@ impl PowerLogParser {
             || ingredients.contains(product)
             || !ingredients.contains(&actor)
             || !ingredients.iter().all(|&id| {
-                let face = self.card_id_str(id);
+                let face = self.visible_discover_face(id, self.controller_of(id));
                 self.controller_of(id) == frame.actor_controller
                     && (face.is_empty() || is_basic_concoction(face))
             })
@@ -633,7 +671,7 @@ impl PowerLogParser {
                     return None;
                 }
                 if arrival.card_id.is_some() {
-                    // A mixture can retire its ingredients after their entry was visible.
+                    // 药剂调配可在原料牌入场可见后再将其移出退役。
                     return Some(arrival.clone());
                 }
                 self.hand_discovery_card(entity, arrival.recipient, source_card, arrival.kind)

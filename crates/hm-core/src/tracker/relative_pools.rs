@@ -1,4 +1,4 @@
-//! Candidates from observed entities. Missing live costs remain unknown.
+//! 基于已观测在场/手牌实体的相对费用与属性候选池；缺失实时费用时保持未知。
 
 use crate::cards_db::{CardData, MechanicFacts};
 use crate::rules::gen_pool::{GenPoolCostSource, GenPoolRelativeCost, GenPoolTargeting};
@@ -344,7 +344,12 @@ impl Tracker {
             // 牌与列表查询不加，那次升级已记进账
             GenPoolCostSource::AnimalCompanion => {
                 let queried_in_opp_hand = side == MatchSide::Opp
-                    && entity.is_some_and(|e| self.cs.opp_hand.contains_key(&e));
+                    && entity.is_some_and(|e| {
+                        self.cs
+                            .opp_hand
+                            .get(&e)
+                            .is_some_and(|h| self.projected_opp_hand_card_id(h).is_some())
+                    });
                 Some(vec![(
                     self.animal_companion_target_cost(side, rule.offset, queried_in_opp_hand)?,
                     0,
@@ -376,6 +381,14 @@ impl Tracker {
                 if entries.len() as i64 != count {
                     return None;
                 }
+                let excluded = excluded.filter(|eid| {
+                    side == MatchSide::Me
+                        || self
+                            .cs
+                            .opp_hand
+                            .get(eid)
+                            .is_some_and(|h| self.projected_opp_hand_card_id(h).is_some())
+                });
                 let mut costs = Vec::new();
                 for (eid, id) in entries {
                     if Some(eid) == excluded {
@@ -412,11 +425,17 @@ impl Tracker {
                 };
                 // A registered deck gives identities, not current in-deck COST values.
                 // Do not treat an unobserved/missing card or cost as a complete pool.
-                if !observed || known.len() as i64 != count {
+                // R17.1-04 / R17.5-03：双侧均只统计纯凭公开事件即可保证仍在牌库的条目（严禁读 `hidden_left_deck`）。
+                let hidden_exits = self.hidden_non_top_exits(side);
+                let guaranteed: Vec<_> = known
+                    .iter()
+                    .filter(|(_, entry)| entry.seen_at_hidden_exits == hidden_exits)
+                    .collect();
+                if !observed || guaranteed.len() as i64 != count {
                     return None;
                 }
                 let mut costs = Vec::new();
-                for (eid, entry) in known {
+                for (eid, entry) in guaranteed {
                     let card = self.cards.get_by_alias(&entry.card_id)?;
                     if card.card_type.as_deref()? == "SPELL" {
                         let cost = current_cost(eid)?;

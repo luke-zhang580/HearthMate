@@ -2672,8 +2672,10 @@ fn entity_tag(
     zone: &str,
 ) -> PowerEvent {
     PowerEvent::EntityTag {
+        pending_one_mana_cancelled: false,
         pending_two_mana_cancelled: false,
         cached_cost: false,
+        whispers_cost_blocks: Vec::new(),
         entity_id,
         controller,
         card_id: card_id.to_owned(),
@@ -3012,6 +3014,7 @@ fn secret_trigger_reports_its_root_block() {
             PowerEvent::ActionCheckpoint {
                 entity_id: 44,
                 block_seq,
+                ..
             } => Some(*block_seq),
             _ => None,
         })
@@ -3803,6 +3806,7 @@ SUB_SPELL_END
         targets: vec![61, 62],
         result_entity_id: None,
         aya_coin_batch: None,
+        deck_draw_or_burn: true,
     }];
     for (mode, events) in run_both_ways(SCRIPT).iter().enumerate() {
         assert_eq!(block_end_events(events), expected, "mode {mode}");
@@ -3884,6 +3888,7 @@ SUB_SPELL_END";
             targets: Vec::new(),
             result_entity_id: None,
             aya_coin_batch: None,
+            deck_draw_or_burn: false,
         },
         PowerEvent::PowerBlockEnd {
             entity_id: 70,
@@ -3901,6 +3906,7 @@ SUB_SPELL_END";
             targets: Vec::new(),
             result_entity_id: None,
             aya_coin_batch: None,
+            deck_draw_or_burn: false,
         },
     ];
     for (mode, events) in run_both_ways(SCRIPT).iter().enumerate() {
@@ -3930,6 +3936,7 @@ SUB_SPELL_END
         targets: Vec::new(),
         result_entity_id: None,
         aya_coin_batch: None,
+        deck_draw_or_burn: false,
     }];
     assert_eq!(published("GT_RANKED"), [ranked.clone(), ranked], "构筑照发");
     assert_eq!(

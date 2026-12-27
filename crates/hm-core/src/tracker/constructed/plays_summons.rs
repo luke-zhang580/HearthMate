@@ -33,10 +33,47 @@ impl Tracker {
             if from_mine {
                 if self.acquired_hand_entity(ev.entity_id, ev.card_id) {
                     self.cs.history.not_in_deck_played.mine += 1;
+                    *self
+                        .cs
+                        .history
+                        .not_in_deck_cards
+                        .mine
+                        .entry(ev.card_id.to_owned())
+                        .or_insert(0) += 1;
                 }
-            } else if let Some(rec) = self.cs.opp_hand.get(&ev.entity_id) {
-                if rec.origin == OppHandOrigin::Created || rec.creator_card_id.is_some() {
+            } else {
+                let hand_generated = self.cs.opp_hand.get(&ev.entity_id).is_some_and(|rec| {
+                    rec.origin == OppHandOrigin::Created || rec.creator_card_id.is_some()
+                });
+                if hand_generated {
                     self.cs.history.not_in_deck_played.opp += 1;
+                    *self
+                        .cs
+                        .history
+                        .not_in_deck_cards
+                        .opp
+                        .entry(ev.card_id.to_owned())
+                        .or_insert(0) += 1;
+                }
+                let is_generated = hand_generated
+                    || ev.creator_card_id.is_some()
+                    || ev.creator_dbf_id.is_some()
+                    || ev.block_ctx.creator_entity_id.is_some()
+                    || self.cs.entity_creator_id.contains_key(&ev.entity_id)
+                    || self.cs.history.opp_deck_generated.contains(&ev.entity_id)
+                    || self
+                        .cs
+                        .history
+                        .opp_hidden_transformed
+                        .contains(&ev.entity_id);
+                if !is_generated
+                    && self
+                        .cards
+                        .get_by_alias(ev.card_id)
+                        .and_then(|c| c.rune_cost)
+                        .is_some_and(|rc| rc.frost > 0 || rc.unholy > 0)
+                {
+                    self.cs.history.opp_starter_off_blood_played = true;
                 }
             }
         }
@@ -51,6 +88,10 @@ impl Tracker {
             if ev.during_mulligan && ev.to == "DECK" {
                 self.cs.history.mulligan_count += 1;
             }
+            if !ev.card_id.is_empty() && !ev.identity_changed {
+                self.propagate_card_copy_links(ev.entity_id, ev.card_id);
+            }
+            self.unlink_opp_hand_copy_links(ev.entity_id);
             self.cs.opp_hand.shift_remove(&ev.entity_id);
             self.cs
                 .generated_hand_cost_enchants
@@ -64,11 +105,9 @@ impl Tracker {
     /// pipeline 3a：去向方为我。
     pub(super) fn apply_my_dest_zone(&mut self, ev: &ZoneEv<'_>, from_mine: bool, az_copy: bool) {
         let pending_exit = self.cs.pending_deck_exit.get(&ev.entity_id).copied();
-        if pending_exit.is_some_and(|p| p.mine) && !ev.card_id.is_empty() {
-            if az_copy && !self.cs.my_deck_debited.contains(&ev.entity_id) {
-                self.cs.my_deck_generated.insert(ev.entity_id);
-            }
-            self.settle_deck_exit(ev.entity_id, true, ev.card_id);
+        if let Some(pending) = pending_exit.filter(|_| !ev.card_id.is_empty()) {
+            let az = pending.has_mine_accounting() && az_copy;
+            self.settle_pending_deck_exit(ev.entity_id, ev.card_id, az);
         }
         // 调度阶段抽牌不计；从对手牌库拉来的不算「抽牌」
         if ev.from == "DECK"
@@ -148,8 +187,10 @@ impl Tracker {
             let original_deck_entity = self.original_deck_entity(ev.entity_id, true);
             // 并入牌库的备牌区复制（Beatrix）在卡组模型里，但按游戏口径不算初始卡组
             let joined_copy = self.is_sideboard_joined_copy(ev.entity_id, ev.card_id);
-            // 本局洗入 / 偷来进我方牌库的实体被抽到：不在初始卡组（Techysaurus 口径）
-            let generated_draw = own_draw && self.cs.my_deck_generated.contains(&ev.entity_id);
+            // 本局洗入 / 偷来 / 原地变形进我方牌库的实体被抽到：不在初始卡组（Techysaurus 口径）
+            let generated_draw = own_draw
+                && (self.cs.my_deck_generated.contains(&ev.entity_id)
+                    || self.cs.my_deck_transformed.contains(&ev.entity_id));
             if (!own_draw && !original_deck_entity) || foreign || joined_copy || generated_draw {
                 self.cs.my_hand_gained.insert(
                     ev.entity_id,
@@ -207,21 +248,15 @@ impl Tracker {
             // 不计（HDT v1.44.6 同口径）
             let spell = card_type.as_deref() == Some("SPELL");
             let observation = self.spell_observation(ev);
-            let countered = !spell && self.note_countered_play(ev.entity_id, ev.card_id, true);
-            if !spell && !countered && self.rules.deck_taint_on_play(ev.card_id) {
-                self.note_deck_replacement(MatchSide::Me, ev.card_id);
-            }
             self.note_match_play(MatchSide::Me, ev, spell, observation.clone());
             if spell {
                 self.record_spell_cast(ev, true, card.as_ref(), observation.clone());
+            } else {
+                self.record_non_spell_play(ev, true, card_type.as_deref(), observation.clone());
             }
             if ev.being_played {
                 self.cs.cards_played_this_turn.mine += 1;
                 self.note_dragon_played(ev.card_id, true);
-                if !countered && !spell {
-                    self.note_elemental_play(card.as_ref(), card_type.as_deref(), true);
-                    self.note_once_per_game_play(MatchSide::Me, ev.card_id);
-                }
                 self.note_class_played(ev.card_id, true);
                 self.begin_secret_action();
                 let entered = self
@@ -250,15 +285,34 @@ impl Tracker {
                         (spell || action.is_some()).then(|| play.clone()),
                         action,
                     );
-                    // 休眠入场不触发点名系奥秘
-                    if card_type.as_deref() == Some("MINION") && !ev.dormant {
-                        self.fire_secret_trigger_for_play(
-                            SecretTrigger::MinionPlayed,
-                            None,
-                            None,
-                            action.map(|_| play.clone()),
+                    // 休眠入场与磁力合体不触发点名系随从奥秘
+                    if card_type.as_deref() == Some("MINION")
+                        && !ev.dormant
+                        && !ev.block_ctx.magnetized
+                    {
+                        let minion_extra = SecretTriggerCtx {
+                            played_minion_immune: Some(
+                                ev.block_ctx.played_minion_immune
+                                    || self
+                                        .cs
+                                        .board
+                                        .get(&ev.entity_id)
+                                        .is_some_and(|b| b.flags.immune),
+                            ),
+                            ..SecretTriggerCtx::default()
+                        };
+                        let played_minion_entity_id =
+                            (action.is_some() || ev.to != "PLAY").then_some(ev.entity_id);
+                        self.queue_secret_trigger(SecretTriggerQueue {
+                            trigger: SecretTrigger::MinionPlayed,
+                            extra: Some(&minion_extra),
+                            require_in_play_entity_id: None,
+                            played_minion_entity_id,
+                            play: action.map(|_| play.clone()),
+                            require_minion_target: false,
                             action,
-                        );
+                            attack_resolution: None,
+                        });
                     } else if card_type.as_deref() == Some("SPELL") {
                         // SPELL_PLAYED describes the attempted play (it includes
                         // Counterspell). Non-trigger inference must still wait
@@ -275,12 +329,15 @@ impl Tracker {
                             trigger: SecretTrigger::SpellTargetsMinion,
                             extra: None,
                             require_in_play_entity_id: None,
+                            played_minion_entity_id: None,
                             play: Some(play),
                             require_minion_target: true,
                             action,
                             attack_resolution: None,
                         });
-                    } else if card_type.as_deref() == Some("WEAPON") && !countered {
+                    } else if card_type.as_deref() == Some("WEAPON")
+                        && !self.cs.countered.contains(&ev.entity_id)
+                    {
                         self.fire_secret_trigger_for_play(
                             SecretTrigger::WeaponPlayed,
                             None,
@@ -289,10 +346,6 @@ impl Tracker {
                             action,
                         );
                     }
-                }
-                let mechanics = card.as_ref().and_then(|c| c.mechanics.clone());
-                if !countered && !spell {
-                    self.note_oracle_play(ev.card_id, mechanics.as_deref());
                 }
             }
         }
@@ -413,6 +466,14 @@ impl Tracker {
             .then(|| self.informant_class(ev.entity_id))
             .flatten();
         {
+            if let Some(card) = self.cards.get_by_alias(ev.card_id) {
+                if card.has_mechanic("BATTLECRY")
+                    && self.rules.oracle_of(ev.card_id)
+                        != Some(hm_contract::types::OracleKind::Macaw)
+                {
+                    self.cs.opp_last_battlecry_card_id = Some(ev.card_id.to_owned());
+                }
+            }
             let cur = self.cs.played.opp.get(ev.card_id).copied().unwrap_or(0);
             self.cs.played.opp.insert(ev.card_id.to_owned(), cur + 1);
             let play_seq = ev.block_ctx.first_play_zone_seq;
@@ -514,11 +575,10 @@ impl Tracker {
                     .opp_premium
                     .insert(ev.card_id.to_owned(), prev.max(ev.premium));
             }
-            // 对手牌库扣减「二选一」。挂账按离库时的牌库归边（p.mine）：我方牌库隐藏离开、
-            // 进了对手手牌再被打出的，销的是我方那本账
-            if let Some(pending) = self.cs.pending_deck_exit.get(&ev.entity_id).copied() {
-                self.settle_deck_exit(ev.entity_id, pending.mine, ev.card_id);
-            }
+            // 对手牌库扣减「二选一」。挂账按双侧位（mine / opp）分别结算：我方牌库隐藏离开、
+            // 进了对手牌库又被暗抽打出的，双侧各结各账（R17.6-04 / R17.17-03）
+            let az = self.is_azalina_copy(ev.creator_card_id, ev.creator_dbf_id);
+            self.settle_pending_deck_exit(ev.entity_id, ev.card_id, az);
             let card = self.cards.get_by_alias(ev.card_id).cloned();
             let card_type = self.zone_card_type(ev);
             if let Some(card_type) = &card_type {
@@ -528,37 +588,16 @@ impl Tracker {
             // 被我方反制的对手法术：同我方口径不计法术类计数
             let spell = card_type.as_deref() == Some("SPELL");
             let observation = self.spell_observation(ev);
-            let countered = !spell && self.note_countered_play(ev.entity_id, ev.card_id, false);
-            if !spell && !countered && self.rules.deck_taint_on_play(ev.card_id) {
-                self.note_deck_replacement(MatchSide::Opp, ev.card_id);
-            }
-            if !countered
-                && ev.being_played
-                && strip_set_prefix(ev.card_id) == crate::card_id::CHATTY_MACAW
-            {
-                if let Some((seq, spell)) = ev.block_ctx.first_play_zone_seq.and_then(|seq| {
-                    let pool = self.dynamic_related_for(ev.card_id, MatchSide::Opp, None)?;
-                    let spell = pool.cards.into_iter().next()?.card_id;
-                    Some((seq, spell))
-                }) {
-                    self.cs
-                        .history
-                        .opp_play_pools
-                        .insert((ev.entity_id, seq), PlayedPoolEvidence::EnemySpell(spell));
-                }
-            }
             self.note_match_play(MatchSide::Opp, ev, spell, observation.clone());
             if spell {
                 self.record_spell_cast(ev, false, card.as_ref(), observation);
+            } else {
+                self.record_non_spell_play(ev, false, card_type.as_deref(), observation);
             }
             if ev.being_played {
                 self.begin_secret_action();
                 self.cs.cards_played_this_turn.opp += 1;
                 self.note_dragon_played(ev.card_id, false);
-                if !countered && !spell {
-                    self.note_elemental_play(card.as_ref(), card_type.as_deref(), false);
-                    self.note_once_per_game_play(MatchSide::Opp, ev.card_id);
-                }
                 self.note_class_played(ev.card_id, false);
             }
         }

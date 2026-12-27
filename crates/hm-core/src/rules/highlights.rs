@@ -57,7 +57,7 @@ pub enum HighlightContext {
     HealingPartners,
     /// Spell doubling while equipped and the Medivh discount before equipping.
     Atiesh,
-    /// Azure Dragons affect Arcane spells only while supported by another live Dragon.
+    /// 碧蓝幼龙仅在己方另有其他在场龙类随从配合时才强化奥术法术。
     ArcaneDragons,
     /// Spells cast on minions can change from targeted to untargeted during a match.
     MinionTargetSpells,
@@ -74,10 +74,16 @@ pub enum HighlightContext {
     FriendlyBoardAbility,
     CurrentDeckCost,
     PlayedCopiesInDeck,
+    /// 本局已经打出过的牌（可配静态 filter，支持手牌与牌库，如 Twisted Webweaver `EDR_540`）。
+    PlayedCopies,
+    /// 牌库中费用最高的符合静态条件的牌（主高亮最高费，次高亮其余符合条件的牌，如 Taelan Fordring `CS3_024`）。
+    HighestCostInDeck,
     CopiedHand,
     BottomThree,
     OtherClass,
     RemainingSpellSchools,
+    /// 本局尚未施放过的法术派系（如西芙 / 多派系收益牌）。
+    UncastSpellSchools,
     LastFriendlyMinionSpell,
     ExcludeSourceEntity,
     OpponentKnown,
@@ -207,6 +213,28 @@ impl HighlightRule {
                 .filter(move |b| b.zones.as_ref().unwrap_or(&self.zones).contains(&zone))
                 .map(|b| (&b.filter, b.secondary)),
         )
+    }
+
+    /// 多分支规则为各分支分配 1..=5 语义色槽；单分支或单过滤器返回 `None`（交由多条件过滤器细分）。
+    pub fn filters_in_channeled(
+        &self,
+        zone: HighlightZone,
+    ) -> impl Iterator<Item = (&GenPoolFilter, bool, Option<u8>)> {
+        let multi = self.branches.as_ref().is_some_and(|b| b.len() > 1);
+        self.filter
+            .iter()
+            .map(|filter| (filter, false, None))
+            .chain(
+                self.branches
+                    .iter()
+                    .flatten()
+                    .enumerate()
+                    .filter(move |(_, b)| b.zones.as_ref().unwrap_or(&self.zones).contains(&zone))
+                    .map(move |(idx, b)| {
+                        let ch = multi.then_some(((idx % 5) + 1) as u8);
+                        (&b.filter, b.secondary, ch)
+                    }),
+            )
     }
 
     /// 规则要扫这个区域。
@@ -552,6 +580,7 @@ impl HighlightTables {
                 "WEAPON",
                 "LOCATION",
                 "HERO_POWER",
+                "HERO",
                 "ENCHANTMENT",
             ])),
             &source.game_build,

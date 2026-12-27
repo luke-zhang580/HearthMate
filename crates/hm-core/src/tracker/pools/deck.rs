@@ -12,8 +12,8 @@ use crate::rules::pools::{
     select_deck_list, select_deck_list_branches, select_draw_pool, DeckListRule, DrawPoolFilter,
 };
 use hm_contract::types::{
-    AssemblePoolVM, CardLiteVM, DeckSource, DynamicRelatedBranchVM, DynamicRelatedKind,
-    DynamicRelatedVM, MatchSide,
+    AssembleComponentVM, AssembleOptionRateVM, AssemblePoolVM, CardLiteVM, DeckSource,
+    DynamicRelatedBranchVM, DynamicRelatedKind, DynamicRelatedVM, MatchSide,
 };
 
 use crate::tracker::related::{
@@ -74,7 +74,7 @@ impl Tracker {
         }
     }
 
-    pub(super) fn related_played(&self, side: MatchSide) -> &IndexMap<String, i64> {
+    pub(in crate::tracker) fn related_played(&self, side: MatchSide) -> &IndexMap<String, i64> {
         match side {
             MatchSide::Me => &self.cs.played.mine,
             MatchSide::Opp => &self.cs.played.opp,
@@ -101,7 +101,7 @@ impl Tracker {
             deck.retain(|card| played.contains(&strip_set_prefix(&card.id)));
             deck
         } else {
-            // An unobserved deck can still contain a copy of any public play.
+            // 未完全观测的牌库仍可能包含任意已公开打出牌的同名副本。
             let mut seen = IndexSet::new();
             played_ids(self.related_played(side))
                 .filter_map(|id| self.cards.get_by_alias(id))
@@ -135,7 +135,7 @@ impl Tracker {
     pub(in crate::tracker) fn opp_deck_model_reliable(&self) -> bool {
         self.cs.history.opp_deck_imported
             && !self.cs.deck_model_tainted.opp
-            && !self.cs.pending_deck_exit.values().any(|p| !p.mine)
+            && !self.cs.pending_deck_exit.values().any(|p| p.opp)
             && self
                 .cs
                 .history
@@ -173,23 +173,10 @@ impl Tracker {
         self.has_imported_deck() && !self.my_deck_model_tainted()
     }
 
-    /// A mass replacement invalidates the imported list unless every remaining
-    /// copy can be accounted for and is exempt from the effect.
-    pub(in crate::tracker) fn note_deck_replacement(&mut self, side: MatchSide, source: &str) {
-        let (size, deck, reliable) = match side {
-            MatchSide::Me => (
-                self.cs.counts.deck.mine,
-                &self.deck,
-                self.my_related_deck_reliable(),
-            ),
-            MatchSide::Opp => (
-                self.cs.counts.deck.opp,
-                &self.cs.history.opp_deck,
-                self.opp_deck_model_reliable(),
-            ),
-        };
-        let source = strip_set_prefix(source);
-        let exempt = |card: &CardData| match source {
+    /// 整副牌库替换中某张牌是否公开豁免不变形（如 `DMF_108` 愚人套牌豁免非随从外？不对，豁免非法术；
+    /// `DRG_062`/`EDR_873` 豁免非中立；`VAC_941` 豁免术士职业牌）。与 `DeckTransformTarget` 共享唯一口径。
+    pub(in crate::tracker) fn deck_replacement_exempt(source: &str, card: &CardData) -> bool {
+        match strip_set_prefix(source) {
             "DRG_062" | "EDR_873" => neutral_of(&draw_pool_card_of(card)) == Some(false),
             "VAC_941" => card
                 .classes
@@ -204,10 +191,35 @@ impl Tracker {
                 .as_deref()
                 .is_some_and(|kind| !matches!(kind, "" | "INVALID" | "SPELL")),
             _ => false,
+        }
+    }
+
+    /// 该替换效果是否只变形牌库子集（存在公开豁免牌类别）。
+    pub(in crate::tracker) fn deck_replacement_is_partial(source: &str) -> bool {
+        matches!(
+            strip_set_prefix(source),
+            "DRG_062" | "EDR_873" | "VAC_941" | "DMF_108"
+        )
+    }
+
+    /// 整副牌库替换会使导入牌表失效，除非剩余每张牌都已核明且不受该替换影响。
+    pub(in crate::tracker) fn note_deck_replacement(&mut self, side: MatchSide, source: &str) {
+        let (size, deck, reliable) = match side {
+            MatchSide::Me => (
+                self.cs.counts.deck.mine,
+                &self.deck,
+                self.my_related_deck_reliable(),
+            ),
+            MatchSide::Opp => (
+                self.cs.counts.deck.opp,
+                &self.cs.history.opp_deck,
+                self.opp_deck_model_reliable(),
+            ),
         };
+        let exempt = |card: &CardData| Self::deck_replacement_exempt(source, card);
         if self.deck_count_observed(side) {
             let mut known_count = 0;
-            if self.public_deck_copies(side).all(|card| {
+            if self.publicly_guaranteed_deck_copies(side).all(|card| {
                 known_count += 1;
                 exempt(card)
             }) && known_count <= size
@@ -279,6 +291,28 @@ impl Tracker {
             .chain(self.beatrix_deck_faces(side).map(|(_, face)| face))
     }
 
+    /// 仅返回「纯凭公开事件即可保证仍在牌库中」的已知副本（R17.1-04 / R17.5-03 双侧零泄漏证明口径）：
+    /// 双侧统一保留 `seen_at_hidden_exits == hidden_non_top_exits(side)` 的条目
+    /// （与实际被暗抽/暗偷的是已知牌还是未知牌完全无关，严禁读 `hidden_left_deck`）。
+    pub(super) fn publicly_guaranteed_deck_copies(
+        &self,
+        side: MatchSide,
+    ) -> impl Iterator<Item = &CardData> {
+        let hidden_exits = self.hidden_non_top_exits(side);
+        let known = match side {
+            MatchSide::Me => &self.cs.history.deck_known.mine,
+            MatchSide::Opp => &self.cs.history.deck_known.opp,
+        };
+        known
+            .values()
+            .filter(move |entry| entry.seen_at_hidden_exits == hidden_exits)
+            .filter_map(|entry| self.cards.get_by_alias(&entry.card_id))
+            .chain(
+                self.beatrix_guaranteed_deck_faces(side)
+                    .map(|(_, face)| face),
+            )
+    }
+
     pub(in crate::tracker) fn current_deck_has_minion(&self, side: MatchSide) -> Option<bool> {
         fn minion_presence<'a>(cards: impl Iterator<Item = Option<&'a CardData>>) -> Option<bool> {
             let mut known = Some(false);
@@ -294,7 +328,7 @@ impl Tracker {
 
         let observed_size = self.observed_current_deck_size(side);
         if let Some(size) = observed_size {
-            let public: Vec<_> = self.public_deck_copies(side).collect();
+            let public: Vec<_> = self.publicly_guaranteed_deck_copies(side).collect();
             let known = public.len() as i64;
             if known > size {
                 return None;
@@ -341,7 +375,7 @@ impl Tracker {
             })
     }
 
-    /// A confirmed pair blocks the battlecry even if the rest of the deck is hidden.
+    /// 即使其余牌库未知，只要确认存在一对同名牌即可判定宇宙战吼不成立。
     pub(in crate::tracker) fn known_current_deck_duplicates(
         &self,
         card_id: &str,
@@ -381,7 +415,7 @@ impl Tracker {
             return false;
         };
         let public: Vec<_> = self
-            .public_deck_copies(side)
+            .publicly_guaranteed_deck_copies(side)
             .map(|face| (face.clone(), 1))
             .collect();
         public.len() as i64 <= size
@@ -398,7 +432,17 @@ impl Tracker {
         )
     }
 
-    /// Exclude only spells that still occupy a slot. An imported starting list alone is not evidence.
+    pub(super) fn publicly_guaranteed_deck_candidates(&self, side: MatchSide) -> Vec<CardData> {
+        let mut seen = IndexSet::new();
+        sort_gen_pool(
+            self.publicly_guaranteed_deck_copies(side)
+                .filter(|c| seen.insert(&c.id))
+                .cloned()
+                .collect(),
+        )
+    }
+
+    /// 仅排除当前仍占据牌库槽位的法术；单凭导入的起始牌表不足以构成现存证据。
     pub(in crate::tracker) fn confirmed_opponent_deck_spells(
         &self,
         caster: MatchSide,
@@ -409,7 +453,7 @@ impl Tracker {
             MatchSide::Me => self.cs.counts.deck.mine,
             MatchSide::Opp => self.cs.counts.deck.opp,
         };
-        let public: Vec<_> = self.public_deck_copies(side).collect();
+        let public: Vec<_> = self.publicly_guaranteed_deck_copies(side).collect();
         if counted && public.len() as i64 > size {
             return Vec::new();
         }
@@ -540,18 +584,17 @@ impl Tracker {
             MatchSide::Me => (self.cs.counts.deck.mine, self.my_deck_model_tainted()),
             MatchSide::Opp => (
                 self.cs.counts.deck.opp,
-                self.cs.deck_model_tainted.opp
-                    || self.cs.pending_deck_exit.values().any(|p| !p.mine),
+                self.cs.deck_model_tainted.opp || self.cs.pending_deck_exit.values().any(|p| p.opp),
             ),
         };
         if uncertain
             || !self.deck_count_observed(deck_side)
-            || self.deck_known_with_beatrix(deck_side).len() as i64 > size
+            || self.publicly_guaranteed_deck_copies(deck_side).count() as i64 > size
         {
             return None;
         }
         let candidates = self
-            .public_deck_candidates(deck_side)
+            .publicly_guaranteed_deck_candidates(deck_side)
             .into_iter()
             .filter(|face| zone_matches_gen_pool(face, filter, None))
             .collect();
@@ -610,7 +653,7 @@ impl Tracker {
                 .map(|e| e.remaining.max(0))
                 .sum()
         } else {
-            self.public_deck_copies(MatchSide::Opp).count() as i64
+            self.publicly_guaranteed_deck_copies(MatchSide::Opp).count() as i64
         };
         self.cs.counts.deck.opp.saturating_sub(known).max(0)
     }
@@ -889,6 +932,38 @@ impl Tracker {
         Some(out.into_values().collect())
     }
 
+    pub(super) fn deck_copy_counts(&self, side: MatchSide) -> Option<IndexMap<String, i64>> {
+        match side {
+            MatchSide::Me => Some(
+                self.my_deck_copies()?
+                    .into_iter()
+                    .map(|(c, n)| (c.id, n))
+                    .collect(),
+            ),
+            MatchSide::Opp => {
+                if !self.cs.history.opp_deck_imported
+                    || !self.opp_deck_model_reliable()
+                    || self.related_deck_unknown(MatchSide::Opp) > 0
+                {
+                    return None;
+                }
+                let mut out: IndexMap<String, i64> = IndexMap::new();
+                for e in self
+                    .cs
+                    .history
+                    .opp_deck
+                    .entries()
+                    .values()
+                    .filter(|e| e.remaining > 0)
+                {
+                    let card = self.cards.get_by_dbf(e.dbf_id)?;
+                    *out.entry(card.id.clone()).or_insert(0) += e.remaining;
+                }
+                Some(out)
+            }
+        }
+    }
+
     /// 牌库清单（玛加萨“抽到后会留在手里的牌”、克洛诺戈尔“你抽到的 / 对手抽走的”）。
     /// 只看己方牌库。
     pub(super) fn deck_list_related(
@@ -973,7 +1048,7 @@ impl Tracker {
             }
         }
         if observed.is_some()
-            || source.is_none_or(|id| self.original_deck_entity(id, side == MatchSide::Me))
+            || source.is_none_or(|id| self.public_original_deck_entity(id, side == MatchSide::Me))
         {
             if let Some(deck) = self.start_deck_copies(side).filter(|deck| {
                 deck.iter()
@@ -1326,56 +1401,151 @@ impl Tracker {
             ..base.clone()
         };
         let offered = |id: &str| observed.is_some_and(|ids| ids.contains(strip_set_prefix(id)));
-        let (primary, secondary) = match &stats {
-            Some(stats) => {
-                let (Some(bodies), Some(parts)) = (
-                    pool(&any_class(&GenPoolFilter::default())),
-                    pool(&any_class(&rule.secondary)),
-                ) else {
-                    return Some(None);
-                };
-                (
-                    ranked_by_games(bodies, &stats.bases, |_| false),
-                    ranked_by_games(parts, &stats.donors, offered),
-                )
-            }
-            None if rule.unknown => {
-                let Some(parts) = pool(&any_class(&rule.secondary)) else {
-                    return Some(None);
-                };
-                let parts: Vec<_> = parts.into_iter().filter(|card| offered(&card.id)).collect();
-                if parts.is_empty() {
-                    return Some(None);
+        let empty_counts = IndexMap::new();
+        let ((primary, base_total), (secondary, donor_total), first_options, second_options) =
+            match &stats {
+                Some(stats) => {
+                    let (Some(bodies), Some(parts)) = (
+                        pool(&any_class(&GenPoolFilter::default())),
+                        pool(&any_class(&rule.secondary)),
+                    ) else {
+                        return Some(None);
+                    };
+                    // 保留 bases / donors 出现率原貌，不让 picked_first / picked_second 覆盖本体出现率
+                    let body_counts = if !stats.bases.is_empty() {
+                        &stats.bases
+                    } else {
+                        &stats.picked_first
+                    };
+                    let donor_counts = if !stats.donors.is_empty() {
+                        &stats.donors
+                    } else {
+                        &stats.picked_second
+                    };
+                    let first_opts = aggregate_assemble_half_options(
+                        &parts,
+                        &stats.donors,
+                        &stats.picked_first,
+                        &table.components,
+                        0,
+                        offered,
+                    );
+                    let second_opts = aggregate_assemble_half_options(
+                        &parts,
+                        &stats.donors,
+                        &stats.picked_second,
+                        &table.components,
+                        1,
+                        offered,
+                    );
+                    (
+                        ranked_by_games(bodies, body_counts, |_| false),
+                        ranked_by_games(parts, donor_counts, offered),
+                        first_opts,
+                        second_opts,
+                    )
                 }
-                (Vec::new(), parts)
-            }
-            None => {
-                let (Some(bodies), Some(parts)) = (pool(&rule.primary), pool(&rule.secondary))
-                else {
-                    return Some(None);
-                };
-                let bodies = bodies
-                    .into_iter()
-                    .filter(|c| {
-                        !rule.end_of_turn || table.components[&c.id].en[0].contains("At the end of")
-                    })
-                    .collect();
-                (bodies, parts)
-            }
-        };
-        for c in primary.iter().chain(&secondary) {
+                None if rule.unknown => {
+                    let Some(parts) = pool(&any_class(&rule.secondary)) else {
+                        return Some(None);
+                    };
+                    let parts_cards: Vec<_> =
+                        parts.into_iter().filter(|card| offered(&card.id)).collect();
+                    if parts_cards.is_empty() {
+                        return Some(None);
+                    }
+                    let first_opts = aggregate_assemble_half_options(
+                        &parts_cards,
+                        &empty_counts,
+                        &empty_counts,
+                        &table.components,
+                        0,
+                        offered,
+                    );
+                    let second_opts = aggregate_assemble_half_options(
+                        &parts_cards,
+                        &empty_counts,
+                        &empty_counts,
+                        &table.components,
+                        1,
+                        offered,
+                    );
+                    let parts = parts_cards.into_iter().map(|c| (c, 0)).collect();
+                    ((Vec::new(), 0), (parts, 0), first_opts, second_opts)
+                }
+                None => {
+                    let (Some(bodies), Some(parts)) = (pool(&rule.primary), pool(&rule.secondary))
+                    else {
+                        return Some(None);
+                    };
+                    let bodies_cards: Vec<_> = bodies
+                        .into_iter()
+                        .filter(|c| {
+                            !rule.end_of_turn
+                                || table.components[&c.id].en[0].contains("At the end of")
+                        })
+                        .collect();
+                    let first_opts = aggregate_assemble_half_options(
+                        &parts,
+                        &empty_counts,
+                        &empty_counts,
+                        &table.components,
+                        0,
+                        |_| false,
+                    );
+                    let second_opts = aggregate_assemble_half_options(
+                        &parts,
+                        &empty_counts,
+                        &empty_counts,
+                        &table.components,
+                        1,
+                        |_| false,
+                    );
+                    let bodies = bodies_cards.into_iter().map(|c| (c, 0)).collect();
+                    let parts = parts.into_iter().map(|c| (c, 0)).collect();
+                    ((bodies, 0), (parts, 0), first_opts, second_opts)
+                }
+            };
+        metadata.base_total = (base_total > 0).then_some(base_total);
+        metadata.donor_total = (donor_total > 0).then_some(donor_total);
+        for (c, _) in primary.iter().chain(&secondary) {
             metadata
                 .components
                 .insert(c.id.clone(), table.components[&c.id].clone());
         }
+        let body_lites: Vec<CardLiteVM> = primary
+            .iter()
+            .map(|(c, n)| {
+                let mut lite = c.to_lite();
+                lite.odds_bp = super::ratio_bp(*n, base_total);
+                lite
+            })
+            .collect();
+        let secondary_lites: Vec<CardLiteVM> = secondary
+            .iter()
+            .map(|(c, n)| {
+                let mut lite = c.to_lite();
+                lite.odds_bp = super::ratio_bp(*n, donor_total);
+                lite
+            })
+            .collect();
+        if !first_options.is_empty() {
+            metadata.first_options = Some(first_options);
+        }
+        if !body_lites.is_empty() {
+            metadata.body_options = Some(body_lites.clone());
+        }
+        if !second_options.is_empty() {
+            metadata.second_options = Some(second_options);
+        }
         let branches = [
-            ("assemblePrimary", primary),
-            ("assembleSecondary", secondary),
+            ("assemblePrimary", body_lites),
+            ("assembleSecondary", secondary_lites),
         ]
         .into_iter()
         .map(|(label, cards)| DynamicRelatedBranchVM {
             label: label.into(),
-            cards: cards.iter().map(CardData::to_lite).collect(),
+            cards,
             pool_source: None,
             unknown_count: None,
         })
@@ -1410,14 +1580,21 @@ impl Tracker {
                 ..DynamicRelatedVM::default()
             });
         };
-        pool.branches
-            .get_or_insert_with(Vec::new)
-            .push(DynamicRelatedBranchVM {
-                label: "overdrive".into(),
-                cards: vec![token.to_lite()],
-                pool_source: None,
-                unknown_count: None,
-            });
+        // 超频作为独立额外衍生底栏挂载在 assemble.extra_cards，不破坏主三列结构
+        if let Some(meta) = pool.assemble.as_mut() {
+            meta.extra_cards
+                .get_or_insert_with(Vec::new)
+                .push(token.to_lite());
+        } else {
+            pool.branches
+                .get_or_insert_with(Vec::new)
+                .push(DynamicRelatedBranchVM {
+                    label: "overdrive".into(),
+                    cards: vec![token.to_lite()],
+                    pool_source: None,
+                    unknown_count: None,
+                });
+        }
         Some(pool)
     }
 
@@ -1429,4 +1606,134 @@ impl Tracker {
             _ => AssembleMode::Constructed,
         }
     }
+}
+
+/// 按半段文案去重聚合 37.2 拼装候选，同时保留出现率（`appear_map`）与选取率（`pick_map`）万分比。
+fn aggregate_assemble_half_options(
+    cards: &[CardData],
+    appear_map: &IndexMap<String, i64>,
+    pick_map: &IndexMap<String, i64>,
+    components: &IndexMap<String, AssembleComponentVM>,
+    half: usize,
+    offered: impl Fn(&str) -> bool,
+) -> Vec<AssembleOptionRateVM> {
+    struct Acc {
+        card_id: String,
+        name: String,
+        en: String,
+        zh: String,
+        best_weight: i64,
+        count: u16,
+        appear: i64,
+        pick: i64,
+        any_offered: bool,
+    }
+    let count_of = |map: &IndexMap<String, i64>, cid: &str| -> i64 {
+        map.get(cid)
+            .or_else(|| map.get(crate::card_id::strip_set_prefix(cid)))
+            .copied()
+            .unwrap_or(0)
+            .max(0)
+    };
+    let has_pick_stats = !pick_map.is_empty();
+    let has_any_stats = !appear_map.is_empty() || has_pick_stats;
+    let appear_total: i64 = cards.iter().map(|c| count_of(appear_map, &c.id)).sum();
+    let mut grouped: IndexMap<String, Acc> = IndexMap::new();
+    for c in cards {
+        let appear = count_of(appear_map, &c.id);
+        let pick = count_of(pick_map, &c.id);
+        let is_offered = offered(&c.id);
+        if has_any_stats && appear == 0 && pick == 0 && !is_offered {
+            continue;
+        }
+        let (en, zh) = components
+            .get(&c.id)
+            .or_else(|| components.get(crate::card_id::strip_set_prefix(&c.id)))
+            .map_or_else(
+                || (c.name.clone(), c.name.clone()),
+                |comp| {
+                    (
+                        comp.en[half].trim().to_owned(),
+                        comp.zh[half].trim().to_owned(),
+                    )
+                },
+            );
+        let key = if !en.is_empty() || !zh.is_empty() {
+            format!("{en}\x1f{zh}")
+        } else {
+            c.id.clone()
+        };
+        let weight = appear.max(pick);
+        match grouped.get_mut(&key) {
+            Some(acc) => {
+                acc.count = acc.count.saturating_add(1);
+                acc.appear = acc.appear.saturating_add(appear);
+                acc.pick = acc.pick.saturating_add(pick);
+                acc.any_offered |= is_offered;
+                if weight > acc.best_weight {
+                    acc.best_weight = weight;
+                    acc.card_id = c.id.clone();
+                    acc.name = c.name.clone();
+                }
+            }
+            None => {
+                grouped.insert(
+                    key,
+                    Acc {
+                        card_id: c.id.clone(),
+                        name: c.name.clone(),
+                        en,
+                        zh,
+                        best_weight: weight,
+                        count: 1,
+                        appear,
+                        pick,
+                        any_offered: is_offered,
+                    },
+                );
+            }
+        }
+    }
+    let mut out: Vec<AssembleOptionRateVM> = grouped
+        .into_values()
+        .filter(|acc| {
+            if !has_any_stats || acc.any_offered {
+                return true;
+            }
+            if appear_total > 0 {
+                acc.appear * 2000 >= appear_total
+            } else {
+                has_pick_stats && acc.pick > 0
+            }
+        })
+        .map(|acc| AssembleOptionRateVM {
+            card_id: acc.card_id,
+            name: acc.name,
+            en: acc.en,
+            zh: acc.zh,
+            count: (acc.count > 1).then_some(acc.count),
+            appearance_bp: (appear_total > 0 && acc.appear > 0)
+                .then(|| super::ratio_bp(acc.appear, appear_total))
+                .flatten(),
+            pick_rate_bp: (has_pick_stats && acc.appear > 0).then(|| {
+                if acc.pick <= 0 {
+                    0
+                } else {
+                    super::ratio_bp(acc.pick, acc.appear).unwrap_or(1)
+                }
+            }),
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        b.appearance_bp
+            .unwrap_or(0)
+            .cmp(&a.appearance_bp.unwrap_or(0))
+            .then_with(|| {
+                b.pick_rate_bp
+                    .unwrap_or(0)
+                    .cmp(&a.pick_rate_bp.unwrap_or(0))
+            })
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    out
 }

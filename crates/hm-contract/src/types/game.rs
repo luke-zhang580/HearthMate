@@ -240,6 +240,12 @@ contract! {
         /// The Arena rate uses the same mode's all-class table.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub arena_drawn_global: Option<bool>,
+        /// 当前对局状态下该发现候选的主动条件已满足时的原因文案。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub condition_ready: Option<crate::presentation::UiText>,
+        /// 与当前模式基准胜率的百分点差值（正负号展示）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub wr_delta: Option<f64>,
     }
 }
 

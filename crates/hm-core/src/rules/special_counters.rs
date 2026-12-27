@@ -55,10 +55,14 @@ pub enum PlayerCounterTagKind {
     /// 召唤动物伙伴的牌多召唤的个数（`EXTRA_ANIMAL_COMPANION`，4629；HDT `ExtraAnimalCompanionCounter`，
     /// `card-support-questions.md` Q17 第 5b 批）。
     AnimalCompanion,
+    /// 白银之手新兵攻击力加成（`SILVER_HAND_RECRUIT_ATK_BUFF`，4805，37.2 玩家标签）。
+    RecruitAtkBuff,
+    /// 白银之手新兵生命值加成（`SILVER_HAND_RECRUIT_HP_BUFF`，4806，37.2 玩家标签）。
+    RecruitHpBuff,
 }
 
 /// 玩家标签计数的已登记种类；未知 kind 丢弃。
-pub const PLAYER_COUNTER_TAG_KINDS: [PlayerCounterTagKind; 24] = {
+pub const PLAYER_COUNTER_TAG_KINDS: [PlayerCounterTagKind; 26] = {
     use PlayerCounterTagKind as K;
     [
         K::Corpses,
@@ -85,6 +89,8 @@ pub const PLAYER_COUNTER_TAG_KINDS: [PlayerCounterTagKind; 24] = {
         K::LeylineTrigger,
         K::Asteroid,
         K::AnimalCompanion,
+        K::RecruitAtkBuff,
+        K::RecruitHpBuff,
     ]
 };
 
@@ -118,6 +124,8 @@ impl PlayerCounterTagKind {
             K::LeylineTrigger => "leylineTrigger",
             K::Asteroid => "asteroid",
             K::AnimalCompanion => "animalCompanion",
+            K::RecruitAtkBuff => "recruitAtkBuff",
+            K::RecruitHpBuff => "recruitHpBuff",
         }
     }
 
@@ -139,6 +147,8 @@ pub const SCHEMA: &str = "hearthmate.rules.specialCounters/1";
 pub struct SpecialCounterTables {
     tables: IndexMap<String, IndexSet<String>>,
     player_counter_tags: IndexMap<String, PlayerCounterTagKind>,
+    icons: IndexMap<String, String>,
+    class_icons: IndexMap<String, IndexMap<String, String>>,
     /// 登记头；文件没装上时为 `None`：表不登记。
     #[cfg(any(test, feature = "test-support"))]
     source: Option<TableSource>,
@@ -197,12 +207,42 @@ impl SpecialCounterTables {
                 }
             }
         }
+        let mut icons: IndexMap<String, String> = IndexMap::new();
+        if let Some(map) = loader.object_section(FILE, "icons", raw.and_then(|v| v.get("icons"))) {
+            for (counter_key, value) in map {
+                if let Some(cid) = value.as_str().filter(|s| !s.is_empty()) {
+                    icons.insert(counter_key.clone(), cid.to_owned());
+                } else {
+                    loader.note(FILE, format!("icons.{counter_key} 不是非空字符串，已忽略"));
+                }
+            }
+        }
+        let mut class_icons: IndexMap<String, IndexMap<String, String>> = IndexMap::new();
+        if let Some(map) =
+            loader.object_section(FILE, "classIcons", raw.and_then(|v| v.get("classIcons")))
+        {
+            for (group, sub_val) in map {
+                if let Some(sub_map) =
+                    loader.object_section(FILE, &format!("classIcons.{group}"), Some(sub_val))
+                {
+                    let mut entries = IndexMap::new();
+                    for (klass, val) in sub_map {
+                        if let Some(cid) = val.as_str().filter(|s| !s.is_empty()) {
+                            entries.insert(klass.to_ascii_uppercase(), cid.to_owned());
+                        }
+                    }
+                    class_icons.insert(group.clone(), entries);
+                }
+            }
+        }
         if let Some(doc) = raw {
             loader.verified_noted(FILE, None, Some(doc));
         }
         Self {
             tables,
             player_counter_tags,
+            icons,
+            class_icons,
             #[cfg(any(test, feature = "test-support"))]
             source: raw.map(|doc| TableSource::of(doc, Some(doc))),
         }
@@ -225,6 +265,30 @@ impl SpecialCounterTables {
     #[must_use]
     pub fn player_counter_tags(&self) -> &IndexMap<String, PlayerCounterTagKind> {
         &self.player_counter_tags
+    }
+
+    /// 计数器代表插画卡号（`icons[counter_key]`）。
+    #[must_use]
+    pub fn icon_of(&self, counter_key: &str) -> Option<&str> {
+        self.icons.get(counter_key).map(String::as_str)
+    }
+
+    /// 按职业区分的动态插画 / 衍生卡号（`classIcons[group][CLASS]`）。
+    #[must_use]
+    pub fn class_icon_of(&self, group: &str, klass: &str) -> Option<&str> {
+        let sub = self.class_icons.get(group)?;
+        sub.get(klass)
+            .or_else(|| sub.get(&klass.to_ascii_uppercase()))
+            .map(String::as_str)
+    }
+
+    /// 某分组全部按职业映射的衍生卡号（如 `classIcons.imbue` 全部 8 个灌注英雄技能）。
+    #[must_use]
+    pub fn class_icons_of(&self, group: &str) -> Vec<&str> {
+        self.class_icons
+            .get(group)
+            .map(|sub| sub.values().map(String::as_str).collect())
+            .unwrap_or_default()
     }
 
     /// 规则表登记。`src` 以 Firestone `counters/impl` 为准的表也写 HSJSON——
@@ -500,7 +564,7 @@ impl SpecialCounterTables {
             push(
                 "DIED_ALL_COUNTER_CARDS",
                 HDT_HSJSON,
-                RuleExpect::text("(?i)each minion that died this (turn|game)"),
+                RuleExpect::text(r"(?i)each\s+minion\s+that('s\s+|\s+)died\s+this\s+(turn|game)"),
             );
             // `card-support-questions.md` Q17：戈霍恩（HDT `BloodRunesPlayedCounter`）
             push(
@@ -543,7 +607,7 @@ impl SpecialCounterTables {
             push(
                 "COLOSSUS_COUNTER_CARDS",
                 HDT_HSJSON,
-                RuleExpect::text("(?i)protoss spells you cast"),
+                RuleExpect::text("(?i)protoss (spells you cast|minions)"),
             );
             // `card-support-questions.md` Q17 第 3 批：死亡之翼减费 / 友方攻击 / 野兽进场 / 葛拉卡 / 基尔加丹 / 对角色施法（HDT 同名计数器）
             push(
@@ -644,7 +708,22 @@ impl SpecialCounterTables {
             push(
                 "PROTOSS_COUNTER_CARDS",
                 HDT_HSJSON,
-                RuleExpect::set("SPACE").with_types(&["MINION", "SPELL", "HERO"]),
+                RuleExpect::set("SPACE").with_types(&["MINION", "SPELL", "HERO", "LOCATION"]),
+            );
+            push(
+                "PROTOSS_TEMP_DISCOUNT_ENCHANTMENTS",
+                FS_19,
+                RuleExpect::name("(?i)^warp conduit$").with_types(&["ENCHANTMENT"]),
+            );
+            push(
+                "MENAGERIE_COUNTER_CARDS",
+                FS_19,
+                RuleExpect::text(r"(?i)(unique|different)\s+types?|type\s+you\s+haven.t\s+played"),
+            );
+            push(
+                "HOLY_COUNTER_CARDS",
+                FS_19,
+                RuleExpect::text(r"(?i)each\s+holy\s+spell\s+you.ve\s+cast"),
             );
             push(
                 "ASHALON_ENCHANTMENTS",
@@ -671,7 +750,9 @@ impl SpecialCounterTables {
             push(
                 "DIED_COUNTER_CARDS",
                 FS_19,
-                RuleExpect::text("(?i)friendly minions? (that |have )?died this game"),
+                RuleExpect::text(
+                    r"(?i)friendly\s+minions?\s+(that\s+|have\s+)?died\s+this\s+(game|turn)",
+                ),
             );
             // 亚基巨怪（Firestone `aqirGoliath`）/ 狡诈的郊狼（Firestone `heroDamageInstancesThisTurn`）
             push(
@@ -746,6 +827,302 @@ impl SpecialCounterTables {
                 HDT_HSJSON,
                 RuleExpect::text("(?i)for 2 mana"),
             );
+            const FS_195: &str = "Firestone 19.5.10 counters/impl + HSJSON enUS cards.json";
+            push(
+                "DARK_GIFTS_COUNTER_CARDS",
+                FS_195,
+                RuleExpect::text("(?i)dark gift"),
+            );
+            push(
+                "DARK_GIFT_TOKEN_IDS",
+                FS_195,
+                RuleExpect::set("EMERALD_DREAM").with_types(&["SPELL"]),
+            );
+            push(
+                "DARK_GIFT_ENCHANTMENT_IDS",
+                FS_195,
+                RuleExpect::set("EMERALD_DREAM").with_types(&["ENCHANTMENT"]),
+            );
+            push(
+                "WINDRUNNER_SISTERS_IDS",
+                FS_195,
+                RuleExpect::name("(?i)sylvanas|alleria|vereesa").with_types(&["MINION"]),
+            );
+            push(
+                "BASHANA_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^bashana runetotem$").with_types(&["MINION"]),
+            );
+            push(
+                "BASHANA_TREANT_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^treant$").with_types(&["MINION"]),
+            );
+            push(
+                "STARSHIPS_LAUNCHED_COUNTER_CARDS",
+                FS_195,
+                RuleExpect::text("(?i)launched.*starship|starship.*launched"),
+            );
+            push(
+                "COLOSSUS_OF_THE_COLD_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^colossus of the cold$").with_types(&["MINION"]),
+            );
+            push(
+                "CTHUN_COST_COUNTER_CARDS",
+                FS_195,
+                RuleExpect::name_or_text("(?i)c'thun"),
+            );
+            push(
+                "TENTACLE_LASH_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^tentacle lash$").with_types(&["WEAPON"]),
+            );
+            push(
+                "SPELLWEAVERS_BRILLIANCE_IDS",
+                FS_195,
+                RuleExpect::text("(?i)damage you dealt with spells this turn"),
+            );
+            push(
+                "DAMAGE_TAKEN_THIS_TURN_COUNTER_CARDS",
+                FS_195,
+                RuleExpect::text(r"(?i)damage your hero\s+has taken this turn"),
+            );
+            push(
+                "TABLE_FLIP_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^table flip$").with_types(&["SPELL"]),
+            );
+            push(
+                "QUEENSGUARD_COUNTER_CARDS",
+                FS_195,
+                RuleExpect::text(
+                    r"(?i)spells?\s+you.ve\s+cast(\s+\d+\s+other\s+spells)?\s+this\s+turn|cast\s+3\s+other\s+spells\s+this\s+turn",
+                ),
+            );
+            push(
+                "HERO_POWER_DAMAGE_COUNTER_CARDS",
+                FS_195,
+                RuleExpect::text("(?i)hero power.*damage|dealt.*damage with your hero power"),
+            );
+            push(
+                "TOTEMS_SUMMONED_COUNTER_CARDS",
+                FS_195,
+                RuleExpect::text("(?i)totem you.ve summoned this game"),
+            );
+            push(
+                "OUTCAST_COUNTER_CARDS",
+                FS_195,
+                RuleExpect::text("(?i)outcast.*played this game"),
+            );
+            push(
+                "CHAINED_GUARDIAN_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^chained guardian$").with_types(&["MINION"]),
+            );
+            push(
+                "PLAGUE_TOKEN_IDS",
+                FS_195,
+                RuleExpect::name("(?i)plague$").with_types(&["SPELL"]),
+            );
+            push(
+                "WEAPONS_EQUIPPED_COUNTER_CARDS",
+                FS_195,
+                RuleExpect::text("(?i)weapon you.ve equipped this game"),
+            );
+            push(
+                "FROST_SPELLS_COUNTER_CARDS",
+                FS_195,
+                RuleExpect::text("(?i)frost spell you.ve cast this game"),
+            );
+            push(
+                "FLESH_GIANT_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^flesh giant$").with_types(&["MINION"]),
+            );
+            push(
+                "GARDENS_GRACE_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^the garden's grace$").with_types(&["SPELL"]),
+            );
+            push(
+                "SHIRVALLAH_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^shirvallah, the tiger$").with_types(&["MINION"]),
+            );
+            push(
+                "LIGHTRAY_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^lightray$").with_types(&["MINION"]),
+            );
+            push(
+                "THIRSTY_DRIFTER_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^thirsty drifter$").with_types(&["MINION"]),
+            );
+            push(
+                "OVERLOAD_CARDS_PLAYED_COUNTER_CARDS",
+                FS_195,
+                RuleExpect::text("(?i)overload.*card you played this game"),
+            );
+            push(
+                "OVERDRAFT_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^overdraft$").with_types(&["SPELL"]),
+            );
+            push(
+                "SPELLS_ON_FRIENDLY_COUNTER_CARDS",
+                FS_195,
+                RuleExpect::text("(?i)spell you.ve cast on friendly characters"),
+            );
+            push(
+                "NON_CLASS_ADDED_COUNTER_CARDS",
+                FS_195,
+                RuleExpect::text("(?i)non-rogue class card added to your hand"),
+            );
+            push(
+                "DAMAGE_TO_OPP_THIS_TURN_COUNTER_CARDS",
+                FS_195,
+                RuleExpect::text("(?i)damage dealt to your opponent this turn"),
+            );
+            push(
+                "BOLNER_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^bolner hammerbeak$").with_types(&["MINION"]),
+            );
+            push(
+                "BONELORD_FROSTWHISPER_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^bonelord frostwhisper$").with_types(&["MINION"]),
+            );
+            push(
+                "HODIR_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^hodir, father of giants$").with_types(&["MINION"]),
+            );
+            push(
+                "HODIR_ENCHANTMENT_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^giantize!$").with_types(&["ENCHANTMENT"]),
+            );
+            push(
+                "FREEBIRD_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^freebird$").with_types(&["MINION"]),
+            );
+            push(
+                "KAELTHAS_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^kael'thas sunstrider$").with_types(&["MINION"]),
+            );
+            push(
+                "CRASH_OF_THUNDER_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^crash of thunder$").with_types(&["SPELL"]),
+            );
+            push(
+                "CTHUN_BODY_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^c'thun$").with_types(&["MINION"]),
+            );
+            push(
+                "JADE_GOLEM_TOKEN_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^jade golem$").with_types(&["MINION"]),
+            );
+            push(
+                "RECRUIT_TOKEN_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^silver hand recruit$").with_types(&["MINION"]),
+            );
+            push(
+                "ASTEROID_TOKEN_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^asteroid$").with_types(&["SPELL"]),
+            );
+            push(
+                "ANIMAL_COMPANION_BASE_TOKENS",
+                FS_195,
+                RuleExpect::name("(?i)^(huffer|misha|leokk)$").with_types(&["MINION"]),
+            );
+            push(
+                "ANACHRONOS_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^anachronos$").with_types(&["MINION"]),
+            );
+            push(
+                "ANACHRONOS_ENCHANTMENT_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^time travel$").with_types(&["ENCHANTMENT"]),
+            );
+            push(
+                "RUNI_GUARDIAN_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^runi, temporal guardian$").with_types(&["MINION"]),
+            );
+            push(
+                "RUNI_GUARDIAN_ENCHANTMENT_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^temporal traversal$").with_types(&["ENCHANTMENT"]),
+            );
+            push(
+                "ELIZA_GOREBLADE_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^eliza goreblade$").with_types(&["MINION"]),
+            );
+            push(
+                "ELIZA_GOREBLADE_ENCHANTMENT_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^vitality shift$").with_types(&["ENCHANTMENT"]),
+            );
+            push(
+                "AZALINA_SOULSEVER_IDS",
+                FS_195,
+                RuleExpect::name("(?i)^azalina soulsever$").with_types(&["MINION"]),
+            );
+            push(
+                "BONELORD_ENCHANTMENT_IDS",
+                FS_195,
+                RuleExpect::text("(?i)dies in (3|@) turns").with_types(&["ENCHANTMENT"]),
+            );
+            push(
+                "ANIMAL_COMPANION_SUMMON_CARDS",
+                FS_195,
+                RuleExpect::text("(?i)(animal|beast) companion"),
+            );
+            push(
+                "DISCOVER_OPP_RELEVANT_CARDS",
+                FS_195,
+                RuleExpect::text("(?i)discover"),
+            );
+        }
+        {
+            let mut icon_ids = IndexSet::new();
+            for cid in self.icons.values() {
+                icon_ids.insert(cid.clone());
+            }
+            for sub in self.class_icons.values() {
+                for cid in sub.values() {
+                    icon_ids.insert(cid.clone());
+                }
+            }
+            if !icon_ids.is_empty() {
+                out.push(rule_table(
+                    "COUNTER_ICON_CARDS",
+                    "Firestone 19.5.10 counters/impl + HSJSON enUS cards.json",
+                    v,
+                    icon_ids,
+                    Some(RuleExpect::types(&[
+                        "MINION",
+                        "SPELL",
+                        "WEAPON",
+                        "HERO",
+                        "LOCATION",
+                        "HERO_POWER",
+                    ])),
+                    &source.game_build,
+                ));
+            }
         }
         // 两张「圣契减费来源」表的 id 是代码常量（不来自 JSON），因此不走上面的闭包。
         out.push(rule_table(
@@ -790,7 +1167,7 @@ macro_rules! counter_tables {
         }
 
         /// 全部白名单表名（与 `data/rules/specialCounters.json` 的 `tables` 键同集）。
-        pub const COUNTER_TABLE_NAMES: [&str; 98] = [$($key,)*];
+        pub const COUNTER_TABLE_NAMES: [&str; 154] = [$($key,)*];
     };
 }
 
@@ -998,6 +1375,118 @@ counter_tables! {
     animal_companion_counter_cards => "ANIMAL_COMPANION_COUNTER_CARDS",
     /// 2 费打出计数的激活牌：青玉守卫 `JAIL_474`、玉莲帮捣蛋鬼 `JAIL_470`（HDT `CardsPlayedFor2ManaCounter.RelatedCards`）。
     two_mana_counter_cards => "TWO_MANA_COUNTER_CARDS",
+    /// 黑暗之赐计数的激活牌：瓦洛 `EDR_487`。
+    dark_gifts_counter_cards => "DARK_GIFTS_COUNTER_CARDS",
+    /// 黑暗之赐标准衍生法术。
+    dark_gift_token_ids => "DARK_GIFT_TOKEN_IDS",
+    /// 黑暗之赐随从附魔。
+    dark_gift_enchantment_ids => "DARK_GIFT_ENCHANTMENT_IDS",
+    /// 风行者三姐妹传说组（`TIME_609` / `t1` / `t2`）。
+    windrunner_sisters_ids => "WINDRUNNER_SISTERS_IDS",
+    /// 巴莎娜·符文图腾本体（`MEND_046`）。
+    bashana_ids => "BASHANA_IDS",
+    /// 巴莎娜生成的刻有自然法术的树人（`MEND_046t`）。
+    bashana_treant_ids => "BASHANA_TREANT_IDS",
+    /// 已发射星舰计数的激活牌：吉姆·雷诺 `SC_400`、雷神 `SC_414`。
+    starships_launched_counter_cards => "STARSHIPS_LAUNCHED_COUNTER_CARDS",
+    /// 寒冷巨像（`BE_254`）。
+    colossus_of_the_cold_ids => "COLOSSUS_OF_THE_COLD_IDS",
+    /// 克苏恩帝国之眼费用减免相关牌（`BE_013` / `BE_771`）。
+    cthun_cost_counter_cards => "CTHUN_COST_COUNTER_CARDS",
+    /// 触须鞭笞武器（`BE_771`）。
+    tentacle_lash_ids => "TENTACLE_LASH_IDS",
+    /// 织法者的光辉（`CATA_452`）。
+    spellweavers_brilliance_ids => "SPELLWEAVERS_BRILLIANCE_IDS",
+    /// 本回合英雄受伤计数的激活牌（`BOT_226` / `GDB_125` / `VAC_942`）。
+    damage_taken_this_turn_counter_cards => "DAMAGE_TAKEN_THIS_TURN_COUNTER_CARDS",
+    /// 掀桌子（`TOY_883`）。
+    table_flip_ids => "TABLE_FLIP_IDS",
+    /// 本回合施放法术数计数的激活牌（`TSC_213` / `TSC_828` / `DAL_603` / `JAIL_735`）。
+    queensguard_counter_cards => "QUEENSGUARD_COUNTER_CARDS",
+    /// 本局英雄技能伤害计数的激活牌（`BAR_547` / `TRL_316`）。
+    hero_power_damage_counter_cards => "HERO_POWER_DAMAGE_COUNTER_CARDS",
+    /// 本局召唤图腾数计数的激活牌（`OG_028` / `REV_838`）。
+    totems_summoned_counter_cards => "TOTEMS_SUMMONED_COUNTER_CARDS",
+    /// 本局打出流放牌计数的激活牌（`RLK_213`）。
+    outcast_counter_cards => "OUTCAST_COUNTER_CARDS",
+    /// 锁链守护者（`TTN_459`）。
+    chained_guardian_ids => "CHAINED_GUARDIAN_IDS",
+    /// 疫病衍生法术（`TTN_450t` / `t2` / `t3`）。
+    plague_token_ids => "PLAGUE_TOKEN_IDS",
+    /// 本局装备武器数计数的激活牌（`JAM_016`）。
+    weapons_equipped_counter_cards => "WEAPONS_EQUIPPED_COUNTER_CARDS",
+    /// 本局施放冰霜法术数计数的激活牌（`AV_257`）。
+    frost_spells_counter_cards => "FROST_SPELLS_COUNTER_CARDS",
+    /// 血肉巨人（`SCH_140`）。
+    flesh_giant_ids => "FLESH_GIANT_IDS",
+    /// 花园惠景（`TSC_061`）。
+    gardens_grace_ids => "GARDENS_GRACE_IDS",
+    /// 猛虎之神西瓦尔拉（`TRL_300`）。
+    shirvallah_ids => "SHIRVALLAH_IDS",
+    /// 光鳐（`TID_077`）。
+    lightray_ids => "LIGHTRAY_IDS",
+    /// 干渴的流浪者（`WW_387`）。
+    thirsty_drifter_ids => "THIRSTY_DRIFTER_IDS",
+    /// 本局打出过载牌计数的激活牌（`SW_035`）。
+    overload_cards_played_counter_cards => "OVERLOAD_CARDS_PLAYED_COUNTER_CARDS",
+    /// 透支（`SW_114`）。
+    overdraft_ids => "OVERDRAFT_IDS",
+    /// 本局对友方角色施法数计数的激活牌（`SCH_139`）。
+    spells_on_friendly_counter_cards => "SPELLS_ON_FRIENDLY_COUNTER_CARDS",
+    /// 非本职业牌置入手牌计数的激活牌（`UNG_061` / `AV_298`）。
+    non_class_added_counter_cards => "NON_CLASS_ADDED_COUNTER_CARDS",
+    /// 本回合对敌方英雄伤害计数的激活牌（`YOD_032`）。
+    damage_to_opp_this_turn_counter_cards => "DAMAGE_TO_OPP_THIS_TURN_COUNTER_CARDS",
+    /// 伯尔纳·锤喙（`SW_115`）。
+    bolner_ids => "BOLNER_IDS",
+    /// 白骨领主霜语（`RLK_591`）。
+    bonelord_frostwhisper_ids => "BONELORD_FROSTWHISPER_IDS",
+    /// 霍迪尔，巨人之父（`TTN_752`）。
+    hodir_ids => "HODIR_IDS",
+    /// 霍迪尔玩家附魔（`TTN_752e`）。
+    hodir_enchantment_ids => "HODIR_ENCHANTMENT_IDS",
+    /// 自由飞鸟（`ETC_336`）。
+    freebird_ids => "FREEBIRD_IDS",
+    /// 凯尔萨斯·逐日者（`BT_255`）。
+    kaelthas_ids => "KAELTHAS_IDS",
+    /// 雷霆崩鸣（`TTN_831`）。
+    crash_of_thunder_ids => "CRASH_OF_THUNDER_IDS",
+    /// 古神克苏恩本体（`OG_280`）。
+    cthun_body_ids => "CTHUN_BODY_IDS",
+    /// 青玉魔像基础衍生物（`CFM_712_t01`）。
+    jade_golem_token_ids => "JADE_GOLEM_TOKEN_IDS",
+    /// 白银之手新兵基础衍生物（`CS2_101t`）。
+    recruit_token_ids => "RECRUIT_TOKEN_IDS",
+    /// 小行星法术衍生物（`GDB_430`）。
+    asteroid_token_ids => "ASTEROID_TOKEN_IDS",
+    /// 动物伙伴基础三兽（霍弗 / 米莎 / 雷欧克）。
+    animal_companion_base_tokens => "ANIMAL_COMPANION_BASE_TOKENS",
+    /// 阿纳克洛斯（`RLK_919`）。
+    anachronos_ids => "ANACHRONOS_IDS",
+    /// 阿纳克洛斯时间旅行附魔（`RLK_919e`）。
+    anachronos_enchantment_ids => "ANACHRONOS_ENCHANTMENT_IDS",
+    /// 露妮，时间守护者（`TIME_EVENT_998`）。
+    runi_guardian_ids => "RUNI_GUARDIAN_IDS",
+    /// 露妮时空穿越附魔（`TIME_EVENT_998e1`）。
+    runi_guardian_enchantment_ids => "RUNI_GUARDIAN_ENCHANTMENT_IDS",
+    /// 伊莉扎·刺刃（`VAC_426`）。
+    eliza_goreblade_ids => "ELIZA_GOREBLADE_IDS",
+    /// 伊莉扎·刺刃玩家永久附魔（`VAC_426e`）。
+    eliza_goreblade_enchantment_ids => "ELIZA_GOREBLADE_ENCHANTMENT_IDS",
+    /// 裂魂者阿扎莉娜（`JAIL_430`）。
+    azalina_soulsever_ids => "AZALINA_SOULSEVER_IDS",
+    /// 白骨领主霜语死亡倒计时附魔（`RLK_591e` / `e1`）。
+    bonelord_enchantment_ids => "BONELORD_ENCHANTMENT_IDS",
+    /// 折跃门临时星灵减费附魔（`SC_751e`，在场期间额外 -3，离场失效）。
+    protoss_temp_discount_enchantments => "PROTOSS_TEMP_DISCOUNT_ENCHANTMENTS",
+    /// 万灵节 / 多种族随从计数协同牌（`TLC_229` / `TLC_464` / `ETC_408` / `ETC_409`）。
+    menagerie_counter_cards => "MENAGERIE_COUNTER_CARDS",
+    /// 神圣法术计数协同牌（`MIS_918` / `MIS_918t` 荧光灯机器人）。
+    holy_counter_cards => "HOLY_COUNTER_CARDS",
+    /// 召唤动物伙伴的 8 张核心法术/随从（去前缀归一化，用于悬停展示动态伙伴池）。
+    animal_companion_summon_cards => "ANIMAL_COMPANION_SUMMON_CARDS",
+    /// 对手猎人触发发现次数自动显示的关联卡（追踪术 / 观鸟 / 奈丽）。
+    discover_opp_relevant_cards => "DISCOVER_OPP_RELEVANT_CARDS",
 }
 
 /* ────────────────────────────── 常量 ────────────────────────────── */

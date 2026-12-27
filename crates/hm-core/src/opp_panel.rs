@@ -1,6 +1,6 @@
-//! 构筑对手面板的宿主投影：标题、原型云胜率、区块显隐与告警。
+//! 构筑对手面板的宿主投影：标题、原型云胜率、区块显隐、预览与告警。
 //!
-//! [`crate::opp_panel::opp_panel_vm`] 接收 Tracker 的快照，以及设置、云统计和脱敏后的身份。
+//! [`crate::opp_panel::opp_panel_vm`] 接收 Tracker 的完整快照，以及设置、云统计、预览开关和脱敏后的身份。
 //! 宿主帧装配在锁外调用，将投影写入 `AppState.oppPanel`；原型云胜率由 [`crate::opp_panel::cloud_wr_of`] 给出。
 //! 只依赖对局快照的字段计算定义在 [`crate::game_view`]；Tracker 直接依赖该纯计算模块，不经过宿主面板。
 //!
@@ -83,6 +83,7 @@ pub struct OppPanelFlags {
     pub show_effects: bool,
     pub show_play_order: bool,
     pub show_opp_deck_guess: bool,
+    pub overlay_preview: bool,
 }
 
 impl OppPanelFlags {
@@ -97,6 +98,7 @@ impl OppPanelFlags {
             show_effects: flag("showEffects"),
             show_play_order: flag("showPlayOrder"),
             show_opp_deck_guess: flag("showOppDeckGuess"),
+            overlay_preview: flag("overlayPreview"),
         }
     }
 }
@@ -391,27 +393,50 @@ fn hand_head(opp: &OppVM) -> (Option<UiText>, Option<UiText>) {
 
 /// 奥秘助手区块（标题与贴屏浮窗的显示门）。
 ///
+/// - 演示数据：不在对局、开了预览、又没有真实奥秘——标题加「(预览示例)」；
 /// - 竞技场局：候选按本赛季竞技场池收，标题加「(竞技场池)」说明口径与天梯不同；
 /// - 「可能 x/y」：候选非空、且 x 由宿主给出（`SecretVM.possible_count`）才出——有池算不出来的奥秘时
 ///   宿主给 `None`，候选表不完整，不按它重算；
 /// - 贴屏浮窗门：对手场上仍有未破的奥秘（为 0 说明候选池只是残留）、且有已确认或候选的牌。
 fn secrets_section(input: &OppPanelInput<'_>) -> Option<OppSecretsVM> {
-    let live = input.secrets?;
-    let total = len_i64(live.candidates.len());
+    let demo = !input.game.in_game && input.flags.overlay_preview && input.secrets.is_none();
+    let (count, possible, total) = if demo {
+        (
+            DEMO_SECRET_COUNT,
+            Some(len_i64(DEMO_SECRETS.iter().filter(|d| d.possible).count())),
+            len_i64(DEMO_SECRETS.len()),
+        )
+    } else {
+        let live = input.secrets?;
+        (
+            live.count,
+            live.possible_count,
+            len_i64(live.candidates.len()),
+        )
+    };
     let mut title = vec![
         UiText::key("overlay.secrets"),
-        UiText::raw(format!(" ×{}", live.count)),
+        UiText::raw(format!(" ×{count}")),
     ];
-    if is_arena_type(input.game.game_type.as_deref()) {
+    let note = if demo {
+        Some("overlay.secretsDemoNote")
+    } else if is_arena_type(input.game.game_type.as_deref()) {
+        Some("overlay.secretsArenaNote")
+    } else {
+        None
+    };
+    if let Some(note) = note {
         title.push(UiText::raw(" "));
-        title.push(UiText::key("overlay.secretsArenaNote"));
+        title.push(UiText::key(note));
     }
-    let float_ready = live.count > 0
-        && (live.known.as_ref().is_some_and(|known| !known.is_empty())
-            || !live.candidates.is_empty());
+    let float_ready = !demo
+        && input.secrets.is_some_and(|s| {
+            s.count > 0
+                && (s.known.as_ref().is_some_and(|k| !k.is_empty()) || !s.candidates.is_empty())
+        });
     Some(OppSecretsVM {
         title: UiText::join(title, ""),
-        possible: live.possible_count.filter(|_| total > 0).map(|possible| {
+        possible: possible.filter(|_| total > 0).map(|possible| {
             UiText::with_vars(
                 "overlay.secretsPossible",
                 [
@@ -420,7 +445,10 @@ fn secrets_section(input: &OppPanelInput<'_>) -> Option<OppSecretsVM> {
                 ],
             )
         }),
+        filter_hint: None,
+        demo,
         float_ready,
+        ..OppSecretsVM::default()
     })
 }
 
@@ -968,7 +996,52 @@ mod tests {
         );
     }
 
-    /* ── 奥秘助手：标题与贴屏浮窗门 ── */
+    /* ── 奥秘助手：演示数据 + 标题 + 贴屏浮窗门 ── */
+
+    #[test]
+    fn secrets_demo_only_out_of_game_with_preview() {
+        let preview = OppPanelFlags {
+            overlay_preview: true,
+            ..OppPanelFlags::default()
+        };
+        let opp = OppVM::default();
+        let out_of_game = GameVM::default();
+        let sec = opp_panel_vm(&input(&opp, &out_of_game, preview))
+            .secrets
+            .expect("局外 + 预览 = 演示数据");
+        assert!(sec.demo);
+        assert!(!sec.float_ready, "演示数据不进贴屏浮窗");
+        assert_eq!(
+            sec.title,
+            UiText::join(
+                vec![
+                    UiText::key("overlay.secrets"),
+                    raw(" ×1"),
+                    raw(" "),
+                    UiText::key("overlay.secretsDemoNote"),
+                ],
+                ""
+            )
+        );
+        assert_eq!(
+            sec.possible,
+            Some(UiText::with_vars(
+                "overlay.secretsPossible",
+                [("x", raw("2")), ("y", raw("3"))]
+            ))
+        );
+        // secretsUseDemo(true, true, false) === false：对局中不演示
+        let in_game = GameVM {
+            in_game: true,
+            ..GameVM::default()
+        };
+        assert_eq!(opp_panel_vm(&input(&opp, &in_game, preview)).secrets, None);
+        // 没开预览也不演示
+        assert_eq!(
+            opp_panel_vm(&input(&opp, &out_of_game, OppPanelFlags::default())).secrets,
+            None
+        );
+    }
 
     #[test]
     fn live_secrets_title_count_and_float_gate() {
@@ -985,11 +1058,16 @@ mod tests {
             possible_count: Some(1),
             ..SecretVM::default()
         };
+        let preview = OppPanelFlags {
+            overlay_preview: true,
+            ..OppPanelFlags::default()
+        };
         let vm = opp_panel_vm(&OppPanelInput {
             secrets: Some(&live),
-            ..input(&opp, &arena, OppPanelFlags::default())
+            ..input(&opp, &arena, preview)
         });
         let sec = vm.secrets.expect("有真实奥秘");
+        assert!(!sec.demo, "有真实奥秘时不演示");
         assert!(sec.float_ready);
         assert_eq!(
             sec.title,
@@ -1112,6 +1190,7 @@ mod tests {
             "showEffects": true,
             "showPlayOrder": true,
             "showOppDeckGuess": true,
+            "overlayPreview": true,
         }));
         assert_eq!(
             flags,
@@ -1122,6 +1201,7 @@ mod tests {
                 show_effects: true,
                 show_play_order: true,
                 show_opp_deck_guess: true,
+                overlay_preview: true,
             }
         );
         // 缺键按关、缺 uiMode 按普通模式

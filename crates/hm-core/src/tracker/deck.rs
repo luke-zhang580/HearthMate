@@ -18,7 +18,7 @@ use super::{DeckCandidate, Tracker};
 pub use crate::deckstring::{DeckDefinition as DecodedDeck, SideboardCard};
 
 impl Tracker {
-    /// Entities currently carrying the public replacement enchantment that sets base cost to five.
+    /// 当前携带将基础费用设为 5 的公开替换附魔的牌库实体。
     pub(super) fn fires_of_zin_azshari_targets(&self) -> std::collections::HashSet<i64> {
         if self.cs.ench_parent.is_empty() || self.cs.ench_cards.is_empty() {
             return std::collections::HashSet::new();
@@ -33,26 +33,35 @@ impl Tracker {
             .collect()
     }
 
-    /// Project public placements alongside identified deck copies. Hidden faces
-    /// belong only to the panel; rules that require actual identities still
-    /// read the card ledger.
+    /// 将公开位置记录与已知牌库副本一并投影；隐藏卡面仅供面板展示，需要真实卡面身份的规则仍只读取卡牌账本。
     pub(super) fn visible_deck_cards(
         &self,
         side: MatchSide,
     ) -> Vec<hm_contract::types::DeckKnownCardVM> {
         use hm_contract::types::{DeckKnownCardVM, DeckKnownSource, UiText};
-        let (ends, count) = match side {
-            MatchSide::Me => (&self.cs.history.deck_ends.mine, self.cs.counts.deck.mine),
-            MatchSide::Opp => (&self.cs.history.deck_ends.opp, self.cs.counts.deck.opp),
+        let (ends, count, known_count) = match side {
+            MatchSide::Me => (
+                &self.cs.history.deck_ends.mine,
+                self.cs.counts.deck.mine,
+                self.cs.counts.deck_known.mine,
+            ),
+            MatchSide::Opp => (
+                &self.cs.history.deck_ends.opp,
+                self.cs.counts.deck.opp,
+                self.cs.counts.deck_known.opp,
+            ),
         };
+        if known_count && count == 0 {
+            return Vec::new();
+        }
         let fires_targets = self.fires_of_zin_azshari_targets();
         let mut rows = deck_known_vms_with_cost(
             &self.deck_known_with_beatrix(side),
             &*self.cards,
             count,
             |entity, entry, cost| {
-                if let Some(observed) = entry.observed_cost {
-                    return self.observed_old_god_cost(side, entity, &entry.card_id, observed);
+                if let Some(observed) = self.deck_known_observed_cost(side, entry) {
+                    return observed;
                 }
                 let cost = if fires_targets.contains(&entity) {
                     5
@@ -113,8 +122,7 @@ impl Tracker {
                 .map(DeckPosition::Named)
                 .or_else(|| row.position.filter(|p| matches!(p, DeckPosition::Index(_))));
         }
-        // An older public face may still carry its last reported edge. Only
-        // one physical copy can occupy the exact location just confirmed.
+        // 较早的公开卡面可能仍带着上次记录的顶底位置；刚确认的同一物理槽位只能由一张实体占据。
         for row in &mut rows {
             if row.position.is_none() && exact_top.is_some() && row.entity_id == exact_top {
                 row.position = Some(DeckPosition::Named(DeckPositionNamed::Top));
@@ -414,11 +422,19 @@ impl Tracker {
             .filter(|(card_id, count)| **count > 0 && card_id.as_str() != "?")
             .map(|(card_id, count)| {
                 let card = self.cards.get_by_alias(card_id);
+                let casts_when_drawn =
+                    card.and_then(|c| c.mechanics.as_deref()).is_some_and(|ms| {
+                        ms.iter().any(|m| {
+                            m.eq_ignore_ascii_case("CASTS_WHEN_DRAWN")
+                                || m.eq_ignore_ascii_case("SUMMONED_WHEN_DRAWN")
+                        })
+                    });
                 CreatedCardVM {
                     card_id: card_id.clone(),
                     name: card.map_or_else(|| card_id.clone(), |c| c.name.clone()),
                     cost: card.map_or(0, |c| c.cost),
                     count: *count,
+                    casts_when_drawn: casts_when_drawn.then_some(true),
                 }
             })
             .collect();
@@ -511,7 +527,7 @@ impl Tracker {
             })
         };
 
-        // 仅调度期物化：对局中且 turn≤1
+        // 仅调度期物化：对局中且 turn≤1（驻留期初始起手改由 `Tracker::mulligan_linger_hand` 带出，保持构筑金标兼容）
         let mulligan_hand =
             if self.cs.game.in_game && self.cs.game.turn <= 1 && !self.cs.my_hand.is_empty() {
                 let mut list: Vec<CardLiteVM> = self
@@ -543,8 +559,8 @@ impl Tracker {
         let deck_known = self.visible_deck_cards(hm_contract::types::MatchSide::Me);
         let mut unknown_count = self.unknown_in_deck_count();
         if unknown_count > 0 && !deck_known.is_empty() {
-            // The list and the entity ledger can describe the same copies.
-            // Only a known entity beyond its face's listed count fills a gap.
+            // 主列表与实体账本可能描述同一批副本；超出列表计数、且已识别卡面的牌库实体并入衍生列表，
+            // 保持 `sum(cards) + sum(created_cards) + unknown_count == total_remaining` 账本守恒。
             let mut listed = std::collections::HashMap::<&str, i64>::new();
             for row in &cards {
                 *listed.entry(&row.card_id).or_default() += row.remaining;
@@ -556,6 +572,8 @@ impl Tracker {
                     .map_or(row.card_id.as_str(), |c| c.id.as_str());
                 *listed.entry(face).or_default() += row.count;
             }
+            let promote_to_created = !cards.is_empty();
+            let mut promoted = indexmap::IndexMap::<String, i64>::new();
             for row in deck_known.iter().filter(|row| !row.card_id.is_empty()) {
                 let face = self
                     .cards
@@ -564,11 +582,48 @@ impl Tracker {
                 if let Some(count) = listed.get_mut(face).filter(|n| **n > 0) {
                     *count -= 1;
                 } else {
+                    if promote_to_created {
+                        *promoted.entry(face.to_owned()).or_default() += 1;
+                    }
                     unknown_count -= 1;
                     if unknown_count == 0 {
                         break;
                     }
                 }
+            }
+            drop(listed);
+            if !promoted.is_empty() {
+                for (face, add) in promoted {
+                    if let Some(existing) = created_cards.iter_mut().find(|c| {
+                        self.cards
+                            .get_by_alias(&c.card_id)
+                            .map_or(c.card_id.as_str(), |card| card.id.as_str())
+                            == face
+                    }) {
+                        existing.count += add;
+                    } else {
+                        let card = self.cards.get_by_alias(&face);
+                        let casts_when_drawn =
+                            card.and_then(|c| c.mechanics.as_deref()).is_some_and(|ms| {
+                                ms.iter().any(|m| {
+                                    m.eq_ignore_ascii_case("CASTS_WHEN_DRAWN")
+                                        || m.eq_ignore_ascii_case("SUMMONED_WHEN_DRAWN")
+                                })
+                            });
+                        created_cards.push(CreatedCardVM {
+                            name: card.map_or_else(|| face.clone(), |c| c.name.clone()),
+                            cost: card.map_or(0, |c| c.cost),
+                            card_id: face,
+                            count: add,
+                            casts_when_drawn: casts_when_drawn.then_some(true),
+                        });
+                    }
+                }
+                created_cards.sort_by(|a, b| {
+                    a.cost
+                        .cmp(&b.cost)
+                        .then_with(|| compare_card_name(&a.name, &b.name))
+                });
             }
         }
         Some(DeckVM {
@@ -594,13 +649,6 @@ impl Tracker {
             // 我方牌库顶 / 底已知牌
             top_known: known_at_deck_edge(&deck_known, DeckPositionNamed::Top),
             bottom_known: known_at_deck_edge(&deck_known, DeckPositionNamed::Bottom),
-            other_known: {
-                let cards: Vec<_> = deck_known
-                    .into_iter()
-                    .filter(|card| !matches!(card.position, Some(DeckPosition::Named(_))))
-                    .collect();
-                (!cards.is_empty()).then_some(cards)
-            },
             mulligan_hand,
             runes,
             record: None,
@@ -687,11 +735,358 @@ impl Tracker {
                         .get(&entity)
                         .is_some_and(|state| state.active())
                         .then_some(true),
+                    immolate_turns: self.immolate_turns_for(entity, false),
+                    stat_change: self.hand_stat_change(entity, card_id),
                 }
             })
             .collect();
         hand.sort_by_key(|card| (card.pos.unwrap_or(i64::MAX), card.entity_id));
         (!hand.is_empty()).then_some(hand)
+    }
+
+    /// 组装我方「已使用 / 其他」区条目（含正常打出、被反制、爆牌、弃牌、公开变形及被偷）。
+    #[must_use]
+    pub fn my_other_cards_vm(&self) -> Vec<hm_contract::deck_panel::MyOtherCardVM> {
+        use hm_contract::deck_panel::{MyOtherCardVM, MyOtherTag};
+        use hm_contract::types::GraveKind;
+        if self.bg.bg_mode || (!self.cs.game.in_game && self.cs.game.result.is_none()) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let make_row =
+            |cid: &str, count: i64, tag: MyOtherTag, into: Option<&str>| -> Option<MyOtherCardVM> {
+                if count <= 0 || cid.is_empty() || cid == "?" {
+                    return None;
+                }
+                let card = self.cards.get_by_alias(cid);
+                let into_card = into.and_then(|id| self.cards.get_by_alias(id));
+                Some(MyOtherCardVM {
+                    card_id: cid.to_owned(),
+                    name: card.map_or_else(|| cid.to_owned(), |c| c.name.clone()),
+                    cost: card.map_or(0, |c| c.cost),
+                    rarity: card.and_then(|c| c.rarity.clone()),
+                    count,
+                    tag,
+                    into_name: into
+                        .map(|id| into_card.map_or_else(|| id.to_owned(), |c| c.name.clone())),
+                    into_card_id: into.map(str::to_owned),
+                })
+            };
+        for (cid, &total) in &self.cs.played.mine {
+            let countered = self
+                .cs
+                .history
+                .countered_played
+                .mine
+                .get(cid)
+                .copied()
+                .unwrap_or(0);
+            let normal = total.saturating_sub(countered);
+            if let Some(row) = make_row(cid, normal, MyOtherTag::Played, None) {
+                out.push(row);
+            }
+            if let Some(row) = make_row(cid, countered, MyOtherTag::Countered, None) {
+                out.push(row);
+            }
+        }
+        for entry in self.cs.history.grave.mine.values() {
+            let tag = match entry.kind {
+                GraveKind::Milled => Some(MyOtherTag::Burned),
+                GraveKind::Discarded => Some(MyOtherTag::Discarded),
+                GraveKind::Died => None,
+            };
+            if let Some(tag) = tag {
+                if let Some(row) = make_row(&entry.card_id, entry.count, tag, None) {
+                    out.push(row);
+                }
+            }
+        }
+        for ((orig, into), &cnt) in &self.cs.my_transformed {
+            if let Some(row) = make_row(orig, cnt, MyOtherTag::Transformed, Some(into)) {
+                out.push(row);
+            }
+        }
+        for (cid, &cnt) in &self.cs.my_stolen {
+            if let Some(row) = make_row(cid, cnt, MyOtherTag::Stolen, None) {
+                out.push(row);
+            }
+        }
+        out.sort_by(|a, b| {
+            (a.tag as u8)
+                .cmp(&(b.tag as u8))
+                .then_with(|| a.cost.cmp(&b.cost))
+                .then_with(|| compare_card_name(&a.name, &b.name))
+        });
+        out
+    }
+
+    /// 计算我方牌库内卡牌的实时费用修正（仅返回实时费用与印刷费用不同的卡）。
+    #[must_use]
+    pub fn deck_live_costs(&self) -> Vec<hm_contract::deck_panel::DeckLiveCostVM> {
+        use hm_contract::deck_panel::DeckLiveCostVM;
+        if self.bg.bg_mode || !self.cs.game.in_game {
+            return Vec::new();
+        }
+        let fires_targets = self.fires_of_zin_azshari_targets();
+        let spell_flow_stacks = self
+            .cs
+            .ench_cards
+            .iter()
+            .filter(|(eid, cid)| {
+                self.cs
+                    .ench_parent
+                    .get(*eid)
+                    .is_some_and(|p| *p == self.cs.my_player_id)
+                    && cid
+                        .strip_suffix('e')
+                        .and_then(|base| self.rules.deck_affect_of(base))
+                        .is_some_and(|r| {
+                            r.affect == Some(hm_contract::types::AffectKind::CostReduce)
+                                && r.source == crate::rules::deck_affect::DeckAffectSource::Deck
+                                && r.filter.card_type.as_deref() == Some("SPELL")
+                        })
+            })
+            .count() as i64;
+        let mut out = Vec::new();
+        for e in self.deck.values().filter(|e| e.remaining > 0) {
+            let Some(card) = self.cards.get_by_dbf(e.dbf_id) else {
+                continue;
+            };
+            let base = self.attached_owner_cost(e.dbf_id).unwrap_or(card.cost);
+            if base < 0 {
+                continue;
+            }
+            let cid = &card.id;
+            let known_costs: Vec<i64> = self
+                .cs
+                .history
+                .deck_known
+                .mine
+                .iter()
+                .filter(|(_, k)| {
+                    crate::card_id::strip_set_prefix(&k.card_id)
+                        == crate::card_id::strip_set_prefix(cid)
+                })
+                .filter_map(|(&eid, k)| {
+                    self.deck_known_observed_cost(MatchSide::Me, k)
+                        .or_else(|| fires_targets.contains(&eid).then_some(5))
+                })
+                .collect();
+            let mut live = if known_costs.len() as i64 >= e.remaining && !known_costs.is_empty() {
+                let first = known_costs[0];
+                if known_costs.iter().all(|&c| c == first) {
+                    first
+                } else {
+                    base
+                }
+            } else {
+                let mut c = base;
+                let reduction = self.old_god_cost_reduction(MatchSide::Me, cid);
+                if reduction > 0 {
+                    c = c.saturating_sub(reduction).max(0);
+                }
+                if spell_flow_stacks > 0 && card.card_type.as_deref() == Some("SPELL") {
+                    c = c.saturating_sub(spell_flow_stacks).max(0);
+                }
+                c
+            };
+            live = live.max(0);
+            if live != base {
+                out.push(DeckLiveCostVM {
+                    card_id: cid.clone(),
+                    cost: live,
+                    base_cost: base,
+                });
+            }
+        }
+        out
+    }
+
+    /// 手牌实体是否处于献祭（Immolate / `TID_718`）燃烧倒计时状态，返回剩余回合数（1..=3）。
+    pub(crate) fn immolate_turns_for(&self, entity_id: i64, is_opp: bool) -> Option<i64> {
+        let st = self.cs.hand_immolate.get(&entity_id)?;
+        if is_opp && st.suppress_for_opp {
+            return None;
+        }
+        (st.immolating && st.stage > 0).then_some(st.stage)
+    }
+
+    /// 计算手牌相对印刷身材的攻/血（或武器攻/耐）变化量 `[Δatk, Δhp_or_dur]`（仅在至少一项非零时给出）。
+    /// 拼装随从不与单半卡面相减；附着备牌（奇利亚斯 `SideboardKind::Attached`）我方按模块身材求和，对手/缺模块时不误报。
+    pub(crate) fn hand_stat_change(&self, entity_id: i64, card_id: &str) -> Option<[i64; 2]> {
+        if card_id.is_empty() || self.assembled_halves(entity_id).is_some() {
+            return None;
+        }
+        let card = self.cards.get_by_alias(card_id)?;
+        let is_weapon = card.card_type.as_deref() == Some("WEAPON");
+        let (base_atk, base_second) =
+            if self.sideboard_kind_of(card.dbf_id) == Some(SideboardKind::Attached) {
+                if !self.cs.my_hand.contains_key(&entity_id)
+                    || self.cs.my_hand_gained.contains_key(&entity_id)
+                    || self.cs.history.my_hand_creator.contains_key(&entity_id)
+                    || self.cs.entity_creator_id.contains_key(&entity_id)
+                {
+                    return None;
+                }
+                let parts = self.sideboards.get(&card.dbf_id)?;
+                if parts.is_empty() {
+                    return None;
+                }
+                let mut sum_atk = 0_i64;
+                let mut sum_hp = 0_i64;
+                for (&dbf, &n) in parts {
+                    let part = self.cards.get_by_dbf(dbf)?;
+                    sum_atk = sum_atk.saturating_add(part.attack.unwrap_or(0).saturating_mul(n));
+                    sum_hp = sum_hp.saturating_add(part.health.unwrap_or(0).saturating_mul(n));
+                }
+                (sum_atk, sum_hp)
+            } else if is_weapon {
+                // HSJSON 常以 durability=0 占位，把印刷耐久写在 health。
+                // 只在读取卡面时回退，日志中实体的 0 耐久仍是有效观测。
+                let durability = card.durability.filter(|&d| d > 0).or(card.health)?;
+                (card.attack?, durability)
+            } else {
+                (card.attack?, card.health?)
+            };
+        let cur_atk = self.cs.hand_attack.get(&entity_id).copied();
+        let cur_second = if is_weapon {
+            self.cs
+                .hand_durability
+                .get(&entity_id)
+                .or_else(|| self.cs.hand_health.get(&entity_id))
+                .copied()
+        } else {
+            self.cs.hand_health.get(&entity_id).copied()
+        };
+        if cur_atk.is_none() && cur_second.is_none() {
+            return None;
+        }
+        let da = cur_atk.map_or(0, |a| a - base_atk);
+        let dh = cur_second.map_or(0, |h| h - base_second);
+        (da != 0 || dh != 0).then_some([da, dh])
+    }
+
+    /// 留牌确认后与 `STEP=MAIN_READY` 之后的驻留期初始起手快照（供悬浮层驻留期 / `persist` 模式实时切换筛选胶囊）。
+    #[must_use]
+    pub fn mulligan_linger_hand(&self) -> Option<Vec<CardLiteVM>> {
+        if !self.cs.game.in_game {
+            return None;
+        }
+        let post_mulligan = self.cs.game.mulligan_submitted == Some(true)
+            || self.cs.game.during_mulligan == Some(false);
+        if !post_mulligan {
+            return None;
+        }
+        self.cs.mulligan_capture.hands().and_then(|hands| {
+            let list: Vec<CardLiteVM> = hands
+                .initial
+                .iter()
+                .enumerate()
+                .filter(|(_, card_id)| !card_id.is_empty())
+                .map(|(idx, card_id)| {
+                    let card = self.cards.get_by_alias(card_id);
+                    CardLiteVM {
+                        card_id: card_id.clone(),
+                        name: card.map_or_else(|| card_id.clone(), |c| c.name.clone()),
+                        cost: card.map_or(0, |c| c.cost),
+                        pos: Some((idx + 1) as i64),
+                        ..CardLiteVM::default()
+                    }
+                })
+                .collect();
+            (!list.is_empty()).then_some(list)
+        })
+    }
+
+    /// 组装战场随从登场序舞台叠加层数据（含地标占位总数以对齐 4:3 牌桌槽位）。
+    #[must_use]
+    pub fn board_stage_vm(&self) -> Option<hm_contract::deck_panel::BoardStageVM> {
+        use hm_contract::deck_panel::{BoardStageSlotVM, BoardStageVM};
+        if self.bg.bg_mode || !self.cs.game.in_game || self.cs.minions_in_play.is_empty() {
+            return None;
+        }
+        let me = self.cs.my_player_id;
+        let mut my_slots = 0_i64;
+        let mut opp_slots = 0_i64;
+        for &(ctrl, pos) in self.cs.board_positions.values() {
+            if pos <= 0 {
+                continue;
+            }
+            if ctrl == me {
+                my_slots = my_slots.max(pos);
+            } else if ctrl > 0 {
+                opp_slots = opp_slots.max(pos);
+            }
+        }
+        let mut mine_raw: Vec<(i64, &str, i64, i64, bool)> = Vec::new();
+        let mut opp_raw: Vec<(i64, &str, i64, i64, bool)> = Vec::new();
+        for (&eid, m) in &self.cs.minions_in_play {
+            let pos = self.cs.board_positions.get(&eid).map_or(0, |&(_, p)| p);
+            if pos <= 0 {
+                continue;
+            }
+            let kw = self.cs.entity_keywords.get(&eid);
+            let has_dr = if let Some(&v) = kw.and_then(|map| map.get("DEATHRATTLE")) {
+                v
+            } else if kw.and_then(|map| map.get("SILENCED")) == Some(&true) {
+                false
+            } else {
+                self.cards
+                    .get_by_alias(&m.card_id)
+                    .and_then(|c| c.mechanics.as_deref())
+                    .is_some_and(|ms| ms.iter().any(|k| k.eq_ignore_ascii_case("DEATHRATTLE")))
+            };
+            if m.controller == me {
+                mine_raw.push((eid, m.card_id.as_str(), pos, m.seq, has_dr));
+            } else if m.controller > 0 {
+                opp_raw.push((eid, m.card_id.as_str(), pos, m.seq, has_dr));
+            }
+        }
+        mine_raw.sort_by_key(|x| x.3);
+        opp_raw.sort_by_key(|x| x.3);
+        my_slots = my_slots.max(mine_raw.len() as i64);
+        opp_slots = opp_slots.max(opp_raw.len() as i64);
+        let mine: Vec<BoardStageSlotVM> = mine_raw
+            .into_iter()
+            .enumerate()
+            .map(
+                |(idx, (entity_id, cid, zone_pos, global_index, has_deathrattle))| {
+                    BoardStageSlotVM {
+                        entity_id,
+                        card_id: cid.to_owned(),
+                        zone_pos,
+                        order: (idx + 1) as i64,
+                        global_index,
+                        has_deathrattle,
+                    }
+                },
+            )
+            .collect();
+        let opp: Vec<BoardStageSlotVM> = opp_raw
+            .into_iter()
+            .enumerate()
+            .map(
+                |(idx, (entity_id, cid, zone_pos, global_index, has_deathrattle))| {
+                    BoardStageSlotVM {
+                        entity_id,
+                        card_id: cid.to_owned(),
+                        zone_pos,
+                        order: (idx + 1) as i64,
+                        global_index,
+                        has_deathrattle,
+                    }
+                },
+            )
+            .collect();
+        if mine.is_empty() && opp.is_empty() {
+            return None;
+        }
+        Some(BoardStageVM {
+            my_slots,
+            opp_slots,
+            mine,
+            opp,
+        })
     }
 
     /// 从这一备牌区实际取出的张数，与主卡组出牌历史无关。
@@ -809,13 +1204,46 @@ mod tests {
         }
         let view = t.deck_vm().expect("known deck entities");
         assert_eq!(view.total_remaining, 4);
-        assert_eq!(view.other_known.as_ref().map(Vec::len), Some(3));
         assert_eq!(view.unknown_count, 1);
 
         t.cs.created.insert("A".into(), 1);
         assert_eq!(t.deck_vm().unwrap().unknown_count, 1);
         t.cs.created.insert("C".into(), 1);
         assert_eq!(t.deck_vm().unwrap().unknown_count, 0);
+    }
+
+    #[test]
+    fn bound_deck_promotes_unlisted_known_entities_to_preserve_ledger_total() {
+        let mut t = empty(vec![card("A", 11, "MINION"), card("B", 12, "MINION")]);
+        let code = deck_code(&DecodedDeck {
+            heroes: vec![7],
+            cards: vec![(11, 2)],
+            sideboards: Vec::new(),
+            format: 2,
+        });
+        t.set_active_deck(&code).expect("bind");
+        let _parser = game(&mut t, "20:A:1:DECK 21:A:1:DECK 22:B:1:DECK 23::1:DECK");
+        t.note_deck_known(
+            22,
+            1,
+            "B",
+            hm_contract::types::DeckKnownSource::Reveal,
+            None,
+        );
+        let view = t.deck_vm().expect("bound deck VM");
+        let sum = view.cards.iter().map(|c| c.remaining).sum::<i64>()
+            + view.created_cards.iter().map(|c| c.count).sum::<i64>()
+            + view.unknown_count;
+        assert_eq!(view.total_remaining, 4);
+        assert_eq!(view.unknown_count, 1);
+        assert_eq!(sum, view.total_remaining, "已绑卡组总张数守恒");
+        assert_eq!(
+            view.created_cards
+                .iter()
+                .map(|c| (c.card_id.as_str(), c.count))
+                .collect::<Vec<_>>(),
+            vec![("B", 1)]
+        );
     }
 
     #[test]

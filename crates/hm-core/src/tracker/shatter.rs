@@ -103,6 +103,7 @@ impl Tracker {
                     card_id: card.id,
                     name: card.name,
                     cost: card.cost,
+                    ..PossibleCardVM::default()
                 })
                 .collect()
         })
@@ -151,7 +152,14 @@ impl Tracker {
         }
         let opp = self.related_player_id(MatchSide::Opp);
         let mut players = vec![opp];
-        if self.cs.played.opp.contains_key("JAIL_430") {
+        let opp_azalina_active = self.cs.effects.values().any(|e| {
+            e.controller == opp
+                && self
+                    .rules
+                    .player_effect_of(&e.card_id)
+                    .is_some_and(|r| r.card_id == "JAIL_430")
+        });
+        if self.cs.played.opp.contains_key("JAIL_430") || opp_azalina_active {
             players.push(self.cs.my_player_id);
         }
         let mut classes = Vec::new();

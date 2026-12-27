@@ -142,6 +142,62 @@ pub enum CounterTable {
     AnimalCompanionCounterCards,
     /// 2 费打出计数的激活牌：青玉守卫 / 玉莲帮捣蛋鬼（HDT `CardsPlayedFor2ManaCounter.RelatedCards`）。
     TwoManaCounterCards,
+    DarkGiftsCounterCards,
+    DarkGiftTokenIds,
+    DarkGiftEnchantmentIds,
+    WindrunnerSistersIds,
+    BashanaIds,
+    BashanaTreantIds,
+    StarshipsLaunchedCounterCards,
+    ColossusOfTheColdIds,
+    CthunCostCounterCards,
+    TentacleLashIds,
+    SpellweaversBrillianceIds,
+    DamageTakenThisTurnCounterCards,
+    TableFlipIds,
+    QueensguardCounterCards,
+    HeroPowerDamageCounterCards,
+    TotemsSummonedCounterCards,
+    OutcastCounterCards,
+    ChainedGuardianIds,
+    PlagueTokenIds,
+    WeaponsEquippedCounterCards,
+    FrostSpellsCounterCards,
+    FleshGiantIds,
+    GardensGraceIds,
+    ShirvallahIds,
+    LightrayIds,
+    ThirstyDrifterIds,
+    OverloadCardsPlayedCounterCards,
+    OverdraftIds,
+    SpellsOnFriendlyCounterCards,
+    NonClassAddedCounterCards,
+    DamageToOppThisTurnCounterCards,
+    BolnerIds,
+    BonelordFrostwhisperIds,
+    HodirIds,
+    HodirEnchantmentIds,
+    FreebirdIds,
+    KaelthasIds,
+    CrashOfThunderIds,
+    CthunBodyIds,
+    JadeGolemTokenIds,
+    RecruitTokenIds,
+    AsteroidTokenIds,
+    AnimalCompanionBaseTokens,
+    AnachronosIds,
+    AnachronosEnchantmentIds,
+    RuniGuardianIds,
+    RuniGuardianEnchantmentIds,
+    ElizaGorebladeIds,
+    ElizaGorebladeEnchantmentIds,
+    AzalinaSoulseverIds,
+    BonelordEnchantmentIds,
+    ProtossTempDiscountEnchantments,
+    MenagerieCounterCards,
+    HolyCounterCards,
+    AnimalCompanionSummonCards,
+    DiscoverOppRelevantCards,
 }
 
 impl CounterTable {
@@ -251,12 +307,68 @@ impl CounterTable {
             T::AnimalCompanionUpgradeIds => "ANIMAL_COMPANION_UPGRADE_IDS",
             T::AnimalCompanionCounterCards => "ANIMAL_COMPANION_COUNTER_CARDS",
             T::TwoManaCounterCards => "TWO_MANA_COUNTER_CARDS",
+            T::DarkGiftsCounterCards => "DARK_GIFTS_COUNTER_CARDS",
+            T::DarkGiftTokenIds => "DARK_GIFT_TOKEN_IDS",
+            T::DarkGiftEnchantmentIds => "DARK_GIFT_ENCHANTMENT_IDS",
+            T::WindrunnerSistersIds => "WINDRUNNER_SISTERS_IDS",
+            T::BashanaIds => "BASHANA_IDS",
+            T::BashanaTreantIds => "BASHANA_TREANT_IDS",
+            T::StarshipsLaunchedCounterCards => "STARSHIPS_LAUNCHED_COUNTER_CARDS",
+            T::ColossusOfTheColdIds => "COLOSSUS_OF_THE_COLD_IDS",
+            T::CthunCostCounterCards => "CTHUN_COST_COUNTER_CARDS",
+            T::TentacleLashIds => "TENTACLE_LASH_IDS",
+            T::SpellweaversBrillianceIds => "SPELLWEAVERS_BRILLIANCE_IDS",
+            T::DamageTakenThisTurnCounterCards => "DAMAGE_TAKEN_THIS_TURN_COUNTER_CARDS",
+            T::TableFlipIds => "TABLE_FLIP_IDS",
+            T::QueensguardCounterCards => "QUEENSGUARD_COUNTER_CARDS",
+            T::HeroPowerDamageCounterCards => "HERO_POWER_DAMAGE_COUNTER_CARDS",
+            T::TotemsSummonedCounterCards => "TOTEMS_SUMMONED_COUNTER_CARDS",
+            T::OutcastCounterCards => "OUTCAST_COUNTER_CARDS",
+            T::ChainedGuardianIds => "CHAINED_GUARDIAN_IDS",
+            T::PlagueTokenIds => "PLAGUE_TOKEN_IDS",
+            T::WeaponsEquippedCounterCards => "WEAPONS_EQUIPPED_COUNTER_CARDS",
+            T::FrostSpellsCounterCards => "FROST_SPELLS_COUNTER_CARDS",
+            T::FleshGiantIds => "FLESH_GIANT_IDS",
+            T::GardensGraceIds => "GARDENS_GRACE_IDS",
+            T::ShirvallahIds => "SHIRVALLAH_IDS",
+            T::LightrayIds => "LIGHTRAY_IDS",
+            T::ThirstyDrifterIds => "THIRSTY_DRIFTER_IDS",
+            T::OverloadCardsPlayedCounterCards => "OVERLOAD_CARDS_PLAYED_COUNTER_CARDS",
+            T::OverdraftIds => "OVERDRAFT_IDS",
+            T::SpellsOnFriendlyCounterCards => "SPELLS_ON_FRIENDLY_COUNTER_CARDS",
+            T::NonClassAddedCounterCards => "NON_CLASS_ADDED_COUNTER_CARDS",
+            T::DamageToOppThisTurnCounterCards => "DAMAGE_TO_OPP_THIS_TURN_COUNTER_CARDS",
+            T::BolnerIds => "BOLNER_IDS",
+            T::BonelordFrostwhisperIds => "BONELORD_FROSTWHISPER_IDS",
+            T::HodirIds => "HODIR_IDS",
+            T::HodirEnchantmentIds => "HODIR_ENCHANTMENT_IDS",
+            T::FreebirdIds => "FREEBIRD_IDS",
+            T::KaelthasIds => "KAELTHAS_IDS",
+            T::CrashOfThunderIds => "CRASH_OF_THUNDER_IDS",
+            T::CthunBodyIds => "CTHUN_BODY_IDS",
+            T::JadeGolemTokenIds => "JADE_GOLEM_TOKEN_IDS",
+            T::RecruitTokenIds => "RECRUIT_TOKEN_IDS",
+            T::AsteroidTokenIds => "ASTEROID_TOKEN_IDS",
+            T::AnimalCompanionBaseTokens => "ANIMAL_COMPANION_BASE_TOKENS",
+            T::AnachronosIds => "ANACHRONOS_IDS",
+            T::AnachronosEnchantmentIds => "ANACHRONOS_ENCHANTMENT_IDS",
+            T::RuniGuardianIds => "RUNI_GUARDIAN_IDS",
+            T::RuniGuardianEnchantmentIds => "RUNI_GUARDIAN_ENCHANTMENT_IDS",
+            T::ElizaGorebladeIds => "ELIZA_GOREBLADE_IDS",
+            T::ElizaGorebladeEnchantmentIds => "ELIZA_GOREBLADE_ENCHANTMENT_IDS",
+            T::AzalinaSoulseverIds => "AZALINA_SOULSEVER_IDS",
+            T::BonelordEnchantmentIds => "BONELORD_ENCHANTMENT_IDS",
+            T::ProtossTempDiscountEnchantments => "PROTOSS_TEMP_DISCOUNT_ENCHANTMENTS",
+            T::MenagerieCounterCards => "MENAGERIE_COUNTER_CARDS",
+            T::HolyCounterCards => "HOLY_COUNTER_CARDS",
+            T::AnimalCompanionSummonCards => "ANIMAL_COMPANION_SUMMON_CARDS",
+            T::DiscoverOppRelevantCards => "DISCOVER_OPP_RELEVANT_CARDS",
         }
     }
 }
 
 /// 全部 [`CounterTable`]，顺序与 `COUNTER_TABLE_NAMES` 一致。
-pub const COUNTER_TABLES_ALL: [CounterTable; 98] = {
+pub const COUNTER_TABLES_ALL: [CounterTable; 154] = {
     use CounterTable as T;
     [
         T::DragonCounterCards,
@@ -357,6 +469,62 @@ pub const COUNTER_TABLES_ALL: [CounterTable; 98] = {
         T::AnimalCompanionUpgradeIds,
         T::AnimalCompanionCounterCards,
         T::TwoManaCounterCards,
+        T::DarkGiftsCounterCards,
+        T::DarkGiftTokenIds,
+        T::DarkGiftEnchantmentIds,
+        T::WindrunnerSistersIds,
+        T::BashanaIds,
+        T::BashanaTreantIds,
+        T::StarshipsLaunchedCounterCards,
+        T::ColossusOfTheColdIds,
+        T::CthunCostCounterCards,
+        T::TentacleLashIds,
+        T::SpellweaversBrillianceIds,
+        T::DamageTakenThisTurnCounterCards,
+        T::TableFlipIds,
+        T::QueensguardCounterCards,
+        T::HeroPowerDamageCounterCards,
+        T::TotemsSummonedCounterCards,
+        T::OutcastCounterCards,
+        T::ChainedGuardianIds,
+        T::PlagueTokenIds,
+        T::WeaponsEquippedCounterCards,
+        T::FrostSpellsCounterCards,
+        T::FleshGiantIds,
+        T::GardensGraceIds,
+        T::ShirvallahIds,
+        T::LightrayIds,
+        T::ThirstyDrifterIds,
+        T::OverloadCardsPlayedCounterCards,
+        T::OverdraftIds,
+        T::SpellsOnFriendlyCounterCards,
+        T::NonClassAddedCounterCards,
+        T::DamageToOppThisTurnCounterCards,
+        T::BolnerIds,
+        T::BonelordFrostwhisperIds,
+        T::HodirIds,
+        T::HodirEnchantmentIds,
+        T::FreebirdIds,
+        T::KaelthasIds,
+        T::CrashOfThunderIds,
+        T::CthunBodyIds,
+        T::JadeGolemTokenIds,
+        T::RecruitTokenIds,
+        T::AsteroidTokenIds,
+        T::AnimalCompanionBaseTokens,
+        T::AnachronosIds,
+        T::AnachronosEnchantmentIds,
+        T::RuniGuardianIds,
+        T::RuniGuardianEnchantmentIds,
+        T::ElizaGorebladeIds,
+        T::ElizaGorebladeEnchantmentIds,
+        T::AzalinaSoulseverIds,
+        T::BonelordEnchantmentIds,
+        T::ProtossTempDiscountEnchantments,
+        T::MenagerieCounterCards,
+        T::HolyCounterCards,
+        T::AnimalCompanionSummonCards,
+        T::DiscoverOppRelevantCards,
     ]
 };
 
@@ -389,6 +557,11 @@ pub trait RulesProvider: Send + Sync {
         None
     }
 
+    /// 打出随从在其战吼块内阵亡后不再触发该奥秘（如镜像实体 `EX1_294`）。
+    fn secret_requires_played_minion_alive(&self, _card_id: &str) -> bool {
+        false
+    }
+
     /// 创建者衍生组能够生成的奥秘白名单。
     ///
     /// 三态：`None` = 衍生组混杂/为空、不下结论；`Some(vec)` = 明确白名单。
@@ -417,6 +590,24 @@ pub trait RulesProvider: Send + Sync {
     /// 逐张查卡库定这张表可不可达，所以要整表而不只是「含不含」。默认实现「没有这张表」= 空表。
     fn counter_table_ids(&self, table: CounterTable) -> Vec<&str> {
         let _ = table;
+        Vec::new()
+    }
+
+    /// 计数器代表插画卡号（`specialCounters.json` 的 `icons`）。
+    fn counter_icon(&self, counter_key: &str) -> Option<&str> {
+        let _ = counter_key;
+        None
+    }
+
+    /// 按职业区分的动态插画 / 衍生卡号（`specialCounters.json` 的 `classIcons`）。
+    fn counter_class_icon(&self, group: &str, klass: &str) -> Option<&str> {
+        let _ = (group, klass);
+        None
+    }
+
+    /// 某 `classIcons` 分组的全部衍生卡号（如灌注 8 个英雄技能）。
+    fn counter_class_icons(&self, group: &str) -> Vec<&str> {
+        let _ = group;
         Vec::new()
     }
 
@@ -498,6 +689,12 @@ pub trait RulesProvider: Send + Sync {
         None
     }
 
+    /// `highlights.json::mechanicSets[mechanic]` 是否包含该卡号（剥离 `CORE_`/`VAN_` 前缀）。
+    fn highlight_mechanic_set_contains(&self, mechanic: &str, card_id: &str) -> bool {
+        let _ = (mechanic, card_id);
+        false
+    }
+
     /// 带外置 `highlights.json` 虚拟机制集合（`mechanicSets`）的高亮过滤器三值匹配。
     fn highlight_filter_matches(
         &self,
@@ -536,6 +733,14 @@ pub trait RulesProvider: Send + Sync {
         &self,
         card_id: &str,
     ) -> Option<&crate::rules::deck_affect::PlayerEffectRule> {
+        let _ = card_id;
+        None
+    }
+
+    fn played_global_effect_of(
+        &self,
+        card_id: &str,
+    ) -> Option<&crate::rules::deck_affect::GlobalCardEffectRule> {
         let _ = card_id;
         None
     }
@@ -609,6 +814,24 @@ pub trait RulesProvider: Send + Sync {
     /// 来源账本（`origin.rs`）不走这一项，按原始 CREATOR 判可信与否。
     fn creator_display_parent(&self, card_id: &str) -> Option<&str> {
         let _ = card_id;
+        None
+    }
+
+    /// 仅作用于单一卡牌类型的手牌 Buff 附魔/来源（`deckModel.json::handBuffTargetTypes`，如 `CFM_026e` -> `MINION`）。
+    fn hand_buff_target_type(&self, card_id: &str) -> Option<&str> {
+        let _ = card_id;
+        None
+    }
+
+    /// 静默从牌库移除卡牌而不计入爆牌墓地的来源卡（`deckModel.json::silentDeckRemovals`）。
+    fn is_silent_deck_removal(&self, card_id: &str) -> bool {
+        let _ = card_id;
+        false
+    }
+
+    /// `deckAffect.json::playerEffects` 登记的玩家效果附魔 → 来源卡号。
+    fn player_effect_parent(&self, enchant_id: &str) -> Option<&str> {
+        let _ = enchant_id;
         None
     }
 

@@ -67,6 +67,7 @@ impl Tracker {
     /// Elementals are counted on play; successful spells settle separately.
     pub(super) fn note_elemental_play(
         &mut self,
+        card_id: &str,
         card: Option<&crate::cards_db::CardData>,
         card_type: Option<&str>,
         mine: bool,
@@ -74,8 +75,24 @@ impl Tracker {
         if card_type == Some("MINION") && card_is_elemental(card) {
             if mine {
                 self.cs.elementals_this_turn.mine += 1;
+                if !card_id.is_empty() {
+                    *self
+                        .cs
+                        .elemental_cards_this_turn
+                        .mine
+                        .entry(card_id.to_owned())
+                        .or_insert(0) += 1;
+                }
             } else {
                 self.cs.elementals_this_turn.opp += 1;
+                if !card_id.is_empty() {
+                    *self
+                        .cs
+                        .elemental_cards_this_turn
+                        .opp
+                        .entry(card_id.to_owned())
+                        .or_insert(0) += 1;
+                }
             }
         }
     }
@@ -98,9 +115,16 @@ impl Tracker {
         card: Option<&crate::cards_db::CardData>,
         observation: PlayTargetObservation,
     ) {
-        let mana = ev
-            .being_played
-            .then(|| self.spell_mana_spent(ev.entity_id, card.map(|c| c.cost)));
+        let effective_cost = self.spell_mana_spent(ev.entity_id, card.map(|c| c.cost));
+        let mana = ev.being_played.then_some(effective_cost);
+        let alt_paid = self
+            .cs
+            .entity_alternate_cost
+            .get(&ev.entity_id)
+            .copied()
+            .unwrap_or(0)
+            > 0;
+        let observed_payment = ev.block_ctx.play_payment;
         if ev.being_played {
             if let Some(school) = card.and_then(|spell| spell.spell_school.as_deref()) {
                 self.record_held_school(ev.entity_id, mine, school, ev.card_id);
@@ -122,12 +146,69 @@ impl Tracker {
             self.cs.history.pending_spell_casts.remove(0);
             self.cs.play_timeline.mark_history_gap();
         }
+        let bashana_parent = if ev.being_played {
+            let creator_eid = ev
+                .block_ctx
+                .creator_entity_id
+                .map(|id| id.get())
+                .or_else(|| self.cs.entity_creator_id.get(&ev.entity_id).copied());
+            creator_eid.and_then(|cid| {
+                self.cs
+                    .history
+                    .bashana_treant_parent
+                    .get(&cid)
+                    .copied()
+                    .or_else(|| {
+                        self.cs
+                            .history
+                            .bashana_batches
+                            .contains_key(&cid)
+                            .then_some(cid)
+                    })
+            })
+        } else {
+            None
+        };
+        let from_bashana = ev.being_played
+            && (bashana_parent.is_some() || {
+                let creator = ev
+                    .creator_card_id
+                    .or_else(|| {
+                        if mine {
+                            self.cs
+                                .history
+                                .my_hand_creator
+                                .get(&ev.entity_id)
+                                .map(String::as_str)
+                        } else {
+                            self.cs
+                                .opp_hand
+                                .get(&ev.entity_id)
+                                .and_then(|r| r.creator_card_id.as_deref())
+                        }
+                    })
+                    .unwrap_or_default();
+                !creator.is_empty()
+                    && (self.rules.counter_table_contains(
+                        crate::tracker::rules_api::CounterTable::BashanaTreantIds,
+                        creator,
+                    ) || self.rules.counter_table_contains(
+                        crate::tracker::rules_api::CounterTable::BashanaIds,
+                        creator,
+                    ))
+            });
         self.cs.history.pending_spell_casts.push(PendingSpellCast {
+            entity_id: ev.entity_id,
             card_id: ev.card_id.to_owned(),
             mine,
             turn: self.cs.game.turn,
             mana,
+            effective_cost,
+            alt_paid,
+            observed_payment,
             school: card.and_then(|c| c.spell_school.clone()),
+            from_bashana,
+            bashana_parent,
             observation,
         });
         self.settle_spell_casts();
@@ -135,8 +216,178 @@ impl Tracker {
 
     /// Resolve only this PLAY's successful-spell contributions. Card-play
     /// history, deck/hand movements and unrelated effects are never rolled back.
+    pub(super) fn record_non_spell_play(
+        &mut self,
+        ev: &ZoneEv<'_>,
+        mine: bool,
+        card_type: Option<&str>,
+        observation: PlayTargetObservation,
+    ) {
+        if matches!(observation.resolution(), PlayResolution::Pending)
+            && self.cs.game.turn > 0
+            && !self.bg.bg_mode
+        {
+            if self.cs.pending_non_spell_plays.len() >= MAX_PENDING_CASTS {
+                self.cs.pending_non_spell_plays.remove(0);
+                self.cs.play_timeline.mark_history_gap();
+            }
+            self.cs
+                .pending_non_spell_plays
+                .push(super::super::session::PendingNonSpellPlay {
+                    entity_id: ev.entity_id,
+                    card_id: ev.card_id.to_owned(),
+                    card_type: card_type.map(str::to_owned),
+                    mine,
+                    being_played: ev.being_played,
+                    turn: self.cs.game.turn,
+                    first_play_zone_seq: ev.block_ctx.first_play_zone_seq,
+                    observation,
+                });
+            self.settle_non_spell_plays();
+            return;
+        }
+        self.apply_non_spell_play_settlement(
+            ev.entity_id,
+            ev.card_id,
+            card_type,
+            mine,
+            ev.being_played,
+            ev.block_ctx.first_play_zone_seq,
+            observation.countered(),
+        );
+    }
+
+    fn settle_non_spell_plays(&mut self) {
+        for play in std::mem::take(&mut self.cs.pending_non_spell_plays) {
+            match play.observation.resolution() {
+                PlayResolution::Sealed { countered, .. } => {
+                    self.apply_non_spell_play_settlement(
+                        play.entity_id,
+                        &play.card_id,
+                        play.card_type.as_deref(),
+                        play.mine,
+                        play.being_played,
+                        play.first_play_zone_seq,
+                        countered,
+                    );
+                }
+                PlayResolution::Pending if play.turn == self.cs.game.turn => {
+                    self.cs.pending_non_spell_plays.push(play);
+                }
+                PlayResolution::Pending | PlayResolution::Abandoned => {
+                    self.cs.play_timeline.mark_history_gap();
+                }
+            }
+        }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "非法术打出结算汇集实体、卡种、阵营与反制/移区见证标量"
+    )]
+    fn apply_non_spell_play_settlement(
+        &mut self,
+        entity_id: i64,
+        card_id: &str,
+        card_type: Option<&str>,
+        mine: bool,
+        being_played: bool,
+        first_play_zone_seq: Option<NonZeroI64>,
+        obs_countered: bool,
+    ) {
+        let countered = if obs_countered {
+            let map = if mine {
+                &mut self.cs.history.countered_played.mine
+            } else {
+                &mut self.cs.history.countered_played.opp
+            };
+            *map.entry(card_id.to_owned()).or_insert(0) += 1;
+            true
+        } else {
+            self.note_countered_play(entity_id, card_id, mine)
+        };
+        if countered {
+            return;
+        }
+        let side = if mine { MatchSide::Me } else { MatchSide::Opp };
+        if self.rules.deck_taint_on_play(card_id) {
+            self.note_deck_replacement(side, card_id);
+        }
+        if !mine && being_played && strip_set_prefix(card_id) == crate::card_id::CHATTY_MACAW {
+            if let Some((seq, spell)) = first_play_zone_seq.and_then(|seq| {
+                let pool = self.dynamic_related_for(card_id, MatchSide::Opp, None)?;
+                let spell = pool.cards.into_iter().next()?.card_id;
+                Some((seq, spell))
+            }) {
+                self.cs
+                    .history
+                    .opp_play_pools
+                    .insert((entity_id, seq), PlayedPoolEvidence::EnemySpell(spell));
+            }
+        }
+        if being_played {
+            let card = self.cards.get_by_alias(card_id).cloned();
+            let is_minion = card_type.is_some_and(|t| t.eq_ignore_ascii_case("MINION"))
+                || card
+                    .as_ref()
+                    .and_then(|c| c.card_type.as_deref())
+                    .is_some_and(|t| t.eq_ignore_ascii_case("MINION"));
+            if is_minion
+                && !self.bg.bg_mode
+                && card.as_ref().is_some_and(|c| c.has_mechanic("BATTLECRY"))
+                && !card_id.is_empty()
+            {
+                let slot = if mine {
+                    &mut self.cs.first_battlecry_this_turn.mine
+                } else {
+                    &mut self.cs.first_battlecry_this_turn.opp
+                };
+                if slot.is_none() {
+                    *slot = Some(card_id.to_owned());
+                }
+            }
+            self.note_played_global_effect(mine, card_id);
+            self.note_elemental_play(card_id, card.as_ref(), card_type, mine);
+            self.note_once_per_game_play(side, card_id);
+            if mine {
+                let mechanics = card.as_ref().and_then(|c| c.mechanics.clone());
+                self.note_oracle_play(card_id, mechanics.as_deref());
+            }
+        }
+    }
+
+    pub(super) fn note_played_global_effect(&mut self, mine: bool, card_id: &str) {
+        if self.bg.bg_mode || card_id.is_empty() {
+            return;
+        }
+        let Some(rule) = self.rules.played_global_effect_of(card_id) else {
+            return;
+        };
+        let controller = if mine {
+            self.cs.my_player_id
+        } else {
+            self.resolve_opp_pid(None)
+        };
+        if controller <= 0 {
+            return;
+        }
+        let base = strip_set_prefix(card_id).to_owned();
+        if rule.unique
+            && self
+                .cs
+                .history
+                .global_card_effects
+                .iter()
+                .any(|(c, id)| *c == controller && id == &base)
+        {
+            return;
+        }
+        self.cs.history.global_card_effects.push((controller, base));
+    }
+
     pub(in crate::tracker) fn settle_spell_casts(&mut self) {
         self.settle_uldir_plays();
+        self.settle_non_spell_plays();
         for play in std::mem::take(&mut self.cs.history.pending_spell_casts) {
             match play.observation.resolution() {
                 PlayResolution::Sealed { .. } => {}
@@ -179,16 +430,76 @@ impl Tracker {
                 MatchSide::Opp
             };
             self.note_once_per_game_cast(side, &play.card_id);
+            self.note_played_global_effect(play.mine, &play.card_id);
             if self.rules.deck_taint_on_play(&play.card_id) {
                 self.note_deck_replacement(side, &play.card_id);
             }
-            if let Some(spent) = play.mana {
+            let dmg = play.observation.damage_dealt();
+            if dmg > 0 && play.turn == self.cs.game.turn {
+                let slot = if play.mine {
+                    &mut self.cs.spell_damage_this_turn.mine
+                } else {
+                    &mut self.cs.spell_damage_this_turn.opp
+                };
+                *slot = slot.saturating_add(dmg);
+            }
+            if play.effective_cost >= 5 {
+                let (cnt, map) = if play.mine {
+                    (
+                        &mut self.cs.history.big_spells_cast.mine,
+                        &mut self.cs.history.big_spell_cards.mine,
+                    )
+                } else {
+                    (
+                        &mut self.cs.history.big_spells_cast.opp,
+                        &mut self.cs.history.big_spell_cards.opp,
+                    )
+                };
+                *cnt = cnt.saturating_add(1);
+                *map.entry(play.card_id.clone()).or_insert(0) += 1;
+            }
+            if let Some(fallback_mana) = play.mana {
+                let spent = play
+                    .observation
+                    .mana_spent()
+                    .or(play.observed_payment)
+                    .map(|n| n.max(0))
+                    .unwrap_or_else(|| if play.alt_paid { 0 } else { fallback_mana });
                 let total = if play.mine {
                     &mut self.cs.history.spell_mana.mine
                 } else {
                     &mut self.cs.history.spell_mana.opp
                 };
                 *total = total.saturating_add(spent);
+                if play
+                    .school
+                    .as_deref()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("HOLY"))
+                {
+                    let holy_mana = if play.mine {
+                        &mut self.cs.history.holy_spell_mana.mine
+                    } else {
+                        &mut self.cs.history.holy_spell_mana.opp
+                    };
+                    *holy_mana = holy_mana.saturating_add(spent);
+                }
+                if play.from_bashana {
+                    let b_cost = self
+                        .cards
+                        .get_by_alias(&play.card_id)
+                        .map_or(fallback_mana, |c| c.cost.max(0));
+                    let bashana = if play.mine {
+                        &mut self.cs.history.bashana_mana_used.mine
+                    } else {
+                        &mut self.cs.history.bashana_mana_used.opp
+                    };
+                    *bashana = bashana.saturating_add(b_cost);
+                    if let Some(bid) = play.bashana_parent {
+                        if let Some(batch) = self.cs.history.bashana_batches.get_mut(&bid) {
+                            batch.mana_used = batch.mana_used.saturating_add(b_cost);
+                        }
+                    }
+                }
                 let completed = if play.mine {
                     self.turn_history.my_completed
                 } else {
@@ -214,6 +525,14 @@ impl Tracker {
                 }
             }
             if let Some(school) = play.school {
+                if school.eq_ignore_ascii_case("NATURE") && play.turn == self.cs.game.turn {
+                    let nat = if play.mine {
+                        &mut self.cs.nature_spells_this_turn.mine
+                    } else {
+                        &mut self.cs.nature_spells_this_turn.opp
+                    };
+                    *nat = nat.saturating_add(1);
+                }
                 let schools = if play.mine {
                     &mut self.cs.history.spell_schools.mine
                 } else {

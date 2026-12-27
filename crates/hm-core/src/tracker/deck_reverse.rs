@@ -110,19 +110,35 @@ impl Tracker {
         self.deck_ends_mut(controller).reverse();
         let mine = controller == self.cs.my_player_id;
         let counts = self.cs.counts;
-        let (deck_count, count_known) = if mine {
-            (counts.deck.mine, counts.deck_known.mine)
+        let (deck_count, count_known, hidden_exits) = if mine {
+            (
+                counts.deck.mine,
+                counts.deck_known.mine,
+                self.cs.history.my_hidden_non_top_exits,
+            )
         } else {
-            (counts.deck.opp, counts.deck_known.opp)
+            (
+                counts.deck.opp,
+                counts.deck_known.opp,
+                self.cs.history.opp_hidden_non_top_exits,
+            )
         };
-        // 序号从顶数：镜像到从底数的同一位置；张数不可靠时给 None
+        // 序号从顶数：镜像到从底数的同一位置；张数不可靠或已因隐藏离库纪元失效时丢弃（R17.17-02）。
         let mirror = |n: i64| -> Option<i64> {
             (count_known && n >= 1 && n <= deck_count)
                 .then_some(deck_count.saturating_add(1).saturating_sub(n))
         };
-        self.cs.history.deck_positions.retain(|_, (pid, pos)| {
+        let ends = if mine {
+            &self.cs.history.deck_ends.mine
+        } else {
+            &self.cs.history.deck_ends.opp
+        };
+        self.cs.history.deck_positions.retain(|eid, (pid, pos)| {
             if *pid != controller {
                 return true;
+            }
+            if !ends.has_edge_bound(*eid) {
+                return false;
             }
             match mirror(*pos) {
                 Some(mirrored) => {
@@ -133,19 +149,31 @@ impl Tracker {
             }
         });
         let known = if mine {
+            self.cs.history.deck_dredged.mine.clear();
             &mut self.cs.history.deck_known.mine
         } else {
+            self.cs.history.deck_dredged.opp.clear();
+            self.cs.history.opp_anonymous_dredged_top = None;
             &mut self.cs.history.deck_known.opp
         };
         for entry in known.values_mut() {
+            let stale_bottom = entry.seen_at_hidden_exits < hidden_exits;
             entry.position = match entry.position {
                 Some(DeckPosition::Named(DeckPositionNamed::Top)) => {
+                    entry.seen_at_hidden_exits = hidden_exits;
                     Some(DeckPosition::Named(DeckPositionNamed::Bottom))
                 }
                 Some(DeckPosition::Named(DeckPositionNamed::Bottom)) => {
-                    Some(DeckPosition::Named(DeckPositionNamed::Top))
+                    (!stale_bottom).then_some(DeckPosition::Named(DeckPositionNamed::Top))
                 }
-                Some(DeckPosition::Index(n)) => mirror(n).map(DeckPosition::Index),
+                Some(DeckPosition::Index(1)) => {
+                    entry.seen_at_hidden_exits = hidden_exits;
+                    mirror(1).map(DeckPosition::Index)
+                }
+                Some(DeckPosition::Index(n)) => (!stale_bottom)
+                    .then(|| mirror(n))
+                    .flatten()
+                    .map(DeckPosition::Index),
                 None => None,
             };
         }

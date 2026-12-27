@@ -5,7 +5,10 @@ use indexmap::IndexMap;
 use super::{model::DeckIndex, session::ConstructedSession, Tracker, TurnHistory};
 
 pub(super) struct ActionCheckpoint {
+    entity_id: i64,
     block_seq: i64,
+    turn: i64,
+    is_play: bool,
     cs: ConstructedSession,
     deck: DeckIndex,
     active_code: Option<String>,
@@ -17,37 +20,70 @@ pub(super) struct ActionCheckpoint {
 
 impl Tracker {
     pub(super) fn session_before_root_play(&self, block_seq: i64) -> Option<&ConstructedSession> {
-        self.action_checkpoint
-            .as_ref()
-            .filter(|saved| saved.block_seq == block_seq)
+        self.action_checkpoints
+            .values()
+            .find(|saved| saved.block_seq == block_seq)
             .map(|saved| &saved.cs)
     }
 
-    pub(super) fn checkpoint_action(&mut self, block_seq: i64) {
+    pub(super) fn checkpoint_action(&mut self, entity_id: i64, block_seq: i64, is_play: bool) {
         if self.bg.bg_mode {
             return;
         }
-        self.action_checkpoint = Some(Box::new(ActionCheckpoint {
-            block_seq,
-            cs: self.cs.clone(),
-            deck: self.deck.clone(),
-            active_code: self.active_code.clone(),
-            turn_history: self.turn_history.clone(),
-            played_card_types: self.played_card_types.clone(),
-            cards_generation: self.cards_generation,
-            opp_deck_revision: self.opp_deck_revision,
-        }));
+        let turn = self.cs.game.turn;
+        self.action_checkpoints.retain(|_, cp| cp.turn == turn);
+        // 与解析器同口径：同回合未回溯的顶层 PLAY 检查点不被同实体的后续 TRIGGER 覆写，
+        // 且按 entity_id 去重替换 + 32 槽 FIFO 淘汰，确保两端 32 个槽位严格一一对应。
+        if !is_play
+            && self
+                .action_checkpoints
+                .get(&entity_id)
+                .is_some_and(|cp| cp.is_play && cp.turn == turn)
+        {
+            return;
+        }
+        const MAX_CHECKPOINTS: usize = 32;
+        self.action_checkpoints.shift_remove(&entity_id);
+        while self.action_checkpoints.len() >= MAX_CHECKPOINTS {
+            self.action_checkpoints.shift_remove_index(0);
+        }
+        self.action_checkpoints.insert(
+            entity_id,
+            Box::new(ActionCheckpoint {
+                entity_id,
+                block_seq,
+                turn,
+                is_play,
+                cs: self.cs.clone(),
+                deck: self.deck.clone(),
+                active_code: self.active_code.clone(),
+                turn_history: self.turn_history.clone(),
+                played_card_types: self.played_card_types.clone(),
+                cards_generation: self.cards_generation,
+                opp_deck_revision: self.opp_deck_revision,
+            }),
+        );
     }
 
     pub(super) fn restore_action(&mut self, block_seq: i64) {
         self.invalidate_live_assembly();
+        let Some(entity_id) = self
+            .action_checkpoints
+            .values()
+            .find(|saved| saved.block_seq == block_seq)
+            .map(|saved| saved.entity_id)
+        else {
+            return;
+        };
         let Some(saved) = self
-            .action_checkpoint
-            .take()
+            .action_checkpoints
+            .shift_remove(&entity_id)
             .filter(|saved| saved.block_seq == block_seq)
         else {
             return;
         };
+        self.action_checkpoints
+            .retain(|_, cp| cp.block_seq < block_seq);
         let manual_excluded = std::mem::take(&mut self.cs.history.secret_manual_excluded);
         let opp_import = (self.opp_deck_revision != saved.opp_deck_revision).then(|| {
             (
@@ -112,6 +148,7 @@ mod tests {
         PowerEvent::ActionCheckpoint {
             entity_id: 90,
             block_seq: 1,
+            is_play: true,
         }
     }
 
@@ -137,6 +174,15 @@ mod tests {
         power(p, t, &format!("@{eid} z=HAND"), 1);
     }
 
+    fn opp_draw_revealed(p: &mut PowerLogParser, t: &mut Tracker, eid: i64, card_id: &str) {
+        power(
+            p,
+            t,
+            &format!("~{eid} {card_id}\n:p=2\n:z=HAND\n@1 STEP=MAIN_ACTION"),
+            usize::MAX,
+        );
+    }
+
     /// Deckstring of the opponent deck the three rollback tests import.
     fn opp_code() -> String {
         deck(&[(21, 2), (22, 1)])
@@ -145,7 +191,7 @@ mod tests {
     fn opp_tracker() -> (Tracker, PowerLogParser) {
         let mut t = started(vec![card("O1", 21, "MINION"), card("O2", 22, "MINION")]);
         let mut p = game(&mut t, "50:O1:2:DECK 51:O2:2:DECK 52:O2:2:DECK");
-        draw(&mut p, &mut t, 50);
+        opp_draw_revealed(&mut p, &mut t, 50, "O1");
         (t, p)
     }
 
@@ -153,7 +199,7 @@ mod tests {
     fn opponent_import_after_checkpoint_survives_rollback() {
         let (mut t, mut p) = opp_tracker();
         feed(&mut t, &[checkpoint()]);
-        draw(&mut p, &mut t, 51);
+        opp_draw_revealed(&mut p, &mut t, 51, "O2");
         t.import_opponent_deck(&opp_code()).expect("import");
         assert_eq!(opp_remaining(&t), [(21, 2, 1), (22, 1, 0)]);
 
@@ -165,7 +211,7 @@ mod tests {
             [(21, 2, 1), (22, 1, 1)],
             "the discarded branch's draw is not debited"
         );
-        draw(&mut p, &mut t, 52);
+        opp_draw_revealed(&mut p, &mut t, 52, "O2");
         assert_eq!(opp_remaining(&t), [(21, 2, 1), (22, 1, 0)]);
     }
 
@@ -186,7 +232,7 @@ mod tests {
         let (mut t, mut p) = opp_tracker();
         t.import_opponent_deck(&opp_code()).expect("import");
         feed(&mut t, &[checkpoint()]);
-        draw(&mut p, &mut t, 51);
+        opp_draw_revealed(&mut p, &mut t, 51, "O2");
         assert_eq!(opp_remaining(&t), [(21, 2, 1), (22, 1, 0)]);
         feed(&mut t, &[rollback()]);
         assert_eq!(opp_remaining(&t), [(21, 2, 1), (22, 1, 1)]);

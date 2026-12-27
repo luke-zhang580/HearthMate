@@ -5,7 +5,7 @@ use super::*;
 /* ═════════════════════════ 对手 ═════════════════════════ */
 
 contract! {
-    /// 对手已打出的一张牌（聚合计数）。
+    /// 对手已打出的一张牌（聚合计数）；反制 / 爆牌 / 弃牌 / 变形 / 偷取亦附行内状态标签。
     pub struct OppCardVM {
         pub card_id: String,
         pub name: String,
@@ -16,6 +16,15 @@ contract! {
         /// 品质：1 金色 / 2 钻石 / 3 异画（无则普通）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub premium: Option<i64>,
+        /// 非正常打出的去向标签（反制 / 爆牌 / 弃牌 / 变形 / 偷取）；普通打出缺省
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub tag: Option<crate::deck_panel::MyOtherTag>,
+        /// 变形目标卡名（仅 `tag == Transformed`）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub into_name: Option<String>,
+        /// 变形目标卡号（仅 `tag == Transformed`）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub into_card_id: Option<String>,
     }
 }
 
@@ -25,6 +34,24 @@ contract! {
         pub card_id: String,
         pub name: String,
         pub cost: i64,
+        #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+        pub card_type: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub rarity: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub attack: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub health: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub mechanics: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub generation_cost: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub generation_discount: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub generation_stat_bonus: Option<[i64; 2]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub finale_bonus: Option<[i64; 2]>,
     }
 }
 
@@ -45,6 +72,14 @@ pub enum OppHandOrigin {
 pub enum IcebeltDrawHint {
     PairContainsNonMinion,
     NonMinion,
+}
+
+/// 对手手牌中 `generationCost` 的语义分类（宿主按变形/创建效果判定，避免前端硬编码卡号）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OppHandCostKind {
+    PreTransform,
+    CostTransform,
 }
 
 contract! {
@@ -94,12 +129,24 @@ contract! {
         /// Information about the two cards drawn by one Icebelt Magi battlecry.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub icebelt_draw: Option<IcebeltDrawHint>,
+        /// 洞见之子这一次发现公开触发的符文种类，鲜血 1、冰霜 2、邪恶 4。不能推出符文数量。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub scion_runes: Option<u8>,
+        /// 美味奶酪将召唤的随从费用。法术本身的费用仍由 cost 表示。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub cheese_summon_cost: Option<i64>,
         /// This generated card pays with health during the current turn.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub health_payment: Option<bool>,
         /// This card is temporary and will be discarded at the end of its holder's turn.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub temporary: Option<bool>,
+        /// 献祭（Immolate）燃烧剩余回合数（1..=3），无该附魔时缺省。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub immolate_turns: Option<i64>,
+        /// 手牌相对印刷身材的攻/血变化量 `[Δatk, Δhp]`（全 0 或无法判定时缺省）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub stat_change: Option<[i64; 2]>,
         /// 实际手牌左右位置（ZONE_POSITION，1 起）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pos: Option<i64>,
@@ -115,7 +162,7 @@ contract! {
         /// Printed mana cost required by the Discover effect, before it reprices the result.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub discovered_printed_cost: Option<i64>,
-        /// Printed mana cost of a hidden hand product, independent of later cost changes.
+        /// 隐藏手牌产物的印刷法力值，不受后续改费影响。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub generated_printed_cost: Option<i64>,
         /// Minimum discovery cost inferred when Ivory Knight healed its hero to full health.
@@ -124,7 +171,7 @@ contract! {
         /// Printed cost of the spell before Ascent replaced it, independent of its actual hand cost.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub previous_printed_cost: Option<i64>,
-        /// Printed cost of the current hidden form of a confirmed hand transformation.
+        /// 已确认手牌变形当前隐藏形态的印刷法力值。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub transformed_printed_cost: Option<i64>,
         /// Attack and health set by the confirmed creation effect, before later modifiers.
@@ -198,6 +245,21 @@ contract! {
         /// 入手回合标签：起手牌写「起手」，其余给游戏回合（TURN 半回合已折算）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub turn_label: Option<crate::opp_panel::OppHandTurnLabelVM>,
+        /// 变形隐藏手牌的宿主具名文案键（如剧毒/法伤/潜行变形随从）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub hidden_name_key: Option<String>,
+        /// 创建者实际为变形效果（提示文案改为「变形 / 由 X 变形」）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub creator_transformed: Option<bool>,
+        /// 生成费用在变形效果下的语义分类。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub cost_kind: Option<OppHandCostKind>,
+        /// 通过探底抽入手牌。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub dredged: Option<bool>,
+        /// 有序入手或序列标签（如探底/抽取序列）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub sequence_info: Option<String>,
     }
 }
 
@@ -311,7 +373,7 @@ contract! {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pos: Option<i64>,
         // ── DeckKnownCardVM 自己的字段 ──
-        /// Localized description when the effect reveals only the type of the copy.
+        /// 效果仅揭示复制牌类型时的本地化说明文案。
         #[serde(skip_serializing_if = "Option::is_none")]
         pub name_text: Option<UiText>,
         pub source: DeckKnownSource,
@@ -384,6 +446,32 @@ contract! {
 }
 
 contract! {
+    /// 竞技场对手推测传说卡牌包内的单张牌（对齐 Firestone `19.5.14` `inferArenaLegendaryBucketMaybes`）。
+    pub struct ArenaLegendaryBucketCardVM {
+        pub card_id: String,
+        pub name: String,
+        pub cost: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub rarity: Option<String>,
+        /// 已在牌库外现身（打出 / 手牌 / 墓地 / 战场 / 奥秘等），不再在牌库中时为 `true`（置灰压暗）。
+        #[serde(default)]
+        pub known_not_in_deck: bool,
+    }
+}
+
+contract! {
+    /// 竞技场 / 地下竞技场对手推测的单个传说卡牌包（`OppVM.arenaLegendaryBuckets`）。
+    pub struct ArenaLegendaryBucketVM {
+        /// 稳定分组键：`{legendaryCardId}|{sortedCardIds}`，用作折叠状态与列表 key。
+        pub id: String,
+        pub legendary_card_id: String,
+        pub legendary_name: String,
+        /// 按包内顺序排列（传说主卡在前，随后为同包配牌）。
+        pub cards: Vec<ArenaLegendaryBucketCardVM>,
+    }
+}
+
+contract! {
     /// 与该对手的历史交手战绩（`OppVM.history` 的内联对象）。
     pub struct OppHistoryVM {
         pub wins: i64,
@@ -425,6 +513,9 @@ contract! {
         /// 由 hm-app 按本机表叠加（同 `history`）；非竞技场 / 没有命中时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub arena_package_hints: Option<Vec<ArenaPackageHintVM>>,
+        /// 竞技场 / 地下竞技场：依据对手已暴露原始牌库牌与云端传说组统计反推的传说卡牌包。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub arena_legendary_buckets: Option<Vec<ArenaLegendaryBucketVM>>,
         /// 导入卡组行的概率列开着（同 `DeckVM.oddsColumn`）：概率设置开着且对手卡组模型可信（可信即已导入）。只写 `Some(true)`，由帧装配叠
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub odds_column: Option<bool>,

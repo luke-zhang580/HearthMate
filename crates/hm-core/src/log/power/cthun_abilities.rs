@@ -1,4 +1,4 @@
-//! Attribute a resolved C'Thun ability to the exact card and play that triggered it.
+//! 将已结算的克苏恩技能精确归属到触发它的来源卡牌与当次打出动作。
 
 use std::num::NonZeroI64;
 
@@ -12,9 +12,7 @@ use crate::events::PowerEvent;
 use super::{strict_int, BlockType, PlayFrame, PowerLogParser};
 
 impl PowerLogParser {
-    /// An ability can write its live player tag directly in the source POWER,
-    /// within its choice trigger, or inside a nested executed C'Thun ability token POWER
-    /// (including `BE_013t6` Lifesteal sub-spell spawned under `BE_013t3`).
+    /// 克苏恩技能既可在来源 `POWER` 或抉择 `TRIGGER` 内直接改写玩家标签，也可在嵌套执行的技能衍生物 `POWER`（含 `BE_013t3` 派生的吸血子法术 `BE_013t6`）内写入。
     pub(super) fn note_cthun_ability_tag(&mut self, controller: i64, ability: usize) {
         if controller <= 0
             || self.is_bg()
@@ -67,41 +65,35 @@ impl PowerLogParser {
             return;
         };
         let state = frame.card();
-        let resolved = if state.completed_cthun_abilities.is_empty() {
-            state.cthun_abilities.as_slice()
-        } else {
-            state.completed_cthun_abilities.as_slice()
-        };
-        let Some(&first) = resolved.first() else {
+        let mut resolved: Vec<&'static str> = state.completed_cthun_abilities.clone();
+        for &ability in &state.cthun_abilities {
+            if !resolved.contains(&ability) {
+                resolved.push(ability);
+            }
+        }
+        if resolved.is_empty() {
             return;
-        };
+        }
         if let Some(index) = (frame.block_type == BlockType::Power)
             .then(|| self.enclosing_cthun_effect(frame.entity_id, frame.actor_controller))
             .flatten()
         {
-            // A surrounding PLAY can still report a counter before it closes.
-            self.play_stack[index]
-                .card_mut()
-                .completed_cthun_abilities
-                .extend_from_slice(resolved);
+            // 外层 PLAY 块在封口前仍可能报出反制；合并并去重已完成的技能。
+            let completed = &mut self.play_stack[index].card_mut().completed_cthun_abilities;
+            for ability in resolved {
+                if !completed.contains(&ability) {
+                    completed.push(ability);
+                }
+            }
             return;
         }
         if let Some(block_seq) = NonZeroI64::new(frame.seq) {
-            self.emit(if source_card == ARCANE_SEAL && resolved.len() == 1 {
-                PowerEvent::ArcaneSealAbility {
-                    source: frame.entity_id,
-                    controller: frame.actor_controller,
-                    block_seq,
-                    ability_card_id: first.to_owned(),
-                }
-            } else {
-                PowerEvent::CthunAbilitiesResolved {
-                    source_card_id: source_card.to_owned(),
-                    source: frame.entity_id,
-                    controller: frame.actor_controller,
-                    block_seq,
-                    ability_card_ids: resolved.iter().map(|&id| id.to_owned()).collect(),
-                }
+            self.emit(PowerEvent::CthunAbilitiesResolved {
+                source_card_id: source_card.to_owned(),
+                source: frame.entity_id,
+                controller: frame.actor_controller,
+                block_seq,
+                ability_card_ids: resolved.iter().map(|&id| id.to_owned()).collect(),
             });
         }
     }
@@ -110,11 +102,11 @@ impl PowerLogParser {
         if let Some(ability) = CTHUN_ABILITIES.into_iter().find(|&ability| ability == face) {
             return Some(ability);
         }
-        // `BE_013t6` is the Lifesteal sub-spell of `BE_013t3` (`CREATOR_DBID=132343`).
+        // `BE_013t6` 是 `BE_013t3` 派生的吸血子法术（`CREATOR_DBID=132343`）。
         (face == "BE_013t6").then_some("BE_013t3")
     }
 
-    /// The executed token can prove the effect even when the used bit was already set.
+    /// 即使对应的已使用位此前已置位，实际执行的技能衍生物仍可证实本次结算。
     fn note_executed_cthun_token(&mut self, frame: &PlayFrame) {
         if frame.block_type != BlockType::Power {
             return;
@@ -148,8 +140,43 @@ impl PowerLogParser {
         }
     }
 
-    /// Walk past any nested C'Thun ability token POWER frames (e.g. `BE_013t3` -> `BE_013t6`)
-    /// linked by `CREATOR` to reach the enclosing source POWER frame for `controller`.
+    /// 克苏恩领域（`BE_013t2`）无独立 `POWER` 块，重复触发时靠本体 `REVEALED=1` 或衍生附魔（`BE_013t2e*`）进场证实。
+    pub(super) fn note_cthun_domain_execution(&mut self, entity_id: i64, controller: i64) {
+        if controller <= 0
+            || self.is_bg()
+            || self.in_game_reset()
+            || self.synthesized_snapshot_active
+        {
+            return;
+        }
+        let domain_id = CTHUN_ABILITIES[1];
+        let face = self.card_id_str(entity_id);
+        let is_domain_or_enchant = face == domain_id
+            || (face.starts_with(domain_id) && face.as_bytes().get(domain_id.len()) == Some(&b'e'));
+        if !is_domain_or_enchant {
+            return;
+        }
+        let creator = self.tag_creator_int(entity_id);
+        let found = self.cthun_source_power_for_stack(controller).or_else(|| {
+            let index = self.play_stack.len().checked_sub(1)?;
+            let frame = &self.play_stack[index];
+            if frame.actor_controller != controller {
+                return None;
+            }
+            let (_, dbf_id) = self.cthun_trigger_source(frame)?;
+            let parent_creator = (creator > 0).then(|| self.tag_creator_int(creator));
+            let linked = creator == 0
+                || creator == frame.entity_id
+                || parent_creator == Some(frame.entity_id);
+            linked.then_some((index, dbf_id))
+        });
+        let Some((index, _)) = found else {
+            return;
+        };
+        self.remember_cthun_ability(index, domain_id);
+    }
+
+    /// 跳过由 `CREATOR` 串联的嵌套克苏恩技能衍生物 `POWER` 帧（如 `BE_013t3` -> `BE_013t6`），向上定位 `controller` 的外层来源 `POWER` 帧。
     fn cthun_source_power_for_stack(&self, controller: i64) -> Option<(usize, i64)> {
         let mut cursor = self.play_stack.len();
         let mut expected_entity: Option<i64> = None;
@@ -161,9 +188,7 @@ impl PowerLogParser {
                     return None;
                 }
             }
-            if let Some(found) =
-                self.cthun_source_power_at(idx, frame.entity_id, controller)
-            {
+            if let Some(found) = self.cthun_source_power_at(idx, frame.entity_id, controller) {
                 return Some(found);
             }
             if frame.block_type == BlockType::Power
@@ -205,8 +230,7 @@ impl PowerLogParser {
         Some((index, dbf_id))
     }
 
-    /// The choice can run in a TRIGGER owned by the source itself. Every
-    /// intervening frame must belong to that same entity and controller.
+    /// 抉择可在来源自身拥有的 `TRIGGER` 中运行；中间每一层帧都必须属于同一实体与控制者。
     fn enclosing_cthun_effect(&self, source: i64, controller: i64) -> Option<usize> {
         let index = self.play_stack.iter().rposition(|frame| {
             frame.block_type != BlockType::Trigger

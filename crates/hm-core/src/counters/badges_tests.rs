@@ -97,6 +97,9 @@ impl Fx {
             turn: self.turn,
             unknown: &self.unknown,
             unreachable: &self.unreachable,
+            my_starship_pool: false,
+            opp_starship_pool: false,
+            extra: None,
         })
     }
 }
@@ -408,9 +411,10 @@ fn extended_counter_autos_and_labels() {
     );
     assert!(!elemental_streak_auto(true, 1, false, false));
     assert!(!elemental_streak_auto(true, 3, true, true));
-    assert_eq!(ceaseless_label(0), "100 (0)");
-    assert_eq!(ceaseless_label(37), "63 (37)");
-    assert_eq!(ceaseless_label(140), "0 (140)");
+    assert_eq!(ceaseless_label(0, 100), "100 (0)");
+    assert_eq!(ceaseless_label(37, 100), "63 (37)");
+    assert_eq!(ceaseless_label(140, 100), "0 (140)");
+    assert_eq!(ceaseless_label(20, 125), "105 (20)");
     assert_eq!(naga_giant_cost(0), 20);
     assert_eq!(naga_giant_cost(7), 13);
     assert_eq!(naga_giant_cost(25), 0);
@@ -476,7 +480,7 @@ fn abyssal_curse_synergy_gate_needs_the_tag() {
     fx.counters.my_abyssal_synergy = Some(true);
     let b = fx.badges();
     let mine = find(&b, C::AbyssalCurse, MINE).expect("卡组里有深渊诅咒相关卡时该自动显示");
-    assert_eq!(render(&mine.text, &[]), "0");
+    assert_eq!(render(&mine.text, &[]), "0 | 0");
     assert_eq!(mine.zero, Some(true));
     assert!(
         find(&b, C::AbyssalCurse, OPP).is_none(),
@@ -499,7 +503,7 @@ fn abyssal_curse_synergy_gate_needs_the_tag() {
             &find(&fx.badges(), C::AbyssalCurse, OPP).expect("对手").text,
             &[]
         ),
-        "3"
+        "3 | 0"
     );
 }
 
@@ -556,9 +560,9 @@ fn b2_21_herald_kindred_rafaam() {
 
 /* ───────────── 默认最多 6 枚 ───────────── */
 
-/// 9 枚 always 的我方计数器：默认收起态只露前 6 枚（按计数器表顺序），其余计入「+N」；锁定穿透时全露。
+/// 9 枚 always 的我方计数器：默认收起态只露前 6 枚（按计数器表顺序），其余计入「+N」；锁定穿透时同样仅露前 6 枚（与现行口径一致）。
 #[test]
-fn at_most_six_visible_unless_click_through_locked() {
+fn at_most_six_visible_even_when_click_through_locked() {
     let nine = [
         C::Fatigue,
         C::Died,
@@ -585,7 +589,12 @@ fn at_most_six_visible_unless_click_through_locked() {
     );
 
     fx.settings.click_through_locked = true;
-    assert!(fx.badges().iter().all(|x| x.visible), "锁定态本就全显");
+    let locked_visible: Vec<bool> = fx.badges().into_iter().map(|x| x.visible).collect();
+    assert_eq!(
+        locked_visible,
+        [true, true, true, true, true, true, false, false, false],
+        "锁定态面板仍可直接点 +N，默认同样只露前 6 枚"
+    );
 }
 
 /// 两侧各自数 6 枚：我方挤满不占对手的名额。
@@ -625,7 +634,12 @@ fn every_counter_id_has_exactly_one_badge_under_always() {
     assert_eq!(ids(&b, MINE), SPECIAL_COUNTER_IDS);
     let want_opp: Vec<SpecialCounterId> = SPECIAL_COUNTER_IDS
         .into_iter()
-        .filter(|id| !matches!(id, C::Discovers | C::Ceaseless | C::DragonsInHand))
+        .filter(|id| {
+            !matches!(
+                id,
+                C::Ceaseless | C::DragonsInHand | C::NonClassCardsAddedToHand
+            )
+        })
         .collect();
     assert_eq!(ids(&b, OPP), want_opp);
     for x in &b {
@@ -831,9 +845,19 @@ fn five_match_counters_show_only_with_a_related_card() {
     for id in five {
         assert!(
             find(&b, id, MINE).is_none(),
-            "{id:?} 有值没相关卡不自动显示"
+            "{id:?} 我方有值没相关卡不自动显示"
         );
-        assert!(find(&b, id, OPP).is_none(), "{id:?} 有值没相关卡不自动显示");
+        if id == C::DeathrattleSummons {
+            assert_eq!(
+                render(
+                    &find(&b, id, OPP).expect("对手亡语召唤≥1自动显示").text,
+                    &[]
+                ),
+                "1"
+            );
+        } else {
+            assert!(find(&b, id, OPP).is_none(), "{id:?} 有值没相关卡不自动显示");
+        }
     }
     assert_eq!(mine_text(&b, C::Died), "2", "友方随从阵亡仍按有值显示");
 
@@ -845,7 +869,15 @@ fn five_match_counters_show_only_with_a_related_card() {
     c.my_schools_synergy = Some(true);
     let b = fx.badges();
     assert_eq!(mine_text(&b, C::DeathrattleSummons), "3");
-    assert!(find(&b, C::DeathrattleSummons, OPP).is_none());
+    assert_eq!(
+        render(
+            &find(&b, C::DeathrattleSummons, OPP)
+                .expect("对手亡语召唤")
+                .text,
+            &[]
+        ),
+        "1"
+    );
     assert_eq!(
         render(
             &find(&b, C::MinionMana, OPP).expect("对手随从法力").text,
@@ -943,8 +975,8 @@ fn value_formats_per_spec() {
     }
     let opp_overload = find(&b, C::Overload, OPP).expect("对手过载");
     assert_eq!(render(&opp_overload.text, &[]), "2", "锁定为 0 不写");
-    // 零值降级只认文案恰为「0」：「0/9」「0/3」不算
-    assert_eq!(find(&b, C::Rafaam, MINE).expect("拉法姆").zero, None);
+    // 语义零值覆盖全部格式化零状态（「0/9」「0/30」「+0/+0」「1/1」「6/6」等均标记为 zero: Some(true)）
+    assert_eq!(find(&b, C::Rafaam, MINE).expect("拉法姆").zero, Some(true));
     assert_eq!(find(&b, C::Discovers, MINE).expect("发现").zero, Some(true));
 }
 
@@ -988,7 +1020,7 @@ fn enum_texts_translate_with_raw_fallback() {
     );
     let empty = find(&b, C::Menagerie, OPP).expect("对手万灵节（always）");
     assert_eq!(render(&empty.text, &dict), "");
-    assert_eq!(empty.zero, None);
+    assert_eq!(empty.zero, Some(true));
     let kindred = find(&b, C::Kindred, OPP).expect("对手延系");
     assert_eq!(render(&kindred.text, &dict), "火焰");
 }
@@ -1033,7 +1065,7 @@ fn died_all_and_blood_runes_show_with_their_synergy() {
     assert_eq!(mine_text(&b, C::DiedAll), "5 (1)");
     let opp = find(&b, C::DiedAll, OPP).expect("对手侧同一个数");
     assert_eq!(render(&opp.text, &[]), "5 (1)");
-    assert_eq!(mine_text(&b, C::BloodRunes), "4");
+    assert_eq!(mine_text(&b, C::BloodRunes), "10");
     assert!(find(&b, C::BloodRunes, OPP).is_none());
 }
 
@@ -1056,7 +1088,7 @@ fn q17_batch_two_badges_show_next_values() {
         find(&b, C::BigSpells, MINE).is_none(),
         "没有奥兰纳不自动显示"
     );
-    assert_eq!(mine_text(&b, C::Colossus), "1");
+    assert_eq!(mine_text(&b, C::Colossus), "2×2");
     fx.counters.my_ysondre_synergy = Some(true);
     fx.counters.my_big_spells_synergy = Some(true);
     let b = fx.badges();
@@ -1346,7 +1378,7 @@ fn badge_settings_from_settings_json() {
     assert_eq!(s.vis(C::Fatigue, MINE), CounterVis::Never);
     assert_eq!(s.vis(C::Fatigue, OPP), CounterVis::Auto, "未知值不覆盖");
     assert_eq!(s.vis(C::Rafaam, MINE), CounterVis::Auto);
-    assert_eq!(s.counter_modes.len(), 89);
+    assert_eq!(s.counter_modes.len(), 122);
 
     let empty = BadgeSettings::from_settings_json(&serde_json::Value::Null);
     assert!(!empty.show_counters);

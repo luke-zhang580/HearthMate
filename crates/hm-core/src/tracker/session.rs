@@ -34,6 +34,31 @@ use hm_contract::types::{DeckKnownSource, DeckPosition, GameVM, MatchSide, OppHa
 
 use super::model::{DeckIndex, EffectEntry, GraveEntry, PlayTimeline};
 
+/// 单局按实体记录的历史明细表容量上限：超长无限牌库局超过后按插入序淘汰最早一条。
+pub(in crate::tracker) const MAX_MATCH_ENTITY_HISTORY: usize = 512;
+
+pub(in crate::tracker) fn bounded_entry<K: std::hash::Hash + Eq, V>(
+    map: &mut IndexMap<K, V>,
+    key: K,
+    init: impl FnOnce() -> V,
+) -> &mut V {
+    if !map.contains_key(&key) && map.len() >= MAX_MATCH_ENTITY_HISTORY {
+        map.shift_remove_index(0);
+    }
+    map.entry(key).or_insert_with(init)
+}
+
+pub(in crate::tracker) fn bounded_insert<K: std::hash::Hash + Eq, V>(
+    map: &mut IndexMap<K, V>,
+    key: K,
+    value: V,
+) {
+    if !map.contains_key(&key) && map.len() >= MAX_MATCH_ENTITY_HISTORY {
+        map.shift_remove_index(0);
+    }
+    map.insert(key, value);
+}
+
 /// 同一类状态按本地玩家与对手分别保存，侧别不改变其内部顺序。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PerSide<T> {
@@ -93,11 +118,11 @@ pub struct OppHandRec {
     /// Hero at the observed hand transformation, which may occur long after creation.
     pub(super) transform_hero: Option<Box<GenerationHero>>,
     pub(super) mirror_form: Option<Box<MirrorForm>>,
-    /// Source identified by the trigger that rolled this hidden hand slot.
+    /// 由掷出该隐藏手牌槽位的触发器所锁定的衍生来源。
     pub(super) imposter_form: Option<crate::events::HandImposter>,
     /// Printed candidates fixed at the birth of this particular hidden treasure.
     pub(super) excavated_treasure: Option<(i64, Vec<String>)>,
-    /// Source and twin entity from a single completed Thistle Tea Set POWER.
+    /// 单次蓟茶茶具 `POWER` 完整结算记录的来源与成对手牌实体。
     pub(super) tea_set_twin: Option<(i64, i64)>,
     pub(super) icebelt_draw: Option<IcebeltDraw>,
     pub(super) ordered_draw: Option<Box<OrderedDrawSource>>,
@@ -145,11 +170,22 @@ pub struct OppHandRec {
     pub(super) hand_copy_pool: Option<HandCopyPool>,
     pub(super) runic_discovery: Option<super::elise::RunicDiscovery>,
     pub(super) shatter: Option<crate::events::ShatterMove>,
+    /// 同一施放的重复发现（如重装上阵 `BE_555`）产生了第二张牌时，前一张必已减至 0 费。
+    pub(super) reload_fully_reduced: bool,
+    /// 双向复制链接实体（同一张牌的隐藏复制对，任一揭示即可互相定身份）。
+    pub(super) card_copy_links: Vec<i64>,
+    /// 经由双向复制链接或皇家线人（`TIME_036`）公开推导出的身份卡号。
+    pub(super) copied_card_id: Option<String>,
+    /// 本张对手手牌经由探底抽入。
+    pub(super) dredged: bool,
+    /// 回合结束自动减费来源（如 `BE_257`）最近一次已计费的回合号，防止与公开附魔重复扣费。
+    pub(super) turn_end_discount_turn: Option<i64>,
+    /// 触发附魔往手牌造牌时，若母实体已变身，保存 `(creator_entity_id, original_card_id)`（Firestone `handRewardCreator`）。
+    pub(super) hand_reward_creator: Option<(i64, String)>,
 }
 
 impl OppHandRec {
-    /// Reset all derived identity/origin facts on an in-place identity change.
-    /// Exhaustive destructuring ensures any new field on `OppHandRec` must be classified.
+    /// 原地身份变形时清空所有派生的身份与来源字段；穷尽解构确保 `OppHandRec` 新增字段时必须显式归类。
     pub(super) fn reset_for_identity_change(&mut self) {
         let Self {
             entity_id,
@@ -195,6 +231,12 @@ impl OppHandRec {
             hand_copy_pool: _,
             runic_discovery: _,
             shatter: _,
+            reload_fully_reduced: _,
+            card_copy_links: _,
+            copied_card_id: _,
+            dredged: _,
+            turn_end_discount_turn: _,
+            hand_reward_creator: _,
         } = std::mem::take(self);
         *self = Self {
             entity_id,
@@ -392,9 +434,9 @@ pub(super) struct OppPlay {
     pub choose_one_face: Option<Box<str>>,
     pub cthun_abilities: Vec<String>,
     pub excavated_twice: Option<bool>,
-    /// Occupied Secret slots on the acting side just before this Battlecry.
+    /// 战吼结算前行动方已占用的奥秘槽位数。
     pub secret_slots_at_play: Option<SecretCastSlots>,
-    /// Acting hero for class-dependent Discover effects resolved by this play.
+    /// 本次打出结算职业相关发现效果时的行动方英雄。
     pub discovery_hero_at_play: Option<Box<GenerationHero>>,
     pub excavation_legendaries: Option<Box<[String]>>,
     pub archimonde_prior_demons: Option<Box<[String]>>,
@@ -442,7 +484,7 @@ pub(super) struct CthunTriggerReceipt {
     pub abilities: Vec<String>,
 }
 
-/// A card visibly created in our hand by an opposing trigger.
+/// 由敌方触发器在我方手牌中公开创建的卡牌。
 #[derive(Debug, Clone)]
 pub(super) struct TriggerGift {
     pub source_entity: i64,
@@ -629,7 +671,7 @@ impl OppHandRec {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct FootstepsChoice {
-    /// The observed played face when a newer play replaces this row's last play.
+    /// 更晚一次打出覆盖本行最后打出记录时，保存先前已观测到的打出卡面。
     pub earlier_source: Option<Box<str>>,
     pub hand: i64,
     pub hero: GenerationHero,
@@ -671,7 +713,7 @@ pub(super) struct CreatorPoolActor {
     pub player_effect_play: Option<PlayerEffectPlay>,
     /// The exact intermediate entity observed inside the source's PLAY.
     pub dark_gift_proxy: Option<i64>,
-    /// Intermediate proxy entity recorded on deck-generation births (e.g. Prince Malchezaar).
+    /// 牌库衍生出生时记录的中间代理实体（例如玛克扎尔王子开场动画实体）。
     pub creator_proxy: Option<NonZeroI64>,
     /// Known eligible deck identities when Nightmare Fuel created this hand card.
     pub deck_candidates: Option<NightmareFuelPool>,
@@ -683,9 +725,9 @@ pub(super) struct CreatorPoolActor {
     pub primus_ability: Option<&'static str>,
     pub moon_blessing: Option<MoonBlessingBirth>,
     pub public_hand_birth: Option<PublicHandBirth>,
-    /// Race confirmed for this entity by an ordered pair from Fool's Gold.
+    /// 由愚人金有序成对产物确认的该手牌实体种族。
     pub fools_gold_race: Option<&'static str>,
-    /// Product category confirmed by three adjacent entries from Emergency Meeting.
+    /// 由紧急会议相邻三张入手产物确认的槽位类别。
     pub emergency_meeting_product: Option<EmergencyMeetingProduct>,
 }
 
@@ -766,7 +808,7 @@ impl HandTemporary {
 }
 
 impl CreatorPoolAction {
-    /// The deathrattle and location have different resolution windows from a played generator.
+    /// 亡语与地标的结算窗口不同于从手牌打出的衍生源。
     pub(super) fn matches_temporary_source(&self, id: &str) -> bool {
         match crate::card_id::strip_set_prefix(id) {
             "TID_707" => matches!(self, Self::Trigger(_)),
@@ -833,11 +875,23 @@ pub struct DeckKnownEntry {
     pub card_id: String,
     /// Cost reported while this physical copy was in its current deck.
     pub observed_cost: Option<i64>,
+    /// 记录 `observed_cost` 时该侧已生效的上古之神全局减费（仅随公开牌库观测更新，不读 `old_god_cost_reads`，R17.6-02）。
+    pub observed_old_god_reduction: i64,
     pub position: Option<DeckPosition>,
     pub source: DeckKnownSource,
+    /// 对手暗抽非牌顶已知牌时保留于 `deck_known.opp` 防差集反推泄密，直至公开揭示/打出/弃置/变形/换控才删除；
+    /// 保留期间不得被 `public_card_id_of_entity` / `known_card_id_of_entity` / 重连回放当作公开实体泄漏，
+    /// 但悬停 `opp_vm().deck_known` 行时仍需与暗抽前保持完全一致（零侧信道）。
+    pub hidden_left_deck: bool,
+    /// 该条目最后一次被公开确认处于对应侧牌库时的公开隐藏离库单调计数
+    /// （`my_hidden_non_top_exits` / `opp_hidden_non_top_exits`）；
+    /// 仅凭该纯公开计数判断「公开可保证仍在库」，严禁在牌库证明函数里读取 `hidden_left_deck`。
+    pub seen_at_hidden_exits: u64,
+    /// 对手隐藏变形后才在牌库中重新观测到卡面的条目标记，不作为起始牌库原牌喂给 Fabled / Arena 桶推断（R17.6-06）。
+    pub post_transform: bool,
 }
 
-/// A public effect that puts a specific copy on top of a deck.
+/// 将指定副本置于牌库顶的公开效果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum DeckTopEffect {
     MerchSeller,
@@ -888,6 +942,12 @@ pub(super) struct DeckTopOrigin {
 pub(super) struct DeckEnds {
     top: IndexMap<i64, i64>,
     bottom: IndexMap<i64, i64>,
+    /// R17.17-02：当前隐藏非牌顶离库纪元；每次该侧发生隐藏非牌顶离库时递增，
+    /// 同步裁掉所有 `distance > 1` 的深层 `top`（杜绝抽掉牌顶后将已暗离库的第 2 张牌误晋升为牌顶）。
+    hidden_exit_epoch: u64,
+    /// 每个 `bottom` 实体写入/更新时的 `hidden_exit_epoch`：若早于当前纪元，说明之后发生过隐藏非牌顶离库，
+    /// 反转牌库顺序（`TIME_061`）时严禁把这些可能已暗离库的牌底条目晋升进 `top`。
+    bottom_epoch: IndexMap<i64, u64>,
     last_insert: Option<i64>,
     pub origins: IndexMap<i64, DeckTopOrigin>,
     pub awaiting_count: bool,
@@ -917,10 +977,28 @@ impl DeckEnds {
         self.awaiting_count = true;
     }
 
+    /// 匿名入库（`card_id == ""` 隐藏换控）：不按私有 `entity` 清理已有边位，仅对称递增公开边位距。
+    pub fn enter_anonymous(&mut self) {
+        Self::insert_at(&mut self.top, 1);
+        Self::insert_at(&mut self.bottom, 1);
+        self.last_insert = None;
+        self.awaiting_count = true;
+    }
+
+    /// R17.13-02：非创建匿名入库（如对手暗牌 `HAND -> DECK` 洗回）：保留既有 `origins`/`top`/`bottom`，
+    /// 仅对称推移边位距 `+1` 并写 `last_insert = Some(entity)`（维持 `SweetDreams` `confirm_dream_target`）。
+    pub fn enter_preserving_origin(&mut self, entity: i64) {
+        Self::insert_at(&mut self.top, 1);
+        Self::insert_at(&mut self.bottom, 1);
+        self.last_insert = Some(entity);
+        self.awaiting_count = true;
+    }
+
     pub fn leave(&mut self, entity: i64) {
         self.origins.swap_remove(&entity);
         Self::remove(&mut self.top, entity);
         Self::remove(&mut self.bottom, entity);
+        self.bottom_epoch.shift_remove(&entity);
         self.last_insert = None;
         self.awaiting_count = true;
     }
@@ -928,6 +1006,22 @@ impl DeckEnds {
     pub fn forget(&mut self, entity: i64) {
         self.top.shift_remove(&entity);
         self.bottom.shift_remove(&entity);
+        self.bottom_epoch.shift_remove(&entity);
+    }
+
+    /// R17.17-02：该侧发生隐藏非牌顶离库时递增纪元并裁掉所有 `distance > 1` 的深层 `top`，
+    /// 保证 `top_card()` 绝不会在后续抽牌或 `TIME_061` 反转后持有已 `hidden_left_deck` 的实体。
+    pub fn on_hidden_non_top_exit(&mut self) {
+        self.hidden_exit_epoch = self.hidden_exit_epoch.saturating_add(1);
+        self.top.retain(|_, distance| *distance <= 1);
+        self.last_insert = None;
+    }
+
+    /// 匿名对手置顶（如对手匿名探底 / 匿名 `ZONE_POSITION=1`）：对称清空所有公开牌顶占位，
+    /// 绝不拿私有 `entity_id` 去匹配或改写已有牌顶（R17.2-01 / R17.2-08）。
+    pub fn clear_top(&mut self) {
+        self.top.clear();
+        self.last_insert = None;
     }
 
     pub fn placed(&mut self, entity: i64, edge: hm_contract::types::DeckPositionNamed) {
@@ -942,13 +1036,17 @@ impl DeckEnds {
         }
         near.insert(entity, 1);
         far.shift_remove(&entity);
+        if edge == hm_contract::types::DeckPositionNamed::Bottom {
+            self.bottom_epoch.insert(entity, self.hidden_exit_epoch);
+        } else {
+            self.bottom_epoch.shift_remove(&entity);
+        }
         self.last_insert = None;
     }
 
     pub fn move_top_to_bottom(&mut self, entity: Option<i64>) {
         if let Some(entity) = entity {
-            // The linked copy was at the top just before it moved. A different
-            // claimed top is stale. The remaining bounds move one slot closer.
+            // 关联副本在移动前正处于牌库顶，此前声称的其他顶牌随之过期，其余位置边界向牌库顶前移一格。
             self.top
                 .retain(|id, distance| *id != entity && *distance > 1);
             for distance in self.top.values_mut() {
@@ -957,9 +1055,11 @@ impl DeckEnds {
             self.bottom.shift_remove(&entity);
             Self::insert_at(&mut self.bottom, 1);
             self.bottom.insert(entity, 1);
+            self.bottom_epoch.insert(entity, self.hidden_exit_epoch);
         } else {
             self.top.clear();
             self.bottom.clear();
+            self.bottom_epoch.clear();
         }
         self.last_insert = None;
     }
@@ -978,6 +1078,7 @@ impl DeckEnds {
         {
             // Both bounds coincide at the observed slot; a repeated position
             // report did not insert a card or move its neighbours.
+            self.bottom_epoch.insert(entity, self.hidden_exit_epoch);
             self.last_insert = None;
             return;
         }
@@ -991,14 +1092,28 @@ impl DeckEnds {
         self.top.insert(entity, index);
         if let Some(distance) = bottom {
             self.bottom.insert(entity, distance);
+            self.bottom_epoch.insert(entity, self.hidden_exit_epoch);
         } else {
             self.bottom.shift_remove(&entity);
+            self.bottom_epoch.shift_remove(&entity);
         }
     }
 
     pub fn reverse(&mut self) {
+        // R17.17-02：反转前丢弃早于当前隐藏离库纪元的牌底条目，严禁把可能已暗离库的牌底晋升进 `top`。
+        let epoch = self.hidden_exit_epoch;
+        self.bottom
+            .retain(|entity, _| self.bottom_epoch.get(entity).copied() == Some(epoch));
+        self.bottom_epoch.clear();
+        for &entity in self.top.keys() {
+            self.bottom_epoch.insert(entity, epoch);
+        }
         std::mem::swap(&mut self.top, &mut self.bottom);
         self.last_insert = None;
+    }
+
+    pub fn has_edge_bound(&self, entity: i64) -> bool {
+        self.top.contains_key(&entity) || self.bottom.contains_key(&entity)
     }
 
     pub fn begin_top_creation(&mut self, entity: i64, creator: i64, effect: DeckTopEffect) {
@@ -1020,13 +1135,17 @@ impl DeckEnds {
             return;
         };
         if expected != creator {
-            self.origins.swap_remove(&entity);
-            self.forget(entity);
+            // R17.14-01：仅在未确认（初始创建校验）时因不匹配清理 `origins`/`forget`；
+            // 已确认的 `origin` 严禁因后续隐藏变形触发的私有 `CREATOR`/`DISPLAYED_CREATOR` 更新被按实体删除。
+            if !origin.confirmed {
+                self.origins.swap_remove(&entity);
+                self.forget(entity);
+            }
             return;
         }
         if !origin.confirmed {
             origin.confirmed = true;
-            // Confirmation can arrive after shuffling, drawing or another insertion.
+            // 确认信息可能在洗牌、抽牌或另一次插牌之后才到达。
             if self.last_insert == Some(entity) {
                 self.placed(entity, hm_contract::types::DeckPositionNamed::Top);
             }
@@ -1147,30 +1266,89 @@ impl HeldSpellCasts {
 /// Successful-spell effects wait for the owning PLAY to finish. Everything
 /// needed for accounting is captured at the accepted hand exit, not re-read
 /// from an entity that may have changed cost, owner or identity by BLOCK_END.
+/// 手牌实体的献祭（Immolate / `TID_718`）实时状态，直接来自 `IMMOLATING(2505)` / `IMMOLATESTAGE(2600)` /
+/// `SUPPRESS_IMMOLATE_VISUAL_FOR_OPPONENT(4213)` 实体标签。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ImmolateState {
+    pub immolating: bool,
+    pub stage: i64,
+    pub suppress_for_opp: bool,
+}
+
+/// 单次打出巴莎娜·符文图腾对应的树人批次与 12 费预算账本。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct BashanaBatch {
+    pub mine: bool,
+    pub live_treants: IndexSet<i64>,
+    pub mana_used: i64,
+    /// 该实体是否已离场（回手/洗牌库/死亡）；重打时才清除旧批次并在队尾新建。
+    pub left_play: bool,
+}
+
 #[derive(Debug)]
 pub(crate) struct PendingSpellCast {
+    pub entity_id: i64,
     pub card_id: String,
     pub mine: bool,
     pub turn: i64,
     pub mana: Option<i64>,
+    pub effective_cost: i64,
+    pub alt_paid: bool,
+    pub observed_payment: Option<i64>,
     pub school: Option<String>,
+    pub from_bashana: bool,
+    pub bashana_parent: Option<i64>,
     pub observation: PlayTargetObservation,
 }
 
 impl Clone for PendingSpellCast {
     fn clone(&self) -> Self {
         Self {
+            entity_id: self.entity_id,
             card_id: self.card_id.clone(),
             mine: self.mine,
             turn: self.turn,
             mana: self.mana,
+            effective_cost: self.effective_cost,
+            alt_paid: self.alt_paid,
+            observed_payment: self.observed_payment,
             school: self.school.clone(),
+            from_bashana: self.from_bashana,
+            bashana_parent: self.bashana_parent,
             observation: self.observation.detached(),
         }
     }
 }
 
-/// A rune-bearing play can still be countered after its hand exit is logged.
+/// 非法术打出在 PLAY 块尚未封口时的待决结算（反制可能在入场换区之后到达）。
+#[derive(Debug)]
+pub(super) struct PendingNonSpellPlay {
+    pub entity_id: i64,
+    pub card_id: String,
+    pub card_type: Option<String>,
+    pub mine: bool,
+    pub being_played: bool,
+    pub turn: i64,
+    pub first_play_zone_seq: Option<NonZeroI64>,
+    pub observation: PlayTargetObservation,
+}
+
+impl Clone for PendingNonSpellPlay {
+    fn clone(&self) -> Self {
+        Self {
+            entity_id: self.entity_id,
+            card_id: self.card_id.clone(),
+            card_type: self.card_type.clone(),
+            mine: self.mine,
+            being_played: self.being_played,
+            turn: self.turn,
+            first_play_zone_seq: self.first_play_zone_seq,
+            observation: self.observation.detached(),
+        }
+    }
+}
+
+/// 带符文的牌在记录离开手牌后仍可能被延迟反制。
 #[derive(Debug)]
 pub(super) struct PendingUldirPlay {
     pub actor: i64,
@@ -1199,10 +1377,69 @@ pub struct HandEnterTurn {
     pub from_mulligan: bool,
 }
 
-/// 隐藏离库挂账。
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+/// 实体在跨侧暗偷入我方牌库（`opp -> me`）覆盖 `my_deck_generated` / `my_deck_origin` 前的原始我方归属态，
+/// 仅在公开揭示（`card_id != ""`）回归或结算时读取（R17.17-03，零泄漏）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PreStealMineOrigin {
+    #[default]
+    StartingDeck,
+    GeneratedUnknown,
+    GeneratedKnown,
+}
+
+/// 隐藏离库挂账（双侧独立标记位 + 跨侧偷牌占位计数与首次我方原态快照，R17.6-04 / R17.17-03）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PendingDeckExit {
     pub mine: bool,
+    pub opp: bool,
+    pub opp_to_me_placeholders: u16,
+    pub mine_origin_saved: bool,
+    pub mine_origin: PreStealMineOrigin,
+    pub started_on_opp: bool,
+}
+
+impl PendingDeckExit {
+    pub(in crate::tracker) const fn has(self, mine: bool) -> bool {
+        if mine {
+            self.mine
+        } else {
+            self.opp
+        }
+    }
+
+    pub(in crate::tracker) fn set(&mut self, mine: bool) {
+        if mine {
+            self.mine = true;
+        } else {
+            self.opp = true;
+        }
+    }
+
+    pub(in crate::tracker) fn clear(&mut self, mine: bool) {
+        if mine {
+            self.mine = false;
+        } else {
+            self.opp = false;
+        }
+    }
+
+    pub(in crate::tracker) fn clear_mine_accounting(&mut self) {
+        self.opp_to_me_placeholders = 0;
+        self.mine_origin_saved = false;
+        self.mine_origin = PreStealMineOrigin::StartingDeck;
+        self.started_on_opp = false;
+    }
+
+    pub(in crate::tracker) const fn has_mine_accounting(self) -> bool {
+        self.mine
+            || self.opp_to_me_placeholders > 0
+            || self.mine_origin_saved
+            || self.started_on_opp
+    }
+
+    pub(in crate::tracker) const fn is_empty(self) -> bool {
+        !self.has_mine_accounting() && !self.opp
+    }
 }
 
 /// 对手衍生/召唤计数及已公开的原地变形。
@@ -1220,6 +1457,8 @@ pub struct MinionInPlay {
     pub card_id: String,
     pub seq: i64,
     pub(crate) hand_play_turn: Option<i64>,
+    /// 首次进入 PLAY 时的对局回合号（用于判断召唤失调；setup / 重连快照为 None）。
+    pub(crate) entered_turn: Option<i64>,
 }
 
 /// 重连快照重放期间「断线前」在场 / 在手的基线（Rust 新增）。
@@ -1325,6 +1564,8 @@ pub struct PendingSecretElim {
     pub ids: Vec<String>,
     pub targets: Vec<i64>,
     pub require_in_play_entity_id: Option<i64>,
+    /// `MINION_PLAYED` 刚打出的随从实体：用于结算时检查该随从是否仍存活在场（如镜像实体 `EX1_294`）。
+    pub(crate) played_minion_entity_id: Option<i64>,
     pub(crate) play: Option<PlayTargetObservation>,
     /// 打出这次移动所在的最内层块。块序号单调递增：奥秘触发的根块序号比它大，说明打出所在的
     /// 根动作已经结束；不大于它则仍在同一根动作里。`None` = 不知道，任何对手奥秘触发都作废。
@@ -1344,6 +1585,7 @@ impl Clone for PendingSecretElim {
             ids: self.ids.clone(),
             targets: self.targets.clone(),
             require_in_play_entity_id: self.require_in_play_entity_id,
+            played_minion_entity_id: self.played_minion_entity_id,
             play: self.play.as_ref().map(PlayTargetObservation::detached),
             play_block_seq: self.play_block_seq,
             require_minion_target: self.require_minion_target,
@@ -1529,8 +1771,20 @@ pub struct BoardEntityState {
     pub atk: Option<i64>,
     pub health: Option<i64>,
     pub damage: Option<i64>,
-    /// Colossus of the Cold's spell mana still required, read from this face in play.
+    /// 从在场严寒巨像卡面直接读取的剩余所需法术法力值。
     pub colossus_thaw_mana: Option<i64>,
+    /// 超级风怒（×4 攻击次数；不改变 `BoardFlags.windfury` 的 VM 关键词投影）。
+    pub mega_windfury: bool,
+    /// 冲锋（当回合入场仍可直接攻击英雄）。
+    pub charge: bool,
+    /// 突袭（当回合入场仅能攻击随从，不计入直伤场攻）。
+    pub rush: bool,
+    /// 本回合已发起的攻击次数（`NUM_ATTACKS_THIS_TURN`，回合切换清零）。
+    pub num_attacks_this_turn: i64,
+    /// 本回合额外攻击次数（`EXTRA_ATTACKS_THIS_TURN`，回合切换清零）。
+    pub extra_attacks_this_turn: i64,
+    /// 不能攻击英雄（`CANNOT_ATTACK_HEROES`，如冰吼；沉默后清除）。
+    pub cannot_attack_heroes: bool,
     pub flags: BoardFlags,
 }
 
@@ -1574,6 +1828,14 @@ pub struct CompanionUpgrade {
     pub card_id: String,
 }
 
+/// 阿纳克洛斯（`RLK_919`）战吼送入未来的随从记录。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnachronosBanished {
+    pub effect_controller: i64,
+    pub minion_owner: i64,
+    pub card_id: String,
+}
+
 /// 取（必要时新建）某实体的场面状态。
 pub fn board_entity_state(
     board: &mut IndexMap<i64, BoardEntityState>,
@@ -1598,18 +1860,19 @@ impl OpeningCopyFace {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct OldGodCostRead {
     pub controller: i64,
     pub cost: i64,
     pub reduction: i64,
+    pub mother_delta: i64,
 }
 
 /// 同一局重连时直接恢复的状态；活动实体集合和按牌组匹配的账另行保存。
 #[derive(Debug, Clone, Default)]
 pub struct SessionHistory {
     pub(super) kazakus_trials: IndexMap<i64, super::kazakus_trials::TrialObservation>,
-    /// Weapon entity → controller and spell publicly resolved by that specific hammer.
+    /// 武器实体 -> 控制者与该把战锤公开结算的法术。
     pub(super) archaedas_hammer_spells: IndexMap<i64, (i64, String)>,
     /// A later treasure cycle may start again at tier zero. The battlecry threshold stays met.
     pub(super) excavated_twice: IndexSet<i64>,
@@ -1645,9 +1908,9 @@ pub struct SessionHistory {
     pub(super) relic_casts: IndexMap<(i64, NonZeroI64), ResolvedRelic>,
     pub(super) relic_improvements: IndexMap<i64, i64>,
     pub(super) opp_later_summons: IndexMap<(i64, NonZeroI64), LaterSummons>,
-    /// Controller and exact face → greatest count observed in any one Spore resolution.
+    /// （控制者，精确卡面）-> 单次复制孢子结算中观测到的最大同名召唤数。
     pub(super) replicating_spore_summons: IndexMap<i64, IndexMap<String, usize>>,
-    /// Completed C'Thun effects keyed by their exact source entity and trigger.
+    /// 按精确来源实体与触发块索引的已完成克苏恩技能效果。
     pub(super) cthun_triggers: IndexMap<(i64, NonZeroI64), CthunTriggerReceipt>,
     pub(super) imp_formants: IndexMap<i64, ImpFormantHistory>,
     pub(super) ectoplasm_births: IndexMap<i64, crate::events::EctoplasmBirth>,
@@ -1677,8 +1940,26 @@ pub struct SessionHistory {
     /// 这些牌暂不扣卡组也不标「获得」，卡库更新后由 `refresh_names` 重算。
     pub my_unresolved_draws: IndexMap<i64, String>,
     pub opp_deck_generated: IndexSet<i64>,
+    /// 对手隐藏态（手内或暗牌库变形）发生变形的实体：与 `opp_deck_generated` 彻底隔离，
+    /// 仅在结算与对手当前手牌/奥秘推断中排除变形后卡面，不污染 `opp_deck_origin` / `deck_known.opp` 变形前证据。
+    pub opp_hidden_transformed: IndexSet<i64>,
     /// 牌库中身份已知的牌，按实体 id 索引。
     pub deck_known: PerSide<IndexMap<i64, DeckKnownEntry>>,
+    /// 纯公开单调计数：每当我方牌库发生任意一次公开可观测的跨侧隐藏离库（`DECK -> DECK` 偷牌 / 死亡之握等）时 +1；
+    /// 与实际被偷的是已知牌还是未知牌完全无关，用于我方牌库证明函数实现对称零泄漏（R17.5-03）。
+    pub(super) my_hidden_non_top_exits: u64,
+    /// 纯公开单调计数：每当对手发生任意一次公开可观测的非牌顶隐藏离库（或重连快照新现隐藏手牌/奥秘/置外）时 +1；
+    /// 与实际抽到的是已知牌还是未知牌完全无关，用于牌库证明函数实现对称零泄漏。
+    pub(super) opp_hidden_non_top_exits: u64,
+    /// 经探底置顶的牌库实体集合（仅公开已命名/我方探底），离库或换控或洗牌/顶替时清除。
+    pub(super) deck_dredged: PerSide<IndexSet<i64>>,
+    /// 对手匿名探底置顶的实体及可选公开费用观测（如熔岩吞食者护甲增量）：
+    /// 仅用于抽入手牌后挂 `Dredged` 徽标与恢复该公开费用，严禁关联 `deck_known.opp` / `deck_ends.opp` / `was_known_top`。
+    pub(super) opp_anonymous_dredged_top: Option<(i64, Option<i64>)>,
+    /// 已由 `DECK -> SETASIDE` 离库等待进入 `GRAVEYARD` 的实体集合（防 `DECK -> SETASIDE -> GRAVEYARD` 爆牌漏计/双计）。
+    pub(super) deck_removed_to_setaside: IndexSet<i64>,
+    /// 对手牌库内追踪的洗入目标（如 `TIME_875t` 莱恩国王）及其洗入回合（0=开局调度前），在被公开打出/进墓地/变形前保留，供 `TheKingslayers` 空发反推。
+    pub(super) opp_known_shuffled_targets: IndexMap<i64, (String, i64)>,
     /// 已结算的上古之神的低语累计减费，断线前的结算仍有效。
     pub(super) old_god_cost_reduction: PerSide<i64>,
     /// 每次合法费用观测已折入的低语减费，按实体和控制方核对。
@@ -1687,6 +1968,8 @@ pub struct SessionHistory {
     /// 我方手牌被对手偷走 —— 标的是**对手手里**那张（`OppHandCardVM.stolen`）。
     pub stolen_hand: IndexSet<i64>,
     pub opp_hand_buffs: IndexMap<i64, IndexMap<i64, String>>,
+    /// 由 `META_DATA TARGET`/`HOLD_DRAWN_CARD` 观察到的对手手牌增益来源卡号（如 `CFM_026` 污手街情报员）。
+    pub(super) opp_hand_buff_sources: IndexMap<i64, IndexSet<String>>,
     pub my_hand_enter_turn: IndexMap<i64, HandEnterTurn>,
 
     pub dragons_played: PerSide<i64>,
@@ -1698,38 +1981,51 @@ pub struct SessionHistory {
     pub friendly_attacks: PerSide<i64>,
     /// 本局在己方回合内英雄受到的伤害合计。
     pub damage_on_turn: PerSide<i64>,
+    /// 本局在己方回合内英雄受到伤害的次数（桑拿常客 `VAC_418`）。
+    pub damage_on_turn_hits: PerSide<i64>,
     /// 本局洗入牌库的次数（同一块洗进同一副牌库只算一次）。
     pub shuffled: PerSide<i64>,
-    /// 本局地标使用次数。
+    pub shuffled_cards: PerSide<IndexMap<String, i64>>,
+    /// 本局地标使用次数及卡面明细。
     pub locations_used: PerSide<i64>,
-    /// 本局我方发现次数。
+    pub locations_used_cards: PerSide<IndexMap<String, i64>>,
+    /// 本局我方与对手发现次数。
     pub my_discovers: i64,
+    pub opp_discovers: i64,
     /// 已完成回合中连续打出元素的回合数。
     pub elemental_streak: PerSide<i64>,
-    /// 本局进场随从按种族/衍生物计数。
+    /// 本局进场随从按种族/衍生物计数与明细。
     pub dragons_summoned: PerSide<i64>,
+    pub dragons_summoned_cards: PerSide<IndexMap<String, i64>>,
 
     pub pirates_summoned: PerSide<i64>,
+    pub pirates_summoned_cards: PerSide<IndexMap<String, i64>>,
     /// 本局进场的野兽数，含召唤（`card-support-questions.md` Q17）。
     pub beasts_summoned: PerSide<i64>,
+    pub beasts_summoned_cards: PerSide<IndexMap<String, i64>>,
 
     pub treants: PerSide<i64>,
+    pub treant_cards: PerSide<IndexMap<String, i64>>,
 
     pub earthen_golems: PerSide<i64>,
     /// 卡戈尔使用岗哨召唤总数，复活 / 效果召唤也算。
     pub watch_posts_summoned: PerSide<i64>,
+    pub watch_post_cards: PerSide<IndexMap<String, i64>>,
     /// 本局打出法术实际花费法力合计。
     pub spell_mana: PerSide<i64>,
     /// 亡语随从召唤次数（恩佐斯）与实际随从耗蓝（亚煞极）。
     pub deathrattle_summons: PerSide<i64>,
+    pub deathrattle_summon_cards: PerSide<IndexMap<String, i64>>,
 
     pub minion_mana: PerSide<i64>,
     /// 本局打出的非起始卡组牌。
     pub not_in_deck_played: PerSide<i64>,
+    pub not_in_deck_cards: PerSide<IndexMap<String, i64>>,
     /// 本局以恰好 2 费打出的牌数（HDT `CardsPlayedFor2ManaCounter`，`card-support-questions.md` Q17）：打出者自己
     /// PLAY 块里的入场带的实付（`ZoneBlockCtx::play_payment`）恰为 2 就记一张，任何牌型、被反制的都算，
     /// 英雄技能块里没有它自己的区移动所以天然不算。
     pub two_mana: PerSide<i64>,
+    pub two_mana_cards: PerSide<IndexMap<String, i64>>,
     /// 我方手牌实体的创建者卡牌 id。
     pub my_hand_creator: IndexMap<i64, String>,
     /// 未来的时光流汇（`TIME_436t2`）：地标实体 → `(召唤所在块的序号, 随从卡号)`，即这座
@@ -1789,6 +2085,52 @@ pub struct SessionHistory {
     pub opp_prepared: IndexMap<i64, i64>,
     /// 本回合 / 上一回合打出的种族与法术学派（Kindred 的激活条件）。
     pub kindred: PerSide<KindredLog>,
+    /// 本局英雄技能累计造成的伤害（火眼莫德雷斯 / 加亚莱）。
+    pub hero_power_damage: PerSide<i64>,
+    /// 本局召唤的图腾数量及卡面明细（深渊魔物 / 巨型图腾埃索尔）。
+    pub totems_summoned: PerSide<i64>,
+    pub totem_cards: PerSide<IndexMap<String, i64>>,
+    /// 本局装备武器的次数及卡面明细（深渊贝斯手）。
+    pub weapons_equipped: PerSide<i64>,
+    pub weapon_cards: PerSide<IndexMap<String, i64>>,
+    /// 本局洗入对方牌库的疫病张数及卡面明细（被缚的守护者）。
+    pub plagues_shuffled: PerSide<i64>,
+    pub plague_cards: PerSide<IndexMap<String, i64>>,
+    /// 本局在神圣法术上消耗的法力值总量（花园惠景）。
+    pub holy_spell_mana: PerSide<i64>,
+    /// 本局以恰好 1 费打出的牌数及卡面明细（干渴的流浪者）。
+    pub one_mana: PerSide<i64>,
+    pub one_mana_cards: PerSide<IndexMap<String, i64>>,
+    /// 本局在己方回合内英雄生命值发生变动的次数（血肉巨人）。
+    pub hero_life_changes_on_turn: PerSide<i64>,
+    /// 本局置入我方手牌的另一职业卡牌数量（黑曜石碎片 / 蛮爪豺狼人）。
+    pub non_class_added_to_hand: i64,
+    /// 本局巴莎娜树人衍生自然法术已消耗的法力值合计。
+    pub bashana_mana_used: PerSide<i64>,
+    /// 本局巴莎娜树人已触发施法的树人数量（用于推算剩余树人与尾张精确费用锁定）。
+    pub bashana_treants_cast: PerSide<i64>,
+    /// 按巴莎娜实体分批追踪在手活树人与独立 12 费预算（爆牌/弃牌不卡死、多张巴莎娜不串账）。
+    pub(crate) bashana_batches: IndexMap<i64, BashanaBatch>,
+    /// 树人实体 -> 所属巴莎娜实体（离手后保留以便结算其衍生法术费用）。
+    pub bashana_treant_parent: IndexMap<i64, i64>,
+    /// 虚空灵魂（`JAIL_732`）含重放/复发在内的有效触发次数。
+    pub void_soul_triggers: PerSide<i64>,
+    /// 对手已打出过非衍生/非发现的冰霜或邪恶符文原卡（用于纯血 DK 自动显露判定）。
+    pub opp_starter_off_blood_played: bool,
+    /// 施放时有效费用 >= 5 的已结算非反制法术计数与卡表明细（巨龙召唤者奥兰纳）。
+    pub big_spells_cast: PerSide<i64>,
+    pub big_spell_cards: PerSide<IndexMap<String, i64>>,
+    /// 白骨领主霜语亡语触发时的对局回合号（按控制者索引）。
+    pub bonelord_trigger_turn: IndexMap<i64, i64>,
+    /// 除随从阵亡外被摧毁的卡牌数（牌库烧毁 / 爆牌 / 武器与地标摧毁，计入无界空宇减费）。
+    pub ceaseless_extra_destroyed: i64,
+    /// 无独立玩家附魔的永久/仪式/对战开始全局效果记录 `(controller, normalized_card_id)`。
+    pub global_card_effects: Vec<(i64, String)>,
+    /// 戈弗雷地图集（`JAIL_509e`）本局记录过的公开烧毁牌池：`atlas_eid -> (controller, token_eid -> card_id)`。
+    /// 不随 `SETASIDE -> HAND` 或 `count == 0` 删空，供对手回手隐藏牌展示准确 `possible_cards`。
+    pub godfrey_burned_pool: IndexMap<i64, (i64, IndexMap<i64, String>)>,
+    /// 已公开揭示/打出的戈弗雷衍生实体：`atlas_eid -> (resolved_eid -> card_id)`，从烧毁池多重集逐张扣减。
+    pub godfrey_resolved_cards: IndexMap<i64, IndexMap<i64, String>>,
 }
 
 /// 构筑对局的当前状态；可直接恢复的整局历史与当前实体、回合状态分别保存。
@@ -1802,6 +2144,14 @@ pub struct ConstructedSession {
     pub created: IndexMap<String, i64>,
 
     pub played: PerSide<IndexMap<String, i64>>,
+    /// 我方手牌/场上/已知牌库实体公开变形记录：`(原卡 card_id, 变形后 card_id) -> 次数`。
+    pub my_transformed: IndexMap<(String, String), i64>,
+    /// 我方手牌或场上被对手偷取/控制转移的已知卡牌：`card_id -> 次数`。
+    pub my_stolen: IndexMap<String, i64>,
+    /// 对手手牌/场上/已知牌库实体公开变形记录：`(原卡 card_id, 变形后 card_id) -> 次数`。
+    pub opp_transformed: IndexMap<(String, String), i64>,
+    /// 对手手牌或场上被我方偷取/控制转移的已知卡牌：`card_id -> 次数`。
+    pub opp_stolen: IndexMap<String, i64>,
     /// 各方本局已观察到的身份。对手侧只收公开事实。模式门控不因移区、变形或动作回滚遗忘。
     pub counter_seen: PerSide<IndexSet<String>>,
     pub play_timeline: PlayTimeline,
@@ -1816,7 +2166,7 @@ pub struct ConstructedSession {
     pub(super) spell_target_options: IndexMap<(i64, i64), bool>,
     /// Branch entity to its held parent and public face, scoped to the same packet.
     pub(super) spell_target_branches: IndexMap<i64, (i64, String)>,
-    /// The local Uluu's last complete hand refresh, keyed by entity and full turn.
+    /// 本地乌鲁最近一次完整的手牌刷新（按实体与完整回合索引）。
     pub(super) uluu_choices: IndexMap<i64, (i64, [String; 2])>,
     /// Cards already out of the visible hand whose PLAY zone is still resolving.
     pub(super) pending_hand_exits: IndexSet<i64>,
@@ -1843,17 +2193,34 @@ pub struct ConstructedSession {
     pub local_heuristic_conflict: bool,
     /// 最近几次发现会话（choiceId → 会话），供迟到的 EntitiesChosen 归因。
     pub recent_discovers: IndexMap<i64, DiscoverSession>,
-    /// The local First Corrupted's closed offer, scoped to the source's current stay in play.
+    /// 本地最初的被腐蚀者已闭合的选项集合（限定在来源当前在场周期内）。
     pub(super) first_corrupted_offers: IndexMap<i64, DiscoverSession>,
-    /// Local map offers from this turn, keyed by choice ID. The active player enchant
-    /// identifies the selected hand entity after the original prompt has closed.
+    /// 本回合本地地图类发现选项（按 `choice_id` 索引）；原始提示关闭后由在场玩家附魔确认选中的手牌实体。
     pub(super) map_offers: IndexMap<i64, DiscoverSession>,
     pub fizzle_snapshot: Option<Vec<String>>,
     pub last_battlecry_card_id: Option<String>,
+    /// 对手本局最近打出的非鹦鹉战吼卡号（供 `DED_509` 对手侧 Oracle 查询）。
+    pub opp_last_battlecry_card_id: Option<String>,
+    /// 暮光灵媒 `VAC_423` 作用于未知牌库顶时待消费的 0 费抽牌计数。
+    pub top_deck_zero_cost: PerSide<u8>,
+    /// 随从三明治 `VAC_525t2` 手牌实体 → 封存的随从卡号列表。
+    pub sandwich_minions: IndexMap<i64, Vec<String>>,
+    /// 近期 `POWER` 块中移入 `SETASIDE` 的随从（块序号 → 随从卡号列表）。
+    pub recent_setaside_minions: IndexMap<i64, Vec<String>>,
+    /// 龙息 `CATA_464t` / 火炬 `CATA_585` 等手牌实体的存储伤害值。
+    pub stored_hand_damage: IndexMap<i64, i64>,
+    /// 近期阵亡随从的攻血快照（块序号或阵亡实体号 → `(卡号, 攻击力, 生命值)`）。
+    pub recent_block_death_stats: IndexMap<i64, (String, i64, i64)>,
+    /// 骨头 `TLC_829t` 等手牌实体的存储 `[攻击力, 生命值]` 增益。
+    pub stored_hand_stats: IndexMap<i64, [i64; 2]>,
+    /// 火炬 `CATA_585` 刚结算完的溢出伤害（来源法术实体 → 溢出伤害），供同块回手新实体继承。
+    pub torch_pending_excess: IndexMap<i64, i64>,
     pub pending_deck_exit: IndexMap<i64, PendingDeckExit>,
     pub my_deck_origin: IndexMap<i64, String>,
     pub my_deck_debited: IndexSet<i64>,
     pub my_deck_generated: IndexSet<i64>,
+    /// 我方起始牌库实体原地变形后的槽位（不与衍生洗入 `my_deck_generated` 混账，防止抽起时误扣同名瘟疫/炸弹）。
+    pub my_deck_transformed: IndexSet<i64>,
     pub heroes: IndexMap<i64, String>,
     /// 英雄实体自己的 `CLASS` 标签（playerId → 职业名）：`class_of_player` 在卡库查不到
     /// 英雄卡（补丁日 / 新皮肤上架）时退回它。
@@ -1862,6 +2229,8 @@ pub struct ConstructedSession {
     pub(super) current_pool_heroes: IndexMap<i64, (String, Option<String>)>,
     pub(super) active_faction_heroes: IndexMap<i64, &'static str>,
     pub counts: Counts,
+    /// 最近一次实时离库（`from == "DECK"` 且非重连快照）待下一帧 `Counts` 确认牌库归零。
+    pub deck_exit_pending: PerSide<bool>,
     /// 对局态。其中 `game_type` / `format_type` 恒为空：局类型与赛制只记在 `meta`，
     /// 要读就读 `meta` 或 `Tracker::game_vm()`（它把两项从 `meta` 填回）。
     pub game: GameVM,
@@ -1870,11 +2239,12 @@ pub struct ConstructedSession {
     pub name: PerSide<Option<String>>,
     pub match_source_key: Option<String>,
     pub active_secrets: IndexMap<i64, IndexSet<String>>,
-    /// Entity to controller for all cards occupying the shared SECRET zone, including hidden cards and objectives.
+    /// 占用共享 `SECRET` 区域的全部实体（含隐藏牌与持续目标法术）到控制者的映射。
     pub(super) secret_zone_owners: IndexMap<i64, i64>,
-    /// Opponent Secrets actually played from hand, awaiting a public identity.
+    /// 对手从手牌实际打出、尚待公开身份的奥秘实体。
     pub(super) hidden_secret_plays: IndexMap<i64, NonZeroI64>,
     pub(super) pending_uldir_plays: Vec<PendingUldirPlay>,
+    pub(super) pending_non_spell_plays: Vec<PendingNonSpellPlay>,
     pub secret_creators: IndexMap<i64, String>,
     pub(super) secret_hand_origins: IndexMap<i64, SecretHandOrigin>,
     /// 我方奥秘被偷后身份仍已知：entityId → cardId。
@@ -1882,6 +2252,10 @@ pub struct ConstructedSession {
     pub pending_secret_elims: Vec<PendingSecretElim>,
     pub(super) last_opp_secret_response: Option<(i64, i64)>,
     pub(super) pending_end_mana_secret: Option<(i64, PendingSecretElim)>,
+    /// 对手回合开始奥秘排除挂起，等待 `MAIN_START_TRIGGERS` 窗口结束后结算。
+    pub(super) pending_owner_turn_start: Option<(i64, PendingSecretElim)>,
+    /// 真实日志是否正处于 `MAIN_NEXT`/`MAIN_READY`/`MAIN_START_TRIGGERS` 回合开始触发窗口内。
+    pub(super) in_turn_start_window: bool,
 
     pub cards_played_this_turn: PerSide<i64>,
     pub(super) my_counted_plays: CardPlayTurn,
@@ -1895,6 +2269,8 @@ pub struct ConstructedSession {
     pub elementals_this_turn: PerSide<i64>,
 
     pub elementals_last_turn: PerSide<i64>,
+    pub elemental_cards_this_turn: PerSide<IndexMap<String, i64>>,
+    pub elemental_cards_last_turn: PerSide<IndexMap<String, i64>>,
     pub overload_owed: IndexMap<i64, i64>,
     pub overload_locked: IndexMap<i64, i64>,
     pub discover: Option<DiscoverSession>,
@@ -1906,13 +2282,13 @@ pub struct ConstructedSession {
     /// Latest displayed creator of a hand entity, separate from CREATOR.
     pub displayed_hand_creators: IndexMap<i64, i64>,
     pub turns_in_hand: IndexMap<i64, i64>,
-    /// Active follow-up enchantments in PLAY, with controller and confirmed target for shared player enchants.
+    /// 在场生效的后续跟进附魔，记录控制者及共享玩家附魔已确认的目标。
     pub followup_discover_enchants: IndexMap<i64, (i64, Option<i64>)>,
     pub ench_parent: IndexMap<i64, i64>,
     pub ench_cards: IndexMap<i64, String>,
-    /// Active Silk Stitching enchantment to (host minion, observed spell).
+    /// 在场生效的蛛丝缝纫附魔 ->（宿主随从，已观测法术）。
     pub stitched_spells: IndexMap<i64, (i64, String)>,
-    /// Active Saddle Up! grants keyed by enchantment, including separate grants on the same minion.
+    /// 按附魔实体索引的在场「上马！」增益（支持同一随从挂载多层独立增益）。
     pub(super) saddle_up_hosts: IndexMap<i64, i64>,
     pub generated_hand_cost_enchants: IndexMap<i64, (i64, i64)>,
     /// 纯净圣母（`BE_036`）给**对手**手牌的费用修正：对手手牌实体 → 累计修正
@@ -1936,7 +2312,9 @@ pub struct ConstructedSession {
     pub two_mana_blocks: IndexSet<(i64, i64)>,
     /// Last counted payment per side, keyed by PlayerID and holding its real payer entity.
     /// Consumed once on cancellation; cleared on reconnect rather than restored.
-    pub two_mana_payers: IndexMap<i64, i64>,
+    pub two_mana_payers: IndexMap<i64, (i64, u64)>,
+    /// Last counted 2-mana card id per player, paired with `two_mana_payers` for cancel rollback.
+    pub two_mana_last_card: IndexMap<i64, String>,
     /// Newest observed payment per side, including consumed cancellations.
     /// An older deferred Zone still counts but cannot become the last cancellable payment.
     pub two_mana_payment_order: IndexMap<i64, u64>,
@@ -1958,12 +2336,16 @@ pub struct ConstructedSession {
     pub invoke_count: IndexMap<i64, i64>,
     pub cthun_atk_buff: IndexMap<i64, i64>,
     pub cthun_hp_buff: IndexMap<i64, i64>,
+    pub recruit_atk_buff: IndexMap<i64, i64>,
+    pub recruit_hp_buff: IndexMap<i64, i64>,
+    /// 最近收到野兽 `HIDDEN_SCRIPT_DATA_4/5/6` 的实体（按控制者索引，兼容缓冲附魔与法术实体）。
+    pub companion_hidden_entity: IndexMap<i64, i64>,
     pub cthun_eye: IndexMap<i64, i64>,
     pub cthun_body: IndexMap<i64, i64>,
     pub cthun_maw: IndexMap<i64, i64>,
     pub cthun_heart: IndexMap<i64, i64>,
     pub script_data_num1: IndexMap<i64, i64>,
-    /// Live bottle identity and contents. An identified bottle can have an unknown count.
+    /// 在手瓶装荧光虫的身份与虫数；已识别的瓶子在虫数未确认时可保持计数未知。
     pub(super) lightbug_bottles: IndexMap<i64, Option<i64>>,
     /// Explicit remaining requirement of a public Y'Shaarj in hand or deck, including zero.
     pub yshaarj_remaining: IndexMap<i64, (i64, i64)>,
@@ -1995,8 +2377,10 @@ pub struct ConstructedSession {
     pub has_been_reborn: IndexMap<i64, (i64, String)>,
     /// 带 `IS_NIGHTMARE_BONUS` 的实体（瓦洛）：法术走我方清单，附魔走对手侧 `TAG_SCRIPT_DATA_NUM_6` 还原。
     pub nightmare_bonus: IndexMap<i64, NightmareBonus>,
-    /// 实体上的 `TAG_SCRIPT_DATA_NUM_6`，如对手黑暗之赐的原卡与标本罐的内容 dbfId。
+    /// 实体上的 `TAG_SCRIPT_DATA_NUM_6`，如对手黑暗之赐的原卡与标本罐的权威内容 dbfId。
     pub script_data_num6: IndexMap<i64, i64>,
+    /// 托鲁子法术推断的标本罐内容 dbfId（与 `TAG_SCRIPT_DATA_NUM_6` 分表存放，避免污染通用标签表）。
+    pub specimen_jar_contents: IndexMap<i64, i64>,
     /// 星舰部件 `PARENT_CARD`：子实体 → （父星舰实体，部件卡号）。0 表示脱离。
     pub parent_card: IndexMap<i64, (i64, String)>,
     /// 实体最近一次 `LAUNCHPAD` 值，用来认 1 → 0 的发射。
@@ -2005,6 +2389,8 @@ pub struct ConstructedSession {
     pub launchpad_owner: IndexMap<i64, i64>,
     /// 灵能之力（`SC_755e`）：附魔实体 → （控制者，减几费）；阿塔尼斯给的减 2，其余减 1（`card-support-questions.md` Q17）。
     pub protoss_discounts: IndexMap<i64, (i64, i64)>,
+    /// 折跃门临时星灵减费附魔（`SC_751e`）：在场期间提供额外 -3，离场即清除。
+    pub protoss_temp_discounts: IndexMap<i64, (i64, i64)>,
     /// 阿沙隆的完美异变（`TLC_229t14e`）：附魔实体 → （控制者，[`TAG_SCRIPT_DATA_NUM_1`, `TAG_SCRIPT_DATA_NUM_2`]），
     /// 两格各是一次进化的卡牌 dbfId，0 是还没有（`card-support-questions.md` Q17）。
     pub ashalon_adapts: IndexMap<i64, (i64, [i64; 2])>,
@@ -2030,6 +2416,22 @@ pub struct ConstructedSession {
     /// 变异体自己的打出区移动推迟到 PLAY 块尾才到，带着 `play_target_entity` 来定这些复制的身份后清掉；
     /// 只活在一个 PLAY 块里，不进快照。
     pub mutant_copies: IndexMap<i64, Vec<i64>>,
+    /// 暴走车手（`JAIL_462`）战吼抽入对手手牌的实体列表，待 `CFMFX_HogChopper_FX` 确认两张皆为随从。
+    pub(super) hogdriver_draws: IndexMap<i64, Vec<i64>>,
+    /// 经由 `VAC_422e` 公开的游客卡及其所代表的副职业（按玩家 id 归档）。
+    pub(super) revealed_tourists: IndexMap<i64, Vec<(String, &'static str)>>,
+    /// 实体上的 `CARDTEXT_ENTITY_0/1`（2655/2656）指向的关联实体（如随身行李箱 `VAC_935t`）。
+    pub(super) entity_cardtext_entities: IndexMap<i64, [Option<i64>; 2]>,
+    /// 实体最近一次 `LAST_AFFECTED_BY`（18）指向的来源实体（如佐拉玛特监狱 `JAIL_887`）。
+    pub(super) last_affected_by: IndexMap<i64, i64>,
+    /// 被弃掉的实体明细 `(entity_id, card_id, last_affected_by)`（用于佐拉玛特监狱/佐拉玛特动态池）。
+    pub(super) discarded_entities: Vec<(i64, String, Option<i64>)>,
+    /// 按 `creator_entity_id` 索引已创建出的卡牌列表（用于佐拉玛特扣除已归还张数）。
+    pub(super) created_by_entity: IndexMap<i64, Vec<String>>,
+    /// 实体 → 创建它的来源实体 ID（如佐拉玛特 `JAIL_887t2` 反查其监狱 `JAIL_887`）。
+    pub(super) entity_creator_id: IndexMap<i64, i64>,
+    /// 实体 → `COPIED_FROM_ENTITY_ID` 复制来源实体 ID（仅用于公开揭示后衔接公开礼盒内容，隐藏态绝不投影）。
+    pub(super) entity_copied_from: IndexMap<i64, i64>,
     pub(super) pending_board_copies: IndexMap<i64, PendingBoardCopy>,
     pub(super) fins_copies: IndexMap<i64, FinsCopy>,
     pub(super) cheese_upgrades: IndexMap<i64, CheeseUpgrades>,
@@ -2078,6 +2480,18 @@ pub struct ConstructedSession {
     /// 玩家标签 `TEMP_RESOURCES`（硬币 / 激活后的临时水晶）。
     pub temp_mana: IndexMap<i64, i64>,
     pub hero_atk: IndexMap<i64, i64>,
+    /// 当前被冻结的英雄控制者集合（有效场攻排除被冻结英雄的攻击力）。
+    pub hero_frozen: IndexSet<i64>,
+    /// 当前具有风怒的英雄控制者集合。
+    pub hero_windfury: IndexSet<i64>,
+    /// 本回合各控制者英雄已发起的攻击次数（回合切换清零）。
+    pub hero_attacks_this_turn: IndexMap<i64, i64>,
+    /// 本回合各控制者英雄获得的额外攻击次数（回合切换清零）。
+    pub hero_extra_attacks_this_turn: IndexMap<i64, i64>,
+    /// 当前不能攻击英雄的英雄控制者集合。
+    pub hero_cannot_attack_heroes: IndexSet<i64>,
+    /// 当前不能攻击英雄的在场武器实体集合。
+    pub weapon_cannot_attack_heroes: IndexSet<i64>,
     pub spell_power: IndexMap<i64, i64>,
     pub temporary_spell_power: IndexMap<i64, i64>,
     /// 玩家标签 `SPELLPOWER_DOUBLE`：法术伤害翻倍的层数。没收到过就是不知道（重连、回溯之后不补 0）。
@@ -2089,18 +2503,26 @@ pub struct ConstructedSession {
     /// 重连快照重新定义、没给 DAMAGE 的武器 / 地标：已消耗的耐久未知，收到 DAMAGE 或实时区移动为止。
     pub effect_damage_unlisted: IndexSet<i64>,
     pub entity_cost: IndexMap<i64, i64>,
+    /// 实体当前 `CARD_ALTERNATE_COST`（血量/护甲/尸体代付标记），用于法术法力消耗准确判零。
+    pub entity_alternate_cost: IndexMap<i64, i64>,
     /// Exceptions to the ordinary mana cost of a card in our hand.
     pub(super) my_hand_payment: IndexMap<i64, HandPayment>,
     /// Spell DBF explicitly exposed by a Nagaling entity.
     pub(super) nagaling_spells: IndexMap<i64, i64>,
-    /// Client POWERED_UP flags scoped to the entity's current stay in hand.
+    /// 限定在实体当前驻留手牌周期内的客户端 `POWERED_UP` 标记。
     pub(super) hand_powered_up: IndexMap<i64, bool>,
-    /// Player enchantment → exact card play that created it.
+    /// 玩家附魔实体 -> 创建该附魔的精确打出动作。
     pub(super) player_generation_effects: IndexMap<i64, PlayerEffectPlay>,
-    /// A game tag overrides the generating action for this stay in hand.
+    /// 游戏标签在本次驻留手牌期间覆盖原衍生动作。
     pub(super) hand_temporary: IndexMap<i64, HandTemporary>,
     /// 手牌当前攻击，仅由实体 ATK 标签提供，离手或变形后清除。
     pub hand_attack: IndexMap<i64, i64>,
+    /// 手牌当前生命，仅由实体 HEALTH 标签提供，离手或变形后清除。
+    pub hand_health: IndexMap<i64, i64>,
+    /// 手牌当前武器耐久，仅由实体 DURABILITY 标签提供，离手或变形后清除。
+    pub hand_durability: IndexMap<i64, i64>,
+    /// 手牌献祭燃烧倒计时状态，离手或变形后清除。
+    pub(crate) hand_immolate: IndexMap<i64, ImmolateState>,
     /// First observed spell of each school during this entity's current stay in hand.
     pub(super) held_school_spells: IndexMap<i64, Vec<(String, String)>>,
     pub(super) school_holders_at_play: Option<(i64, Vec<i64>)>,
@@ -2110,6 +2532,9 @@ pub struct ConstructedSession {
     pub secret_trigger_blocks: IndexSet<i64>,
     /// 事件缓冲丢过事件：本局视图可能不完整（`GameVM.pendingOverflow`）。
     pub pending_overflowed: bool,
+    /// 上古之神的低语（`BE_EVENT_108`）块内实际写入 `deck_known.{mine|opp}[eid].observed_cost` 的
+    /// `(is_mine, whispers_entity_id, target_entity_id)` 集合，按块实体隔离精准同步 `observed_old_god_reduction`（R17.7-02 / R17.8-02）。
+    pub whispers_deck_known_writes: IndexSet<(bool, i64, i64)>,
     /// 进过墓地的实体 → 进墓地时的卡号（双方）。饥饿古树 `EDR_494e` / 霜之哀伤
     /// `ICC_314t1e` 附魔的 `TAG_SCRIPT_DATA_NUM_1` 指向被吃 / 被杀的随从实体，它们都在墓地，而
     /// `known_card_id_of_entity` 不查墓地，反查走这里。只记日志揭示过的卡号（对手侧不揭示就没有，不猜）。
@@ -2139,7 +2564,7 @@ pub struct ConstructedSession {
     pub amount_healed: IndexMap<i64, i64>,
     /// Last turn with a live healing counter increase or an explicitly active held Cleric.
     pub(super) last_healing_turn: IndexMap<i64, i64>,
-    /// Last turn with observed spell damage, by caster.
+    /// 按施法方记录的最近一次观测到正数法术伤害的回合。
     pub(super) last_spell_damage_turn: IndexMap<i64, i64>,
     pub(super) healing_deals_damage: IndexSet<i64>,
     /// 魔网额外触发次数（`LEYLINE_EXTRA_TRIGGER`，按玩家，`card-support-questions.md` Q17）。
@@ -2171,6 +2596,30 @@ pub struct ConstructedSession {
     /// 本回合各英雄受到伤害的次数（英雄控制者 playerId → 次数；每条 `Meta=DAMAGE` 受击算一次，含被护甲
     /// 吸收的，0 伤害不算；狡诈的郊狼 `TIME_047` 读对手英雄那份）。回合边界清零，不进重连快照。
     pub hero_hits_this_turn: IndexMap<i64, i64>,
+    /// 本回合法术已造成的总伤害（织法者的光辉）。
+    pub spell_damage_this_turn: PerSide<i64>,
+    /// 本回合双方英雄各自受到的伤害总量（治疗石 / 狂暴邪翼蝠）。
+    pub hero_damage_taken_this_turn: PerSide<i64>,
+    /// 本回合双方打出的首张战吼随从卡号（伯尔纳·锤喙）。
+    pub first_battlecry_this_turn: PerSide<Option<String>>,
+    /// 本回合双方已成功施放的自然法术数量（雷霆骤雨）。
+    pub nature_spells_this_turn: PerSide<i64>,
+    /// 已计过 1 费打出的 `(块序号, 实体)` 及可撤销付款跟踪。
+    pub one_mana_blocks: IndexSet<(i64, i64)>,
+    pub one_mana_payers: IndexMap<i64, (i64, u64, String)>,
+    pub one_mana_payment_order: IndexMap<i64, u64>,
+    /// 实体上的 `HIDDEN_SCRIPT_DATA_4..6`（动物伙伴升级三只野兽的 dbfId）。
+    pub hidden_script_data: IndexMap<i64, [i64; 3]>,
+    /// 在场附魔的 `SPAWN_TIME_COUNT`（伊丽扎·刺刃双倍亡语叠加层数）。
+    pub spawn_time_count: IndexMap<i64, i64>,
+    /// 在场霍迪尔附魔剩余的 8/8 随从充能层数（附魔实体 → `(控制者, 剩余次数)`）。
+    pub hodir_enchants: IndexMap<i64, (i64, i64)>,
+    /// 阿纳克洛斯仍在场倒计时期间送入未来的随从列表。
+    pub anachronos_banished: Vec<AnachronosBanished>,
+    /// 卢妮·时间守护者仍在场倒计时期间暂存的随从卡号（控制者 → 卡号或空串列表）。
+    pub runi_stored_cards: IndexMap<i64, Vec<String>>,
+    /// 构筑英雄最近一次观测到的 `(英雄实体, 当前生命值)`（供血肉巨人对比是否变动）。
+    pub hero_last_hp: IndexMap<i64, (i64, i64)>,
 }
 
 /// 无面谜团一次结算：「看 2 个随机奥秘，选一个为自己施放，另一个为对手施放」。
@@ -2192,6 +2641,8 @@ pub struct KindredLog {
     pub schools_this_turn: IndexSet<String>,
     pub races_last_turn: IndexSet<String>,
     pub schools_last_turn: IndexSet<String>,
+    pub cards_this_turn: IndexMap<String, i64>,
+    pub cards_last_turn: IndexMap<String, i64>,
 }
 
 impl KindredLog {
@@ -2199,6 +2650,7 @@ impl KindredLog {
     pub fn roll(&mut self) {
         self.races_last_turn = std::mem::take(&mut self.races_this_turn);
         self.schools_last_turn = std::mem::take(&mut self.schools_this_turn);
+        self.cards_last_turn = std::mem::take(&mut self.cards_this_turn);
     }
 }
 

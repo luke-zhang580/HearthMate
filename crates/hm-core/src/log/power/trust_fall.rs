@@ -76,7 +76,7 @@ impl PowerLogParser {
             }
         }
         for hand in [first, second] {
-            // A later tag or another enchantment can invalidate the observed pair of values.
+            // 后续标签变更或其他附魔可能使已观测到的成对数值失效。
             let fresh_stats = hand.observed_stats.is_some_and(|observed| {
                 self.trust_fall_hand_stats(hand.id, frame.entity_id) == Some(observed)
             });

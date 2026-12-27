@@ -140,6 +140,7 @@ dsl_names! {
         PlayedEnteredHandThisTurn = "playedEnteredHandThisTurn",
         MinionDamageAtLeast = "minionDamageAtLeast",
         OwnerHeroUndamagedThisTurn = "ownerHeroUndamagedThisTurn",
+        PlayedMinionNotImmune = "playedMinionNotImmune",
     }
     /// 全部算子；条件里写了别的名字，装表时整条按结构非法处理。
     pub const SECRET_CONDITION_OPS;
@@ -211,6 +212,9 @@ pub struct SecretTriggerCtx {
     /// 只在我方回合从交接起完整观测时给；额外回合边界、重连、中途接入时省略，非公平游戏不得排除。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner_hero_damaged_this_turn: Option<bool>,
+    /// `MINION_PLAYED`：刚打出的随从入场时是否带免疫（`IMMUNE=1`，绑票 `REV_828` 不会对其触发）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub played_minion_immune: Option<bool>,
 }
 
 impl SecretTriggerCtx {
@@ -250,6 +254,7 @@ impl SecretTriggerCtx {
             owner_hero_damaged_this_turn: extra
                 .owner_hero_damaged_this_turn
                 .or(self.owner_hero_damaged_this_turn),
+            played_minion_immune: extra.played_minion_immune.or(self.played_minion_immune),
         }
     }
 }
@@ -320,6 +325,8 @@ pub struct SecretTables {
     fixed_creator_secrets: IndexMap<String, Vec<String>>,
     /// 过去来源奥秘的附魔（基础 id）→ 来源卡（基础 id）。
     past_secret_enchantments: IndexMap<String, String>,
+    /// 打出随从在其战吼块内自亡后不再触发的奥秘（如镜像实体 `EX1_294`）。
+    require_played_minion_alive: IndexSet<String>,
     /// 登记头；文件没装上时为 `None`：表不登记。
     #[cfg(any(test, feature = "test-support"))]
     source: Option<TableSource>,
@@ -401,6 +408,11 @@ impl SecretTables {
             })
             .collect();
 
+        let require_played_minion_alive = raw
+            .and_then(|v| v.get("requirePlayedMinionAlive"))
+            .map(|sec| loader.string_set_noted(FILE, "requirePlayedMinionAlive", Some(sec)))
+            .unwrap_or_default();
+
         // 条件 / 仅手动两段是挡住自动排除的闸：段形态写错（`conditions` 不是对象、
         // `manualOnly` 不是字符串数组或混进了非字符串项）时读出来的只是半份闸——45 + 5 张奥秘会
         // 变成「无条件可排除」（fail-open）。整份触发表按空表降级（一律不自动排除）并留痕。
@@ -432,6 +444,7 @@ impl SecretTables {
             faceless_enigma,
             fixed_creator_secrets,
             past_secret_enchantments,
+            require_played_minion_alive,
             #[cfg(any(test, feature = "test-support"))]
             source: raw.map(|doc| TableSource::of(doc, Some(doc))),
         }
@@ -657,6 +670,13 @@ impl SecretTables {
         out
     }
 
+    /// 打出随从在其战吼块内阵亡后不再触发该奥秘（如镜像实体 `EX1_294`）。
+    #[must_use]
+    pub fn secret_requires_played_minion_alive(&self, normalized_id: &str) -> bool {
+        self.require_played_minion_alive
+            .contains(&self.normalize_secret_id(normalized_id))
+    }
+
     /// 规则表登记：触发表内全是奥秘法术。
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn rule_tables(&self) -> Vec<Result<RuleTable, super::meta::RuleMetaError>> {
@@ -806,6 +826,7 @@ pub fn eval_secret_clause(clause: &SecretConditionClause, c: &SecretTriggerCtx) 
             matches!((value, c.minion_damage_dealt), (Some(v), Some(n)) if n >= v)
         }
         Op::OwnerHeroUndamagedThisTurn => owner && c.owner_hero_damaged_this_turn == Some(false),
+        Op::PlayedMinionNotImmune => c.played_minion_immune == Some(false),
     }
 }
 

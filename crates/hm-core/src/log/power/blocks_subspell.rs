@@ -90,6 +90,7 @@ impl PowerLogParser {
             shatter_pair,
             targets: Vec::new(),
             history_targets: None,
+            deck_draw_or_burn_owners: Vec::new(),
         });
     }
 
@@ -140,7 +141,7 @@ impl PowerLogParser {
         self.note_specimen_jar_targets(&frame);
         self.note_lightbug_sub_spell(&frame);
         let source = frame.source_entity_id;
-        if frame.prefab == super::hand_discovery::CONCOCTION_MIX_PREFAB
+        if frame.prefab == super::CONCOCTION_MIX_PREFAB
             && frame.expected_targets == Some(1)
             && frame.targets.as_slice() == [source]
             && frame.depth == self.play_stack.len()
@@ -177,13 +178,21 @@ impl PowerLogParser {
             }
             _ => None,
         };
-        if boon_target.is_none() && !SUB_SPELL_PREFABS.contains(&frame.prefab.as_str()) {
+        let source_card_id = self.card_id_of(source);
+        let is_kingslayer =
+            !self.in_game_reset() && crate::card_id::is_kingslayer_whiff_source(&source_card_id);
+        if boon_target.is_none()
+            && !is_kingslayer
+            && !SUB_SPELL_PREFABS.contains(&frame.prefab.as_str())
+        {
             return;
         }
-        let source_card_id = self.card_id_of(source);
         let controller = self.controller_of(source);
         if frame.prefab == CHEESE_UPGRADE
-            && (source_card_id != crate::card_id::DELICIOUS_CHEESE
+            // HIDE_ENTITY clears an already revealed face. The tracker checks
+            // the hand record and its starting value before applying this FX.
+            && (!matches!(source_card_id.as_str(), "" | crate::card_id::DELICIOUS_CHEESE)
+                || frame.expected_targets != Some(1)
                 || controller <= 0
                 || controller != self.current_player_id
                 || self.last_turn <= 0
@@ -257,6 +266,14 @@ impl PowerLogParser {
             targets,
             result_entity_id,
             aya_coin_batch,
+            deck_draw_or_burn: if self.local_player_id > 0 {
+                frame
+                    .deck_draw_or_burn_owners
+                    .iter()
+                    .any(|&pid| pid > 0 && pid != self.local_player_id)
+            } else {
+                !frame.deck_draw_or_burn_owners.is_empty()
+            },
         });
     }
 
@@ -295,7 +312,13 @@ impl PowerLogParser {
         }
     }
 
-    pub(super) fn healing_is_modified(&self, controller: i64, player: i64, hero: i64) -> bool {
+    pub(super) fn healing_is_modified(
+        &self,
+        controller: i64,
+        player: i64,
+        hero: i64,
+        target: i64,
+    ) -> bool {
         let has_modifier = |id| {
             [
                 "ALL_HEALING_DOUBLE",
@@ -308,17 +331,27 @@ impl PowerLogParser {
             .iter()
             .any(|tag| self.tag_int(id, tag) != 0)
         };
-        has_modifier(player)
+        let has_global_modifier = |id| {
+            ["ALL_HEALING_DOUBLE", "1058", "HEALING_DOES_DAMAGE", "326"]
+                .iter()
+                .any(|tag| self.tag_int(id, tag) != 0)
+        };
+        has_modifier(1)
+            || has_modifier(player)
             || has_modifier(hero)
+            || has_modifier(target)
             || self.entities.iter().any(|(&id, entity)| {
                 entity.tags.get("ZONE").is_some_and(|zone| zone == "PLAY")
-                    && self.controller_of(id) == controller
                     && self.tag_int(id, "SILENCED") == 0
                     && self.tag_int(id, "DORMANT") == 0
-                    && (matches!(
-                        crate::card_id::strip_set_prefix(&entity.card_id),
-                        "BOT_236" | "EX1_350"
-                    ) || has_modifier(id))
+                    && if self.controller_of(id) == controller {
+                        matches!(
+                            crate::card_id::strip_set_prefix(&entity.card_id),
+                            "BOT_236" | "EX1_350"
+                        ) || has_modifier(id)
+                    } else {
+                        has_global_modifier(id)
+                    }
             })
     }
 
@@ -329,6 +362,20 @@ impl PowerLogParser {
             || !matches!(self.tag_of(target, "CARDTYPE"), Some("MINION" | "HERO"))
         {
             return;
+        }
+        if !self.is_bg() {
+            if let Some(hp) = self.play_stack.last().filter(|frame| {
+                matches!(frame.block_type, BlockType::Power | BlockType::Trigger)
+                    && frame.actor_controller > 0
+                    && self.controller_of(frame.entity_id) == frame.actor_controller
+                    && self.tag_of(frame.entity_id, "CARDTYPE") == Some("HERO_POWER")
+            }) {
+                self.emit(PowerEvent::PlayerTag {
+                    player_id: hp.actor_controller,
+                    tag: crate::events::HERO_POWER_DAMAGE_TAG.to_owned(),
+                    value: amount,
+                });
+            }
         }
         let Some(effect) = self.play_stack.last().filter(|effect| {
             matches!(effect.block_type, BlockType::Power | BlockType::Trigger)
@@ -341,6 +388,20 @@ impl PowerLogParser {
             return;
         };
         let owner = effect.actor_controller;
+        let spell_entity = effect.entity_id;
+        if let Some(play_frame) = self
+            .play_stack
+            .iter()
+            .rfind(|f| f.block_type == BlockType::Play && f.entity_id == spell_entity)
+        {
+            play_frame.obs.play_target.add_damage(amount);
+        } else if !self.is_bg() && owner > 0 {
+            self.emit(PowerEvent::PlayerTag {
+                player_id: owner,
+                tag: crate::events::SPELL_DAMAGE_DEALT_TAG.to_owned(),
+                value: amount,
+            });
+        }
         if self
             .spell_damage_turns
             .get(&owner)
@@ -357,7 +418,10 @@ impl PowerLogParser {
         );
         if self.entities.values().any(|entity| {
             entity.card_id == crate::card_id::UNSTABLE_SPELLCASTER
-                && entity.tags.get("ZONE").is_some_and(|zone| zone == "HAND")
+                && entity
+                    .tags
+                    .get("ZONE")
+                    .is_some_and(|zone| matches!(zone.as_str(), "HAND" | "DECK"))
                 && entity
                     .tags
                     .get("CONTROLLER")
@@ -369,7 +433,7 @@ impl PowerLogParser {
     }
 
     pub(super) fn publish_spell_damage_turn(&mut self, owner: i64) {
-        // Replay events need this fact only once an affected hand card is visible.
+        // 回放事件仅在受影响的手牌实体可见后才需要这一事实。
         let Some(proof) = self
             .spell_damage_turns
             .get_mut(&owner)
@@ -394,6 +458,9 @@ impl PowerLogParser {
             self.damage_meta_targets.clear();
             let count = js_parse_int(&meta[3]).unwrap_or(0).clamp(0, 16);
             self.begin_lavagorger_history_target(&meta[1], count);
+            if &meta[1] == "HISTORY_TARGET_DONT_DUPLICATE_UNTIL_END" && count == 1 {
+                self.begin_perjury_target();
+            }
             self.note_highfather_healing_metadata(&meta[1], &meta[2], count);
             if let Some(frame) = self.sub_spells.last_mut().filter(|frame| {
                 frame.prefab == ARCANOMICON_SPAWN && frame.depth == self.play_stack.len()
@@ -429,6 +496,31 @@ impl PowerLogParser {
                 }
             }
             self.pending_joust_infos = if &meta[1] == "JOUST" { count } else { 0 };
+            let in_dredge = !self.is_bg()
+                && !self.in_game_reset()
+                && &meta[1] == "HISTORY_TARGET"
+                && count > 0
+                && self.play_stack.last().is_some_and(|f| {
+                    matches!(f.block_type, BlockType::Power | BlockType::Trigger)
+                        && (self.tag_of(f.entity_id, "DREDGE") == Some("1")
+                            || crate::card_id::is_manual_dredge(self.card_id_str(f.entity_id)))
+                });
+            self.pending_dredge_targets = if in_dredge { count } else { 0 };
+            self.pending_hand_buff_targets = if !self.is_bg()
+                && !self.in_game_reset()
+                && matches!(&meta[1], "TARGET" | "HOLD_DRAWN_CARD")
+                && count > 0
+            {
+                self.play_stack
+                    .last()
+                    .filter(|f| matches!(f.block_type, BlockType::Power | BlockType::Trigger))
+                    .and_then(|f| {
+                        let cid = self.card_id_of(f.entity_id);
+                        (!cid.is_empty()).then_some((f.entity_id, cid, count))
+                    })
+            } else {
+                None
+            };
             return true;
         }
         if self.note_lavagorger_history_target(t) || self.note_highfather_healing_target(t) {
@@ -458,7 +550,7 @@ impl PowerLogParser {
                 {
                     return None;
                 }
-                if self.healing_is_modified(controller, player, hero) {
+                if self.healing_is_modified(controller, player, hero, hero) {
                     return None;
                 }
                 Some((hero, amount, strict_int(self.tag_of(hero, "DAMAGE")?)?))
@@ -511,6 +603,67 @@ impl PowerLogParser {
                 return true;
             }
             self.pending_damage_meta = None;
+        }
+        if self.pending_dredge_targets > 0 {
+            if let Some(info) = RE_META_INFO.captures(t) {
+                self.pending_dredge_targets -= 1;
+                if let Some(target) = self.resolve_ref(&info[2]) {
+                    if self.tag_of(target, "ZONE") == Some("DECK") {
+                        let controller = self.controller_of(target);
+                        if controller > 0 {
+                            // R17.15-04 / R17.17-01：对手私有 `HISTORY_TARGET` 探底（对手牌库或 `REV_021` 探我方牌库）
+                            // 除非明确带有 `REVEALED=1`，一律屏蔽缓存卡面（含明牌洗入的瘟疫/炸弹与拼点已见牌）。
+                            let opp_actor = self.play_stack.last().is_some_and(|f| {
+                                f.actor_controller > 0 && f.actor_controller != self.local_player_id
+                            });
+                            let hidden_opp = self.local_player_id > 0
+                                && (controller != self.local_player_id || opp_actor)
+                                && self.tag_by_alias(target, &["REVEALED", "410"]) != Some("1");
+                            let card_id = if hidden_opp {
+                                String::new()
+                            } else {
+                                self.card_id_of(target)
+                            };
+                            self.emit(PowerEvent::DeckEdge {
+                                entity_id: target,
+                                controller,
+                                card_id,
+                                edge: hm_contract::types::DeckPositionNamed::Top,
+                                observed_cost: None,
+                                dredged: true,
+                            });
+                        }
+                    }
+                }
+                return true;
+            }
+            self.pending_dredge_targets = 0;
+        }
+        if let Some((source_eid, source_cid, remaining)) = self.pending_hand_buff_targets.take() {
+            if let Some(info) = RE_META_INFO.captures(t) {
+                if remaining > 1 {
+                    self.pending_hand_buff_targets =
+                        Some((source_eid, source_cid.clone(), remaining - 1));
+                }
+                if let Some(target) = self.resolve_ref(&info[2]) {
+                    if self.tag_of(target, "ZONE") == Some("HAND") {
+                        self.emit(PowerEvent::EntityTag {
+                            pending_one_mana_cancelled: false,
+                            pending_two_mana_cancelled: false,
+                            cached_cost: false,
+                            whispers_cost_blocks: Vec::new(),
+                            entity_id: target,
+                            controller: self.controller_of(target),
+                            card_id: source_cid,
+                            tag: crate::events::HAND_BUFF_SOURCE_TAG.to_owned(),
+                            value: source_eid,
+                            card_type: self.tag_opt(target, "CARDTYPE"),
+                            zone: Some("HAND".to_owned()),
+                        });
+                    }
+                }
+                return true;
+            }
         }
         if self.pending_joust_infos > 0 {
             if let Some(info) = RE_META_INFO.captures(t) {

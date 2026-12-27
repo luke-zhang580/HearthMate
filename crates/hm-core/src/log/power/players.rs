@@ -364,9 +364,10 @@ impl PowerLogParser {
         self.emit(PowerEvent::LocalPlayer { player_id, name });
     }
 
-    /// 开局 / 调度阶段手牌 / 牌库揭示只发生在本地玩家身上。
+    /// 开局 / 调度阶段手牌揭示只发生在本地玩家身上；牌库区（`DECK`）揭示可能来自任一方开局效果
+    /// （如 `JAIL_430`、`JAIL_397`、`GIL_826` 等），不得用于锁定本地玩家或判定双名冲突。
     pub(super) fn note_setup_reveal(&mut self, entity_id: i64, controller: i64, zone: &str) {
-        if controller == 0 || (zone != "HAND" && zone != "DECK") {
+        if controller == 0 || zone != "HAND" {
             return;
         }
         // 只用开局 / 调度阶段。MAIN 里对手打出牌也会 SHOW_ENTITY 且 zone 仍是 HAND，

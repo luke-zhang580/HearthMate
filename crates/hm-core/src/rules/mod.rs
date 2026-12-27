@@ -530,8 +530,8 @@ mod tests {
             rules.rule_data_issues()
         );
         // 全局值 = 第一份（secrets.json）文件头；逐表登记不用它
-        // 2026-12-02：按 build 258741 差分复核，记录见补丁日文档。
-        assert_eq!(rules.rule_game_build(), "258741");
+        // 2026-12-26：按 build 260747 差分复核，记录见补丁日文档。
+        assert_eq!(rules.rule_game_build(), "260747");
         assert_repo_core_rule_counts(&rules);
         assert_repo_auxiliary_rule_counts(&rules);
         assert_repo_rule_table_builds(&rules);
@@ -540,13 +540,13 @@ mod tests {
     fn assert_repo_core_rule_counts(rules: &RuleSet) {
         // R21c / R21d：毒镖陷阱、非公平游戏、扰咒术 + Tavish 的 9 张强化奥秘（70 → 82）；条件 +2、强化版 +6（45 → 53）
         assert_eq!(rules.secrets().triggers().len(), 82);
-        assert_eq!(rules.secrets().conditions().len(), 56);
+        assert_eq!(rules.secrets().conditions().len(), 57);
         assert_eq!(rules.secrets().manual_only_ids().len(), 1);
         // 生成段与手写段分别锁定数量；明确身份可保留经典与复刻版本，不按同名合并规则键。
         assert_eq!(rules.gen_pool().generated().len(), 384);
         // 手写段承载生成器无法表达的过滤条件与分支；查询卡规则以实际表项为准。
         // 秘制配料 JAIL_201 的随机德鲁伊牌不限类型，保留手写定义。
-        assert_eq!(rules.gen_pool().manual().len(), 819);
+        assert_eq!(rules.gen_pool().manual().len(), 841);
         for source in [
             "AT_061e",
             "BE_013",
@@ -603,9 +603,9 @@ mod tests {
             assert!(!rules.gen_pool().generated().contains_key(source));
         }
         assert_eq!(rules.oracles().rules().len(), 10);
-        // HSJSON 258741 卡文带“每局一次”的 7 张
+        // HSJSON 260747 卡文带“每局一次”的 7 张
         assert_eq!(rules.once_per_game().rules().len(), 7);
-        // CardDefs 258741 七组的可收藏成员与 Firestone 19.5.8 逐张相同。
+        // CardDefs 260747 七组的可收藏成员与 258741 基线逐张相同。
         let groups: Vec<(&str, usize)> = rules
             .start_deck()
             .groups()
@@ -639,22 +639,22 @@ mod tests {
         assert_eq!(table_len("DECK_LIST_RULES"), Some(2));
         assert_eq!(table_len("DECK_CONDITION_RULES"), Some(92));
         assert_eq!(table_len("DEATHRATTLE_GRANTING_ENCHANTMENTS"), Some(2));
-        assert_eq!(rules.special_counters().tables().len(), 98);
+        assert_eq!(rules.special_counters().tables().len(), 154);
         assert_eq!(rules.secrets().faceless_enigma().len(), 1);
         assert_eq!(rules.secrets().past_secret_enchantments().len(), 3);
         assert_eq!(rules.oracles().fizzle_sources().len(), 1);
         assert_eq!(rules.deck_affect().passive_hero_powers().len(), 1);
         assert_eq!(rules.deck_model().setup_deck_copy_creators().len(), 1);
-        assert_eq!(rules.deck_model().unreliable_creators().len(), 51);
+        assert_eq!(rules.deck_model().unreliable_creators().len(), 52);
         let parents = rules.deck_model().creator_display_parents();
-        assert_eq!(parents.len(), 33);
+        assert_eq!(parents.len(), 34);
         assert_eq!(parents.get("GDB_874e").map(String::as_str), Some("GDB_874"));
-        assert_eq!(rules.special_counters().player_counter_tags().len(), 27);
+        assert_eq!(rules.special_counters().player_counter_tags().len(), 29);
         assert_eq!(rules.deck_model().sideboards().len(), 4);
         assert_eq!(rules.deck_model().taint_on_play().len(), 9);
         assert_eq!(rules.deck_model().consumed_at_start().len(), 1);
-        // 高亮表按来源卡号登记，多分支保留各自区域（904 显式 + 23 sharedWith = 927）。
-        assert_eq!(rules.highlights().rules().len(), 927);
+        // 高亮表按来源卡号登记，多分支保留各自区域（1255 显式 + 40 sharedWith）。
+        assert_eq!(rules.highlights().rules().len(), 1295);
         assert_eq!(
             rules
                 .highlights()
@@ -662,9 +662,9 @@ mod tests {
                 .values()
                 .filter(|r| r.branches.is_some())
                 .count(),
-            120
+            158
         );
-        assert_eq!(rules.opponent_creator_pools().sources().len(), 454);
+        assert_eq!(rules.opponent_creator_pools().sources().len(), 542);
         assert_eq!(rules.card_families().shatter_families().len(), 5);
         assert_eq!(table_len("SHATTER_FAMILIES"), Some(15));
         assert_eq!(rules.card_families().all_excavate_reward_ids().len(), 25);
@@ -672,16 +672,17 @@ mod tests {
         assert_eq!(rules.card_families().excavate_legendaries().len(), 7);
         assert_eq!(table_len("EXCAVATE_RANDOM_HERO_POWERS"), Some(3));
         assert_eq!(table_len("ENEMY_TARGET_SPELL_SUPPLIERS"), Some(144));
-        assert_eq!(table_len("TEMPORARY_HAND_CARD_CREATORS"), Some(16));
+        assert_eq!(table_len("TEMPORARY_HAND_CARD_CREATORS"), Some(20));
         assert_eq!(table_len("HIGHLIGHT_ENEMY_TARGET_SPELLS"), Some(131));
-        assert_eq!(table_len("DECK_MODEL_CREATOR_POOL_EXCLUSIONS"), Some(6));
+        assert_eq!(table_len("DECK_MODEL_CREATOR_POOL_EXCLUSIONS"), Some(7));
+        assert_eq!(table_len("TOKEN_FAMILIES"), Some(145));
     }
 
     fn assert_repo_rule_table_builds(rules: &RuleSet) {
         let (tables, bad) = rules.rule_tables_checked();
         assert!(bad.is_empty(), "登记失败：{bad:?}");
         for t in tables.iter().filter(|t| t.name.starts_with("DECK_MODEL_")) {
-            assert_eq!(t.game_build.as_deref(), Some("258741"), "{}", t.name);
+            assert_eq!(t.game_build.as_deref(), Some("260747"), "{}", t.name);
         }
         for (file, t) in rules.rule_tables_by_file() {
             let text = std::fs::read_to_string(repo_rules_dir().join(file)).expect("读规则文件");
@@ -698,7 +699,7 @@ mod tests {
                 rules
                     .rule_tables_by_file()
                     .iter()
-                    .any(|(f, t)| *f == file && t.game_build.as_deref() == Some("258741")),
+                    .any(|(f, t)| *f == file && t.game_build.as_deref() == Some("260747")),
                 "{file}"
             );
         }
@@ -1451,7 +1452,8 @@ mod tests {
         assert_eq!(spawn["minCost"], 8);
         assert_eq!(spawn["type"], "MINION");
         assert_eq!(spawn["anyClass"], true);
-        assert_eq!(spawn["excludeSelf"], false);
+        assert!(spawn.get("excludeSelf").is_none());
+        assert_eq!(spawn["randomToBoard"], true);
         // 阿米图特：为牌库里每张神圣法术洗入复制——池取自己方牌库
         let amitut = pool("BE_143");
         assert_eq!(amitut["branches"][0]["label"], "shuffleCastWhenDrawn");

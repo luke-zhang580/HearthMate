@@ -744,9 +744,17 @@ fn same_filter(a: &JsValue, b: &JsValue) -> bool {
 
 /// 收藏池的发现、随机获得和随机召唤排除来源。已有实体与直接施放沿用各自的池口径。
 fn with_self_policy(mut filter: JsObject, kind: Kind) -> JsObject {
-    let existing_entities = ["deck", "oppDeck", "hand", "died"]
-        .iter()
-        .any(|source| is_str(filter.get("source"), source));
+    let existing_entities = [
+        "deck",
+        "oppDeck",
+        "hand",
+        "died",
+        "played",
+        "discarded",
+        "cast",
+    ]
+    .iter()
+    .any(|source| is_str(filter.get("source"), source));
     if kind == Kind::RandomCast || (kind != Kind::Discover && existing_entities) {
         filter.set("excludeSelf", JsValue::Bool(false));
     }

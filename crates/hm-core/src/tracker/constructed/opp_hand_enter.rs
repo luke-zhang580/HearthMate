@@ -41,6 +41,10 @@ impl Tracker {
                 rec.ivory_discovery = None;
                 rec.trust_fall = None;
                 rec.arcanomicon_leyline = None;
+                rec.reload_fully_reduced = false;
+                rec.card_copy_links.clear();
+                rec.copied_card_id = None;
+                rec.turn_end_discount_turn = None;
                 if let Some(actor) = rec.creator_pool_actor.as_mut() {
                     actor.discover_cost = None;
                     if actor
@@ -69,8 +73,11 @@ impl Tracker {
                 self.cs.opp_hand.insert(ev.entity_id, rec);
             } else {
                 // 曾离开过对手牌库的非生成实体是原卡组牌：弹回手（PLAY→HAND）等回手不是「生成」，
-                // 否则重打会误计 opp_not_in_deck_played
-                let original_deck_card = self.original_deck_entity(ev.entity_id, false);
+                // 否则重打会误计 opp_not_in_deck_played；但隐藏跨侧（如死亡之握偷回先前 `opp -> me` 牌）
+                // 或隐藏非牌库入场不得查询 `original_deck_entity` 泄漏 `Drawn` vs `Created`（R17.5-02）。
+                let original_deck_card = !(ev.card_id.is_empty()
+                    && (from_mine || ev.from != "DECK"))
+                    && self.original_deck_entity(ev.entity_id, false);
                 let origin = if ev.from == "CREATED" {
                     OppHandOrigin::Created
                 } else if ev.during_mulligan || ev.setup_phase {
@@ -126,9 +133,9 @@ impl Tracker {
                         && !ev.block_ctx.in_game_reset
                         && !ev.identity_changed
                         && (source.card_id == "EDR_882"
-                            || (created_in_hand
+                            || ((created_in_hand || ev.from == "DECK")
                                 && self
-                                    .shared_creator_filter(&source.card_id, ev.entity_id)
+                                    .shared_creator_rule(&source.card_id, ev.entity_id)
                                     .is_some()))
                 });
                 let dark_gift_proxy = dark_gift_creator
@@ -161,8 +168,9 @@ impl Tracker {
                                 .filter(|source| {
                                     Some(*source)
                                         == ev.block_ctx.creator_entity_id.map(|id| id.get())
-                                        && ev.block_ctx.hidden_hand_pool_source_card_id.as_deref()
+                                        && (ev.block_ctx.hidden_hand_pool_source_card_id.as_deref()
                                             == ev.creator_card_id
+                                            || ev.block_ctx.hidden_hand_pool_is_sub_option)
                                 });
                             (source, ev.block_ctx.creator_controller)
                         } else {
@@ -226,11 +234,20 @@ impl Tracker {
                         {
                             return None;
                         }
-                        let deck_candidates = (action.is_some()
-                            && displayed_source_card_id.as_deref()
-                                == Some(crate::card_id::NIGHTMARE_FUEL))
-                        .then(|| self.nightmare_fuel_deck_candidates(side))
-                        .flatten();
+                        let birth_creator = if action.is_some() {
+                            displayed_source_card_id.as_deref().or(ev.creator_card_id)
+                        } else if ev.creator_card_id.is_some()
+                            && ev.block_ctx.creator_controller > 0
+                            && !ev.synthesized_snapshot
+                            && !ev.identity_changed
+                            && !ev.block_ctx.in_game_reset
+                        {
+                            ev.creator_card_id
+                        } else {
+                            None
+                        };
+                        let deck_candidates =
+                            birth_creator.and_then(|id| self.birth_pool_snapshot(id, side));
                         let opponent_deck_spells_at_birth = (action.is_some()
                             && displayed_source_card_id
                                 .as_deref()
@@ -387,31 +404,33 @@ impl Tracker {
                 let creation_cost_delta = matches!(recovery, Some(HandRecovery::Godfrey { .. }))
                     .then_some(-1)
                     .or_else(|| {
-                        created_in_hand
-                            .then(|| {
-                                let creator = ev
-                                    .creator_card_id
-                                    .or_else(|| self.public_hand_creator(ev.entity_id));
-                                let (creator, pending_source) = match creator {
-                                    Some(creator) => (creator, None),
-                                    None => (
-                                        ev.block_ctx.draw_source_card_id.as_deref()?,
-                                        Some(ev.block_ctx.block_source_entity?),
-                                    ),
-                                };
-                                let discount = match crate::card_id::strip_set_prefix(creator) {
-                                    "JAIL_875" => self
-                                        .cs
-                                        .hero_atk
-                                        .get(&ev.controller)
-                                        .copied()
-                                        .filter(|attack| *attack > 0)?,
-                                    source => self.permanent_generation_discount(source)?,
-                                };
-                                pending_discount_source = pending_source;
-                                Some(-discount)
-                            })
-                            .flatten()
+                        if created_in_hand {
+                            let creator = ev
+                                .creator_card_id
+                                .or_else(|| self.public_hand_creator(ev.entity_id));
+                            let (creator, pending_source) = match creator {
+                                Some(creator) => (creator, None),
+                                None => (
+                                    ev.block_ctx.draw_source_card_id.as_deref()?,
+                                    Some(ev.block_ctx.block_source_entity?),
+                                ),
+                            };
+                            let discount = match crate::card_id::strip_set_prefix(creator) {
+                                "JAIL_875" => self
+                                    .cs
+                                    .hero_atk
+                                    .get(&ev.controller)
+                                    .copied()
+                                    .filter(|attack| *attack > 0)?,
+                                source => self.permanent_generation_discount(source)?,
+                            };
+                            pending_discount_source = pending_source;
+                            Some(-discount)
+                        } else if let Some(creator) = frozen_creator.as_deref() {
+                            Some(-self.permanent_generation_discount(creator)?)
+                        } else {
+                            None
+                        }
                     });
                 let attack_pool_pick = (created_in_hand && !ev.block_ctx.in_game_reset)
                     .then(|| {
@@ -440,8 +459,12 @@ impl Tracker {
                 let tutor_draw_cost_delta =
                     ev.block_ctx.tutor_draw_cost_delta.filter(|_| direct_draw);
                 if tutor_draw_cost_delta.is_some() {
-                    // A cost read in the deck predates the draw's price change.
+                    // 在牌库阶段读到的费用早于抽牌触发的价格变更。
                     self.cs.entity_cost.shift_remove(&ev.entity_id);
+                }
+                if direct_draw && self.cs.top_deck_zero_cost.opp > 0 {
+                    self.cs.top_deck_zero_cost.opp -= 1;
+                    self.cs.entity_cost.entry(ev.entity_id).or_insert(0);
                 }
                 self.cs.opp_hand.insert(
                     ev.entity_id,
@@ -470,7 +493,8 @@ impl Tracker {
                         forged_in_hand: false,
                         health_payment_override: None,
                         recovered_card_id: match recovery {
-                            Some(HandRecovery::Godfrey { mirrored_id }) => mirrored_id.clone(),
+                            // 对手高弗雷回收手牌绝不暴露精确卡面（仅保留 -1 费与燃烧池），对齐 Firestone `guessCardId: () => null`
+                            Some(HandRecovery::Godfrey { .. }) => None,
                             _ => None,
                         },
                         confirmed_choice: None,
@@ -491,7 +515,23 @@ impl Tracker {
                         shatter: (created_in_hand && !ev.block_ctx.in_game_reset)
                             .then(|| ev.block_ctx.shatter.clone())
                             .flatten(),
-                        turn: self.cs.game.turn,
+                        reload_fully_reduced: false,
+                        card_copy_links: Vec::new(),
+                        copied_card_id: None,
+                        dredged: false,
+                        turn_end_discount_turn: None,
+                        hand_reward_creator: ev.block_ctx.hand_reward_creator.as_ref().and_then(
+                            |(creator_eid, dbf, current_card_id)| {
+                                let orig = self.cards.get_by_dbf(*dbf)?.id.clone();
+                                (!orig.is_empty() && orig != *current_card_id)
+                                    .then_some((*creator_eid, orig))
+                            },
+                        ),
+                        turn: if origin == OppHandOrigin::Start {
+                            0
+                        } else {
+                            self.cs.game.turn
+                        },
                         origin,
                         opening_coin,
                         aya_coin,
@@ -500,12 +540,40 @@ impl Tracker {
                         creator_card_id: dark_gift_creator
                             .map(|source| source.card_id.clone())
                             .or(frozen_creator)
+                            .or_else(|| {
+                                ev.block_ctx
+                                    .hidden_hand_pool_is_sub_option
+                                    .then(|| ev.block_ctx.hidden_hand_pool_source_card_id.clone())
+                                    .flatten()
+                            })
+                            .or_else(|| {
+                                let (creator_eid, dbf, current_card_id) =
+                                    ev.block_ctx.hand_reward_creator.as_ref()?;
+                                if ev.block_ctx.creator_entity_id.map(|id| id.get())
+                                    == Some(*creator_eid)
+                                {
+                                    let orig = self.cards.get_by_dbf(*dbf)?.id.clone();
+                                    (!orig.is_empty() && orig != *current_card_id).then_some(orig)
+                                } else {
+                                    None
+                                }
+                            })
                             .or_else(|| ev.creator_card_id.map(str::to_owned)),
                     },
                 );
                 self.remember_played_attack_pool(ev.entity_id);
                 self.remember_played_hand_copy(ev.entity_id);
                 self.remember_played_creator_pool(ev.entity_id);
+                self.note_reload_repeat(
+                    ev.entity_id,
+                    ev.block_ctx
+                        .creator_entity_id
+                        .map(|id| id.get())
+                        .or(ev.block_ctx.block_source_entity),
+                );
+                self.note_rightmost_hand_copy_birth(ev);
+                self.note_card_copy_links_at_birth(ev);
+                self.note_hogdriver_draw_entry(ev);
             }
             self.adopt_hand_buffs(ev.entity_id);
         }

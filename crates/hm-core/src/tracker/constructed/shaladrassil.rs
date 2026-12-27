@@ -1,4 +1,4 @@
-//! Track the Dream cards from each physical Shaladrassil resolution.
+//! 追踪每次沙拉达希尔结算产生的梦境牌。
 
 use indexmap::IndexSet;
 
@@ -7,9 +7,31 @@ use hm_contract::types::{DynamicRelatedVM, MatchSide};
 use crate::card_id::{shaladrassil_dream_is_corrupted, SHALADRASSIL};
 use crate::tracker::{session::ShaladrassilDream, Tracker};
 
-use super::{is_play_move, ZoneEv};
+use super::ZoneEv;
 
 impl Tracker {
+    pub(super) fn note_shaladrassil_reveal(
+        &mut self,
+        entity: i64,
+        controller: i64,
+        card_id: &str,
+        creator_card_id: Option<&str>,
+    ) {
+        let Some(dream) = self.cs.history.shaladrassil_dreams.get_mut(&entity) else {
+            return;
+        };
+        let displayed = self.cs.displayed_hand_creators.get(&entity).copied();
+        if dream.played_face.is_none()
+            && dream.cast.controller == controller
+            && creator_card_id.is_none_or(|card| card == SHALADRASSIL)
+            && displayed.is_none_or(|creator| creator == dream.cast.source)
+            && (dream.creator_observed || displayed.is_some())
+            && shaladrassil_dream_is_corrupted(card_id).is_some()
+        {
+            dream.played_face = Some(card_id.to_owned());
+        }
+    }
+
     pub(super) fn note_shaladrassil_zone(&mut self, ev: &ZoneEv<'_>) {
         let entity = ev.entity_id;
         if ev.identity_changed
@@ -24,40 +46,46 @@ impl Tracker {
         }
         if ev.to == "HAND" && matches!(ev.from, "CREATED" | "SETASIDE") {
             if let Some((cast, creator_observed)) = ev.block_ctx.shaladrassil_cast {
-                self.cs
-                    .history
-                    .shaladrassil_dreams
-                    .entry(entity)
-                    .or_insert(ShaladrassilDream {
+                crate::tracker::session::bounded_entry(
+                    &mut self.cs.history.shaladrassil_dreams,
+                    entity,
+                    || ShaladrassilDream {
                         cast,
                         creator_observed,
                         played_face: None,
-                    });
+                    },
+                );
             }
         }
-        let Some(dream) = self.cs.history.shaladrassil_dreams.get_mut(&entity) else {
-            return;
-        };
-        if ev.from == "HAND"
-            && is_play_move(ev)
-            && dream.played_face.is_none()
-            && dream.cast.controller == ev.controller
-            && ev.creator_card_id.is_none_or(|card| card == SHALADRASSIL)
-            && ev
-                .block_ctx
-                .creator_entity_id
-                .is_none_or(|creator| creator.get() == dream.cast.source)
-            && self
-                .cs
-                .displayed_hand_creators
-                .get(&entity)
-                .is_none_or(|creator| *creator == dream.cast.source)
-            && (dream.creator_observed
-                || ev.block_ctx.creator_entity_id.is_some()
-                || self.cs.displayed_hand_creators.contains_key(&entity))
-            && shaladrassil_dream_is_corrupted(ev.card_id).is_some()
-        {
-            dream.played_face = Some(ev.card_id.to_owned());
+        if ev.from == "HAND" && ev.to != "HAND" {
+            let revealed = if let Some(dream) = self.cs.history.shaladrassil_dreams.get_mut(&entity)
+            {
+                let matches_dream = dream.played_face.is_none()
+                    && dream.cast.controller == ev.controller
+                    && ev.creator_card_id.is_none_or(|card| card == SHALADRASSIL)
+                    && ev
+                        .block_ctx
+                        .creator_entity_id
+                        .is_none_or(|creator| creator.get() == dream.cast.source)
+                    && self
+                        .cs
+                        .displayed_hand_creators
+                        .get(&entity)
+                        .is_none_or(|creator| *creator == dream.cast.source)
+                    && (dream.creator_observed
+                        || ev.block_ctx.creator_entity_id.is_some()
+                        || self.cs.displayed_hand_creators.contains_key(&entity))
+                    && shaladrassil_dream_is_corrupted(ev.card_id).is_some();
+                if matches_dream {
+                    dream.played_face = Some(ev.card_id.to_owned());
+                }
+                dream.played_face.is_some()
+            } else {
+                true
+            };
+            if !revealed {
+                self.retire_unplayed_shaladrassil_dream(entity);
+            }
         }
     }
 
@@ -119,6 +147,7 @@ impl Tracker {
                 && form
                     .is_none_or(|want| shaladrassil_dream_is_corrupted(&card.card_id) == Some(want))
         });
+        self.restamp_uniform_pool_odds(SHALADRASSIL, &mut pool);
         Some(pool)
     }
 }

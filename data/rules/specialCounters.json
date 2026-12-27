@@ -1,18 +1,48 @@
 {
   "schema": "hearthmate.rules.specialCounters/1",
-  "gameBuild": "258741",
+  "gameBuild": "260747",
   "generatedAt": "2026-10-18",
   "src": "HSJSON enUS 255026 + hsdata CardDefs 255026; existing Firestone/HDT counter models, 52-table unit/source coverage review; triggered-secret synergy: HSJSON 256589 DMF_109/MIS_914/TTN_088; delta reviewed against HSJSON 256589 and https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml; Q17 diedAll / bloodRunes: HDT@2698623dc0e91491671a614ae176f9db68831aa7 MinionsDiedThisTurnCounter / MinionsDiedThisGameCounter / BloodRunesPlayedCounter, HSJSON 256589 (2026-11-07); Q17 batch 2 voidSoul / archmage / ysondre / bigSpells / colossus: HDT@2698623dc0e91491671a614ae176f9db68831aa7 VoidSoulCounter / CapturedArchmageCounter / YsondreCounter / ExpensiveSpellsPlayedCounter / ColossusCounter, PROTOSS spells = hsdata CardDefs 256589 tag PROTOSS, HSJSON 256589 (2026-11-07); Q17 batch 3 deathwing / friendlyAttacks / beastsSummoned / golakka / kiljaeden / targetSpells: HDT@2698623dc0e91491671a614ae176f9db68831aa7 DeathwingDiscount / FriendlyAttacksThisGameCounter / BeastsSummonedThisGameCounter / DiveTheGolakkaDepthsBuffCounter / KiljaedenCounter / SpellsPlayedInCharactersCounter, HSJSON 256589; CATA_497e sums and CATA_568 costs checked against local Power.log (2026-11-07); Q17 batch 4 healed / automaton / jadeDisplay / recruitBuff: HDT@2698623dc0e91491671a614ae176f9db68831aa7 AmountHealedThisGameCounter / AstralAutomatonCounter / JadeDisplayCounter / SilverHandRecruitBuffCounter, HSJSON 256589; AMOUNT_HEALED_THIS_GAME sits only on player entities in local Power.log (367 changes, 2026-11-07); Q17 batch 5a protoss / ashalon / leyline / asteroid: HDT@2698623dc0e91491671a614ae176f9db68831aa7 ProtossMinionCostReductionCounter / AshalonRidgeGuardianCounter / LeylineCostReductionCounter / LeylineEffectIncreaseCounter / LeylineExtraTriggerCounter / AsteroidExtraDamageCounter, PROTOSS minions = hsdata CardDefs 256589 tag PROTOSS, HSJSON 256589; MEND_501t2e checked against the real-arena-underground golden log (2026-11-07); card-support-20261106 R12 L2a heroPower / died auto-display tables: Firestone 19.3.2 counters/impl hero-power-used.ts (EDR_477 / AT_120) + friendly-minions-dead-this-game.ts (EDR_430 / EDR_941 / AV_265), HSJSON 256589 (2026-11-07); R12 comboThisTurn / enemyHeroHitsThisTurn: Firestone 19.3.2 counters/impl aqir-goliath.ts / hero-damage-instances-this-turn.ts (cards=[BE_721] / [TIME_047]), HSJSON 256589 (2026-11-07); TD-E-109 (2026-11-07): DEATHRATTLE_SUMMONS_COUNTER_CARDS BE_017 / MINION_MANA_COUNTER_CARDS BE_784 / OLD_GOD_IDS BE_009 BE_013 BE_017 BE_784 (F1-01, HSJSON 256589 card text), formerly hardcoded in hm-core tracker/counters.rs + tracker/views.rs; R12 L2b discarded / felSpells / renferal: Firestone 19.3.2 counters/impl cards-discarded.ts (cards CATA_493 / ICC_841, CORE_ICC_841 via strip_set_prefix) / fel-spells-played.ts / renferal-the-malignant.ts, HSJSON 256589 (2026-11-07); Q17 batch 5b animalCompanion (round 12 family 12; value = player tag 4629 EXTRA_ANIMAL_COMPANION per HDT ExtraAnimalCompanionCounter, review G2-L5c-2 2026-11-07; TALYA_IDS only gates the opponent-side auto display): HDT@2698623dc0e91491671a614ae176f9db68831aa7 ExtraAnimalCompanionCounter / AnimalCompanionCounter.RelatedCards (11 cards) + Tame Pet / Migrating Elekk / Talya, Firestone 19.3.2 animal-companion-buffs.ts (CATAFX_TamePet_Reveal_Super / _Fadeout_Super sources MEND_300 / MEND_303 / MEND_307), HSJSON 256589 (2026-11-07); round 12 family 11 LOOKOUT_IDS EDR_950 (Sharp-Eyed Lookout, deck-top related card; formerly hardcoded in hm-core tracker/pools.rs, review G2-L5c-4), HSJSON 256589 (2026-11-07); Q17 twoMana TWO_MANA_COUNTER_CARDS JAIL_474 / JAIL_470: HDT@2698623dc0e91491671a614ae176f9db68831aa7 CardsPlayedFor2ManaCounter.RelatedCards (Jade Guardians / Lotus Troublemaker), HSJSON 256589 card text 'for 2 Mana' (2026-11-08); Treant identities: Firestone card data build 256589 isTreant, normalized set aliases",
-  "verified": "2026-12-02",
+  "verified": "2026-12-26",
   "tables": {
-    "SECRETS_TRIGGERED_COUNTER_CARDS": ["DMF_109", "MIS_914", "TTN_088"],
-    "DIED_ALL_COUNTER_CARDS": ["END_004", "BRM_009", "WW_373"],
-    "BLOOD_RUNES_COUNTER_CARDS": ["BE_287"],
-    "VOID_SOUL_IDS": ["JAIL_732"],
-    "VOID_SOUL_COUNTER_CARDS": ["JAIL_732", "JAIL_891", "JAIL_733", "JAIL_730"],
-    "CAPTURED_ARCHMAGE_IDS": ["JAIL_974"],
-    "YSONDRE_IDS": ["EDR_465"],
-    "BIG_SPELLS_COUNTER_CARDS": ["LOOT_535"],
+    "SECRETS_TRIGGERED_COUNTER_CARDS": [
+      "DMF_109",
+      "MIS_914",
+      "TTN_088"
+    ],
+    "DIED_ALL_COUNTER_CARDS": [
+      "END_004",
+      "BRM_009",
+      "WW_373",
+      "BRM_001",
+      "BRM_003",
+      "BRM_025",
+      "ETC_410",
+      "ICC_904",
+      "ONY_005tc2",
+      "VAC_464t24"
+    ],
+    "BLOOD_RUNES_COUNTER_CARDS": [
+      "BE_287"
+    ],
+    "VOID_SOUL_IDS": [
+      "JAIL_732"
+    ],
+    "VOID_SOUL_COUNTER_CARDS": [
+      "JAIL_732",
+      "JAIL_891",
+      "JAIL_733",
+      "JAIL_730"
+    ],
+    "CAPTURED_ARCHMAGE_IDS": [
+      "JAIL_974"
+    ],
+    "YSONDRE_IDS": [
+      "EDR_465"
+    ],
+    "BIG_SPELLS_COUNTER_CARDS": [
+      "LOOT_535"
+    ],
     "PROTOSS_SPELL_IDS": [
       "SC_750",
       "SC_753",
@@ -22,37 +52,126 @@
       "SC_760",
       "SC_761"
     ],
-    "COLOSSUS_COUNTER_CARDS": ["SC_758"],
-    "DEATHWING_DISCOUNT_ENCHANTMENTS": ["CATA_497e"],
-    "DEATHWING_COUNTER_CARDS": ["CATA_190h", "CATA_497"],
-    "FRIENDLY_ATTACKS_COUNTER_CARDS": ["CATA_568"],
-    "BEASTS_SUMMONED_COUNTER_CARDS": ["AT_041", "WON_003", "AV_291"],
-    "GOLAKKA_IDS": ["TLC_426"],
-    "KILJAEDEN_PORTAL_IDS": ["GDB_145e"],
-    "KILJAEDEN_IDS": ["GDB_145"],
-    "TARGET_SPELLS_COUNTER_CARDS": ["VAC_558"],
-    "AMOUNT_HEALED_COUNTER_CARDS": ["DAL_799"],
-    "ASTRAL_AUTOMATON_ENCHANTMENTS": ["TTN_401e"],
-    "ASTRAL_AUTOMATON_COUNTER_CARDS": ["TTN_401"],
-    "JADE_DISPLAY_ENCHANTMENTS": ["TOY_803e"],
-    "JADE_DISPLAY_COUNTER_CARDS": ["TOY_803"],
-    "RECRUIT_ATTACK_ENCHANTMENTS": ["MEND_803e", "MEND_800e"],
-    "RECRUIT_HEALTH_ENCHANTMENTS": ["MEND_803e", "MEND_801e"],
-    "RECRUIT_BUFF_COUNTER_CARDS": ["MEND_800", "MEND_801", "MEND_803"],
-    "PROTOSS_DISCOUNT_ENCHANTMENTS": ["SC_755e"],
-    "PROTOSS_DOUBLE_DISCOUNT_CREATORS": ["SC_754"],
-    "PROTOSS_COUNTER_CARDS": ["SC_752", "SC_753", "SC_754", "SC_756", "SC_758", "SC_762", "SC_763", "SC_764", "SC_765", "SC_783"],
-    "ASHALON_ENCHANTMENTS": ["TLC_229t14e"],
-    "LEYLINE_COST_ENCHANTMENTS": ["MEND_501t2e"],
-    "LEYLINE_COUNTER_CARDS": ["MEND_500", "MEND_501", "MEND_502", "MEND_503", "MEND_504", "MEND_505", "MEND_506"],
-    "COMBO_THIS_TURN_COUNTER_CARDS": ["BE_721"],
-    "ENEMY_HERO_HITS_COUNTER_CARDS": ["TIME_047"],
-    "DISCARDED_COUNTER_CARDS": ["CATA_493", "ICC_841"],
-    "FEL_SPELLS_COUNTER_CARDS": ["CATA_529"],
-    "RENFERAL_IDS": ["EDR_526"],
-    "TALYA_IDS": ["MEND_304"],
-    "LOOKOUT_IDS": ["EDR_950"],
-    "ANIMAL_COMPANION_UPGRADE_IDS": ["MEND_300", "MEND_303", "MEND_307"],
+    "COLOSSUS_COUNTER_CARDS": [
+      "SC_758",
+      "SC_762"
+    ],
+    "DEATHWING_DISCOUNT_ENCHANTMENTS": [
+      "CATA_497e"
+    ],
+    "DEATHWING_COUNTER_CARDS": [
+      "CATA_190h",
+      "CATA_497"
+    ],
+    "FRIENDLY_ATTACKS_COUNTER_CARDS": [
+      "CATA_568"
+    ],
+    "BEASTS_SUMMONED_COUNTER_CARDS": [
+      "AT_041",
+      "WON_003",
+      "AV_291"
+    ],
+    "GOLAKKA_IDS": [
+      "TLC_426"
+    ],
+    "KILJAEDEN_PORTAL_IDS": [
+      "GDB_145e"
+    ],
+    "KILJAEDEN_IDS": [
+      "GDB_145"
+    ],
+    "TARGET_SPELLS_COUNTER_CARDS": [
+      "VAC_558"
+    ],
+    "AMOUNT_HEALED_COUNTER_CARDS": [
+      "DAL_799"
+    ],
+    "ASTRAL_AUTOMATON_ENCHANTMENTS": [
+      "TTN_401e"
+    ],
+    "ASTRAL_AUTOMATON_COUNTER_CARDS": [
+      "TTN_401"
+    ],
+    "JADE_DISPLAY_ENCHANTMENTS": [
+      "TOY_803e"
+    ],
+    "JADE_DISPLAY_COUNTER_CARDS": [
+      "TOY_803"
+    ],
+    "RECRUIT_ATTACK_ENCHANTMENTS": [
+      "MEND_803e",
+      "MEND_800e"
+    ],
+    "RECRUIT_HEALTH_ENCHANTMENTS": [
+      "MEND_803e",
+      "MEND_801e"
+    ],
+    "RECRUIT_BUFF_COUNTER_CARDS": [
+      "MEND_800",
+      "MEND_801",
+      "MEND_803"
+    ],
+    "PROTOSS_DISCOUNT_ENCHANTMENTS": [
+      "SC_755e"
+    ],
+    "PROTOSS_DOUBLE_DISCOUNT_CREATORS": [
+      "SC_754"
+    ],
+    "PROTOSS_COUNTER_CARDS": [
+      "SC_752",
+      "SC_753",
+      "SC_754",
+      "SC_756",
+      "SC_758",
+      "SC_762",
+      "SC_763",
+      "SC_764",
+      "SC_765",
+      "SC_783",
+      "SC_751"
+    ],
+    "ASHALON_ENCHANTMENTS": [
+      "TLC_229t14e"
+    ],
+    "LEYLINE_COST_ENCHANTMENTS": [
+      "MEND_501t2e"
+    ],
+    "LEYLINE_COUNTER_CARDS": [
+      "MEND_500",
+      "MEND_501",
+      "MEND_502",
+      "MEND_503",
+      "MEND_504",
+      "MEND_505",
+      "MEND_506"
+    ],
+    "COMBO_THIS_TURN_COUNTER_CARDS": [
+      "BE_721"
+    ],
+    "ENEMY_HERO_HITS_COUNTER_CARDS": [
+      "TIME_047"
+    ],
+    "DISCARDED_COUNTER_CARDS": [
+      "CATA_493",
+      "ICC_841"
+    ],
+    "FEL_SPELLS_COUNTER_CARDS": [
+      "CATA_529"
+    ],
+    "RENFERAL_IDS": [
+      "EDR_526"
+    ],
+    "TALYA_IDS": [
+      "MEND_304"
+    ],
+    "LOOKOUT_IDS": [
+      "EDR_950"
+    ],
+    "ANIMAL_COMPANION_UPGRADE_IDS": [
+      "MEND_300",
+      "MEND_303",
+      "MEND_307"
+    ],
     "ANIMAL_COMPANION_COUNTER_CARDS": [
       "NEW1_031",
       "LOOT_217",
@@ -66,7 +185,10 @@
       "MEND_304",
       "MEND_307"
     ],
-    "TWO_MANA_COUNTER_CARDS": ["JAIL_474", "JAIL_470"],
+    "TWO_MANA_COUNTER_CARDS": [
+      "JAIL_474",
+      "JAIL_470"
+    ],
     "ABYSSAL_COUNTER_CARDS": [
       "TSC_924",
       "TSC_955",
@@ -95,7 +217,9 @@
       "ETC_073"
     ],
     "CORPSE_COUNTER_CARDS": [
-      "END_005"
+      "END_005",
+      "RLK_744",
+      "ETC_210"
     ],
     "CTHUN_ABILITY_COUNTER_CARDS": [
       "BE_012",
@@ -149,7 +273,8 @@
     ],
     "DAMAGE_ON_TURN_COUNTER_CARDS": [
       "TTN_462",
-      "VAC_945"
+      "VAC_945",
+      "VAC_418"
     ],
     "DISCOVER_COUNTER_CARDS": [
       "GDB_237"
@@ -455,7 +580,8 @@
     ],
     "SHUFFLED_COUNTER_CARDS": [
       "TLC_517",
-      "TLC_520"
+      "TLC_520",
+      "TLC_513"
     ],
     "SPELLS_PLAYED_COUNTER_CARDS": [
       "DMF_004",
@@ -468,6 +594,7 @@
       "TRL_408",
       "VAC_464t11",
       "YOG_411",
+      "GILA_907",
       "YOG_518",
       "YOG_521",
       "YOG_528"
@@ -542,10 +669,6 @@
       "FP1_019t",
       "GIL_663t",
       "JAM_028",
-      "LETLT_030_01",
-      "LETL_828H2",
-      "LETL_858H3",
-      "LT25_098_T1_01m",
       "MEND_046t",
       "MIS_301t",
       "REV_336t2",
@@ -578,11 +701,242 @@
       "BAR_076",
       "BAR_077"
     ],
-    "HERO_POWER_COUNTER_CARDS": ["EDR_477", "AT_120"],
-    "DIED_COUNTER_CARDS": ["EDR_941", "EDR_430", "AV_265"],
-    "DEATHRATTLE_SUMMONS_COUNTER_CARDS": ["BE_017"],
-    "MINION_MANA_COUNTER_CARDS": ["BE_784"],
-    "OLD_GOD_IDS": ["BE_009", "BE_013", "BE_017", "BE_784"]
+    "HERO_POWER_COUNTER_CARDS": [
+      "EDR_477",
+      "AT_120"
+    ],
+    "DIED_COUNTER_CARDS": [
+      "EDR_941",
+      "EDR_430",
+      "AV_265",
+      "BE_565",
+      "BT_427"
+    ],
+    "DEATHRATTLE_SUMMONS_COUNTER_CARDS": [
+      "BE_017"
+    ],
+    "MINION_MANA_COUNTER_CARDS": [
+      "BE_784"
+    ],
+    "OLD_GOD_IDS": [
+      "BE_009",
+      "BE_013",
+      "BE_017",
+      "BE_784"
+    ],
+    "DARK_GIFTS_COUNTER_CARDS": [
+      "EDR_487"
+    ],
+    "DARK_GIFT_TOKEN_IDS": [
+      "EDR_100t",
+      "EDR_100t1",
+      "EDR_100t2",
+      "EDR_100t3",
+      "EDR_100t5",
+      "EDR_100t6",
+      "EDR_100t7",
+      "EDR_100t8",
+      "EDR_100t9",
+      "EDR_100t13"
+    ],
+    "DARK_GIFT_ENCHANTMENT_IDS": [
+      "EDR_100te",
+      "EDR_100t1e",
+      "EDR_100t2e",
+      "EDR_100t3e",
+      "EDR_100t5e",
+      "EDR_100t6e",
+      "EDR_100t7e",
+      "EDR_100t8e",
+      "EDR_100t9e",
+      "EDR_100t13e"
+    ],
+    "WINDRUNNER_SISTERS_IDS": [
+      "TIME_609",
+      "TIME_609t1",
+      "TIME_609t2"
+    ],
+    "BASHANA_IDS": [
+      "MEND_046"
+    ],
+    "BASHANA_TREANT_IDS": [
+      "MEND_046t"
+    ],
+    "STARSHIPS_LAUNCHED_COUNTER_CARDS": [
+      "SC_400",
+      "SC_414"
+    ],
+    "COLOSSUS_OF_THE_COLD_IDS": [
+      "BE_254"
+    ],
+    "CTHUN_COST_COUNTER_CARDS": [
+      "BE_013",
+      "BE_771"
+    ],
+    "TENTACLE_LASH_IDS": [
+      "BE_771"
+    ],
+    "SPELLWEAVERS_BRILLIANCE_IDS": [
+      "CATA_452"
+    ],
+    "DAMAGE_TAKEN_THIS_TURN_COUNTER_CARDS": [
+      "BOT_226",
+      "GDB_125",
+      "VAC_942"
+    ],
+    "TABLE_FLIP_IDS": [
+      "TOY_883"
+    ],
+    "QUEENSGUARD_COUNTER_CARDS": [
+      "TSC_213",
+      "TSC_828",
+      "DAL_603",
+      "JAIL_735"
+    ],
+    "HERO_POWER_DAMAGE_COUNTER_CARDS": [
+      "BAR_547",
+      "TRL_316"
+    ],
+    "TOTEMS_SUMMONED_COUNTER_CARDS": [
+      "OG_028",
+      "REV_838"
+    ],
+    "OUTCAST_COUNTER_CARDS": [
+      "RLK_213"
+    ],
+    "CHAINED_GUARDIAN_IDS": [
+      "TTN_459"
+    ],
+    "PLAGUE_TOKEN_IDS": [
+      "TTN_450t",
+      "TTN_450t2",
+      "TTN_450t3"
+    ],
+    "WEAPONS_EQUIPPED_COUNTER_CARDS": [
+      "JAM_016"
+    ],
+    "FROST_SPELLS_COUNTER_CARDS": [
+      "AV_257"
+    ],
+    "FLESH_GIANT_IDS": [
+      "SCH_140"
+    ],
+    "GARDENS_GRACE_IDS": [
+      "TSC_061"
+    ],
+    "SHIRVALLAH_IDS": [
+      "TRL_300"
+    ],
+    "LIGHTRAY_IDS": [
+      "TID_077"
+    ],
+    "THIRSTY_DRIFTER_IDS": [
+      "WW_387"
+    ],
+    "OVERLOAD_CARDS_PLAYED_COUNTER_CARDS": [
+      "SW_035"
+    ],
+    "OVERDRAFT_IDS": [
+      "SW_114"
+    ],
+    "SPELLS_ON_FRIENDLY_COUNTER_CARDS": [
+      "SCH_139"
+    ],
+    "NON_CLASS_ADDED_COUNTER_CARDS": [
+      "UNG_061",
+      "AV_298"
+    ],
+    "DAMAGE_TO_OPP_THIS_TURN_COUNTER_CARDS": [
+      "YOD_032"
+    ],
+    "BOLNER_IDS": [
+      "SW_115"
+    ],
+    "BONELORD_FROSTWHISPER_IDS": [
+      "RLK_591"
+    ],
+    "HODIR_IDS": [
+      "TTN_752"
+    ],
+    "HODIR_ENCHANTMENT_IDS": [
+      "TTN_752e"
+    ],
+    "FREEBIRD_IDS": [
+      "ETC_336"
+    ],
+    "KAELTHAS_IDS": [
+      "BT_255"
+    ],
+    "CRASH_OF_THUNDER_IDS": [
+      "TTN_831"
+    ],
+    "CTHUN_BODY_IDS": [
+      "OG_280"
+    ],
+    "JADE_GOLEM_TOKEN_IDS": [
+      "CFM_712_t01"
+    ],
+    "RECRUIT_TOKEN_IDS": [
+      "CS2_101t"
+    ],
+    "ASTEROID_TOKEN_IDS": [
+      "GDB_430"
+    ],
+    "ANIMAL_COMPANION_BASE_TOKENS": [
+      "NEW1_034",
+      "NEW1_032",
+      "NEW1_033"
+    ],
+    "ANACHRONOS_IDS": [
+      "RLK_919"
+    ],
+    "ANACHRONOS_ENCHANTMENT_IDS": [
+      "RLK_919e"
+    ],
+    "RUNI_GUARDIAN_IDS": [
+      "TIME_EVENT_998"
+    ],
+    "RUNI_GUARDIAN_ENCHANTMENT_IDS": [
+      "TIME_EVENT_998e1"
+    ],
+    "ELIZA_GOREBLADE_IDS": [
+      "VAC_426"
+    ],
+    "ELIZA_GOREBLADE_ENCHANTMENT_IDS": [
+      "VAC_426e"
+    ],
+    "AZALINA_SOULSEVER_IDS": [
+      "JAIL_430"
+    ],
+    "BONELORD_ENCHANTMENT_IDS": [
+      "RLK_591e",
+      "RLK_591e1"
+    ],
+    "PROTOSS_TEMP_DISCOUNT_ENCHANTMENTS": [
+      "SC_751e"
+    ],
+    "MENAGERIE_COUNTER_CARDS": [
+      "TLC_229",
+      "TLC_464",
+      "ETC_408",
+      "ETC_409"
+    ],
+    "HOLY_COUNTER_CARDS": [
+      "MIS_918",
+      "MIS_918t"
+    ],
+    "ANIMAL_COMPANION_SUMMON_CARDS": [
+      "NEW1_031",
+      "OG_211",
+      "MEND_301",
+      "MEND_304",
+      "EDR_853"
+    ],
+    "DISCOVER_OPP_RELEVANT_CARDS": [
+      "DS1_184",
+      "VAC_408",
+      "GDB_846"
+    ]
   },
   "playerCounterTags": {
     "CORPSES": "corpses",
@@ -611,6 +965,167 @@
     "AMOUNT_HEALED_THIS_GAME": "healed",
     "LEYLINE_EXTRA_TRIGGER": "leylineTrigger",
     "ASTEROID_EXTRA_DAMAGE": "asteroid",
-    "EXTRA_ANIMAL_COMPANION": "animalCompanion"
+    "EXTRA_ANIMAL_COMPANION": "animalCompanion",
+    "SILVER_HAND_RECRUIT_ATK_BUFF": "recruitAtkBuff",
+    "SILVER_HAND_RECRUIT_HP_BUFF": "recruitHpBuff"
+  },
+  "icons": {
+    "fatigue": "EX1_567",
+    "died": "EDR_941",
+    "drawn": "CS2_023",
+    "played": "EX1_613",
+    "atk": "CS2_105",
+    "schools": "AV_200",
+    "corpses": "RLK_061",
+    "corpsesSpent": "RLK_035",
+    "excavate": "WW_001",
+    "dragons": "ONY_005",
+    "maxResources": "CS2_013",
+    "overload": "EX1_238",
+    "spells": "KAR_711",
+    "elementals": "UNG_809",
+    "heroPower": "EDR_477",
+    "menagerie": "KAR_065",
+    "classPlayed": "TID_077",
+    "cthun": "OG_280",
+    "jade": "CFM_712_t01",
+    "galakrond": "DRG_650",
+    "cthunShattered": "DMF_254",
+    "pogo": "BOT_283",
+    "watchPost": "BAR_074",
+    "libram": "BT_020",
+    "relic": "REV_942",
+    "abyssalCurse": "TSC_955t",
+    "imbue": "EDR_852",
+    "starship": "GDB_100",
+    "secrets": "EX1_612",
+    "holy": "BAR_873",
+    "starshipPieces": "SC_403",
+    "spellsPlayed": "OG_134",
+    "combo": "ETC_073",
+    "otherClass": "VAC_700",
+    "shuffled": "TLC_517",
+    "discovers": "GDB_237",
+    "heroAttacks": "JAIL_200",
+    "elementalStreak": "VAC_442",
+    "locationsUsed": "VAC_439",
+    "damageOnTurn": "VAC_945",
+    "dragonsSummoned": "WW_825",
+    "piratesSummoned": "TSC_934",
+    "treants": "TTN_954",
+    "treantsDead": "END_009",
+    "earthenGolem": "TTN_900",
+    "volatileSkeleton": "REV_845",
+    "elwynnBoar": "SW_075",
+    "chaoticTendril": "YOG_514",
+    "ceaseless": "GDB_142",
+    "dragonsInHand": "TOY_714",
+    "notInDeck": "DRG_109",
+    "overloadGame": "END_030",
+    "spellMana": "TSC_829",
+    "libramReduction": "BT_020",
+    "herald": "CATA_190h",
+    "kindred": "TLC_102",
+    "rafaam": "TIME_005",
+    "cthunAbilities": "BE_013",
+    "deathrattleSummons": "BE_017",
+    "minionMana": "BE_784",
+    "secretsTriggered": "DMF_109",
+    "diedAll": "WW_373",
+    "bloodRunes": "BE_287",
+    "voidSoul": "JAIL_732",
+    "archmage": "JAIL_974",
+    "ysondre": "EDR_465",
+    "bigSpells": "LOOT_535",
+    "colossus": "SC_758",
+    "deathwing": "CATA_190h",
+    "friendlyAttacks": "CATA_568",
+    "beastsSummoned": "AT_041",
+    "golakka": "TLC_426",
+    "kiljaeden": "GDB_145",
+    "targetSpells": "VAC_558",
+    "healed": "DAL_799",
+    "automaton": "TTN_401",
+    "jadeDisplay": "TOY_803",
+    "recruitBuff": "CS2_101t",
+    "protoss": "SC_754",
+    "ashalon": "TLC_229",
+    "leyline": "MEND_500",
+    "asteroid": "GDB_430",
+    "comboThisTurn": "BE_721",
+    "enemyHeroHitsThisTurn": "TIME_047",
+    "discarded": "CATA_493",
+    "felSpells": "CATA_529",
+    "renferal": "EDR_526",
+    "animalCompanion": "MEND_304",
+    "twoMana": "JAIL_474",
+    "darkGifts": "EDR_487",
+    "windrunnerSisters": "TIME_609",
+    "animalCompanionAura": "MEND_300",
+    "bashana": "MEND_046",
+    "starshipsLaunched": "SC_400",
+    "colossusOfTheCold": "BE_254",
+    "cthunCost": "BE_013",
+    "spellweaversBrilliance": "CATA_452",
+    "damageTakenThisTurn": "BOT_226",
+    "tableFlip": "TOY_883",
+    "queensguard": "TSC_213",
+    "heroPowerDamage": "BAR_547",
+    "totemsSummoned": "OG_028",
+    "outcast": "RLK_213",
+    "chainedGuardian": "TTN_459",
+    "weaponsEquipped": "JAM_016",
+    "frostSpells": "AV_257",
+    "fleshGiant": "SCH_140",
+    "gardensGrace": "TSC_061",
+    "shirvallah": "TRL_300",
+    "lightray": "TID_077",
+    "thirstyDrifter": "WW_387",
+    "overloadCardsPlayed": "SW_035",
+    "overdraft": "SW_114",
+    "spellsOnFriendly": "SCH_139",
+    "nonClassCardsAddedToHand": "UNG_061",
+    "damageToOpponentThisTurn": "YOD_032",
+    "bolner": "SW_115",
+    "bonelordFrostwhisper": "RLK_591",
+    "hodir": "TTN_752",
+    "freebird": "ETC_336",
+    "kaelthasSpellCycle": "BT_255",
+    "crashOfThunder": "TTN_831"
+  },
+  "classIcons": {
+    "galakrond": {
+      "PRIEST": "DRG_660",
+      "ROGUE": "DRG_610",
+      "SHAMAN": "DRG_620",
+      "WARLOCK": "DRG_600",
+      "WARRIOR": "DRG_650"
+    },
+    "herald": {
+      "DEATHKNIGHT": "CATA_155",
+      "DEMONHUNTER": "CATA_151",
+      "ROGUE": "CATA_154",
+      "SHAMAN": "CATA_153",
+      "WARLOCK": "CATA_726",
+      "WARRIOR": "CATA_150"
+    },
+    "imbue": {
+      "PALADIN": "EDR_445p",
+      "HUNTER": "EDR_850p",
+      "SHAMAN": "EDR_448p",
+      "DRUID": "EDR_847p",
+      "PRIEST": "EDR_449p",
+      "MAGE": "EDR_851p",
+      "ROGUE": "END_000p",
+      "DEATHKNIGHT": "END_003p"
+    },
+    "heraldSoldier": {
+      "DEATHKNIGHT": "CATA_780t",
+      "DEMONHUNTER": "CATA_525t",
+      "ROGUE": "CATA_158t",
+      "SHAMAN": "CATA_565t",
+      "WARLOCK": "CATA_725t",
+      "WARRIOR": "CATA_580t"
+    }
   }
 }

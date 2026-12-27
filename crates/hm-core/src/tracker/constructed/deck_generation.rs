@@ -262,8 +262,7 @@ impl Tracker {
         if ev.setup_phase && source_id != PRINCE_MALCHEZAAR {
             return;
         }
-        // Cultivator moves the selected choice. Faelin's new minions can first
-        // be defined outside the deck before their zone moves are logged.
+        // 栽培师直接移动被选中的牌；费林生成的新随从可能先在牌库外完成定义，随后才记录移入牌库。
         let valid_entry = match source_id {
             KALDOREI_CULTIVATOR => ev.from == "SETASIDE",
             AMBASSADOR_FAELIN => {
@@ -310,7 +309,7 @@ impl Tracker {
                 None,
             )
         } else {
-            // Some effects also use this PLAY witness for deck-top placement.
+            // 部分效果同样借用该 `PLAY` 见证记录来确认置于牌库顶。
             if !crate::card_id::is_deck_generation_source(source_id)
                 && source_id != crate::card_id::KALDOREI_CULTIVATOR
             {
@@ -340,7 +339,7 @@ impl Tracker {
             player_effect_play: None,
             dark_gift_proxy: None,
             creator_proxy: None,
-            deck_candidates: None,
+            deck_candidates: self.birth_pool_snapshot(source_id, side),
             opponent_deck_spells_at_birth: None,
             confirmed_by_creator: false,
             action: Some(action),
@@ -385,7 +384,7 @@ impl Tracker {
             .opp_deck_generation_births
             .insert(ev.entity_id, birth);
         if let Some(creator) = creator {
-            self.note_deck_generation_creator(ev.entity_id, ev.controller, creator);
+            self.note_deck_generation_creator(ev.entity_id, ev.controller, true, creator);
         }
     }
 
@@ -393,9 +392,11 @@ impl Tracker {
         &mut self,
         entity: i64,
         controller: i64,
+        in_deck: bool,
         source: i64,
     ) {
-        if controller > 0 {
+        // R17.14-01：仅当实体位于牌库（`zone == "DECK"`）时校验牌顶创建者，绝不对 HAND/SETASIDE/SECRET 触发。
+        if in_deck && controller > 0 {
             self.deck_ends_mut(controller)
                 .check_top_creator(entity, source);
         }

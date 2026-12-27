@@ -4,8 +4,8 @@
 //!
 //! # 仍留在渲染层的
 //!
-//! - 「+N」展开 / 收起（`countersExpanded`，窗口里的会话记忆，换局复位）：宿主只给 `visible`（默认收起态露不露），
-//!   用户展开后渲染层全显；溢出数 = 该侧 `visible == false` 的枚数；锁定穿透时宿主已全给 `true`；
+//! - 「+N」展开 / 收起（`countersExpanded`，窗口里的会话记忆，换局复位）：宿主只给 `visible`（默认收起态最多 6 枚名额），
+//!   用户展开后渲染层全显；溢出数 = 该侧未直接露出的枚数；锁定态同样沿用 6 枚上限防止常驻计数撑满面板；
 //! - 哪个窗口画哪一侧、DOM 更新与高度重测由渲染层负责。
 //!
 //! # 登记顺序与默认显示上限
@@ -21,7 +21,7 @@ use hm_contract::types::{AppState, CountersVM, SpellSchoolCountVM};
 
 use super::{
     counter_side_available, counter_tone, default_counter_modes, reads_history,
-    sanitize_counter_modes, should_show_counter, HistoryKind,
+    sanitize_counter_modes, should_show_counter, ExtraCounterVal, ExtraCounters, HistoryKind,
 };
 
 pub use hm_contract::badges::{CounterBadgeTone, CounterBadgeVM};
@@ -88,7 +88,7 @@ const NAGA_GIANT_BASE_COST: i64 = 20;
 pub struct BadgeSettings {
     /// 悬浮层模块「机制计数器」（关着时两侧都不出徽章）
     pub show_counters: bool,
-    /// 锁定穿透：徽章点不到「+N」，全部露出
+    /// 锁定穿透状态（面板直接可交互，默认仍保留前 6 枚上限以防常驻计数铺满屏幕）
     pub click_through_locked: bool,
     /// 各计数器双方 Auto / Always / Never
     pub counter_modes: CounterModes,
@@ -159,6 +159,11 @@ pub struct BadgeInput<'a> {
     /// 只在该侧三态为 `auto` 时不出。`AppState` 不携带，由帧装配从 tracker 取（[`Self::with_unreachable`]）；
     /// 空表 = 不门控。
     pub unreachable: &'a [UnreachableCounter],
+    /// 该侧是否存在可预览的星舰池（含已毁未发射发射台组件、场上组件或已发射星舰）。
+    pub my_starship_pool: bool,
+    pub opp_starship_pool: bool,
+    /// 新增专用计数器快照与代表卡插画映射。
+    pub extra: Option<&'a ExtraCounters>,
 }
 
 impl<'a> BadgeInput<'a> {
@@ -183,6 +188,9 @@ impl<'a> BadgeInput<'a> {
             turn: state.game.turn,
             unknown: &[],
             unreachable: &[],
+            my_starship_pool: false,
+            opp_starship_pool: false,
+            extra: None,
         }
     }
 
@@ -212,6 +220,21 @@ impl<'a> BadgeInput<'a> {
     #[must_use]
     pub fn with_unreachable(mut self, unreachable: &'a [UnreachableCounter]) -> Self {
         self.unreachable = unreachable;
+        self
+    }
+
+    /// 叠上两侧是否存在可预览的星舰池（含发射台待发组件）。
+    #[must_use]
+    pub fn with_starship_pool(mut self, mine: bool, opp: bool) -> Self {
+        self.my_starship_pool = mine;
+        self.opp_starship_pool = opp;
+        self
+    }
+
+    /// 叠上扩展专用计数器与代表卡插画映射。
+    #[must_use]
+    pub fn with_extra_counters(mut self, extra: &'a ExtraCounters) -> Self {
+        self.extra = Some(extra);
         self
     }
 }
@@ -258,6 +281,8 @@ fn side_badges(
             input.my_deck_left.unwrap_or(DECK_LEFT_UNKNOWN),
             input.opp_deck_left,
         ),
+        starship_pool: pick.pick(input.my_starship_pool, input.opp_starship_pool),
+        extra: input.extra,
     };
     let results_lost = pick.pick(input.my_spell_results_lost, input.opp_spell_results_lost);
     let mut shown = 0usize;
@@ -293,9 +318,9 @@ fn side_badges(
         if !should_show_counter(vis, spec.auto) {
             continue;
         }
-        let visible = input.settings.click_through_locked || shown < COUNTER_MAX_SHOWN;
+        let visible = shown < COUNTER_MAX_SHOWN;
         shown += 1;
-        out.push(badge(id, side, spec, visible));
+        out.push(badge(id, side, spec, visible, input.extra));
     }
 }
 
@@ -316,6 +341,16 @@ fn reads_spell_results(id: SpecialCounterId) -> bool {
             | C::Colossus
             | C::TargetSpells
             | C::FelSpells
+            | C::Bashana
+            | C::ColossusOfTheCold
+            | C::SpellweaversBrilliance
+            | C::Queensguard
+            | C::FrostSpells
+            | C::GardensGrace
+            | C::Shirvallah
+            | C::SpellsOnFriendly
+            | C::KaelthasSpellCycle
+            | C::CrashOfThunder
     )
 }
 
@@ -332,6 +367,7 @@ struct Spec {
     text: UiText,
     auto: bool,
     danger: bool,
+    zero: Option<bool>,
 }
 
 /// 本侧上下文。
@@ -343,6 +379,15 @@ struct Ctx<'a> {
     is_dk: bool,
     /// 本侧牌库剩余（我方 `deck.totalRemaining ?? 99`、对手 `opp.deckCount`）
     deck_left: i64,
+    starship_pool: bool,
+    extra: Option<&'a ExtraCounters>,
+}
+
+impl<'a> Ctx<'a> {
+    fn extra_val(&self, id: SpecialCounterId, s: Pick) -> Option<&'a ExtraCounterVal> {
+        let sides = self.extra?.slots.get(&id)?;
+        Some(s.pick(&sides.mine, &sides.opp))
+    }
 }
 
 /// 按侧读取数值或布尔字段，缺省分别按 0 或 false。
@@ -404,12 +449,18 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             let n = s.n(c.my_board_atk, c.opp_board_atk);
             shown(int(n), x.in_game && !x.bg && n > 0)
         }
-        // :909 只在本侧有相关卡时自动显示（施放过几种学派不单独拉起；口径见 `synergy_counter`，文案另拼）
+        // :909 本侧有相关卡，或对手为法师/萨满/死亡骑士且已施放 ≥2 种学派时自动显示
         C::Schools => {
             let list = s.pick(&c.my_spell_schools, &c.opp_spell_schools);
+            let opp_class_auto = s.opp
+                && matches!(x.klass, Some("MAGE" | "SHAMAN" | "DEATHKNIGHT"))
+                && list.len() >= 2;
             shown(
                 schools_text(list),
-                synergy_only_auto(x.bg, s.on(c.my_schools_synergy, c.opp_schools_synergy)),
+                synergy_only_auto(
+                    x.bg,
+                    s.on(c.my_schools_synergy, c.opp_schools_synergy) || opp_class_auto,
+                ),
             )
         }
         // :922
@@ -421,18 +472,24 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             let n = s.n(c.my_excavate, c.opp_excavate);
             let max = s.pick(c.my_excavate_max, c.opp_excavate_max);
             let text = max.map_or_else(|| int(n), |total| UiText::raw(format!("{n}/{total}")));
-            shown(
+            shown_with_zero(
                 text,
                 n > 0 || s.on(c.my_excavate_synergy, c.opp_excavate_synergy),
+                n <= 0,
             )
         }
-        // :950 只在本侧有相关卡时自动显示（打出过几条龙不单独拉起）
-        C::Dragons => synergy_counter(
-            x,
-            s.n(c.my_dragons_played, c.opp_dragons_played),
-            s.on(c.my_dragons_synergy, c.opp_dragons_synergy),
-            plain,
-        ),
+        // :950 本侧有相关卡，或对手为牧师/战士/德鲁伊且已打出 ≥3 条龙时自动显示
+        C::Dragons => {
+            let n = s.n(c.my_dragons_played, c.opp_dragons_played);
+            let opp_class_auto =
+                s.opp && matches!(x.klass, Some("PRIEST" | "WARRIOR" | "DRUID")) && n >= 3;
+            synergy_counter(
+                x,
+                n,
+                s.on(c.my_dragons_synergy, c.opp_dragons_synergy) || opp_class_auto,
+                plain,
+            )
+        }
         // :958
         C::MaxResources => {
             let n = s.n(c.my_max_resources, c.opp_max_resources);
@@ -454,15 +511,20 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
         C::Spells => {
             let now = s.n(c.my_spells_this_turn, c.opp_spells_this_turn);
             let last = s.n(c.my_spells_last_turn, c.opp_spells_last_turn);
-            shown(UiText::raw(format!("{now}/{last}")), now > 0 || last > 0)
+            shown_with_zero(
+                UiText::raw(format!("{now}/{last}")),
+                now > 0 || last > 0,
+                now <= 0 && last <= 0,
+            )
         }
         // :987
         C::Elementals => {
             let now = s.n(c.my_elementals_this_turn, c.opp_elementals_this_turn);
             let last = s.n(c.my_elementals_last_turn, c.opp_elementals_last_turn);
-            shown(
+            shown_with_zero(
                 UiText::raw(format!("{now}/{last}")),
                 now > 0 || last > 0 || s.on(c.my_elementals_synergy, c.opp_elementals_synergy),
+                now == 0 && last == 0,
             )
         }
         // :997 只在本侧有明根捕食花 / 冰霜巨人时自动显示（用过几次不单独拉起）
@@ -472,12 +534,14 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             s.on(c.my_hero_power_synergy, c.opp_hero_power_synergy),
             plain,
         ),
-        // :1003 已打出随从的不重复种族
+        // :1003 已打出随从的不重复种族（有协同牌时 0–1 种族也提前显示）
         C::Menagerie => {
             let tribes = s.pick(&c.my_tribes, &c.opp_tribes);
-            shown(
+            let syn = x.extra_val(C::Menagerie, s).is_some_and(|v| v.synergy);
+            shown_with_zero(
                 spaced(tribes.iter().filter_map(|t| tribe_text(t)).collect()),
-                menagerie_auto_visible(tribes.len()),
+                menagerie_auto_visible(tribes.len()) || synergy_only_auto(x.bg, syn),
+                tribes.is_empty(),
             )
         }
         // :1010
@@ -490,22 +554,24 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             let atk_buff = s.n(c.my_cthun_atk, c.opp_cthun_atk);
             let hp_buff = s.n(c.my_cthun_hp, c.opp_cthun_hp);
             let (atk, hp) = cthun_body_stats(atk_buff, hp_buff);
-            shown(
+            shown_with_zero(
                 UiText::raw(format!("{atk}/{hp}")),
                 card_specific_counter_auto(
                     x.bg,
                     atk_buff.max(hp_buff),
                     s.on(c.my_cthun_synergy, c.opp_cthun_synergy),
                 ),
+                atk_buff <= 0 && hp_buff <= 0,
             )
         }
         // :1034 下一只青玉 n/n
         C::Jade => {
             let tag = s.n(c.my_jade, c.opp_jade);
             let next = next_jade_size(tag);
-            shown(
+            shown_with_zero(
                 UiText::raw(format!("{next}/{next}")),
                 card_specific_counter_auto(x.bg, tag, s.on(c.my_jade_synergy, c.opp_jade_synergy)),
+                tag <= 0,
             )
         }
         // :1048
@@ -559,13 +625,21 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             s.on(c.my_imbue_synergy, c.opp_imbue_synergy),
             plain,
         ),
-        // :1093
-        C::Starship => card_counter(
-            x,
-            s.n(c.my_starship, c.opp_starship),
-            s.on(c.my_starship_synergy, c.opp_starship_synergy),
-            plain,
-        ),
+        // :1093 星舰发射减费统一写 `-n`（与死亡之翼 / 星灵 / 圣契减费一致）
+        C::Starship => {
+            let discount = s.n(c.my_starship, c.opp_starship);
+            let pieces = s.n(c.my_starship_pieces, c.opp_starship_pieces);
+            let has_activity = discount > 0 || pieces > 0 || x.starship_pool;
+            shown_with_zero(
+                UiText::raw(format!("-{discount}")),
+                card_specific_counter_auto(
+                    x.bg,
+                    i64::from(has_activity),
+                    s.on(c.my_starship_synergy, c.opp_starship_synergy),
+                ),
+                !has_activity,
+            )
+        }
         // :1101
         C::Secrets => card_counter(
             x,
@@ -584,13 +658,13 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             ),
             plain,
         ),
-        // :1109
-        C::Holy => card_counter(
-            x,
-            s.n(c.my_holy, c.opp_holy),
-            s.on(c.my_holy_synergy, c.opp_holy_synergy),
-            plain,
-        ),
+        // :1109 神圣法术：对手圣骑士施放 ≥2 张时自动显露（对齐 Firestone HolySpellsCounterDefinitionV2）
+        C::Holy => {
+            let n = s.n(c.my_holy, c.opp_holy);
+            let syn = s.on(c.my_holy_synergy, c.opp_holy_synergy)
+                || (s.opp && x.klass == Some("PALADIN") && n >= 2);
+            card_counter(x, n, syn, plain)
+        }
         // :1111 星舰零件沿用星舰协同旗
         C::StarshipPieces => card_counter(
             x,
@@ -612,34 +686,58 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             s.on(c.my_combo_synergy, c.opp_combo_synergy),
             plain,
         ),
-        // :1129
-        C::OtherClass => synergy_counter(
-            x,
-            s.n(c.my_other_class, c.opp_other_class),
-            s.on(c.my_other_class_synergy, c.opp_other_class_synergy),
-            plain,
-        ),
-        // :1137
-        C::Shuffled => synergy_counter(
-            x,
-            s.n(c.my_shuffled, c.opp_shuffled),
-            s.on(c.my_shuffled_synergy, c.opp_shuffled_synergy),
-            plain,
-        ),
-        // :1145 只有我方一份（对手侧不可得，上游已跳过）
-        C::Discovers => synergy_counter(
-            x,
-            c.my_discovers,
-            c.my_discovers_synergy.unwrap_or(false),
-            plain,
-        ),
-        // :1151
-        C::HeroAttacks => synergy_counter(
-            x,
-            s.n(c.my_hero_attacks, c.opp_hero_attacks),
-            s.on(c.my_hero_attacks_synergy, c.opp_hero_attacks_synergy),
-            plain,
-        ),
+        // :1129 他职业牌：对手为盗贼/牧师且已打出 ≥2 张时自动显示
+        C::OtherClass => {
+            let n = s.n(c.my_other_class, c.opp_other_class);
+            let opp_class_auto = s.opp && matches!(x.klass, Some("ROGUE" | "PRIEST")) && n >= 2;
+            synergy_counter(
+                x,
+                n,
+                s.on(c.my_other_class_synergy, c.opp_other_class_synergy) || opp_class_auto,
+                plain,
+            )
+        }
+        // :1137 洗入牌库：对手为盗贼/战士且已洗入 ≥2 次时自动显示
+        C::Shuffled => {
+            let n = s.n(c.my_shuffled, c.opp_shuffled);
+            let opp_class_auto = s.opp && matches!(x.klass, Some("ROGUE" | "WARRIOR")) && n >= 2;
+            synergy_counter(
+                x,
+                n,
+                s.on(c.my_shuffled_synergy, c.opp_shuffled_synergy) || opp_class_auto,
+                plain,
+            )
+        }
+        // :1145 双方发现次数：我方按协同牌自动显示，对手猎人带追踪/观鸟/奈丽或已发现 ≥1 次自动显示
+        C::Discovers => {
+            let ev = x.extra_val(id, s);
+            let n = if s.opp {
+                ev.and_then(|v| v.value).unwrap_or(0)
+            } else {
+                c.my_discovers
+            };
+            let opp_relevant = ev.and_then(|v| v.secondary).unwrap_or(0) > 0;
+            let syn = if s.opp {
+                ev.is_some_and(|v| v.synergy)
+                    || (x.klass == Some("HUNTER") && (opp_relevant || n > 0))
+            } else {
+                c.my_discovers_synergy.unwrap_or(false)
+            };
+            synergy_counter(x, n, syn, plain)
+        }
+        // :1151 英雄攻击次数：对手为猎人/恶魔猎手/德鲁伊/盗贼且 ≥2 次时自动显示
+        C::HeroAttacks => {
+            let n = s.n(c.my_hero_attacks, c.opp_hero_attacks);
+            let opp_class_auto = s.opp
+                && matches!(x.klass, Some("HUNTER" | "DEMONHUNTER" | "DRUID" | "ROGUE"))
+                && n >= 2;
+            synergy_counter(
+                x,
+                n,
+                s.on(c.my_hero_attacks_synergy, c.opp_hero_attacks_synergy) || opp_class_auto,
+                plain,
+            )
+        }
         // :1159 协同卡，或对手已连 ≥ 2 回合
         C::ElementalStreak => {
             let streak = s.n(c.my_elemental_streak, c.opp_elemental_streak);
@@ -663,33 +761,57 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             s.on(c.my_locations_used_synergy, c.opp_locations_used_synergy),
             plain,
         ),
-        // :1180
-        C::DamageOnTurn => synergy_counter(
-            x,
-            s.n(c.my_damage_on_turn, c.opp_damage_on_turn),
-            s.on(c.my_damage_on_turn_synergy, c.opp_damage_on_turn_synergy),
-            plain,
-        ),
-        // :1188
-        C::DragonsSummoned => synergy_counter(
-            x,
-            s.n(c.my_dragons_summoned, c.opp_dragons_summoned),
-            s.on(
-                c.my_dragons_summoned_synergy,
-                c.opp_dragons_summoned_synergy,
-            ),
-            plain,
-        ),
-        // :1196
-        C::PiratesSummoned => synergy_counter(
-            x,
-            s.n(c.my_pirates_summoned, c.opp_pirates_summoned),
-            s.on(
-                c.my_pirates_summoned_synergy,
-                c.opp_pirates_summoned_synergy,
-            ),
-            plain,
-        ),
+        // :1180 己方回合受伤：展示 `{次数} | {总伤害}`，对手为术士/牧师/恶魔猎手/盗贼且受伤 > 0 时自动显示
+        C::DamageOnTurn => {
+            let dmg = s.n(c.my_damage_on_turn, c.opp_damage_on_turn);
+            let hits = x
+                .extra_val(C::DamageOnTurn, s)
+                .and_then(|v| v.secondary)
+                .unwrap_or(0);
+            let opp_class_auto = s.opp
+                && matches!(
+                    x.klass,
+                    Some("WARLOCK" | "PRIEST" | "DEMONHUNTER" | "ROGUE")
+                )
+                && (dmg > 0 || hits > 0);
+            shown_with_zero(
+                UiText::raw(format!("{hits} | {dmg}")),
+                synergy_only_auto(
+                    x.bg,
+                    s.on(c.my_damage_on_turn_synergy, c.opp_damage_on_turn_synergy)
+                        || opp_class_auto,
+                ),
+                dmg <= 0 && hits <= 0,
+            )
+        }
+        // :1188 龙召唤数：狂野对手德鲁伊已召唤 ≥1 条龙时自动显示
+        C::DragonsSummoned => {
+            let n = s.n(c.my_dragons_summoned, c.opp_dragons_summoned);
+            let opp_class_auto = s.opp && x.klass == Some("DRUID") && n >= 1;
+            synergy_counter(
+                x,
+                n,
+                s.on(
+                    c.my_dragons_summoned_synergy,
+                    c.opp_dragons_summoned_synergy,
+                ) || opp_class_auto,
+                plain,
+            )
+        }
+        // :1196 海盗召唤数：狂野对手盗贼已召唤 ≥3 个海盗时自动显示
+        C::PiratesSummoned => {
+            let n = s.n(c.my_pirates_summoned, c.opp_pirates_summoned);
+            let opp_class_auto = s.opp && x.klass == Some("ROGUE") && n >= 3;
+            synergy_counter(
+                x,
+                n,
+                s.on(
+                    c.my_pirates_summoned_synergy,
+                    c.opp_pirates_summoned_synergy,
+                ) || opp_class_auto,
+                plain,
+            )
+        }
         // :1204
         C::Treants => synergy_counter(
             x,
@@ -722,12 +844,18 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             plain,
         ),
         // :1237
-        C::ElwynnBoar => card_counter(
-            x,
-            s.n(c.my_elwynn_boars, c.opp_elwynn_boars),
-            s.on(c.my_elwynn_boars_synergy, c.opp_elwynn_boars_synergy),
-            |v| format!("{v}/10"),
-        ),
+        C::ElwynnBoar => {
+            let n = s.n(c.my_elwynn_boars, c.opp_elwynn_boars);
+            shown_with_zero(
+                UiText::raw(format!("{n}/10")),
+                card_specific_counter_auto(
+                    x.bg,
+                    n,
+                    s.on(c.my_elwynn_boars_synergy, c.opp_elwynn_boars_synergy),
+                ),
+                n <= 0,
+            )
+        }
         // :1246
         C::ChaoticTendril => card_counter(
             x,
@@ -738,11 +866,18 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             ),
             plain,
         ),
-        // :1254 当前费用 (事件数)；单例，只有我方一份
-        C::Ceaseless => shown(
-            UiText::raw(ceaseless_label(c.ceaseless)),
-            synergy_only_auto(x.bg, c.ceaseless_synergy.unwrap_or(false)),
-        ),
+        // :1254 当前费用 (事件数)；单例，只有我方一份；基础费由卡库读取（缺省 100）
+        C::Ceaseless => {
+            let base_cost = x
+                .extra_val(C::Ceaseless, s)
+                .and_then(|v| v.secondary)
+                .unwrap_or(CEASELESS_BASE_COST);
+            shown_with_zero(
+                UiText::raw(ceaseless_label(c.ceaseless, base_cost)),
+                synergy_only_auto(x.bg, c.ceaseless_synergy.unwrap_or(false)),
+                c.ceaseless <= 0,
+            )
+        }
         // :1261 只有我方一份
         C::DragonsInHand => shown(
             int(c.my_dragons_in_hand),
@@ -770,15 +905,20 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             |v| format!("{v} → {}", naga_giant_cost(v)),
         ),
         // :1293
-        C::LibramReduction => synergy_counter(
-            x,
-            s.n(c.my_libram_reduction, c.opp_libram_reduction),
-            s.on(
-                c.my_libram_reduction_synergy,
-                c.opp_libram_reduction_synergy,
-            ),
-            |v| format!("-{v}"),
-        ),
+        C::LibramReduction => {
+            let n = s.n(c.my_libram_reduction, c.opp_libram_reduction);
+            shown_with_zero(
+                UiText::raw(format!("-{n}")),
+                synergy_only_auto(
+                    x.bg,
+                    s.on(
+                        c.my_libram_reduction_synergy,
+                        c.opp_libram_reduction_synergy,
+                    ),
+                ),
+                n <= 0,
+            )
+        }
         // 字段缺省为 0。
         C::Herald => card_counter(
             x,
@@ -801,12 +941,27 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             synergy_only_auto(x.bg, s.on(c.my_kindred_synergy, c.opp_kindred_synergy)),
         ),
         // :1319
-        C::Rafaam => card_counter(
-            x,
-            s.n_opt(c.my_rafaam, c.opp_rafaam),
-            s.on(c.my_rafaam_synergy, c.opp_rafaam_synergy),
-            |v| format!("{v}/9"),
-        ),
+        C::Rafaam => {
+            let unique = s.n_opt(c.my_rafaam, c.opp_rafaam);
+            let total = x
+                .extra_val(C::Rafaam, s)
+                .and_then(|v| v.secondary)
+                .unwrap_or(unique);
+            let label = if total > unique && unique > 0 {
+                format!("{unique}/9 ({total})")
+            } else {
+                format!("{unique}/9")
+            };
+            shown_with_zero(
+                UiText::raw(label),
+                card_specific_counter_auto(
+                    x.bg,
+                    unique,
+                    s.on(c.my_rafaam_synergy, c.opp_rafaam_synergy),
+                ),
+                unique <= 0,
+            )
+        }
         // 克苏恩技能已触发种数（4 种全触发后克苏恩，帝国之眼效果三倍）；字段缺省即 0
         C::CthunAbilities => card_counter(
             x,
@@ -814,59 +969,95 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             s.on(c.my_cthun_abilities_synergy, c.opp_cthun_abilities_synergy),
             |v| format!("{v}/4"),
         ),
-        // 亡语召唤数 / 随从法力：只在本侧有对应古神时自动显示（有数没卡不拉起）
-        C::DeathrattleSummons => synergy_counter(
-            x,
-            s.n_opt(c.my_deathrattle_summons, c.opp_deathrattle_summons),
-            s.on(
-                c.my_deathrattle_summons_synergy,
-                c.opp_deathrattle_summons_synergy,
-            ),
-            plain,
-        ),
+        // 亡语召唤数：本侧有对应古神，或对手已召唤 ≥1 个亡语随从时自动显示（任意职业均可能携带恩佐斯）
+        C::DeathrattleSummons => {
+            let n = s.n_opt(c.my_deathrattle_summons, c.opp_deathrattle_summons);
+            let opp_class_auto = s.opp && n >= 1;
+            synergy_counter(
+                x,
+                n,
+                s.on(
+                    c.my_deathrattle_summons_synergy,
+                    c.opp_deathrattle_summons_synergy,
+                ) || opp_class_auto,
+                plain,
+            )
+        }
         C::MinionMana => synergy_counter(
             x,
             s.n_opt(c.my_minion_mana, c.opp_minion_mana),
             s.on(c.my_minion_mana_synergy, c.opp_minion_mana_synergy),
             |v| format!("{v}/30"),
         ),
-        // `card-support-questions.md` Q17：双方合计的阵亡数（本局与本回合），两侧数值相同，各按本侧协同显示
-        C::DiedAll => shown(
-            UiText::raw(counter_turn_suffix(
-                c.my_minions_died.saturating_add(c.opp_minions_died),
-                c.my_minions_died_this_turn
-                    .saturating_add(c.opp_minions_died_this_turn),
-            )),
-            synergy_only_auto(x.bg, s.on(c.my_died_all_synergy, c.opp_died_all_synergy)),
-        ),
-        // `card-support-questions.md` Q17：只在本侧有戈霍恩时自动显示
-        C::BloodRunes => synergy_counter(
-            x,
-            s.n_opt(c.my_blood_runes, c.opp_blood_runes),
-            s.on(c.my_blood_runes_synergy, c.opp_blood_runes_synergy),
-            plain,
-        ),
-        // `card-support-questions.md` Q17：显示下一只恶魔的费用（1 + 本局成功施放的虚空灵魂数）
-        C::VoidSoul => card_counter(
-            x,
-            s.n_opt(c.my_void_soul, c.opp_void_soul),
-            s.on(c.my_void_soul_synergy, c.opp_void_soul_synergy),
-            |v| v.saturating_add(1).to_string(),
-        ),
+        // `card-support-questions.md` Q17：双方合计的阵亡数（本局与本回合），对手死亡骑士有随从阵亡时自动显示（雷斯卡）
+        C::DiedAll => {
+            let total = c.my_minions_died.saturating_add(c.opp_minions_died);
+            let turn = c
+                .my_minions_died_this_turn
+                .saturating_add(c.opp_minions_died_this_turn);
+            let opp_dk_auto = s.opp && x.is_dk && (total > 0 || turn > 0);
+            shown(
+                UiText::raw(counter_turn_suffix(total, turn)),
+                synergy_only_auto(
+                    x.bg,
+                    s.on(c.my_died_all_synergy, c.opp_died_all_synergy) || opp_dk_auto,
+                ),
+            )
+        }
+        // `card-support-questions.md` Q17：戈霍恩实际窃取生命值 `6 + n`；对手为纯血死亡骑士且已打出鲜血符文时自动显示
+        C::BloodRunes => {
+            let n = s.n_opt(c.my_blood_runes, c.opp_blood_runes);
+            let opp_pure_blood = s.opp
+                && x.is_dk
+                && n >= 1
+                && x.extra_val(C::BloodRunes, s)
+                    .and_then(|v| v.secondary)
+                    .unwrap_or(0)
+                    > 0;
+            shown_with_zero(
+                UiText::raw(n.saturating_add(6).to_string()),
+                synergy_only_auto(
+                    x.bg,
+                    s.on(c.my_blood_runes_synergy, c.opp_blood_runes_synergy) || opp_pure_blood,
+                ),
+                n <= 0,
+            )
+        }
+        // `card-support-questions.md` Q17：显示下一只恶魔的费用（min(10, 1 + 本局成功施放的虚空灵魂数)）
+        C::VoidSoul => {
+            let n = s.n_opt(c.my_void_soul, c.opp_void_soul);
+            shown_with_zero(
+                UiText::raw(n.saturating_add(1).min(10).to_string()),
+                card_specific_counter_auto(
+                    x.bg,
+                    n,
+                    s.on(c.my_void_soul_synergy, c.opp_void_soul_synergy),
+                ),
+                n <= 0,
+            )
+        }
         // `card-support-questions.md` Q17：亡语要另外 4 个被绑的大法师死亡
-        C::Archmage => card_counter(
-            x,
-            s.n_opt(c.my_archmage, c.opp_archmage),
-            s.on(c.my_archmage_synergy, c.opp_archmage_synergy),
-            |v| format!("{v}/4"),
-        ),
+        C::Archmage => {
+            let n = s.n_opt(c.my_archmage, c.opp_archmage);
+            shown_with_zero(
+                UiText::raw(format!("{n}/4")),
+                card_specific_counter_auto(
+                    x.bg,
+                    n,
+                    s.on(c.my_archmage_synergy, c.opp_archmage_synergy),
+                ),
+                n <= 0,
+            )
+        }
         // `card-support-questions.md` Q17：显示下次亡语召唤的龙数（本局死亡次数 + 1）
-        C::Ysondre => card_counter(
-            x,
-            s.n_opt(c.my_ysondre, c.opp_ysondre),
-            s.on(c.my_ysondre_synergy, c.opp_ysondre_synergy),
-            |v| v.saturating_add(1).to_string(),
-        ),
+        C::Ysondre => {
+            let n = s.n_opt(c.my_ysondre, c.opp_ysondre);
+            shown_with_zero(
+                UiText::raw(n.saturating_add(1).to_string()),
+                synergy_only_auto(x.bg, s.on(c.my_ysondre_synergy, c.opp_ysondre_synergy)),
+                n <= 0,
+            )
+        }
         // `card-support-questions.md` Q17：只在本侧有巨龙召唤者奥兰纳时自动显示
         C::BigSpells => synergy_counter(
             x,
@@ -874,12 +1065,12 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             s.on(c.my_big_spells_synergy, c.opp_big_spells_synergy),
             plain,
         ),
-        // `card-support-questions.md` Q17：本局成功施放的星灵法术数（巨像的提升进度）
+        // `card-support-questions.md` Q17：巨像战吼实际伤害 `2×(1+n)`（基础 1 点打两次，每张星灵法术 +1）
         C::Colossus => card_counter(
             x,
             s.n_opt(c.my_colossus, c.opp_colossus),
             s.on(c.my_colossus_synergy, c.opp_colossus_synergy),
-            plain,
+            |v| format!("2×{}", v.saturating_add(1)),
         ),
         // `card-support-questions.md` Q17：死亡之翼累计减了几费
         C::Deathwing => card_counter(
@@ -919,13 +1110,18 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             s.on(c.my_kiljaeden_synergy, c.opp_kiljaeden_synergy),
             |v| format!("+{v}/+{v}"),
         ),
-        // `card-support-questions.md` Q17：只在本侧有海上船歌时自动显示
-        C::TargetSpells => synergy_counter(
-            x,
-            s.n_opt(c.my_target_spells, c.opp_target_spells),
-            s.on(c.my_target_spells_synergy, c.opp_target_spells_synergy),
-            plain,
-        ),
+        // `card-support-questions.md` Q17：对角色施法；对手圣骑士 ≥1 次或法师 ≥2 次时自动显示
+        C::TargetSpells => {
+            let n = s.n_opt(c.my_target_spells, c.opp_target_spells);
+            let opp_class_auto = s.opp
+                && ((x.klass == Some("PALADIN") && n >= 1) || (x.klass == Some("MAGE") && n >= 2));
+            synergy_counter(
+                x,
+                n,
+                s.on(c.my_target_spells_synergy, c.opp_target_spells_synergy) || opp_class_auto,
+                plain,
+            )
+        }
         // `card-support-questions.md` Q17：只在本侧有晶角雄鹿时自动显示
         C::Healed => synergy_counter(
             x,
@@ -951,13 +1147,14 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
         C::RecruitBuff => {
             let atk = s.n_opt(c.my_recruit_buff_atk, c.opp_recruit_buff_atk);
             let hp = s.n_opt(c.my_recruit_buff_hp, c.opp_recruit_buff_hp);
-            shown(
+            shown_with_zero(
                 UiText::raw(format!("+{atk}/+{hp}")),
                 card_specific_counter_auto(
                     x.bg,
                     atk.max(hp),
                     s.on(c.my_recruit_buff_synergy, c.opp_recruit_buff_synergy),
                 ),
+                atk <= 0 && hp <= 0,
             )
         }
         // `card-support-questions.md` Q17：星灵随从累计减了几费
@@ -997,7 +1194,11 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
         // `card-support-questions.md` Q17：小行星伤害写“2+n”，有加成才自动显示
         C::Asteroid => {
             let extra = s.n_opt(c.my_asteroid, c.opp_asteroid);
-            shown(UiText::raw(format!("2+{extra}")), !x.bg && extra > 0)
+            shown_with_zero(
+                UiText::raw(format!("2+{extra}")),
+                !x.bg && extra > 0,
+                extra <= 0,
+            )
         }
         // 亚基巨怪——本回合打出的连击牌数（每张减 (2)），只在本侧有亚基巨怪时自动显示
         //（值缺省 = 这一回合没看全或有说不准的牌，整格不出，连 Always 也不出）
@@ -1018,13 +1219,17 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
                 c.opp_enemy_hero_hits_this_turn_synergy,
             ),
         ),
-        // 本局弃牌数是通用对局量，只在本侧有地狱公爵 / 鲜血女王时自动显示（Firestone `cards` 门控）
-        C::Discarded => synergy_counter(
-            x,
-            s.n_opt(c.my_discarded, c.opp_discarded),
-            s.on(c.my_discarded_synergy, c.opp_discarded_synergy),
-            plain,
-        ),
+        // 本局弃牌数：本侧有地狱公爵 / 鲜血女王，或对手为术士且已弃 ≥2 张时自动显示
+        C::Discarded => {
+            let n = s.n_opt(c.my_discarded, c.opp_discarded);
+            let opp_class_auto = s.opp && x.klass == Some("WARLOCK") && n >= 2;
+            synergy_counter(
+                x,
+                n,
+                s.on(c.my_discarded_synergy, c.opp_discarded_synergy) || opp_class_auto,
+                plain,
+            )
+        }
         // 本局邪能法术施放数同上，只在本侧有贪婪的邪能钓鱼者时自动显示
         C::FelSpells => synergy_counter(
             x,
@@ -1054,7 +1259,7 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
         // 自动显示；对手侧亮出过协同牌、或值已超过 2 时自动显示
         C::TwoMana => {
             let n = s.n_opt(c.my_two_mana, c.opp_two_mana);
-            shown(
+            shown_with_zero(
                 int(n),
                 two_mana_auto(
                     s.opp,
@@ -1062,7 +1267,216 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
                     s.on(c.my_two_mana_synergy, c.opp_two_mana_synergy),
                     x.bg,
                 ),
+                n <= 0,
             )
+        }
+        // ── 第二轮新增 33 枚标准 / 竞技场 / 狂野核心计数器 ──
+        C::DarkGifts => {
+            let ev = x.extra_val(id, s);
+            let n = ev.and_then(|v| v.value).unwrap_or(0);
+            let opp_warlock_auto = s.opp && x.klass == Some("WARLOCK") && n >= 1;
+            card_counter(
+                x,
+                n,
+                ev.is_some_and(|v| v.synergy) || opp_warlock_auto,
+                plain,
+            )
+        }
+        C::WindrunnerSisters => {
+            let ev = x.extra_val(id, s);
+            let n = ev.and_then(|v| v.value).unwrap_or(0);
+            card_counter(x, n, ev.is_some_and(|v| v.synergy), |v| format!("{v}/3"))
+        }
+        C::AnimalCompanionAura => {
+            let ev = x.extra_val(id, s);
+            let cost = ev.and_then(|v| v.value).unwrap_or(3).clamp(3, 10);
+            let upgraded = cost > 3;
+            shown_with_zero(
+                int(cost),
+                !x.bg && (upgraded || ev.is_some_and(|v| v.synergy)),
+                !upgraded,
+            )
+        }
+        C::Bashana => {
+            let ev = x.extra_val(id, s);
+            let rem = ev.and_then(|v| v.value).unwrap_or(12);
+            let active = ev.and_then(|v| v.secondary).unwrap_or(0) > 0;
+            shown_with_zero(
+                int(rem),
+                !x.bg && (active || ev.is_some_and(|v| v.synergy)),
+                !active,
+            )
+        }
+        C::StarshipsLaunched => {
+            let ev = x.extra_val(id, s);
+            let n = ev.and_then(|v| v.value).unwrap_or(0);
+            card_counter(x, n, ev.is_some_and(|v| v.synergy), plain)
+        }
+        C::ColossusOfTheCold => {
+            let ev = x.extra_val(id, s);
+            let spent = ev
+                .and_then(|v| v.value)
+                .unwrap_or_else(|| s.n(c.my_spell_mana, c.opp_spell_mana));
+            let rem = 15_i64.saturating_sub(spent.max(0)).max(0);
+            shown_with_zero(
+                int(rem),
+                synergy_only_auto(x.bg, ev.is_some_and(|v| v.synergy)),
+                spent <= 0,
+            )
+        }
+        C::CthunCost => {
+            let ev = x.extra_val(id, s);
+            let n = ev.and_then(|v| v.value).unwrap_or(0);
+            card_counter(x, n, ev.is_some_and(|v| v.synergy), |v| format!("-{v}"))
+        }
+        C::SpellweaversBrilliance => {
+            let ev = x.extra_val(id, s);
+            let n = ev.and_then(|v| v.value).unwrap_or(0);
+            turn_window_counter(x, n, ev.is_some_and(|v| v.synergy))
+        }
+        C::DamageTakenThisTurn => {
+            let ev = x.extra_val(id, s);
+            let n = ev.and_then(|v| v.value).unwrap_or(0);
+            turn_window_counter(x, n, ev.is_some_and(|v| v.synergy))
+        }
+        C::TableFlip => {
+            let ev = x.extra_val(id, s);
+            let other_hand = ev.and_then(|v| v.value).unwrap_or(0);
+            let cost = 10_i64.saturating_sub(other_hand.max(0)).max(0);
+            let opp_warlock_auto = s.opp && x.klass == Some("WARLOCK") && other_hand >= 4;
+            shown_with_zero(
+                int(cost),
+                x.in_game
+                    && synergy_only_auto(x.bg, ev.is_some_and(|v| v.synergy) || opp_warlock_auto),
+                other_hand <= 0,
+            )
+        }
+        C::Queensguard => {
+            let ev = x.extra_val(id, s);
+            let n = ev
+                .and_then(|v| v.value)
+                .unwrap_or_else(|| s.n(c.my_spells_this_turn, c.opp_spells_this_turn));
+            turn_window_counter(x, n, ev.is_some_and(|v| v.synergy))
+        }
+        C::HeroPowerDamage => {
+            let ev = x.extra_val(id, s);
+            let n = ev.and_then(|v| v.value).unwrap_or(0);
+            let opp_mage_auto = s.opp && x.klass == Some("MAGE") && n >= 1;
+            synergy_counter(x, n, ev.is_some_and(|v| v.synergy) || opp_mage_auto, plain)
+        }
+        C::FleshGiant => {
+            let ev = x.extra_val(id, s);
+            let n = ev.and_then(|v| v.value).unwrap_or(0);
+            let opp_auto = s.opp && matches!(x.klass, Some("PRIEST" | "WARLOCK")) && n >= 1;
+            synergy_counter(x, n, ev.is_some_and(|v| v.synergy) || opp_auto, plain)
+        }
+        C::OverloadCardsPlayed => {
+            let ev = x.extra_val(id, s);
+            let n = ev.and_then(|v| v.value).unwrap_or(0);
+            let opp_auto = s.opp && n >= 1;
+            synergy_counter(x, n, ev.is_some_and(|v| v.synergy) || opp_auto, plain)
+        }
+        C::TotemsSummoned
+        | C::Outcast
+        | C::WeaponsEquipped
+        | C::FrostSpells
+        | C::GardensGrace
+        | C::Lightray
+        | C::ThirstyDrifter
+        | C::SpellsOnFriendly => {
+            let ev = x.extra_val(id, s);
+            let n = ev.and_then(|v| v.value).unwrap_or(0);
+            synergy_counter(x, n, ev.is_some_and(|v| v.synergy), plain)
+        }
+        C::ChainedGuardian => {
+            let ev = x.extra_val(id, s);
+            let n = ev.and_then(|v| v.value).unwrap_or(0);
+            card_counter(x, n, ev.is_some_and(|v| v.synergy), plain)
+        }
+        C::Shirvallah => {
+            let ev = x.extra_val(id, s);
+            let n = ev
+                .and_then(|v| v.value)
+                .unwrap_or_else(|| s.n(c.my_spell_mana, c.opp_spell_mana));
+            synergy_counter(x, n, ev.is_some_and(|v| v.synergy), plain)
+        }
+        C::Overdraft => {
+            let ev = x.extra_val(id, s);
+            let owed = s.n(c.my_overload_owed, c.opp_overload_owed);
+            let locked = s.n(c.my_overload_locked, c.opp_overload_locked);
+            synergy_counter(
+                x,
+                owed.saturating_add(locked),
+                ev.is_some_and(|v| v.synergy),
+                plain,
+            )
+        }
+        C::NonClassCardsAddedToHand => {
+            let ev = x.extra_val(id, s);
+            let n = ev.and_then(|v| v.value).unwrap_or(0);
+            synergy_counter(x, n, ev.is_some_and(|v| v.synergy), plain)
+        }
+        C::DamageToOpponentThisTurn => {
+            let ev = x.extra_val(id, s);
+            let n = ev.and_then(|v| v.value).unwrap_or(0);
+            turn_window_counter(x, n, ev.is_some_and(|v| v.synergy))
+        }
+        C::Bolner => {
+            let ev = x.extra_val(id, s);
+            let label = ev
+                .and_then(|v| v.label.as_deref())
+                .filter(|l| !l.is_empty());
+            let text = label.map_or_else(|| UiText::raw("0"), UiText::raw);
+            shown_with_zero(
+                text,
+                x.in_game && synergy_only_auto(x.bg, ev.is_some_and(|v| v.synergy)),
+                label.is_none(),
+            )
+        }
+        C::BonelordFrostwhisper => {
+            let ev = x.extra_val(id, s);
+            let triggered = ev.and_then(|v| v.secondary).unwrap_or(0) > 0;
+            let rem = ev.and_then(|v| v.value).unwrap_or(3);
+            Some(Spec {
+                text: int(rem),
+                auto: !x.bg && triggered,
+                danger: triggered && rem <= 1,
+                zero: Some(!triggered),
+            })
+        }
+        C::Hodir => {
+            let ev = x.extra_val(id, s);
+            let charges = ev.and_then(|v| v.value).unwrap_or(0);
+            let cap = ev.and_then(|v| v.secondary).unwrap_or(3).max(3);
+            shown_with_zero(
+                UiText::raw(format!("{charges}/{cap}")),
+                card_specific_counter_auto(x.bg, charges, ev.is_some_and(|v| v.synergy)),
+                charges <= 0,
+            )
+        }
+        C::Freebird => {
+            let ev = x.extra_val(id, s);
+            let n = ev.and_then(|v| v.value).unwrap_or(0);
+            card_counter(x, n, ev.is_some_and(|v| v.synergy), plain)
+        }
+        C::KaelthasSpellCycle => {
+            let ev = x.extra_val(id, s);
+            let spells = ev
+                .and_then(|v| v.value)
+                .unwrap_or_else(|| s.n(c.my_spells_this_turn, c.opp_spells_this_turn));
+            // 0 -> 0/3，1 -> 1/3，2 -> 2/3，3 -> 3/3，4 -> 1/3（与 Firestone 同口径）
+            let n = spells.max(0);
+            let step = if n == 0 { 0 } else { (n - 1) % 3 + 1 };
+            shown_with_zero(
+                UiText::raw(format!("{step}/3")),
+                x.in_game && synergy_only_auto(x.bg, ev.is_some_and(|v| v.synergy)),
+                spells <= 0,
+            )
+        }
+        C::CrashOfThunder => {
+            let ev = x.extra_val(id, s);
+            let n = ev.and_then(|v| v.value).unwrap_or(0);
+            turn_window_counter(x, n, ev.is_some_and(|v| v.synergy))
         }
     }
 }
@@ -1100,6 +1514,16 @@ fn shown(text: UiText, auto: bool) -> Option<Spec> {
         text,
         auto,
         danger: false,
+        zero: None,
+    })
+}
+
+fn shown_with_zero(text: UiText, auto: bool, is_zero: bool) -> Option<Spec> {
+    Some(Spec {
+        text,
+        auto,
+        danger: false,
+        zero: Some(is_zero),
     })
 }
 
@@ -1114,6 +1538,7 @@ fn fatigue(c: &CountersVM, s: Pick, x: &Ctx<'_>) -> Spec {
             && (side > 0 || x.deck_left <= 6),
         // 下次伤害 > 1 或**本侧**牌库 ≤ 3：坏消息（分别读取各侧牌库）
         danger: damage > 1 || x.deck_left <= 3,
+        zero: None,
     }
 }
 
@@ -1141,22 +1566,30 @@ fn corpses(n: i64, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> Option<Spec> {
     )
 }
 
-/// 深渊诅咒：缺 `TAG_SCRIPT_DATA_NUM_1` 整侧隐藏（含 Always）；协同门控只能让
+/// 深渊诅咒：展示 `{最近一次} | {当前手牌诅咒总伤}`（对齐 Firestone `abyssal-curse.ts`）；
+/// 缺 `TAG_SCRIPT_DATA_NUM_1` 整侧隐藏（含 Always）；协同门控只能让
 /// 「已有标签但当前为 0」的一侧亮出来，不会凭空造一个 0。
 fn abyssal_curse(c: &CountersVM, s: Pick, x: &Ctx<'_>) -> Option<Spec> {
     let damage = s.pick(c.my_abyssal_curse, c.opp_abyssal_curse)?;
-    shown(
-        int(damage),
-        abyssal_auto_visible(Some(damage), x.bg)
+    let in_hand = x
+        .extra_val(SpecialCounterId::AbyssalCurse, s)
+        .and_then(|v| v.secondary)
+        .unwrap_or(0)
+        .max(0);
+    shown_with_zero(
+        UiText::raw(format!("{damage} | {in_hand}")),
+        abyssal_auto_visible(Some(damage.max(in_hand)), x.bg)
             || synergy_only_auto(x.bg, s.on(c.my_abyssal_synergy, c.opp_abyssal_synergy)),
+        damage <= 0 && in_hand <= 0,
     )
 }
 
 /// 卡牌专属计数：auto 在有数值或协同时显示。
 fn card_counter(x: &Ctx<'_>, n: i64, synergy: bool, value: fn(i64) -> String) -> Option<Spec> {
-    shown(
+    shown_with_zero(
         UiText::raw(value(n)),
         card_specific_counter_auto(x.bg, n, synergy),
+        n <= 0,
     )
 }
 
@@ -1167,7 +1600,11 @@ fn card_counter(x: &Ctx<'_>, n: i64, synergy: bool, value: fn(i64) -> String) ->
 /// （已打出、日志里亮出身份的手牌；导入的对手牌表不算公开，见 `tracker/counters.rs` 的 `opp_revealed_cards`）；
 /// 「总是 / 从不」不受影响；友方随从阵亡 `died` 维持「有值或有相关卡」。
 fn synergy_counter(x: &Ctx<'_>, n: i64, synergy: bool, value: fn(i64) -> String) -> Option<Spec> {
-    shown(UiText::raw(value(n)), synergy_only_auto(x.bg, synergy))
+    shown_with_zero(
+        UiText::raw(value(n)),
+        synergy_only_auto(x.bg, synergy),
+        n <= 0,
+    )
 }
 
 /// 默认数值文本使用整数字符串。
@@ -1241,7 +1678,13 @@ fn kindred_text(races: Option<&[String]>, schools: Option<&[String]>) -> UiText 
 }
 
 /// 一枚徽章。
-fn badge(id: SpecialCounterId, side: CounterSide, spec: Spec, visible: bool) -> CounterBadgeVM {
+fn badge(
+    id: SpecialCounterId,
+    side: CounterSide,
+    spec: Spec,
+    visible: bool,
+    extra: Option<&ExtraCounters>,
+) -> CounterBadgeVM {
     let label = UiText::key(format!("counter.{}", id.as_str()));
     // 悬停详情 = `counterBadgeTitle(label, value, tOr('counterTip.<id>', ''))`：`标签 · 数值\n解释`。每个 id 两份
     // 缺少解释字典键时，解释段为空串；与前段连接后仍保留结尾换行。
@@ -1252,7 +1695,13 @@ fn badge(id: SpecialCounterId, side: CounterSide, spec: Spec, visible: bool) -> 
         ],
         "\n",
     );
-    let zero = spec.text == UiText::raw("0");
+    let zero = spec.zero.unwrap_or_else(|| spec.text == UiText::raw("0"));
+    let icon_card_id = extra.and_then(|ex| {
+        ex.side_icons
+            .get(&(id, side))
+            .or_else(|| ex.icons.get(&id))
+            .cloned()
+    });
     CounterBadgeVM {
         id,
         side,
@@ -1263,6 +1712,7 @@ fn badge(id: SpecialCounterId, side: CounterSide, spec: Spec, visible: bool) -> 
         visible,
         danger: spec.danger.then_some(true),
         zero: zero.then_some(true),
+        icon_card_id,
     }
 }
 
@@ -1331,9 +1781,9 @@ fn elemental_streak_auto(opp_side: bool, streak: i64, synergy: bool, bg: bool) -
 }
 
 /// `ceaselessLabel`：当前费用 (事件数)。
-fn ceaseless_label(events: i64) -> String {
+fn ceaseless_label(events: i64, base_cost: i64) -> String {
     let n = events.max(0);
-    format!("{} ({n})", CEASELESS_BASE_COST.saturating_sub(n).max(0))
+    format!("{} ({n})", base_cost.saturating_sub(n).max(0))
 }
 
 /// `nagaGiantCost`：max(0, 20 − 法术花费法力)。

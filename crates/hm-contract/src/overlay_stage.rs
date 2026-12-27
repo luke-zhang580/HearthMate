@@ -76,6 +76,49 @@ stage_contract! {
 }
 
 stage_contract! {
+    /// 留牌阶段「全卡组留牌一览」抽屉里的一行主牌。
+    pub struct MulliganDeckRowVM {
+        pub card_id: String,
+        pub name: String,
+        pub cost: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub rarity: Option<String>,
+        pub count: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub keep_pct: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub wr_impact: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub personal_keep: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub personal_wr_impact: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub drawn_wr: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub sample: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub tip: Option<UiText>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub in_hand: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub mulliganed: Option<bool>,
+    }
+}
+
+stage_contract! {
+    /// 留牌舞台顶栏的一枚维度筛选切换胶囊（点击写入 `settingKey = nextValue`）。
+    pub struct MulliganFilterPillVM {
+        pub setting_key: String,
+        pub next_value: String,
+        pub label: UiText,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub active: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub tip: Option<UiText>,
+    }
+}
+
+stage_contract! {
     /// 留牌贴牌舞台（`OverlayVM.mulligan`；`panels.mulliganStage` 为真时宿主给）。
     pub struct MulliganStageVM {
         /// 候选 3–4 格：去掉幸运币，按 ZONE_POSITION、费用、卡名排序，多的截到 4
@@ -86,6 +129,24 @@ stage_contract! {
         /// 有一格有留牌率就缺省（逐格徽章已能说明）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub miss: Option<UiText>,
+        /// 全卡组留牌一览行（已绑卡组时给出）。
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub deck: Vec<MulliganDeckRowVM>,
+        /// 当前统计切片上下文摘要（如「钻石–传说 · 上次补丁」或「地下竞技场 · 对阵法师」）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub slice: Option<UiText>,
+        /// 一键切换切片对应的设置键（如 `constructedRank` / `arenaTimeSlice`）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub slice_key: Option<String>,
+        /// 一键切换切片的目标值。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub slice_next: Option<String>,
+        /// 顶栏多维行内筛选胶囊（先后手 / 对手职业 / 段位 / 时间窗 / 数据来源）。
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub filters: Vec<MulliganFilterPillVM>,
+        /// 顶栏样本量与基准胜率摘要胶囊。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub sample_pill: Option<UiText>,
     }
 }
 
@@ -103,6 +164,8 @@ pub enum OppHandMarkerBadge {
     Created,
     /// 由延迟效果取回（`i-undo`）
     Recovered,
+    /// 通过探底抽入手牌（`i-dredge`）
+    Dredged,
 }
 
 stage_contract! {
@@ -136,6 +199,15 @@ stage_contract! {
         /// 抠）；调度期（起手、或回合标签还没落地）缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub round: Option<i64>,
+        /// 预备减费值（仅 `prepared == Some(true)` 且有明确减费量时给出）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub prepare_discount: Option<i64>,
+        /// 序列信息短标签
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub sequence_info: Option<String>,
+        /// 献祭（Immolate）燃烧剩余回合数
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub immolate_turns: Option<i64>,
     }
 }
 

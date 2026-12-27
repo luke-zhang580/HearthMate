@@ -219,13 +219,10 @@ contract! {
         /// Amount deducted from this recipient's card by the generation effect.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub generation_discount: Option<i64>,
-        /// Stat bonus from the Discover effect that produced this specific minion.
+        /// 发现效果赋予该生成随从的属性值增益。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub generation_stat_bonus: Option<[i64; 2]>,
-        /// The source passes its own random-pool filter, but a same-card result is unverified.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub unconfirmed_self_candidate: Option<bool>,
-        /// Finale bonus verified on this generated entity, before later buffs.
+        /// 压轴生成时记录的固定增益（先于后续手牌增益）。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub finale_bonus: Option<[i64; 2]>,
         #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
@@ -241,6 +238,12 @@ contract! {
         /// 调度展示牌 ZONE_POSITION；贴牌舞台按此对齐，缺省则按费用排
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pos: Option<i64>,
+        /// 抽牌池中剩余张数（仅 >1 时写出）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub copies: Option<i64>,
+        /// 单卡命中率或拼装出现/选用率（万分比 0–10000，前端纯整型格式化）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub odds_bp: Option<u16>,
     }
 }
 
@@ -316,6 +319,9 @@ contract! {
         /// 任务已达成（进度 ≥ 目标且目标 > 0）；只写 true
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub done: Option<bool>,
+        /// 致命倒计时警示（如死亡轮盘剩余 ≤ 2 回合）；只写 true
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub danger: Option<bool>,
         /// 实体当前的关键词与状态标签，只取日志明确给出的标签值。按法术学派计份的条件效果（如 `BE_337`）
         /// 改放逐学派的剩余份数（`overlay.schoolCharges`，未知学派排最后），不给总份数。
         #[serde(default, skip_serializing_if = "Option::is_none")]

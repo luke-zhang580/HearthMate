@@ -67,14 +67,12 @@ impl PowerLogParser {
             return;
         }
         if let Some(frame) = inferred_creator {
-            // The opponent's log can omit CREATOR from a fresh portal entity.
-            // Keep the physical trigger as its source when this card is drawn.
+            // 对手视角日志在新生成的传送门实体上可能省略 `CREATOR`；抽到该牌时保留物理触发源作为来源。
             let source = frame.entity_id.to_string();
             self.write_tag(id, "CREATOR", &source);
             self.note_origin_tag(id, "CREATOR", &source);
         }
-        // The portal generates its deck through private definitions. A later
-        // SHOW outside that creation can still reveal this same entity.
+        // 传送门通过私有定义生成牌库；创建块之外后续的 `SHOW_ENTITY` 仍可揭示同一实体。
         if let Some(entity) = self.entity_mut(id) {
             entity.card_id.clear();
             entity.concealed_face = true;
@@ -82,6 +80,7 @@ impl PowerLogParser {
         }
         self.pending_cost_reads.shift_remove(&id);
         def.revealed = false;
+        def.explicit_face = false;
         def.live_deck_reveal = false;
     }
 
@@ -100,7 +99,7 @@ impl PowerLogParser {
         entity.rewind_discarded_card_id = None;
         forget_hand_face_tags(entity, false);
         forget_transformed_tags(entity);
-        // The origin may still describe the old face, e.g. a Whizbang deck.
+        // 来源记录可能仍指向旧卡面（例如威兹班套牌）。
         entity.origin.creator = None;
         for tag in ["CREATOR", "CREATOR_DBID", CREATOR_CARDID_TAG] {
             entity.tags.shift_remove(tag);
@@ -245,6 +244,53 @@ impl PowerLogParser {
             .then(|| RE_REF_BRACKET_ID.captures(r))
             .flatten()
             .and_then(|m| js_parse_int(&m[1]))
+    }
+
+    pub(super) fn conceal_opening_opp_hand_trigger_ref(&mut self, reference: &str) {
+        if self.local_player_id <= 0 {
+            return;
+        }
+        let r = reference.trim();
+        let Some(id) = Self::ref_entity_id(r).filter(|&id| id > 0) else {
+            return;
+        };
+        if self.tag_by_alias(id, &["REVEALED", "410"]) == Some("1") {
+            return;
+        }
+        let existing_ctrl = self.controller_of(id);
+        let controller = if existing_ctrl > 0 {
+            existing_ctrl
+        } else {
+            RE_REF_BRACKET_PLAYER
+                .captures(r)
+                .and_then(|m| js_parse_int(&m[1]))
+                .unwrap_or(0)
+        };
+        if controller <= 0 || controller == self.local_player_id {
+            return;
+        }
+        let zone = self
+            .tag_of(id, "ZONE")
+            .map(str::to_owned)
+            .or_else(|| RE_REF_BRACKET_ZONE.captures(r).map(|m| m[1].to_owned()));
+        if zone.as_deref() != Some("HAND") {
+            return;
+        }
+        self.ensure_entity(id);
+        if let Some(e) = self.entity_mut(id) {
+            e.concealed_face = true;
+            e.card_id.clear();
+        }
+        if let Some(card) = RE_REF_BRACKET_CARD
+            .captures(r)
+            .map(|m| m[1].to_owned())
+            .filter(|c| !c.is_empty())
+        {
+            self.emit(PowerEvent::StartOfGameAura {
+                controller,
+                card_id: card,
+            });
+        }
     }
 
     pub(super) fn resolve_ref(&mut self, reference: &str) -> Option<i64> {
@@ -443,14 +489,14 @@ impl PowerLogParser {
         let prior = self.entities.get(&id);
         let unset_zone = prior.is_none_or(|entity| !entity.tags.contains_key("ZONE"));
         let fresh = prior.is_none() && id > self.origin_entity_high_water;
-        // A reconnect can repeat a creation record. Existing entities only emit
-        // a zone event when they move, or a reveal when their face is supplied.
+        // 断线重连可能重复输出创建记录；已存在的实体仅在实际移区时发区域事件，或在补齐卡面时发揭示事件。
         let revealed = prior.is_some() && !card_id.is_empty() && self.card_id_str(id) != card_id;
         self.ensure_entity(id);
         if !card_id.is_empty() {
             if let Some(entity) = self.entity_mut(id) {
                 entity.card_id = card_id.to_owned();
                 entity.concealed_face = false;
+                entity.hidden_in_deck = false;
             }
         }
         self.pending_entity = Some(PendingEntityDefinition {
@@ -459,6 +505,7 @@ impl PowerLogParser {
             origin_fresh: fresh,
             synthesized_snapshot: self.synthesized_snapshot_active,
             revealed,
+            explicit_face: !card_id.is_empty(),
             zero_fill: self.live_definitions && !card_id.is_empty(),
             ..Default::default()
         });
@@ -506,8 +553,7 @@ impl PowerLogParser {
         } else {
             new_card
         };
-        // Uluu's own in-hand trigger updates its options through a same-face
-        // CHANGE_ENTITY. The card keeps the provenance of the original entity.
+        // 乌鲁在手牌中的自身触发通过同卡面 `CHANGE_ENTITY` 刷新选项，该牌保留原实体的来源归属。
         let refreshes_uluu_choices = changes_identity
             && full
             && new_card == crate::card_id::ULUU
@@ -588,7 +634,7 @@ impl PowerLogParser {
         };
         let revealed =
             !new_card.is_empty() && (self.card_id_str(id) != new_card || golden_replacement);
-        // Rafaam's opening POWER already invalidated these slots and bound their source.
+        // 拉法姆起始 `POWER` 已使这些槽位失效并绑定了替换来源。
         let hidden_hand_change = !private_rafaam_face
             && !private_kobold_slot
             && opposing_hand
@@ -624,6 +670,11 @@ impl PowerLogParser {
         let clear_coin = (revealed || hidden_hand_change)
             && changes_identity
             && self.tag_of(id, "COIN_CARD") == Some("1");
+        if !new_card.is_empty() {
+            if let Some(e) = self.entity_mut(id) {
+                e.hidden_in_deck = false;
+            }
+        }
         let entity = if changes_identity || revealed {
             self.entity_mut(id)
         } else {
@@ -670,7 +721,7 @@ impl PowerLogParser {
                 .push(id);
         }
         if golden_replacement && controller == self.local_player_id {
-            // Clear the old hand observation before the replacement definition publishes its face.
+            // 在替换定义发布新卡面之前，先清除旧的手牌观测状态。
             self.emit(PowerEvent::HiddenHandTransform {
                 entity_id: id,
                 controller,
@@ -715,6 +766,7 @@ impl PowerLogParser {
         self.pending_entity = Some(PendingEntityDefinition {
             id,
             revealed,
+            explicit_face: !new_card.is_empty(),
             identity_changed: revealed && changes_identity,
             alarashi_transform,
             rewind_hidden_option: full
@@ -847,17 +899,99 @@ impl PowerLogParser {
 }
 
 impl PowerLogParser {
+    /// R17.13-01：与 `public_control_change_card_id` / `finalize_zone_deck_face` 对齐：
+    /// 凡 `e.hidden_in_deck` 且当前区域非公开揭示（非 PLAY/GRAVEYARD，且非己方 HAND）一律不论控制者屏蔽 `card_id`；
+    /// `e.concealed_face` 仍维持仅针对对手控制者屏蔽。
+    pub(super) fn hide_entity_tag_face(&self, id: i64, controller: i64) -> bool {
+        if self.is_bg() || self.tag_by_alias(id, &["REVEALED", "410"]) == Some("1") {
+            return false;
+        }
+        let Some(ent) = self.entities.get(&id) else {
+            return false;
+        };
+        let zone = self.tag_of(id, "ZONE");
+        let opp_side =
+            self.local_player_id > 0 && controller > 0 && controller != self.local_player_id;
+        let hide_deck = ent.hidden_in_deck
+            && !matches!(zone, Some("PLAY" | "GRAVEYARD"))
+            && (self.local_player_id <= 0
+                || controller != self.local_player_id
+                || zone != Some("HAND"));
+        hide_deck || (opp_side && ent.concealed_face)
+    }
+
+    /// R17.17-01 / R17.18-01：构筑牌库内未经 `REVEALED=1` 的对手牌库实体标签，或对手动作块内对任一侧牌库的标签，
+    /// 一律屏蔽缓存卡面与卡类（共享给 `emit_entity_tag` 与 `emit_named_entity_tag`）。
+    pub(super) fn hide_unrevealed_deck_tag(&self, id: i64, controller: i64) -> bool {
+        if self.is_bg()
+            || self.local_player_id <= 0
+            || self.tag_of(id, "ZONE") != Some("DECK")
+            || self.tag_by_alias(id, &["REVEALED", "410"]) == Some("1")
+        {
+            return false;
+        }
+        let opp_actor = self
+            .play_stack
+            .last()
+            .is_some_and(|f| f.actor_controller > 0 && f.actor_controller != self.local_player_id);
+        (controller > 0 && controller != self.local_player_id) || opp_actor
+    }
+
     pub(super) fn emit_entity_tag(&mut self, id: i64, tag: &str, value: &str) {
+        self.emit_entity_tag_inner(id, tag, value, false);
+    }
+
+    pub(super) fn emit_entity_tag_inner(
+        &mut self,
+        id: i64,
+        tag: &str,
+        value: &str,
+        revealed_by_block: bool,
+    ) {
+        if self.is_pending_concealed_opening_opp_hand(id) {
+            return;
+        }
         let cached_cost = tag == "COST" && !self.pending_cost_reads.shift_remove(&id);
+        let whispers_cost_blocks = if tag == "COST"
+            && !cached_cost
+            && !self.is_bg()
+            && strict_int(value).is_some_and(|v| v >= 0)
+        {
+            self.active_whispers_cost_blocks(id)
+        } else {
+            Vec::new()
+        };
+        let controller = self.tag_int(id, "CONTROLLER");
+        let hide_face = self.hide_entity_tag_face(id, controller);
+        let in_explicit_def = revealed_by_block
+            || self
+                .pending_entity
+                .as_ref()
+                .is_some_and(|d| d.id == id && (d.revealed || d.explicit_face));
+        let hide = hide_face || (!in_explicit_def && self.hide_unrevealed_deck_tag(id, controller));
+        let in_constructed_deck = !self.is_bg() && self.tag_of(id, "ZONE") == Some("DECK");
+        // R17.16-01 / R17.17-01 / R17.18-01 / R17.19-01：构筑牌库内任何被屏蔽实体的 `ZONE_POSITION`
+        // 统一匿名化为 `entity_id: 0, card_id: "", card_type: None`；其余被屏蔽标签无条件抹除 `card_type`，
+        // 杜绝明牌洗入/拼点牌与空面 `CARDTYPE=INVALID/MINION` 间的 World A vs B 侧信道分叉。
+        let anon_deck_pos = tag == "ZONE_POSITION" && in_constructed_deck && hide;
+        let (entity_id, card_id, card_type) = if anon_deck_pos {
+            (0, String::new(), None)
+        } else if hide {
+            (id, String::new(), None)
+        } else {
+            (id, self.card_id_of(id), self.tag_opt(id, "CARDTYPE"))
+        };
         let ev = PowerEvent::EntityTag {
+            pending_one_mana_cancelled: false,
             pending_two_mana_cancelled: false,
             cached_cost,
-            entity_id: id,
-            controller: self.tag_int(id, "CONTROLLER"),
-            card_id: self.card_id_of(id),
+            whispers_cost_blocks,
+            entity_id,
+            controller,
+            card_id,
             tag: tag.to_owned(),
             value: self.entity_tag_value(tag, value),
-            card_type: self.tag_opt(id, "CARDTYPE"),
+            card_type,
             // 牌库知识模型要按区分流：库内位置与手牌站位语义完全不同
             zone: self.tag_opt(id, "ZONE"),
         };

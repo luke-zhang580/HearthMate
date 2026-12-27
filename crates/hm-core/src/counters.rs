@@ -20,6 +20,37 @@ use hm_contract::counters_ui::{counter_section, CounterSection};
 /// 悬浮层计数徽章：`AppState.counterBadges` 的宿主口径。
 pub mod badges;
 
+/// 新增专用计数器的双侧扩展快照与代表卡插画映射（不侵入 `CountersVM` 346 字段金标线形状）。
+#[derive(Debug, Clone, Default)]
+pub struct ExtraCounters {
+    /// 专用计数器双侧数值与协同状态。
+    pub slots: indexmap::IndexMap<SpecialCounterId, ExtraCounterSides>,
+    /// 静态默认代表卡插画（取自 `specialCounters.json` 的 `icons`）。
+    pub icons: indexmap::IndexMap<SpecialCounterId, String>,
+    /// 动态按侧代表卡插画覆盖（如灌注当前技能、伯尔纳首张战吼、祈求 / 兆示职业形态）。
+    pub side_icons: indexmap::IndexMap<(SpecialCounterId, hm_contract::ipc::CounterSide), String>,
+}
+
+/// 单个扩展计数器的我方 / 对手双侧值。
+#[derive(Debug, Clone, Default)]
+pub struct ExtraCounterSides {
+    pub mine: ExtraCounterVal,
+    pub opp: ExtraCounterVal,
+}
+
+/// 单个扩展计数器在一侧的数值、协同与附加展示文案。
+#[derive(Debug, Clone, Default)]
+pub struct ExtraCounterVal {
+    /// 主数值（`None` 表示缺省为 0）。
+    pub value: Option<i64>,
+    /// 副数值（如拉法姆总打出次数、已生效次数等）。
+    pub secondary: Option<i64>,
+    /// 该侧是否命中自动显示协同。
+    pub synergy: bool,
+    /// 可选文本标签（如伯尔纳本回合首张战吼卡名）。
+    pub label: Option<String>,
+}
+
 /// 三态可见性：`never` 压过一切、`always` 连 0 也显示、`auto` 交给协同判定。
 #[must_use]
 pub fn should_show_counter(mode: CounterVis, auto: bool) -> bool {
@@ -95,13 +126,22 @@ pub fn reads_history(id: SpecialCounterId) -> HistoryKind {
         | C::CthunAbilities
         | C::Healed
         | C::Asteroid
-        | C::AnimalCompanion => K::Tag,
+        | C::AnimalCompanion
+        | C::TableFlip
+        | C::Overdraft => K::Tag,
         C::Played
         | C::Spells
         | C::Elementals
         | C::Kindred
         | C::ComboThisTurn
-        | C::EnemyHeroHitsThisTurn => K::Turn,
+        | C::EnemyHeroHitsThisTurn
+        | C::SpellweaversBrilliance
+        | C::DamageTakenThisTurn
+        | C::Queensguard
+        | C::DamageToOpponentThisTurn
+        | C::Bolner
+        | C::KaelthasSpellCycle
+        | C::CrashOfThunder => K::Turn,
         C::Died
         | C::Drawn
         | C::Schools
@@ -162,7 +202,31 @@ pub fn reads_history(id: SpecialCounterId) -> HistoryKind {
         | C::Discarded
         | C::FelSpells
         | C::Renferal
-        | C::TwoMana => K::Game,
+        | C::TwoMana
+        | C::DarkGifts
+        | C::WindrunnerSisters
+        | C::AnimalCompanionAura
+        | C::Bashana
+        | C::StarshipsLaunched
+        | C::ColossusOfTheCold
+        | C::CthunCost
+        | C::HeroPowerDamage
+        | C::TotemsSummoned
+        | C::Outcast
+        | C::ChainedGuardian
+        | C::WeaponsEquipped
+        | C::FrostSpells
+        | C::FleshGiant
+        | C::GardensGrace
+        | C::Shirvallah
+        | C::Lightray
+        | C::ThirstyDrifter
+        | C::OverloadCardsPlayed
+        | C::SpellsOnFriendly
+        | C::NonClassCardsAddedToHand
+        | C::BonelordFrostwhisper
+        | C::Hodir
+        | C::Freebird => K::Game,
     }
 }
 
@@ -213,7 +277,7 @@ mod tests {
         for id in SPECIAL_COUNTER_IDS {
             assert_eq!(SpecialCounterId::from_key(id.as_str()), Some(id));
         }
-        assert_eq!(SPECIAL_COUNTER_IDS.len(), 89);
+        assert_eq!(SPECIAL_COUNTER_IDS.len(), 122);
         assert_eq!(SpecialCounterId::from_key("nope"), None);
     }
 
@@ -252,7 +316,7 @@ mod tests {
         }
         let out = sanitize_counter_modes(Some(&serde_json::Value::Object(old)))
             .expect("对象应产出模式表");
-        assert_eq!(out.len(), 89);
+        assert_eq!(out.len(), 122);
         let libram = out
             .get(&SpecialCounterId::LibramReduction)
             .expect("老键仍在");
@@ -337,9 +401,16 @@ mod tests {
             .filter(|id| !counter_side_available(**id, CounterSide::Opp))
             .map(|id| id.as_str())
             .collect();
-        assert_eq!(opp_unavailable, ["discovers", "ceaseless", "dragonsInHand"]);
+        assert_eq!(
+            opp_unavailable,
+            ["ceaseless", "dragonsInHand", "nonClassCardsAddedToHand"]
+        );
         assert!(counter_side_available(
             SpecialCounterId::Drawn,
+            CounterSide::Opp
+        ));
+        assert!(counter_side_available(
+            SpecialCounterId::Discovers,
             CounterSide::Opp
         ));
         assert_eq!(
@@ -347,7 +418,7 @@ mod tests {
                 .iter()
                 .filter(|id| counter_side_available(**id, CounterSide::Opp))
                 .count(),
-            86
+            119
         );
     }
 
@@ -356,7 +427,7 @@ mod tests {
     #[test]
     fn counter_tone_matches_special_counter_tone() {
         use super::{counter_tone, CounterBadgeTone as T};
-        let want: [(&str, T); 89] = [
+        let want: [(&str, T); 122] = [
             ("fatigue", T::Resource),
             ("died", T::Match),
             ("drawn", T::Match),
@@ -446,6 +517,39 @@ mod tests {
             ("renferal", T::Card),
             ("animalCompanion", T::Card),
             ("twoMana", T::Match),
+            ("darkGifts", T::Card),
+            ("windrunnerSisters", T::Card),
+            ("animalCompanionAura", T::Card),
+            ("bashana", T::Card),
+            ("starshipsLaunched", T::Card),
+            ("colossusOfTheCold", T::Card),
+            ("cthunCost", T::Card),
+            ("spellweaversBrilliance", T::Turn),
+            ("damageTakenThisTurn", T::Turn),
+            ("tableFlip", T::Card),
+            ("queensguard", T::Turn),
+            ("heroPowerDamage", T::Match),
+            ("totemsSummoned", T::Tribe),
+            ("outcast", T::Match),
+            ("chainedGuardian", T::Card),
+            ("weaponsEquipped", T::Match),
+            ("frostSpells", T::Match),
+            ("fleshGiant", T::Match),
+            ("gardensGrace", T::Resource),
+            ("shirvallah", T::Resource),
+            ("lightray", T::Match),
+            ("thirstyDrifter", T::Match),
+            ("overloadCardsPlayed", T::Resource),
+            ("overdraft", T::Resource),
+            ("spellsOnFriendly", T::Match),
+            ("nonClassCardsAddedToHand", T::Match),
+            ("damageToOpponentThisTurn", T::Turn),
+            ("bolner", T::Turn),
+            ("bonelordFrostwhisper", T::Card),
+            ("hodir", T::Card),
+            ("freebird", T::Card),
+            ("kaelthasSpellCycle", T::Turn),
+            ("crashOfThunder", T::Turn),
         ];
         let got: Vec<(&str, T)> = SPECIAL_COUNTER_IDS
             .iter()
@@ -460,7 +564,7 @@ mod tests {
     #[test]
     fn reads_history_matches_the_classification_table() {
         use super::{reads_history, HistoryKind as K};
-        let want: [(&str, K); 89] = [
+        let want: [(&str, K); 122] = [
             ("fatigue", K::Tag),
             ("died", K::Game),
             ("drawn", K::Game),
@@ -550,6 +654,39 @@ mod tests {
             ("renferal", K::Game),
             ("animalCompanion", K::Tag),
             ("twoMana", K::Game),
+            ("darkGifts", K::Game),
+            ("windrunnerSisters", K::Game),
+            ("animalCompanionAura", K::Game),
+            ("bashana", K::Game),
+            ("starshipsLaunched", K::Game),
+            ("colossusOfTheCold", K::Game),
+            ("cthunCost", K::Game),
+            ("spellweaversBrilliance", K::Turn),
+            ("damageTakenThisTurn", K::Turn),
+            ("tableFlip", K::Tag),
+            ("queensguard", K::Turn),
+            ("heroPowerDamage", K::Game),
+            ("totemsSummoned", K::Game),
+            ("outcast", K::Game),
+            ("chainedGuardian", K::Game),
+            ("weaponsEquipped", K::Game),
+            ("frostSpells", K::Game),
+            ("fleshGiant", K::Game),
+            ("gardensGrace", K::Game),
+            ("shirvallah", K::Game),
+            ("lightray", K::Game),
+            ("thirstyDrifter", K::Game),
+            ("overloadCardsPlayed", K::Game),
+            ("overdraft", K::Tag),
+            ("spellsOnFriendly", K::Game),
+            ("nonClassCardsAddedToHand", K::Game),
+            ("damageToOpponentThisTurn", K::Turn),
+            ("bolner", K::Turn),
+            ("bonelordFrostwhisper", K::Game),
+            ("hodir", K::Game),
+            ("freebird", K::Game),
+            ("kaelthasSpellCycle", K::Turn),
+            ("crashOfThunder", K::Turn),
         ];
         let got: Vec<(&str, K)> = SPECIAL_COUNTER_IDS
             .iter()
@@ -558,8 +695,8 @@ mod tests {
         assert_eq!(got, want);
         assert_eq!(
             want.iter().filter(|(_, k)| *k == K::Turn).count(),
-            6,
-            "回合窗口类只有本回合出牌、法术、元素、延系、连击牌数、敌方英雄受击次数"
+            13,
+            "回合窗口类共 13 枚"
         );
     }
 
@@ -600,7 +737,7 @@ mod tests {
             "dragons": { "mine": "always", "opp": "bogus" }
         })))
         .expect("对象应产出模式表");
-        assert_eq!(out.len(), 89);
+        assert_eq!(out.len(), 122);
         let row = out
             .get(&SpecialCounterId::Dragons)
             .expect("dragons 必在表内");

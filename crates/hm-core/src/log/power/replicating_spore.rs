@@ -1,3 +1,5 @@
+//! 复制孢子（`GDB_234t`）单次结算内公开入场随从身份采集。
+
 use indexmap::{IndexMap, IndexSet};
 
 use super::{PlayFrame, PowerLogParser};
@@ -65,7 +67,7 @@ impl PowerLogParser {
             .and_then(PlayFrame::card_opt_mut)
             .and_then(|state| state.replicating_spore.as_deref_mut())
         {
-            // Freeze the identity as it entered play, even if a following effect transforms it.
+            // 按入场瞬间的卡面冻结身份，即使后续效果立刻将其变形也不受影响。
             spore.summons.entry(entity).or_insert(summoned);
         }
     }

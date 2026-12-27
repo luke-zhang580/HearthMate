@@ -273,6 +273,7 @@ fn discover_class_fallback_uses_the_whole_any_pool_or_smoke_bombs_combo_pool() {
         card("W_WEAPON", "WEAPON", "WARRIOR"),
         card("H_KODO", "MINION", "HUNTER"),
         card("FIR_920", "SPELL", "ROGUE"),
+        card("R_MULTI", "SPELL", "ROGUE"),
         mechanic("R_COMBO", "MINION", "ROGUE", "COMBO"),
         mechanic("R_STEALTH", "MINION", "ROGUE", "STEALTH"),
         mechanic("S_COMBO", "MINION", "SHAMAN", "COMBO"),
@@ -287,6 +288,9 @@ fn discover_class_fallback_uses_the_whole_any_pool_or_smoke_bombs_combo_pool() {
         ] },
         "H_KODO": { "any": [{ "mechanic": "SECRET", "type": "SPELL" }, { "types": ["WEAPON"] }] },
         "FIR_920": { "type": "MINION", "any": [
+            { "mechanic": "COMBO" }, { "mechanic": "BATTLECRY" }, { "mechanic": "STEALTH" }
+        ] },
+        "R_MULTI": { "type": "MINION", "any": [
             { "mechanic": "COMBO" }, { "mechanic": "BATTLECRY" }, { "mechanic": "STEALTH" }
         ] },
         "H_DISCOVER": { "mechanic": "SECRET", "type": "SPELL" }
@@ -320,6 +324,11 @@ fn discover_class_fallback_uses_the_whole_any_pool_or_smoke_bombs_combo_pool() {
     );
     t.cs.hero_classes.insert(1, "MAGE".into());
     assert_eq!(pool(&t, "FIR_920", Me), want(&["N_BATTLECRY", "R_COMBO"]));
+    assert_eq!(
+        pool(&t, "R_MULTI", Me),
+        want(&["N_BATTLECRY"]),
+        "普通 any 池在中立分支非空时不按来源职业回退"
+    );
     assert_eq!(
         pool(&t, "H_KODO", Me),
         want(&["H_SECRET"]),
@@ -615,6 +624,7 @@ fn unknown_facts_hide_collectible_pools_instead_of_emptying_them() {
         card("R_NEW", "MINION", "ROGUE"),
         card("W_NEW", "MINION", "WARRIOR"),
         card("FIR_920", "SPELL", "ROGUE"),
+        card("R_MULTI", "SPELL", "ROGUE"),
         mechanic("N_BATTLECRY", "MINION", "NEUTRAL", "BATTLECRY"),
     ];
     let rules = || {
@@ -622,6 +632,9 @@ fn unknown_facts_hide_collectible_pools_instead_of_emptying_them() {
             "CATA_621": { "type": "SPELL", "mechanic": "PALADIN_AURA", "poolClasses": ["PALADIN"], "excludeSelf": false },
             "X_DISC": { "mechanic": "COMBO", "type": "MINION" },
             "FIR_920": { "type": "MINION", "any": [
+                { "mechanic": "COMBO" }, { "mechanic": "BATTLECRY" }, { "mechanic": "STEALTH" }
+            ] },
+            "R_MULTI": { "type": "MINION", "any": [
                 { "mechanic": "COMBO" }, { "mechanic": "BATTLECRY" }, { "mechanic": "STEALTH" }
             ] }
         }))
@@ -634,8 +647,14 @@ fn unknown_facts_hide_collectible_pools_instead_of_emptying_them() {
         "本职业池为空，按来源职业回退"
     );
     assert_eq!(pool(&t, "FIR_920", Me), want(&["N_BATTLECRY", "R_COMBO"]));
+    assert_eq!(pool(&t, "R_MULTI", Me), want(&["N_BATTLECRY"]));
     let t = tracker_with_unknown(cards.clone(), &[rules()], &["R_NEW"]);
     assert_eq!(pool(&t, "FIR_920", Me), None, "回退池拿不准时隐藏整块候选");
+    assert_eq!(
+        pool(&t, "R_MULTI", Me),
+        want(&["N_BATTLECRY"]),
+        "普通 any 池不回退到来源职业，不受无关潜行者未知牌影响"
+    );
     let t = tracker_with_unknown(cards.clone(), &[rules()], &["P_NEW"]);
     assert_eq!(pool(&t, "CATA_621", Me), None, "未知的圣骑士法术可能是光环");
     let t = tracker_with_unknown(cards.clone(), &[rules()], &["P_NEW_MINION"]);
@@ -684,6 +703,13 @@ impl CardsDb for RestrictedGenerationDb {
     }
     fn related_groups_of(&self, card_id: &str) -> RelatedGroups {
         self.0.related_groups_of(card_id)
+    }
+    fn related_groups_in(
+        &self,
+        card_id: &str,
+        scope: Option<crate::cards_db::RelatedParentScope>,
+    ) -> RelatedGroups {
+        self.0.related_groups_in(card_id, scope)
     }
     fn secrets_of_class(&self, class: &str, format: CardPoolFormat) -> Vec<CardData> {
         self.0.secrets_of_class(class, format)

@@ -26,9 +26,7 @@
 //! 失败策略同其它规则表：文件缺失 / schema 不符 → 空表并留痕；条目结构非法（未知 `kind`、
 //! `merge` 缺 `copies` 或份数越界、`dbfId` 非正）→ 丢弃该条并留痕，绝不按半条规则记账。
 
-use indexmap::IndexMap;
-#[cfg(any(test, feature = "test-support"))]
-use indexmap::IndexSet;
+use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -141,6 +139,9 @@ pub struct DeckModelTables {
     creator_display_parents: IndexMap<String, String>,
     /// Display exclusions are independent of whether the creator proves live generation.
     creator_pool_exclusions: IndexMap<String, String>,
+    /// 仅作用于单一卡牌类型的手牌 Buff 来源/附魔（如 `CFM_026e` 暗藏玄机 -> `MINION`）。
+    hand_buff_target_types: IndexMap<String, String>,
+    silent_deck_removals: IndexSet<String>,
     /// 文件装上了（缺失 / 损坏时为 `false`：例外名单不可信，见 [`DeckModelTables::is_unreliable_creator`]）。
     loaded: bool,
     /// 登记头；文件没装上时为 `None`：表不登记。
@@ -222,6 +223,23 @@ impl DeckModelTables {
             .and_then(|v| v.get("creatorPoolExclusions"))
             .map(|v| normalize(loader.string_record_noted(FILE, "creatorPoolExclusions", Some(v))))
             .unwrap_or_default();
+        let hand_buff_target_types = raw
+            .and_then(|v| v.get("handBuffTargetTypes"))
+            .map(|v| normalize(loader.string_record_noted(FILE, "handBuffTargetTypes", Some(v))))
+            .unwrap_or_default();
+        let mut silent_deck_removals: IndexSet<String> = IndexSet::new();
+        if let Some(arr) = raw
+            .and_then(|v| v.get("silentDeckRemovals"))
+            .and_then(serde_json::Value::as_array)
+        {
+            for item in arr {
+                if let Some(id) = item.as_str().filter(|s| !s.is_empty()) {
+                    silent_deck_removals.insert(strip_set_prefix(id).to_owned());
+                } else {
+                    loader.note(FILE, "段 silentDeckRemovals 含非字符串条目，已丢弃");
+                }
+            }
+        }
         if let Some(doc) = raw {
             loader.verified_noted(FILE, None, Some(doc));
         }
@@ -235,6 +253,8 @@ impl DeckModelTables {
             unreliable_creators,
             creator_display_parents,
             creator_pool_exclusions,
+            hand_buff_target_types,
+            silent_deck_removals,
             loaded: raw.is_some(),
             #[cfg(any(test, feature = "test-support"))]
             source: raw.map(|doc| TableSource::of(doc, Some(doc))),
@@ -357,6 +377,21 @@ impl DeckModelTables {
             .map(String::as_str)
     }
 
+    /// 仅作用于单一卡牌类型的手牌 Buff 附魔/来源 → 目标卡类型（如 `"MINION"`）。
+    #[must_use]
+    pub fn hand_buff_target_type(&self, card_id: &str) -> Option<&str> {
+        self.hand_buff_target_types
+            .get(strip_set_prefix(card_id))
+            .map(String::as_str)
+    }
+
+    /// 静默从牌库移除卡牌而不计入爆牌墓地的来源卡（如 `TIME_875t` 莱恩国王）。
+    #[must_use]
+    pub fn is_silent_deck_removal(&self, card_id: &str) -> bool {
+        self.silent_deck_removals
+            .contains(strip_set_prefix(card_id))
+    }
+
     /// 规则表登记：各段各一张表，卡牌 id 的存在性与类型由规则表校验逐表核对。
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn rule_tables(&self) -> Vec<Result<RuleTable, RuleMetaError>> {
@@ -459,6 +494,22 @@ impl DeckModelTables {
                     "ENCHANTMENT",
                     "HERO_POWER",
                 ])),
+                &source.game_build,
+            ),
+            rule_table(
+                "DECK_MODEL_HAND_BUFF_TARGET_TYPES",
+                &source.src,
+                &source.verified,
+                self.hand_buff_target_types.keys().cloned(),
+                Some(RuleExpect::types(&["SPELL", "MINION", "ENCHANTMENT"])),
+                &source.game_build,
+            ),
+            rule_table(
+                "DECK_MODEL_SILENT_DECK_REMOVALS",
+                &source.src,
+                &source.verified,
+                self.silent_deck_removals.iter().cloned(),
+                Some(RuleExpect::types(&["SPELL", "MINION", "ENCHANTMENT"])),
                 &source.game_build,
             ),
         ]

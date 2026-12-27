@@ -12,11 +12,69 @@ use crate::tracker::rules_api::CounterTable;
 use crate::tracker::Tracker;
 
 impl Tracker {
+    fn attach_multi_highlights(
+        &self,
+        result: &mut CardRelatedContext,
+        highlight_ids: &[String],
+        side: MatchSide,
+        entity_id: Option<i64>,
+    ) {
+        let mut merged: Option<HighlightVM> = None;
+        let assembled_carrier = result.assembled_carrier_id.as_deref();
+        for hid in highlight_ids {
+            let historical = side == MatchSide::Opp
+                && entity_id.is_none()
+                && self.has_opponent_row(hid)
+                && self
+                    .rules
+                    .highlight_of(hid)
+                    .is_some_and(|rule| rule.live_zones_only());
+            if !historical {
+                let next = if assembled_carrier.is_some() {
+                    self.highlight_explicit_related(hid, side, entity_id)
+                } else {
+                    self.highlight_related(hid, side, entity_id)
+                };
+                merged = crate::tracker::highlights::merge_highlight_vms(merged, next);
+            }
+        }
+        if let (Some(carrier_id), Some(entity)) = (assembled_carrier, entity_id) {
+            let generic = self.generic_mechanic_highlight_for_assembled(carrier_id, entity, side);
+            merged = crate::tracker::highlights::merge_highlight_vms(merged, generic);
+        }
+        result.highlight = merged;
+        if let Some(entity) = entity_id {
+            let reverse_id =
+                match side {
+                    MatchSide::Me => self.cs.my_hand.get(&entity).cloned(),
+                    MatchSide::Opp => self.cs.opp_hand.get(&entity).and_then(|entry| {
+                        self.projected_opp_hand_card_id(entry).map(str::to_owned)
+                    }),
+                }
+                .or_else(|| {
+                    self.deck_known_with_beatrix(side)
+                        .get(&entity)
+                        .map(|entry| entry.card_id.clone())
+                })
+                .or_else(|| result.effect_id.clone());
+            if let Some(id) = reverse_id.as_deref() {
+                self.add_reverse_bottom_highlights(id, entity, side, &mut result.highlight);
+                if side == MatchSide::Me {
+                    self.add_reverse_hand_highlights(id, entity, &mut result.highlight);
+                }
+            }
+        }
+    }
+
     pub(super) fn attach_highlight(&self, result: &mut CardRelatedContext, entity_id: Option<i64>) {
         let Some(side) = result.query_side else {
             return;
         };
         if result.suppress_creator_relations {
+            return;
+        }
+        if let Some(highlight_ids) = result.highlight_ids.clone() {
+            self.attach_multi_highlights(result, &highlight_ids, side, entity_id);
             return;
         }
         let Some(id) = result.effect_id.as_deref() else {
@@ -124,8 +182,7 @@ impl Tracker {
                     };
                 }
             }
-            // The row displays the parent card, but after it resolves the
-            // enchantment's own rule describes which cards can trigger it.
+            // 效果行显示父卡名称，但结算后由附魔自身的规则决定哪些牌能触发协同高亮。
             let source = entity_id
                 .and_then(|entity| self.cs.effects.get(&entity))
                 .filter(|effect| {
@@ -286,7 +343,10 @@ impl Tracker {
                     .highlight
                     .get_or_insert_with(Default::default)
                     .targets;
-                if !targets.contains(&target) {
+                if !targets
+                    .iter()
+                    .any(|t| crate::tracker::highlights::same_highlight_target(t, &target))
+                {
                     targets.push(target);
                 }
                 if let Some(card) = self.cards.get_by_alias(face) {
@@ -365,7 +425,7 @@ impl Tracker {
                 .get_by_alias(id)
                 .is_some_and(|card| affected.contains(card.id.as_str()))
         };
-        // Aggregates use the ledger's raw card ID. Known rows also require the matching entity.
+        // 聚合行使用账本原始卡号匹配，已知实体行还要求实体编号一致。
         let added = self
             .cs
             .created
@@ -433,7 +493,7 @@ impl Tracker {
             })
             .map(|(id, _)| id)
             .peekable();
-        // A known play still proves readiness if part of the match was unobserved.
+        // 即便对局有一部分未被观测到，已确认的打出记录仍足以证明条件就绪。
         old_gods.peek()?;
         Some(DynamicRelatedVM {
             kind: DynamicRelatedKind::Drawpool,

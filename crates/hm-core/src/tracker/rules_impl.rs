@@ -131,6 +131,10 @@ impl RulesProvider for RuleSet {
         RuleSet::secret_trigger_info(self, normalized_card_id)
     }
 
+    fn secret_requires_played_minion_alive(&self, card_id: &str) -> bool {
+        self.secrets().secret_requires_played_minion_alive(card_id)
+    }
+
     fn player_counter_tag(&self, tag: &str) -> Option<PlayerCounterTagKind> {
         self.special_counters()
             .player_counter_tags()
@@ -150,6 +154,18 @@ impl RulesProvider for RuleSet {
             .iter()
             .map(String::as_str)
             .collect()
+    }
+
+    fn counter_icon(&self, counter_key: &str) -> Option<&str> {
+        self.special_counters().icon_of(counter_key)
+    }
+
+    fn counter_class_icon(&self, group: &str, klass: &str) -> Option<&str> {
+        self.special_counters().class_icon_of(group, klass)
+    }
+
+    fn counter_class_icons(&self, group: &str) -> Vec<&str> {
+        self.special_counters().class_icons_of(group)
     }
 
     fn libram_reduction_on_play(&self, card_id: &str) -> Option<i64> {
@@ -192,6 +208,10 @@ impl RulesProvider for RuleSet {
         RuleSet::highlight_of(self, card_id)
     }
 
+    fn highlight_mechanic_set_contains(&self, mechanic: &str, card_id: &str) -> bool {
+        self.highlight_mechanic_contains(mechanic, card_id)
+    }
+
     fn highlight_filter_matches(
         &self,
         db: &dyn crate::cards_db::CardsDb,
@@ -224,6 +244,13 @@ impl RulesProvider for RuleSet {
         card_id: &str,
     ) -> Option<&crate::rules::deck_affect::PlayerEffectRule> {
         self.deck_affect().player_effect_of(card_id)
+    }
+
+    fn played_global_effect_of(
+        &self,
+        card_id: &str,
+    ) -> Option<&crate::rules::deck_affect::GlobalCardEffectRule> {
+        self.deck_affect().played_global_effect_of(card_id)
     }
 
     fn copies_from_opponent(&self, creator_card_id: &str) -> bool {
@@ -264,6 +291,20 @@ impl RulesProvider for RuleSet {
 
     fn creator_display_parent(&self, card_id: &str) -> Option<&str> {
         self.deck_model().creator_display_parent(card_id)
+    }
+
+    fn hand_buff_target_type(&self, card_id: &str) -> Option<&str> {
+        self.deck_model().hand_buff_target_type(card_id)
+    }
+
+    fn is_silent_deck_removal(&self, card_id: &str) -> bool {
+        self.deck_model().is_silent_deck_removal(card_id)
+    }
+
+    fn player_effect_parent(&self, enchant_id: &str) -> Option<&str> {
+        self.deck_affect()
+            .player_effect_of(enchant_id)
+            .map(|e| e.card_id.as_str())
     }
 
     fn passive_hero_power(&self, card_id: &str) -> bool {

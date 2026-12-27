@@ -1,9 +1,9 @@
 {
   "schema": "hearthmate.rules.cardFamilies/1",
-  "gameBuild": "258741",
+  "gameBuild": "260747",
   "generatedAt": "2026-12-03",
-  "src": "HSJSON 258741 card families, forge/miniaturize pairs, Fabled groups, Coin/Carress/generation discount tables, and Arena draft synergies",
-  "verified": "2026-12-03",
+  "src": "HSJSON 258741 card families rechecked against 260747, forge/miniaturize pairs, Fabled groups, Coin/Carress/generation discount tables, and Arena draft synergies",
+  "verified": "2026-12-26",
   "shatterFamilies": [
     [
       "CATA_134",
@@ -233,7 +233,11 @@
     "GIFT_12",
     "MIS_104",
     "TID_707",
-    "TLC_449"
+    "TLC_449",
+    "TIME_211t1",
+    "TIME_211t1t",
+    "TOY_307",
+    "TOY_307t"
   ],
   "arenaDraftEffects": {
     "BAR_878": "holySpell",
@@ -334,29 +338,76 @@
     "YOG_528"
   ],
   "sizedPlayCopies": {
-    "MIS_006": { "gigantic": "MIS_006t" },
-    "MIS_025": { "mini": "MIS_025t", "gigantic": "MIS_025t1" },
-    "MIS_300": { "gigantic": "MIS_300t" },
-    "MIS_307": { "gigantic": "MIS_307t1" },
-    "MIS_918": { "gigantic": "MIS_918t" },
-    "TOY_307": { "mini": "TOY_307t" },
-    "TOY_312": { "mini": "TOY_312t" },
-    "TOY_340": { "mini": "TOY_340t1" },
-    "TOY_341": { "mini": "TOY_341t" },
-    "TOY_351": { "mini": "TOY_351t" },
-    "TOY_375": { "mini": "TOY_375t" },
-    "TOY_380": { "mini": "TOY_380t" },
-    "TOY_501": { "mini": "TOY_501t" },
-    "TOY_513": { "mini": "TOY_513t" },
-    "TOY_521": { "mini": "TOY_521t1" },
-    "TOY_601": { "mini": "TOY_601t" },
-    "TOY_604": { "mini": "TOY_604t" },
-    "TOY_652": { "mini": "TOY_652t" },
-    "TOY_801": { "mini": "TOY_801t" },
-    "TOY_811": { "mini": "TOY_811t" },
-    "TOY_813": { "mini": "TOY_813t" },
-    "TOY_828": { "mini": "TOY_828t" },
-    "TOY_915": { "mini": "TOY_915t" }
+    "MIS_006": {
+      "gigantic": "MIS_006t"
+    },
+    "MIS_025": {
+      "mini": "MIS_025t",
+      "gigantic": "MIS_025t1"
+    },
+    "MIS_300": {
+      "gigantic": "MIS_300t"
+    },
+    "MIS_307": {
+      "gigantic": "MIS_307t1"
+    },
+    "MIS_918": {
+      "gigantic": "MIS_918t"
+    },
+    "TOY_307": {
+      "mini": "TOY_307t"
+    },
+    "TOY_312": {
+      "mini": "TOY_312t"
+    },
+    "TOY_340": {
+      "mini": "TOY_340t1"
+    },
+    "TOY_341": {
+      "mini": "TOY_341t"
+    },
+    "TOY_351": {
+      "mini": "TOY_351t"
+    },
+    "TOY_375": {
+      "mini": "TOY_375t"
+    },
+    "TOY_380": {
+      "mini": "TOY_380t"
+    },
+    "TOY_501": {
+      "mini": "TOY_501t"
+    },
+    "TOY_513": {
+      "mini": "TOY_513t"
+    },
+    "TOY_521": {
+      "mini": "TOY_521t1"
+    },
+    "TOY_601": {
+      "mini": "TOY_601t"
+    },
+    "TOY_604": {
+      "mini": "TOY_604t"
+    },
+    "TOY_652": {
+      "mini": "TOY_652t"
+    },
+    "TOY_801": {
+      "mini": "TOY_801t"
+    },
+    "TOY_811": {
+      "mini": "TOY_811t"
+    },
+    "TOY_813": {
+      "mini": "TOY_813t"
+    },
+    "TOY_828": {
+      "mini": "TOY_828t"
+    },
+    "TOY_915": {
+      "mini": "TOY_915t"
+    }
   },
   "forgedVariants": {
     "DEEP_024": "DEEP_024t",
@@ -382,15 +433,51 @@
     "YOG_525": "YOG_525t"
   },
   "fabledGroups": [
-    ["TIME_619", "TIME_619t", "TIME_619t2"],
-    ["TIME_020", "TIME_020t1", "TIME_020t2"],
-    ["TIME_211", "TIME_211t1", "TIME_211t2"],
-    ["TIME_609", "TIME_609t1", "TIME_609t2"],
-    ["TIME_852", "TIME_852t1", "TIME_852t3"],
-    ["TIME_009", "TIME_009t1", "TIME_009t2"],
-    ["TIME_890", "TIME_890t", "TIME_890t2"],
-    ["TIME_875", "TIME_875t", "TIME_875t1"],
-    ["TIME_209", "TIME_209t", "TIME_209t2"],
+    [
+      "TIME_619",
+      "TIME_619t",
+      "TIME_619t2"
+    ],
+    [
+      "TIME_020",
+      "TIME_020t1",
+      "TIME_020t2"
+    ],
+    [
+      "TIME_211",
+      "TIME_211t1",
+      "TIME_211t2"
+    ],
+    [
+      "TIME_609",
+      "TIME_609t1",
+      "TIME_609t2"
+    ],
+    [
+      "TIME_852",
+      "TIME_852t1",
+      "TIME_852t3"
+    ],
+    [
+      "TIME_009",
+      "TIME_009t1",
+      "TIME_009t2"
+    ],
+    [
+      "TIME_890",
+      "TIME_890t",
+      "TIME_890t2"
+    ],
+    [
+      "TIME_875",
+      "TIME_875t",
+      "TIME_875t1"
+    ],
+    [
+      "TIME_209",
+      "TIME_209t",
+      "TIME_209t2"
+    ],
     [
       "TIME_005",
       "TIME_005t1",
@@ -403,7 +490,11 @@
       "TIME_005t8",
       "TIME_005t9"
     ],
-    ["TIME_850", "TIME_850t", "TIME_850t1"]
+    [
+      "TIME_850",
+      "TIME_850t",
+      "TIME_850t1"
+    ]
   ],
   "murozondExcludedFabled": [
     "TIME_020",
@@ -453,27 +544,111 @@
     ]
   },
   "carressForms": [
-    ["VAC_449t", "ARCANE", "FIRE"],
-    ["VAC_449t1", "ARCANE", "FROST"],
-    ["VAC_449t2", "ARCANE", "NATURE"],
-    ["VAC_449t3", "ARCANE", "HOLY"],
-    ["VAC_449t4", "ARCANE", "SHADOW"],
-    ["VAC_449t5", "ARCANE", "FEL"],
-    ["VAC_449t6", "FIRE", "FROST"],
-    ["VAC_449t7", "FIRE", "NATURE"],
-    ["VAC_449t8", "FIRE", "HOLY"],
-    ["VAC_449t9", "FIRE", "SHADOW"],
-    ["VAC_449t10", "FIRE", "FEL"],
-    ["VAC_449t11", "FROST", "NATURE"],
-    ["VAC_449t12", "FROST", "HOLY"],
-    ["VAC_449t13", "FROST", "SHADOW"],
-    ["VAC_449t14", "FROST", "FEL"],
-    ["VAC_449t15", "NATURE", "HOLY"],
-    ["VAC_449t16", "NATURE", "SHADOW"],
-    ["VAC_449t17", "NATURE", "FEL"],
-    ["VAC_449t18", "HOLY", "SHADOW"],
-    ["VAC_449t19", "HOLY", "FEL"],
-    ["VAC_449t20", "SHADOW", "FEL"]
+    [
+      "VAC_449t",
+      "ARCANE",
+      "FIRE"
+    ],
+    [
+      "VAC_449t1",
+      "ARCANE",
+      "FROST"
+    ],
+    [
+      "VAC_449t2",
+      "ARCANE",
+      "NATURE"
+    ],
+    [
+      "VAC_449t3",
+      "ARCANE",
+      "HOLY"
+    ],
+    [
+      "VAC_449t4",
+      "ARCANE",
+      "SHADOW"
+    ],
+    [
+      "VAC_449t5",
+      "ARCANE",
+      "FEL"
+    ],
+    [
+      "VAC_449t6",
+      "FIRE",
+      "FROST"
+    ],
+    [
+      "VAC_449t7",
+      "FIRE",
+      "NATURE"
+    ],
+    [
+      "VAC_449t8",
+      "FIRE",
+      "HOLY"
+    ],
+    [
+      "VAC_449t9",
+      "FIRE",
+      "SHADOW"
+    ],
+    [
+      "VAC_449t10",
+      "FIRE",
+      "FEL"
+    ],
+    [
+      "VAC_449t11",
+      "FROST",
+      "NATURE"
+    ],
+    [
+      "VAC_449t12",
+      "FROST",
+      "HOLY"
+    ],
+    [
+      "VAC_449t13",
+      "FROST",
+      "SHADOW"
+    ],
+    [
+      "VAC_449t14",
+      "FROST",
+      "FEL"
+    ],
+    [
+      "VAC_449t15",
+      "NATURE",
+      "HOLY"
+    ],
+    [
+      "VAC_449t16",
+      "NATURE",
+      "SHADOW"
+    ],
+    [
+      "VAC_449t17",
+      "NATURE",
+      "FEL"
+    ],
+    [
+      "VAC_449t18",
+      "HOLY",
+      "SHADOW"
+    ],
+    [
+      "VAC_449t19",
+      "HOLY",
+      "FEL"
+    ],
+    [
+      "VAC_449t20",
+      "SHADOW",
+      "FEL"
+    ]
   ],
   "spellSchoolTrackers": [
     "BE_171",
@@ -481,39 +656,143 @@
     "VAC_449"
   ],
   "permanentGenerationDiscounts": {
-    "AV_710": { "amount": 2 },
-    "EDR_270": { "amount": 2 },
-    "END_015": { "amount": 2 },
-    "GDB_102": { "amount": 1, "minBuild": 212031 },
-    "GDB_136": { "amount": 1 },
-    "GDB_844": { "amount": 2 },
-    "GDB_856": { "amount": 2 },
-    "GDB_862": { "amount": 3 },
-    "GIL_836": { "amount": 1 },
-    "GVG_003": { "amount": 3 },
-    "JAIL_328": { "amount": 2 },
-    "JAIL_407": { "amount": 2 },
-    "JAIL_458t4": { "amount": 2 },
-    "JAIL_706": { "amount": 2 },
-    "JAIL_831": { "amount": 3 },
-    "LOE_006": { "amount": 1, "minBuild": 183876 },
-    "LOOT_998k": { "amount": 1, "minBuild": 209698 },
-    "MEND_045": { "amount": 2 },
-    "RLK_215": { "amount": 2 },
-    "TIME_000": { "amount": 3 },
-    "TIME_613": { "amount": 1 },
-    "TIME_857": { "amount": 2 },
-    "TLC_452t4": { "amount": 3 },
-    "TSC_776t": { "amount": 1, "minBuild": 194648 },
-    "TTN_076t": { "amount": 3 },
-    "TTN_716": { "amount": 2 },
-    "UNG_941": { "amount": 2 },
-    "VAC_702t4": { "amount": 1, "minBuild": 209698 },
-    "VAC_941": { "amount": 1 },
-    "WON_056": { "amount": 1 },
-    "WON_113": { "amount": 2 },
-    "WON_113a": { "amount": 2 },
-    "WON_113b": { "amount": 2 }
+    "AV_710": {
+      "amount": 2
+    },
+    "EDR_270": {
+      "amount": 2
+    },
+    "END_015": {
+      "amount": 2
+    },
+    "GDB_102": {
+      "amount": 1,
+      "minBuild": 212031
+    },
+    "GDB_136": {
+      "amount": 1
+    },
+    "GDB_844": {
+      "amount": 2
+    },
+    "GDB_856": {
+      "amount": 2
+    },
+    "GDB_862": {
+      "amount": 3
+    },
+    "GIL_836": {
+      "amount": 1
+    },
+    "GVG_003": {
+      "amount": 3
+    },
+    "JAIL_328": {
+      "amount": 2
+    },
+    "JAIL_407": {
+      "amount": 2
+    },
+    "JAIL_458t4": {
+      "amount": 2
+    },
+    "JAIL_706": {
+      "amount": 2
+    },
+    "JAIL_831": {
+      "amount": 3
+    },
+    "LOE_006": {
+      "amount": 1,
+      "minBuild": 183876
+    },
+    "LOOT_998k": {
+      "amount": 1,
+      "minBuild": 209698
+    },
+    "MEND_045": {
+      "amount": 2
+    },
+    "RLK_215": {
+      "amount": 2
+    },
+    "TIME_000": {
+      "amount": 3
+    },
+    "TIME_613": {
+      "amount": 1
+    },
+    "TIME_857": {
+      "amount": 2
+    },
+    "TLC_452t4": {
+      "amount": 3
+    },
+    "TSC_776t": {
+      "amount": 1,
+      "minBuild": 194648
+    },
+    "TTN_076t": {
+      "amount": 3
+    },
+    "TTN_716": {
+      "amount": 2
+    },
+    "UNG_941": {
+      "amount": 2
+    },
+    "VAC_702t4": {
+      "amount": 1,
+      "minBuild": 209698
+    },
+    "VAC_941": {
+      "amount": 1
+    },
+    "WON_056": {
+      "amount": 1
+    },
+    "WON_113": {
+      "amount": 2
+    },
+    "WON_113a": {
+      "amount": 2
+    },
+    "WON_113b": {
+      "amount": 2
+    },
+    "CATA_488t": {
+      "amount": 3
+    },
+    "CATA_488t2": {
+      "amount": 3
+    },
+    "CATA_474": {
+      "amount": 3
+    },
+    "TIME_707": {
+      "amount": 1
+    },
+    "WW_364t": {
+      "amount": 3
+    },
+    "VAC_329": {
+      "amount": 2
+    },
+    "FIR_900": {
+      "amount": 2
+    },
+    "BE_150": {
+      "amount": 2
+    },
+    "GDB_303": {
+      "amount": 2
+    },
+    "WW_824t": {
+      "amount": 4
+    },
+    "BE_114": {
+      "amount": 2
+    }
   },
   "usesRecentFriendlyUndeadDeath": [
     "RLK_116",
@@ -544,6 +823,7 @@
   ],
   "setsDiscoveredCardFree": [
     "REV_951t",
+    "TOY_383",
     "WW_001t14",
     "WW_001t3",
     "WW_001t9"
@@ -557,17 +837,36 @@
     "GDB_301",
     "TLC_334",
     "TOY_037",
+    "TOY_806",
     "TSC_641tb",
     "TSC_641td",
     "WORK_004",
-    "WW_415"
+    "WW_415",
+    "CATA_190h",
+    "GDB_857"
   ],
   "followupDiscovers": {
-    "CAP_002e": { "source": "CAP_002", "labelKey": "pop.followupStealth" },
-    "GDB_136e": { "source": "GDB_136", "labelKey": "pop.followupSpellDiscount" },
-    "NX2_029e": { "source": "NX2_029", "labelKey": "pop.followupTaunt" },
-    "SCH_507e": { "source": "SCH_507", "labelKey": "pop.followupSpellOne", "matchScriptDataNum1": true },
-    "TTN_317e": { "source": "TTN_317", "labelKey": "pop.followupNature" }
+    "CAP_002e": {
+      "source": "CAP_002",
+      "labelKey": "pop.followupStealth"
+    },
+    "GDB_136e": {
+      "source": "GDB_136",
+      "labelKey": "pop.followupSpellDiscount"
+    },
+    "NX2_029e": {
+      "source": "NX2_029",
+      "labelKey": "pop.followupTaunt"
+    },
+    "SCH_507e": {
+      "source": "SCH_507",
+      "labelKey": "pop.followupSpellOne",
+      "matchScriptDataNum1": true
+    },
+    "TTN_317e": {
+      "source": "TTN_317",
+      "labelKey": "pop.followupNature"
+    }
   },
   "discoverMaps": [
     "TLC_435",
@@ -576,5 +875,212 @@
     "TLC_515",
     "TLC_824",
     "TLC_900"
+  ],
+  "tokenFamilies": {
+    "kazakusTrialComponents": [
+      "CAP_405t1",
+      "CAP_405t2",
+      "CAP_405t3",
+      "CAP_405t4",
+      "CAP_405t5",
+      "CAP_405t6",
+      "CAP_405t7",
+      "CAP_405t8",
+      "CAP_405t9"
+    ],
+    "griftahAmulets": [
+      "VAC_959t01t",
+      "VAC_959t05t",
+      "VAC_959t06t",
+      "VAC_959t07t",
+      "VAC_959t08t",
+      "VAC_959t09t",
+      "VAC_959t10t"
+    ],
+    "griftahCounterfeits": [
+      "VAC_959t01",
+      "VAC_959t05",
+      "VAC_959t06",
+      "VAC_959t07",
+      "VAC_959t08",
+      "VAC_959t09",
+      "VAC_959t10"
+    ],
+    "basicConcoctions": [
+      "RLK_570t1",
+      "RLK_570t2",
+      "RLK_570t3",
+      "RLK_570t4",
+      "RLK_570t5"
+    ],
+    "mixedConcoctions": [
+      "RLK_570t1t1",
+      "RLK_570t1t2",
+      "RLK_570t1t3",
+      "RLK_570t1t4",
+      "RLK_570t2t1",
+      "RLK_570t2t2",
+      "RLK_570t3t",
+      "RLK_570t4t1",
+      "RLK_570t4t2",
+      "RLK_570t4t3",
+      "RLK_570tt1",
+      "RLK_570tt2",
+      "RLK_570tt3",
+      "RLK_570tt4",
+      "RLK_570tt5"
+    ],
+    "rafaamFamily": [
+      "TIME_005",
+      "TIME_005t1",
+      "TIME_005t2",
+      "TIME_005t3",
+      "TIME_005t4",
+      "TIME_005t5",
+      "TIME_005t6",
+      "TIME_005t7",
+      "TIME_005t8",
+      "TIME_005t9",
+      "TIME_005t9t"
+    ],
+    "handShifts": {
+      "OG_123e": "OG_123",
+      "LOOT_104e": "LOOT_104",
+      "UNG_929e": "UNG_929",
+      "WON_026e": "WON_026",
+      "WON_039e": "WON_039",
+      "WON_077e": "WON_077",
+      "GIL_142e": "GIL_142",
+      "TTN_741e": "TTN_741",
+      "SC_003te": "SC_003t"
+    },
+    "tomeTranslations": [
+      "BE_327t",
+      "BE_327t1",
+      "BE_327t2",
+      "BE_327t3"
+    ],
+    "ayaCoinOptions": [
+      "JAIL_504t",
+      "JAIL_504t2",
+      "JAIL_504t3"
+    ],
+    "suspiciousDiscoverers": [
+      "REV_000",
+      "CORE_REV_000",
+      "REV_002",
+      "CORE_REV_002",
+      "REV_006",
+      "CORE_REV_006",
+      "NX2_044"
+    ],
+    "createsOnOwnDeckTop": [
+      "WORK_014",
+      "BE_150",
+      "TOT_116"
+    ],
+    "deckGenerationSources": [
+      "BOT_087",
+      "WORK_004",
+      "JAIL_892",
+      "TSC_067",
+      "KAR_096",
+      "CATA_190t13",
+      "CATA_190h",
+      "CATA_136",
+      "TSC_641td",
+      "WORK_014",
+      "BE_150",
+      "BE_153",
+      "TLC_602t",
+      "TLC_514",
+      "JAIL_225",
+      "GDB_303",
+      "TOY_806",
+      "TOY_383"
+    ],
+    "fixedPlayHandCards": {
+      "ETC_358": "ETC_358",
+      "BE_055": "BE_055t",
+      "TSC_052": "TSC_052t",
+      "DAL_431": "DAL_431t",
+      "TLC_841": "TLC_841t",
+      "BE_802": "BE_802t",
+      "CAP_107": "CAP_107t",
+      "JAIL_312": "EX1_277",
+      "JAIL_436": "JAIL_436t",
+      "MEND_100": "MEND_100t",
+      "JAIL_941": "JAIL_941t",
+      "JAIL_891": "JAIL_732",
+      "JAIL_454": "JAIL_454t",
+      "MEND_900": "CS2_101t",
+      "TLC_252": "TLC_829t"
+    },
+    "fixedTriggerHandCards": {
+      "BE_152": "BE_152t",
+      "JAIL_447": "JAIL_447t",
+      "LOOT_218": "LOOT_218",
+      "JAIL_730": "JAIL_732",
+      "JAIL_733": "JAIL_732"
+    },
+    "fixedLocationHandCards": {
+      "SC_000": "SC_010",
+      "JAIL_877": "JAIL_877t"
+    }
+  },
+  "enchantLinkedCards": {
+    "EDR_494": "EDR_494e",
+    "EDR_819": "EDR_819e",
+    "RLK_086": "ICC_314t1e"
+  },
+  "linkedDbfCards": [
+    "EDR_454t",
+    "MEND_046t",
+    "TIME_704t"
+  ],
+  "linkedEntityCards": [
+    "EDR_259e1"
+  ],
+  "discardLinkedCards": {
+    "JAIL_887t2": "JAIL_887"
+  },
+  "reloadCreators": [
+    "BE_555"
+  ],
+  "turnEndDiscountCreators": [
+    "BE_257"
+  ],
+  "rightmostHandCopyCreators": {
+    "TIME_036": "TIME_036t"
+  },
+  "hogdriverDrawSources": [
+    "JAIL_462"
+  ],
+  "copyLinkSameSourcePair": [
+    "TIME_030"
+  ],
+  "copyLinkTribeHand": [
+    "TLC_888"
+  ],
+  "copyLinkDeathrattleHand": [
+    "BE_541"
+  ],
+  "copyLinkPrecedingHand": [
+    "WW_383",
+    "WW_383e",
+    "GDB_841",
+    "MIS_026",
+    "RLK_713",
+    "BOT_093"
+  ],
+  "copyLinkOneCostPreserve": [
+    "MIS_026"
+  ],
+  "kingslayerWhiffPairs": {
+    "TIME_875t1": "TIME_875t"
+  },
+  "manualDredge": [
+    "TSC_940",
+    "TIME_701"
   ]
 }

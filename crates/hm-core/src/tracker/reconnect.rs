@@ -76,6 +76,8 @@ pub struct ReconnectSnapshot {
 pub struct ReconnectHistory {
     pub state: SessionHistory,
     pub replay: ReconnectReplayHistory,
+    /// 对手侧挂账离库位（与 `opp_deck` / `opp_deck_debited` 同生命周期，无绑定我方牌表时也无条件持久恢复，R17.8-04）。
+    pub opp_pending_deck_exit: IndexSet<i64>,
 }
 
 /// 活动实体的历史基线，只有快照重放命中的实体才恢复到活动集合。
@@ -107,6 +109,7 @@ pub struct ReconnectOracle {
     pub held_spell_casts: IndexMap<i64, super::session::HeldSpellCasts>,
     pub fizzle_snapshot: Option<Vec<String>>,
     pub last_battlecry_card_id: Option<String>,
+    pub opp_last_battlecry_card_id: Option<String>,
     /// 我方调度记录：离场后重连 / 崩溃重连的同一局，战绩照样带起手
     pub mulligan_capture: super::mulligan::MulliganCapture,
 }
@@ -128,6 +131,7 @@ pub struct ReconnectDeckState {
     pub my_deck_origin: IndexMap<i64, String>,
     pub my_deck_debited: IndexSet<i64>,
     pub my_deck_generated: IndexSet<i64>,
+    pub my_deck_transformed: IndexSet<i64>,
     pub pending_deck_exit: IndexMap<i64, super::session::PendingDeckExit>,
     /// 牌库实体的创建者：与 `created` / `my_deck_origin` 同一本账的逐张来源，
     /// 卡组组不恢复时它也不恢复（否则按 `my_deck_debited` 判在库会对不上）。
@@ -153,16 +157,26 @@ pub fn capture_reconnect_history(cs: &ConstructedSession) -> ReconnectHistory {
                 .map(|(entity, class)| (*entity, class.clone()))
                 .collect(),
         },
+        opp_pending_deck_exit: cs
+            .pending_deck_exit
+            .iter()
+            .filter_map(|(&eid, p)| p.opp.then_some(eid))
+            .collect(),
     }
 }
 
 /// 恢复 history 组（无条件）；对手手牌 / 我方「获得」与对手奥秘三张不整表还原，放进重放基线。
 pub fn restore_reconnect_history(cs: &mut ConstructedSession, h: &ReconnectHistory) {
     cs.history = h.state.clone();
+    for &eid in &h.opp_pending_deck_exit {
+        cs.pending_deck_exit.entry(eid).or_default().opp = true;
+    }
     for batch in cs.history.beatrix_batches.values_mut() {
         batch.lose_live_positions();
     }
     cs.history.clear_repackaged_live_facts();
+    // R17.9-02：离场/崩溃重连跨越历史缺口，清空 Kingslayers 洗入目标防误标无关暗手牌。
+    cs.history.opp_known_shuffled_targets.clear();
     for record in cs.history.hand_discoveries.values_mut() {
         record.cards.retain(|_, card| card.card_id.is_some());
     }
@@ -187,6 +201,7 @@ fn capture_oracle(cs: &ConstructedSession) -> ReconnectOracle {
         held_spell_casts: cs.held_spell_casts.clone(),
         fizzle_snapshot: cs.fizzle_snapshot.clone(),
         last_battlecry_card_id: cs.last_battlecry_card_id.clone(),
+        opp_last_battlecry_card_id: cs.opp_last_battlecry_card_id.clone(),
         mulligan_capture: cs.mulligan_capture.clone(),
     }
 }
@@ -198,6 +213,7 @@ fn capture_deck_state(cs: &ConstructedSession) -> ReconnectDeckState {
         my_deck_origin: cs.my_deck_origin.clone(),
         my_deck_debited: cs.my_deck_debited.clone(),
         my_deck_generated: cs.my_deck_generated.clone(),
+        my_deck_transformed: cs.my_deck_transformed.clone(),
         pending_deck_exit: cs.pending_deck_exit.clone(),
         my_deck_creator: cs.my_deck_creator.clone(),
     }
@@ -260,7 +276,20 @@ pub fn restore_reconnect_snapshot(
             cs.my_deck_origin = deck.state.my_deck_origin.clone();
             cs.my_deck_debited = deck.state.my_deck_debited.clone();
             cs.my_deck_generated = deck.state.my_deck_generated.clone();
-            cs.pending_deck_exit = deck.state.pending_deck_exit.clone();
+            cs.my_deck_transformed = deck.state.my_deck_transformed.clone();
+            for (&eid, p) in &deck.state.pending_deck_exit {
+                if p.mine || p.opp_to_me_placeholders > 0 || p.mine_origin_saved || p.started_on_opp
+                {
+                    let entry = cs.pending_deck_exit.entry(eid).or_default();
+                    if p.mine {
+                        entry.mine = true;
+                    }
+                    entry.opp_to_me_placeholders = p.opp_to_me_placeholders;
+                    entry.mine_origin_saved = p.mine_origin_saved;
+                    entry.mine_origin = p.mine_origin;
+                    entry.started_on_opp = p.started_on_opp;
+                }
+            }
             cs.my_deck_creator = deck.state.my_deck_creator.clone();
             // 牌库扣账与卡组条目一起回来了：断线期间的抽牌才能按手牌基线补扣
             cs.reconnect_board_replay.hand_baseline = Some(snapshot.my_hand_entities.clone());
@@ -274,6 +303,7 @@ pub fn restore_reconnect_snapshot(
     cs.held_spell_casts = snapshot.oracle.held_spell_casts.clone();
     cs.fizzle_snapshot = snapshot.oracle.fizzle_snapshot.clone();
     cs.last_battlecry_card_id = snapshot.oracle.last_battlecry_card_id.clone();
+    cs.opp_last_battlecry_card_id = snapshot.oracle.opp_last_battlecry_card_id.clone();
     // 调度早已结束：恢复后冻结，重连重打的快照写不进起手
     cs.mulligan_capture = snapshot.oracle.mulligan_capture.clone();
     cs.mulligan_capture.freeze();
@@ -399,7 +429,7 @@ mod tests {
             // A fresh options packet is required after reconnect.
             spell_target_options: _,
             spell_target_branches: _,
-            // The previous hand's options require fresh observations after reconnect.
+            // 断线重连后，先前手牌中的动态选项需要重新观测才能恢复。
             uluu_choices: _,
             entity_keywords: _,
             partial_keywords: _,
@@ -461,6 +491,7 @@ mod tests {
             has_been_reborn: _,
             nightmare_bonus: _,
             script_data_num6: _,
+            specimen_jar_contents: _,
             parent_card: _,
             launchpad: _,
             launchpad_owner: _,
@@ -497,12 +528,16 @@ mod tests {
             weapon_atk: _,
             effect_damage_unlisted: _,
             entity_cost: _,
+            entity_alternate_cost: _,
             my_hand_payment: _,
             nagaling_spells: _,
             hand_temporary: _,
             hand_powered_up: _,
             player_generation_effects: _,
             hand_attack: _,
+            hand_health: _,
+            hand_durability: _,
+            hand_immolate: _,
             held_school_spells: _,
             school_holders_at_play: _,
             my_secret_cards: _,
@@ -524,6 +559,12 @@ mod tests {
             cthun_abilities: _,
             assembled: _,
             elise_location_parts: _,
+            hidden_script_data: _,
+            spawn_time_count: _,
+            hodir_enchants: _,
+            anachronos_banished: _,
+            runi_stored_cards: _,
+            hero_last_hp: _,
             // 不保存：流水线与会话基础设施（来源键由 Tracker 另存进快照）。
             pending: _,
             local_heuristic: _,
@@ -532,17 +573,22 @@ mod tests {
             first_corrupted_offers: _,
             map_offers: _,
             match_source_key: _,
+            pending_non_spell_plays: _,
             pending_secret_elims: _,
             last_opp_secret_response: _,
             pending_end_mana_secret: _,
+            pending_owner_turn_start: _,
+            in_turn_start_window: _,
             discover: _,
             pending_overflowed: _,
+            whispers_deck_known_writes: _,
             // 仅匹配当前卡组代码时恢复。
             created: _,
             pending_deck_exit: _,
             my_deck_origin: _,
             my_deck_debited: _,
             my_deck_generated: _,
+            my_deck_transformed: _,
             my_deck_creator: _,
             // 无条件恢复的观察与 oracle 历史。
             played: _,
@@ -551,6 +597,14 @@ mod tests {
             held_spell_casts: _,
             fizzle_snapshot: _,
             last_battlecry_card_id: _,
+            opp_last_battlecry_card_id: _,
+            top_deck_zero_cost: _,
+            sandwich_minions: _,
+            recent_setaside_minions: _,
+            stored_hand_damage: _,
+            recent_block_death_stats: _,
+            stored_hand_stats: _,
+            torch_pending_excess: _,
             mulligan_capture: _,
             // 快照顶层保存的双方模型状态。
             deck_model_tainted: _,
@@ -574,6 +628,8 @@ mod tests {
             spells_last_turn: _,
             elementals_this_turn: _,
             elementals_last_turn: _,
+            elemental_cards_this_turn: _,
+            elemental_cards_last_turn: _,
             extra_turn_candidate: _,
             current_player_at_turn: _,
             minions_died_this_turn: _,
@@ -585,16 +641,32 @@ mod tests {
             combo_this_turn: _,
             combo_unknown_this_turn: _,
             hero_hits_this_turn: _,
+            spell_damage_this_turn: _,
+            hero_damage_taken_this_turn: _,
+            first_battlecry_this_turn: _,
+            nature_spells_this_turn: _,
             // 不保存：按实体 / 按块的去重表（对应的打出、洗入、奥秘触发已记进上面的历史账）。
             shuffle_blocks: _,
             two_mana_blocks: _,
             two_mana_payers: _,
+            two_mana_last_card: _,
             two_mana_payment_order: _,
+            one_mana_blocks: _,
+            one_mana_payers: _,
+            one_mana_payment_order: _,
             play_seq: _,
             secret_trigger_blocks: _,
             countered: _,
             // 不保存：只活在变异体自己那个 PLAY 块里的待定复制（块尾就消费掉）。
             mutant_copies: _,
+            hogdriver_draws: _,
+            revealed_tourists: _,
+            entity_cardtext_entities: _,
+            last_affected_by: _,
+            discarded_entities: _,
+            created_by_entity: _,
+            entity_creator_id: _,
+            entity_copied_from: _,
             pending_board_copies: _,
             fins_copies: _,
             cheese_upgrades: _,
@@ -604,6 +676,23 @@ mod tests {
             // 不保存：重连 / 中途接入所在的回合看不全，重连时置为未知。
             opp_hero_damaged_on_my_turn: _,
             unobserved_turn: _,
+            // 断线期间的变形与被偷未完整观测，重连后只累计重连后确定观测到的条目。
+            my_transformed: _,
+            my_stolen: _,
+            opp_transformed: _,
+            opp_stolen: _,
+            // 场攻实时状态与临时星灵附魔由重连全量实体快照重放重建。
+            protoss_temp_discounts: _,
+            hero_frozen: _,
+            hero_windfury: _,
+            hero_attacks_this_turn: _,
+            hero_extra_attacks_this_turn: _,
+            hero_cannot_attack_heroes: _,
+            weapon_cannot_attack_heroes: _,
+            recruit_atk_buff: _,
+            recruit_hp_buff: _,
+            companion_hidden_entity: _,
+            deck_exit_pending: _,
         } = &cs;
         let SessionHistory {
             kazakus_trials: _,
@@ -656,18 +745,27 @@ mod tests {
             opp_deck_debited: _,
             my_unresolved_draws: _,
             opp_deck_generated: _,
+            opp_hidden_transformed: _,
             deck_known: _,
+            my_hidden_non_top_exits: _,
+            opp_hidden_non_top_exits: _,
+            deck_dredged: _,
+            opp_anonymous_dredged_top: _,
+            deck_removed_to_setaside: _,
+            opp_known_shuffled_targets: _,
             old_god_cost_reduction: _,
             old_god_cost_reads: _,
             secret_manual_excluded: _,
             stolen_hand: _,
             opp_hand_buffs: _,
+            opp_hand_buff_sources: _,
             my_hand_enter_turn: _,
             dragons_played: _,
             class_played: _,
             hero_attacks: _,
             friendly_attacks: _,
             damage_on_turn: _,
+            damage_on_turn_hits: _,
             shuffled: _,
             locations_used: _,
             my_discovers: _,
@@ -676,8 +774,10 @@ mod tests {
             pirates_summoned: _,
             beasts_summoned: _,
             treants: _,
+            treant_cards: _,
             earthen_golems: _,
             watch_posts_summoned: _,
+            watch_post_cards: _,
             spell_mana: _,
             deathrattle_summons: _,
             minion_mana: _,
@@ -707,11 +807,46 @@ mod tests {
             pending_spell_casts: _,
             opp_prepared: _,
             kindred: _,
+            hero_power_damage: _,
+            totems_summoned: _,
+            totem_cards: _,
+            weapons_equipped: _,
+            weapon_cards: _,
+            plagues_shuffled: _,
+            plague_cards: _,
+            holy_spell_mana: _,
+            one_mana: _,
+            one_mana_cards: _,
+            hero_life_changes_on_turn: _,
+            non_class_added_to_hand: _,
+            bashana_mana_used: _,
+            bashana_treants_cast: _,
+            bashana_batches: _,
+            bashana_treant_parent: _,
+            void_soul_triggers: _,
+            opp_starter_off_blood_played: _,
+            big_spells_cast: _,
+            big_spell_cards: _,
+            bonelord_trigger_turn: _,
+            ceaseless_extra_destroyed: _,
+            shuffled_cards: _,
+            locations_used_cards: _,
+            opp_discovers: _,
+            dragons_summoned_cards: _,
+            pirates_summoned_cards: _,
+            beasts_summoned_cards: _,
+            deathrattle_summon_cards: _,
+            not_in_deck_cards: _,
+            two_mana_cards: _,
+            global_card_effects: _,
+            godfrey_burned_pool: _,
+            godfrey_resolved_cards: _,
         } = &cs.history;
         let snapshot = super::capture_reconnect_history(&cs);
         let ReconnectHistory {
             state: _,
             replay: _,
+            opp_pending_deck_exit: _,
         } = &snapshot;
         let super::ReconnectReplayHistory {
             active_secrets: _,
@@ -863,11 +998,17 @@ mod tests {
             .insert("EX1_277".into(), 2);
         let observation = PlayTargetObservation::pending(PlayTarget::NoTarget);
         cs.history.pending_spell_casts.push(PendingSpellCast {
+            entity_id: 90,
             card_id: "CS2_029".into(),
             mine: true,
             turn: 5,
             mana: Some(4),
+            effective_cost: 4,
+            alt_paid: false,
+            observed_payment: None,
             school: Some("FIRE".into()),
+            from_bashana: false,
+            bashana_parent: None,
             observation: observation.clone(),
         });
         let snap = capture_reconnect_snapshot(&cs, 0, None, &IndexMap::new());

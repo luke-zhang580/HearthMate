@@ -82,12 +82,13 @@ impl PowerLogParser {
     }
 
     fn general_choice_player(&mut self, reference: &str) -> i64 {
-        // Ranked games can identify the local player but still print the opponent anonymously.
+        // 天梯对局可能已识别出本地玩家，但仍将对手打印为匿名玩家。
         if reference.trim() == UNKNOWN_PLAYER
             && self.local_player_id > 0
             && self.players.len() == 2
             && !self.is_bg()
             && !self.spectating
+            && !self.catchup_guard
             && self
                 .players
                 .get(&self.local_player_id)
@@ -113,6 +114,7 @@ impl PowerLogParser {
             if let Some(prev) = self.pending_discover.take() {
                 self.emit(PowerEvent::DiscoverEnd {
                     choice_id: Some(prev.id),
+                    hidden_discover: None,
                 });
             }
             let pid = if &head[3] == "GENERAL" {
@@ -400,6 +402,23 @@ impl PowerLogParser {
                             == Some(crate::card_id::AYA)
                 })
                 .cloned();
+            let hidden_discover = self
+                .pending_discover
+                .as_ref()
+                .filter(|d| {
+                    d.id == choice_id
+                        && d.choice_type.eq_ignore_ascii_case("GENERAL")
+                        && d.cards.is_empty()
+                        && !d.option_entities.is_empty()
+                        && !d.option_entities.iter().any(|&eid| {
+                            matches!(self.card_id_str(eid), "TIME_000ta" | "TIME_000tb")
+                        })
+                })
+                .and_then(|d| {
+                    let pid = d.player_id.or(owner).filter(|&p| p > 0)?;
+                    let src = d.source_card_id.clone().filter(|s| !s.is_empty())?;
+                    Some((pid, src))
+                });
             if self
                 .pending_discover
                 .as_ref()
@@ -409,6 +428,7 @@ impl PowerLogParser {
             }
             self.emit(PowerEvent::DiscoverEnd {
                 choice_id: Some(choice_id),
+                hidden_discover,
             });
             return;
         }
@@ -497,6 +517,7 @@ impl PowerLogParser {
                         card_id,
                         edge: hm_contract::types::DeckPositionNamed::Top,
                         observed_cost: None,
+                        dredged: false,
                     });
                 }
             }
@@ -561,8 +582,7 @@ impl PowerLogParser {
             return;
         }
 
-        // The deck link belongs to the inspected alternative, often revealed
-        // after the selected token. The token itself is never a deck card.
+        // 牌库关联属于被检视的备选项（常在所选衍生物之后揭示），衍生物本身绝不是牌库实体。
         let inspected = choice.inspected;
         let link = self.tag_int(inspected, "LINKED_ENTITY");
         let copied_from = self.tag_int(inspected, "COPIED_FROM_ENTITY_ID");
@@ -582,6 +602,18 @@ impl PowerLogParser {
             return;
         }
         let card_id = entity_id.map_or_else(String::new, |entity| {
+            // R17.17-01：对手智慧之球若目标无 `REVEALED=1`，仅允许使用备选项自身公开揭示的卡面
+            // (`inspected`)，严禁回退读取牌库实体缓存卡面（防明牌洗入/拼点已见牌泄露）。
+            let opp_unrevealed = self.local_player_id > 0
+                && choice.controller != self.local_player_id
+                && self.tag_by_alias(entity, &["REVEALED", "410"]) != Some("1");
+            if opp_unrevealed {
+                return if copied_from == entity {
+                    self.card_id_of(inspected)
+                } else {
+                    String::new()
+                };
+            }
             let card = self.card_id_str(entity);
             if card.is_empty() && copied_from == entity {
                 self.card_id_of(inspected)
@@ -623,7 +655,7 @@ impl PowerLogParser {
     }
 
     fn begin_hand_choice(&mut self, choice_id: i64, owner: Option<i64>) {
-        // The player choosing an answer is the opponent of the enchantment owner.
+        // 做出猜牌选择的玩家是该附魔拥有者的对手。
         let opponent_guess = self.pending_discover.as_ref().is_some_and(|choice| {
             choice.source_card_id.as_deref() == Some("REV_000e")
                 && self.local_player_id > 0
@@ -676,8 +708,7 @@ impl PowerLogParser {
             return;
         }
         let options = &discover.option_entities;
-        // Discover may offer fewer than three cards when its eligible pool is small.
-        // Assembly also uses a four-option layout for choosing a component.
+        // 合格候选池不足三张时发现选项可能少于三张；拼装选择组件同样采用四选一布局。
         if !opponent_guess
             && !(1..=3).contains(&options.len())
             && !(assembly_target.is_some() && options.len() == 4)
@@ -942,8 +973,7 @@ impl PowerLogParser {
         if !sources.contains(&carrier) || sources.iter().any(|&id| id != 0 && id != carrier) {
             return None;
         }
-        // The carrier's own Battlecry can also Discover. Both the player marker and
-        // the original Footsteps enchantment must refer to this physical chain.
+        // 载体随从自身的战吼也可能触发发现；玩家标记与原跟随足迹附魔都必须指向同一条物理链路。
         let granted = self.card_id_str(carrier) == FOLLOW_THE_FOOTSTEPS
             || self.entities.iter().any(|(&id, e)| {
                 e.card_id == "CAP_002e"
@@ -953,7 +983,7 @@ impl PowerLogParser {
                         self.tag_int(id, "CREATOR_DBID"),
                         0 | FOLLOW_THE_FOOTSTEPS_DBF
                     )
-                    && self.card_id_str(self.tag_int(id, "CREATOR")) == FOLLOW_THE_FOOTSTEPS
+                    && self.creator_card_id_of(id).as_deref() == Some(FOLLOW_THE_FOOTSTEPS)
             });
         if !granted {
             return None;
@@ -1003,8 +1033,7 @@ impl PowerLogParser {
         if births.is_empty() {
             return;
         }
-        // The selected SETASIDE option can be discarded and a separate copy added to hand.
-        // Bind the marker and the hand copy from this single battlecry before the guess.
+        // 被选中的 `SETASIDE` 选项可能被弃置并另加一张独立副本入手；须在猜牌前绑定同一次战吼的标记与手牌副本。
         let source = frame.entity_id;
         let mut hands = births.iter().copied().filter(|&id| {
             let creator = self.tag_int(id, "CREATOR");
@@ -1053,6 +1082,7 @@ impl PowerLogParser {
         let owner = frame.actor_controller;
         if self.local_player_id <= 0
             || self.spectating
+            || self.catchup_guard
             || self.in_game_reset()
             || frame.block_type != BlockType::Trigger
             || owner <= 0
@@ -1099,7 +1129,7 @@ impl PowerLogParser {
                         .is_some_and(|e| !e.origin.identity_changed)
                     && (other_face.is_empty() || other_face == face)
             });
-            // The award is public even if the opponent already equipped or transformed the original.
+            // 即使对手已装备或变形原牌，猜中后的奖励复制依然公开可见。
             (
                 original.unwrap_or(guessed),
                 guessed,
@@ -1143,7 +1173,7 @@ impl PowerLogParser {
                 }
                 continue;
             }
-            // Four assembly components are not alternative cards for the resulting hand slot.
+            // 四个拼装组件并非最终入手成品槽位的互斥备选卡。
             if choice.options.len() > 3 {
                 continue;
             }
@@ -1402,6 +1432,7 @@ impl PowerLogParser {
                 card_id: self.card_id_of(id),
                 edge: hm_contract::types::DeckPositionNamed::Bottom,
                 observed_cost: None,
+                dredged: false,
             });
         }
     }
@@ -1445,6 +1476,7 @@ impl PowerLogParser {
             card_id: "CAP_400t2t".into(),
             edge: hm_contract::types::DeckPositionNamed::Top,
             observed_cost: None,
+            dredged: false,
         });
     }
 
@@ -1549,8 +1581,7 @@ impl PowerLogParser {
         {
             return;
         }
-        // These six observed entries identify the batch. Their new deck positions
-        // and any future concealed draws still need independent evidence.
+        // 这六条已观测记录仅锁定本批洗入身份；它们的新牌库位置与后续暗抽仍需独立证据。
         let mut shuffled = Vec::new();
         if batch.deck_entities.len() == 6 {
             for &entity in &batch.deck_entities {

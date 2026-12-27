@@ -9,6 +9,7 @@
 
 use std::sync::OnceLock;
 
+use indexmap::{IndexMap, IndexSet};
 use regex::Regex;
 
 pub use hm_contract::card_id::{card_id_lookup_keys, mixed_case_core_alias, strip_set_prefix};
@@ -16,28 +17,20 @@ pub use hm_contract::card_id::{card_id_lookup_keys, mixed_case_core_alias, strip
 pub(crate) const SADDLE_UP: &str = "WW_812";
 pub(crate) const SADDLE_UP_ENCHANTMENT: &str = "WW_812e";
 
-/// Public enchantments that identify a recurring hand transformation.
-/// The Imposters' separate keyword enchantments do not establish a new form.
-pub(crate) const HAND_SHIFTS: [(&str, &str); 9] = [
-    ("OG_123e", "OG_123"),
-    ("LOOT_104e", "LOOT_104"),
-    ("UNG_929e", "UNG_929"),
-    ("WON_026e", "WON_026"),
-    ("WON_039e", "WON_039"),
-    ("WON_077e", "WON_077"),
-    ("GIL_142e", "GIL_142"),
-    ("TTN_741e", "TTN_741"),
-    ("SC_003te", "SC_003t"),
-];
-
+/// 标识手牌持续变形来源的公开附魔映射。
 pub(crate) fn hand_shift_enchantment(buff: &str) -> Option<&'static str> {
-    HAND_SHIFTS
-        .iter()
-        .find(|(enchantment, _)| *enchantment == buff)
-        .map(|(_, card)| *card)
+    token_families().hand_shifts.get(buff).map(String::as_str)
 }
 
-/// A StarCraft hero currently in play unlocks its faction even in a deck without faction cards.
+pub(crate) fn hand_shift_source(face: &str) -> Option<&'static str> {
+    token_families()
+        .hand_shifts
+        .values()
+        .find(|card| card.as_str() == face)
+        .map(String::as_str)
+}
+
+/// 在场的星际英雄即使套牌内没有本派系牌，也会解锁对应星际派系。
 pub(crate) fn starcraft_hero(id: &str) -> Option<&'static str> {
     match strip_set_prefix(id) {
         "SC_004" => Some("SC_004"),
@@ -62,7 +55,10 @@ pub(crate) const ARCANE_SEAL_DBF: i64 = 132_663;
 pub(crate) const REMNANT_OF_THE_EMPIRE: &str = "BE_EVENT_107";
 pub(crate) const REMNANT_OF_THE_EMPIRE_DBF: i64 = 132_533;
 pub(crate) const TOME_TRANSLATOR: &str = "BE_327";
-pub(crate) const TOME_TRANSLATIONS: [&str; 4] = ["BE_327t", "BE_327t1", "BE_327t2", "BE_327t3"];
+
+pub(crate) fn is_tome_translation(id: &str) -> bool {
+    token_families().tome_translations.contains(id)
+}
 pub(crate) const IMP_FORMANT: &str = "CAP_400t2t";
 pub(crate) const DARK_DEACON: &str = "BE_012";
 pub(crate) const DARK_DEACON_DBF: i64 = 132_348;
@@ -114,7 +110,7 @@ pub(crate) fn shaladrassil_dream_is_corrupted(id: &str) -> Option<bool> {
     }
 }
 
-/// Held cards with an observable POWERED_UP condition.
+/// 具有可观测 `POWERED_UP` 激活条件的手牌卡号。
 pub(crate) fn has_hand_power_flag(id: &str) -> bool {
     let face = strip_set_prefix(id);
     uses_entity_battlecry_flag(face)
@@ -157,7 +153,7 @@ pub const CHATTY_MACAW: &str = "VAC_407";
 pub const MYRMIDON: &str = "TID_098";
 pub(crate) const CLASH_OF_THE_COLOSSALS: &str = "TID_715";
 
-/// Cost change for the selected Discover option when the source publicly reveals POWERED_UP.
+/// 来源牌公开揭示 `POWERED_UP` 时，所选发现项获得的费用变化。
 pub(crate) fn powered_discover_cost_delta(source: &str) -> Option<i64> {
     match strip_set_prefix(source) {
         "WW_404" => Some(-1),
@@ -170,19 +166,19 @@ pub(crate) const RITUAL_OF_EXCESS: &str = "BE_005";
 pub(crate) const RITUAL_OF_SUBJUGATION: &str = "BE_090t2";
 pub(crate) const PLANTED_EVIDENCE: &str = "REV_313";
 
-/// Planted Evidence expires at the turn boundary, even if the generated card stays in hand.
+/// 安插证据的减费在回合边界失效，即使衍生牌仍留在手中。
 pub(crate) fn planted_evidence_discount_active(source: &str, received: i64, current: i64) -> bool {
     strip_set_prefix(source) == PLANTED_EVIDENCE && received > 0 && received == current
 }
 
-/// Patch 27.2 updated the original printings before their Caverns of Time reprints.
+/// 27.2 补丁在时光之穴重印前已同步调整原版卡面。
 const CAVERNS_OF_TIME_UPDATE: i64 = 183_876;
 
 pub(crate) fn soot_spewer_had_no_battlecry(card_id: &str, build: Option<i64>) -> bool {
     card_id == "GVG_123" && build.is_some_and(|n| (1..CAVERNS_OF_TIME_UPDATE).contains(&n))
 }
 
-/// Printed stat bonus given to the minion selected by this Discover.
+/// 该发现效果赋予所选随从的印刷攻血加成。
 pub(crate) fn discover_stat_bonus(source: &str, build: Option<i64>) -> Option<[i64; 2]> {
     match strip_set_prefix(source) {
         "OG_311" => {
@@ -212,8 +208,9 @@ pub(crate) const VIOLET_TREASUREGILL: &str = "TLC_438";
 pub(crate) const AZURE_OATHSTONE: &str = "TIME_852t3";
 pub(crate) const ERUPTING_VOLCANO: &str = "CATA_584";
 pub(crate) const GODFATHER_KAZAKUS: &str = "CAP_405";
+pub(crate) const POTION_OF_PERJURY: &str = "CAP_405t7";
 
-/// The spell's face fixes its duration and the corresponding choice card.
+/// 法术卡面直接决定其持续回合数与对应的抉择子牌。
 pub(crate) fn kazakus_trial(id: &str) -> Option<(i64, &'static str, u8)> {
     Some(match id {
         "CAP_405tb1" => (132_829, "CAP_405tb1b", 0),
@@ -223,11 +220,91 @@ pub(crate) fn kazakus_trial(id: &str) -> Option<(i64, &'static str, u8)> {
     })
 }
 
+/// 衍生令牌家族表（卡扎库斯试炼组件、格里夫塔真假护符、药剂调配与拉法姆家族）。
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct TokenFamilies {
+    #[serde(default)]
+    pub(crate) kazakus_trial_components: IndexSet<String>,
+    #[serde(default)]
+    pub(crate) griftah_amulets: IndexSet<String>,
+    #[serde(default)]
+    pub(crate) griftah_counterfeits: IndexSet<String>,
+    #[serde(default)]
+    pub(crate) basic_concoctions: IndexSet<String>,
+    #[serde(default)]
+    pub(crate) mixed_concoctions: IndexSet<String>,
+    #[serde(default)]
+    pub(crate) rafaam_family: IndexSet<String>,
+    #[serde(default)]
+    pub(crate) hand_shifts: IndexMap<String, String>,
+    #[serde(default)]
+    pub(crate) tome_translations: IndexSet<String>,
+    #[serde(default)]
+    pub(crate) aya_coin_options: Vec<String>,
+    #[serde(default)]
+    pub(crate) suspicious_discoverers: IndexSet<String>,
+    #[serde(default)]
+    pub(crate) creates_on_own_deck_top: IndexSet<String>,
+    #[serde(default)]
+    pub(crate) deck_generation_sources: IndexSet<String>,
+    #[serde(default)]
+    pub(crate) fixed_play_hand_cards: IndexMap<String, String>,
+    #[serde(default)]
+    pub(crate) fixed_trigger_hand_cards: IndexMap<String, String>,
+    #[serde(default)]
+    pub(crate) fixed_location_hand_cards: IndexMap<String, String>,
+}
+
+fn token_families() -> &'static TokenFamilies {
+    static TOKENS: OnceLock<TokenFamilies> = OnceLock::new();
+    TOKENS.get_or_init(|| {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Doc {
+            token_families: TokenFamilies,
+        }
+        serde_json::from_str::<Doc>(include_str!("../../../data/rules/cardFamilies.json"))
+            .expect("内置 cardFamilies.json tokenFamilies 解析失败")
+            .token_families
+    })
+}
+
 pub(crate) fn is_kazakus_trial_component(id: &str) -> bool {
-    matches!(
-        id.strip_prefix("CAP_405t").map(str::as_bytes),
-        Some([b'1'..=b'9'])
-    )
+    token_families().kazakus_trial_components.contains(id)
+}
+
+pub(crate) fn is_kingslayer_whiff_source(id: &str) -> bool {
+    static PAIRS: OnceLock<IndexMap<String, String>> = OnceLock::new();
+    let pairs = PAIRS.get_or_init(|| {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Doc {
+            #[serde(default)]
+            kingslayer_whiff_pairs: IndexMap<String, String>,
+        }
+        serde_json::from_str::<Doc>(include_str!("../../../data/rules/cardFamilies.json"))
+            .expect("内置 cardFamilies.json kingslayerWhiffPairs 解析失败")
+            .kingslayer_whiff_pairs
+    });
+    pairs.contains_key(strip_set_prefix(id))
+}
+
+/// 无 `DREDGE=1` 实体标签但实际执行探底的法术集合（`cardFamilies.json::manualDredge`，对齐 Firestone `MANUAL_DREDGE`）。
+pub(crate) fn is_manual_dredge(id: &str) -> bool {
+    static SET: OnceLock<indexmap::IndexSet<String>> = OnceLock::new();
+    let set = SET.get_or_init(|| {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Doc {
+            #[serde(default)]
+            manual_dredge: indexmap::IndexSet<String>,
+        }
+        serde_json::from_str::<Doc>(include_str!("../../../data/rules/cardFamilies.json"))
+            .expect("内置 cardFamilies.json manualDredge 解析失败")
+            .manual_dredge
+    });
+    set.contains(strip_set_prefix(id))
 }
 
 pub(crate) const SHRED_OF_TIME: &str = "TIME_025t";
@@ -250,57 +327,26 @@ pub(crate) fn is_relic(id: &str) -> bool {
 }
 
 pub(crate) fn is_griftah_amulet(id: &str, counterfeit: bool) -> bool {
-    let Some(face) = id.strip_prefix("VAC_959t") else {
-        return false;
-    };
-    let face = if counterfeit {
-        face
+    let families = token_families();
+    if counterfeit {
+        families.griftah_counterfeits.contains(id)
     } else {
-        let Some(genuine) = face.strip_suffix('t') else {
-            return false;
-        };
-        genuine
-    };
-    matches!(face, "01" | "05" | "06" | "07" | "08" | "09" | "10")
+        families.griftah_amulets.contains(id)
+    }
 }
 
 pub(crate) fn is_basic_concoction(id: &str) -> bool {
-    matches!(
-        id.strip_prefix("RLK_570t").map(str::as_bytes),
-        Some([b'1'..=b'5'])
-    )
+    token_families().basic_concoctions.contains(id)
 }
 
 pub(crate) fn is_mixed_concoction(id: &str) -> bool {
-    matches!(
-        id.strip_prefix("RLK_570t"),
-        Some(
-            "1t1"
-                | "1t2"
-                | "1t3"
-                | "1t4"
-                | "2t1"
-                | "2t2"
-                | "3t"
-                | "4t1"
-                | "4t2"
-                | "4t3"
-                | "t1"
-                | "t2"
-                | "t3"
-                | "t4"
-                | "t5"
-        )
-    )
+    token_families().mixed_concoctions.contains(id)
 }
 
 pub(crate) fn is_rafaam_family(card: &str) -> bool {
-    let face = strip_set_prefix(card);
-    face == "TIME_005"
-        || matches!(
-            face.strip_prefix("TIME_005t").map(str::as_bytes),
-            Some([b'1'..=b'9'] | [b'9', b't'])
-        )
+    token_families()
+        .rafaam_family
+        .contains(strip_set_prefix(card))
 }
 
 pub(crate) fn casts_secret_from_deck(id: &str) -> bool {
@@ -322,12 +368,9 @@ pub(crate) fn casts_shred_of_time_from_deck(id: &str) -> bool {
 }
 
 pub(crate) const NIGHTMARE_LORD_XAVIUS: &str = "EDR_856";
-pub(crate) const ACADEMIC_ESPIONAGE: &str = "BOT_087";
 pub(crate) const BEFUDDLED_SUMMONER: &str = "BE_196";
 pub(crate) const COLOSSUS_OF_THE_COLD: &str = "BE_254";
-pub(crate) const AGENCY_ESPIONAGE: &str = "WORK_004";
 pub(crate) const RUNIC_ADORNMENT: &str = "TTN_845";
-pub(crate) const COSMIC_MANIFESTATIONS: &str = "JAIL_892";
 pub(crate) const AMBASSADOR_FAELIN: &str = "TSC_067";
 pub(crate) const PRINCE_MALCHEZAAR: &str = "KAR_096";
 pub(crate) const HIPSTER: &str = "ETC_103";
@@ -367,7 +410,7 @@ pub(crate) fn is_legendary_hand_replacement(id: &str) -> bool {
 }
 
 pub(crate) fn discovers_into_hand_from_deck(card: &str) -> bool {
-    // The Classic print of Tracking draws one of the top three and discards the others.
+    // 经典版追踪术从牌库顶三张中抽一张并弃掉其余牌。
     matches!(card, "DS1_184" | "CORE_DS1_184" | NAIELLE_TRACKING_POWER)
         || matches!(
             strip_set_prefix(card),
@@ -403,23 +446,15 @@ pub(crate) fn transforms_cards_in_own_deck(id: &str) -> bool {
     )
 }
 
-/// These effects put a newly created or discovered card on their owner's deck.
+/// 将新建或发现的牌置入己方牌库的效果。
 pub(crate) fn creates_on_own_deck_top(card_id: &str) -> bool {
-    matches!(card_id, "WORK_014" | "BE_150" | "TOT_116")
+    token_families().creates_on_own_deck_top.contains(card_id)
 }
 
 pub(crate) fn is_deck_generation_source(card_id: &str) -> bool {
-    matches!(
-        card_id,
-        ACADEMIC_ESPIONAGE
-            | AGENCY_ESPIONAGE
-            | COSMIC_MANIFESTATIONS
-            | AMBASSADOR_FAELIN
-            | PRINCE_MALCHEZAAR
-            | "CATA_190t13"
-            | "TSC_641td"
-            | "WORK_014"
-    )
+    token_families()
+        .deck_generation_sources
+        .contains(strip_set_prefix(card_id))
 }
 pub const IRIDA_VOID: &str = "JAIL_719e2";
 pub(crate) const THISTLE_TEA_SET: &str = "TOY_514";
@@ -435,8 +470,6 @@ pub(crate) const ASTROBIOLOGIST: &str = "GDB_874";
 pub(crate) const ASTROBIOLOGIST_EFFECT: &str = "GDB_874e";
 pub(crate) const GUITAR_SOLOIST: &str = "ETC_026";
 pub(crate) const METROGNOME: &str = "ETC_422";
-pub(crate) const CLOCKSWORTH_FORMS: [&str; 4] =
-    ["TIME_038", "TIME_038t1", "TIME_038t2", "TIME_038t3"];
 pub(crate) const PRISMATIC_LENS: &str = "BOT_436";
 pub(crate) const SAXOPHONE_SOLOIST: &str = "ETC_358";
 pub(crate) const HARMONICA_SOLOIST: &str = "ETC_028";
@@ -480,19 +513,17 @@ pub(crate) fn is_bwonsamdi_player_boon(id: &str) -> bool {
     matches!(id, "TIME_619e" | "TIME_619e2" | "TIME_619e3")
 }
 pub(crate) const YSHAARJ_TITAN_BANE: &str = "BE_784";
-/// The Death Knight location that tracks which runes have been played since entry.
+/// 追踪入场后已打出符文种类的死亡骑士地标。
 pub(crate) const ULDIR_QUARANTINE: &str = "BE_780";
 pub(crate) const BROODQUEEN_SHAKAR: &str = "BE_565";
 pub(crate) const BROODQUEEN_SHAKAR_EFFECT: &str = "BE_565e";
 pub(crate) const SUNDANCER: &str = "BE_152";
-pub(crate) const SUNS_BLESSING: &str = "BE_152t";
 pub(crate) const RECKLESS_DETECTIVE: &str = "JAIL_447";
 pub(crate) const RECKLESS_DETECTIVE_DBF: i64 = 126_479;
 pub(crate) const FERAL_GIBBERER: &str = "LOOT_218";
 pub(crate) const PRIMAL_SABRETOOTH: &str = "TLC_247";
 pub(crate) const TINKER: &str = "BE_553";
 pub(crate) const OVERDRIVE: &str = "BE_553t";
-pub(crate) const SPAWNING_POOL: &str = "SC_000";
 pub(crate) const AMIRDRASSIL: &str = "FIR_907";
 pub(crate) const GORGONZORMU: &str = "VAC_955";
 pub(crate) const DELICIOUS_CHEESE: &str = "VAC_955t";
@@ -509,10 +540,8 @@ pub(crate) const ARCHAEDAS_HAMMER: &str = "BE_055t";
 pub(crate) const FINS_BEYOND_TIME: &str = "TIME_706";
 pub(crate) const FINS_HAND_SWAP: &str = "TIME_706e3";
 pub(crate) const AMALGAM_OF_THE_DEEP: &str = "TSC_069";
-pub(crate) const SCHOOL_TEACHER: &str = "TSC_052";
 pub(crate) const NAGALING: &str = "TSC_052t";
 pub(crate) const SWAMPQUEEN_HAGATHA: &str = "DAL_431";
-pub(crate) const DRUSTVAR_HORROR: &str = "DAL_431t";
 pub(crate) const DREAMPLANNER_ZEPHRYS: &str = "WORK_027";
 pub(crate) const JADE_GUARDIANS: &str = "JAIL_474";
 pub(crate) const FRANTIC_FORGER: &str = "JAIL_986";
@@ -560,8 +589,12 @@ pub(crate) enum PublicHandEffect {
 }
 
 pub(crate) fn public_hand_effect(id: &str) -> Option<PublicHandEffect> {
-    match strip_set_prefix(id) {
-        "UNG_809" | "END_025e" | "CATA_561" | "CATA_585" | SPAWNING_POOL | GORGONZORMU => {
+    let base = strip_set_prefix(id);
+    if fixed_location_hand_card(base).is_some() {
+        return Some(PublicHandEffect::Fixed);
+    }
+    match base {
+        "UNG_809" | "END_025e" | "CATA_561" | "CATA_585" | GORGONZORMU => {
             Some(PublicHandEffect::Fixed)
         }
         MUROZOND => Some(PublicHandEffect::FabledBundle(None)),
@@ -572,37 +605,35 @@ pub(crate) fn public_hand_effect(id: &str) -> Option<PublicHandEffect> {
 }
 
 pub(crate) fn fixed_public_hand_card(source: &str) -> Option<&'static str> {
-    match strip_set_prefix(source) {
-        SPAWNING_POOL => Some("SC_010"),
-        GORGONZORMU => Some(DELICIOUS_CHEESE),
-        id => fixed_trigger_hand_card(id).or_else(|| fixed_play_hand_card(id)),
+    let id = strip_set_prefix(source);
+    if id == GORGONZORMU {
+        return Some(DELICIOUS_CHEESE);
     }
+    fixed_location_hand_card(id)
+        .or_else(|| fixed_trigger_hand_card(id))
+        .or_else(|| fixed_play_hand_card(id))
+}
+
+pub(crate) fn fixed_location_hand_card(source: &str) -> Option<&'static str> {
+    token_families()
+        .fixed_location_hand_cards
+        .get(strip_set_prefix(source))
+        .map(String::as_str)
 }
 
 pub(crate) fn fixed_trigger_hand_card(source: &str) -> Option<&'static str> {
-    match source {
-        SUNDANCER => Some(SUNS_BLESSING),
-        RECKLESS_DETECTIVE => Some("JAIL_447t"),
-        FERAL_GIBBERER => Some(FERAL_GIBBERER),
-        _ => None,
-    }
+    token_families()
+        .fixed_trigger_hand_cards
+        .get(strip_set_prefix(source))
+        .map(String::as_str)
 }
 
 /// Fixed hand products whose creation is bound to a POWER inside the source's PLAY.
 pub(crate) fn fixed_play_hand_card(source: &str) -> Option<&'static str> {
-    match strip_set_prefix(source) {
-        SAXOPHONE_SOLOIST => Some(SAXOPHONE_SOLOIST),
-        ARCHAEDAS => Some(ARCHAEDAS_HAMMER),
-        SCHOOL_TEACHER => Some(NAGALING),
-        SWAMPQUEEN_HAGATHA => Some(DRUSTVAR_HORROR),
-        ENTOMOLOGIST_TORU => Some(SPECIMEN_JAR),
-        "BE_802" => Some("BE_802t"),
-        "CAP_107" => Some("CAP_107t"),
-        "JAIL_312" => Some("EX1_277"),
-        "JAIL_436" => Some("JAIL_436t"),
-        "MEND_100" => Some("MEND_100t"),
-        _ => None,
-    }
+    token_families()
+        .fixed_play_hand_cards
+        .get(strip_set_prefix(source))
+        .map(String::as_str)
 }
 
 /// 开局幸运币（后手判定）。
@@ -662,12 +693,16 @@ pub(crate) const HUNGERING_ANCIENT: &str = "EDR_494";
 pub(crate) const HUNGERING_ANCIENT_FEED: &str = "EDR_494e";
 pub(crate) const SAVORY_DEVIATE_DELIGHT: &str = "WC_017";
 pub(crate) const ALARASHI: &str = "EDR_493";
-pub(crate) const AYA_COIN_OPTIONS: [&str; 3] = ["JAIL_504t", "JAIL_504t2", "JAIL_504t3"];
+pub(crate) fn aya_coin_options() -> &'static [String] {
+    token_families().aya_coin_options.as_slice()
+}
 
 pub(crate) fn aya_coin_variant(card_id: &str) -> Option<&'static str> {
-    AYA_COIN_OPTIONS
-        .into_iter()
-        .find(|id| *id == strip_set_prefix(card_id))
+    let base = strip_set_prefix(card_id);
+    aya_coin_options()
+        .iter()
+        .find(|id| id.as_str() == base)
+        .map(String::as_str)
 }
 
 /// Al’Akir, Lord of Storms.
@@ -687,18 +722,12 @@ pub(crate) fn is_ivory_knight(id: &str) -> bool {
     matches!(id, "KAR_057" | "CORE_KAR_057" | "WON_045")
 }
 
-/// Cards that discover for their controller and award a copy for a correct guess.
+/// 为控制者发现并在对手猜中时给予复制的悬疑系随从。
 pub(crate) fn suspicious_discoverer(id: &str) -> Option<&'static str> {
-    match id {
-        "REV_000" => Some("REV_000"),
-        "CORE_REV_000" => Some("CORE_REV_000"),
-        "REV_002" => Some("REV_002"),
-        "CORE_REV_002" => Some("CORE_REV_002"),
-        "REV_006" => Some("REV_006"),
-        "CORE_REV_006" => Some("CORE_REV_006"),
-        "NX2_044" => Some("NX2_044"),
-        _ => None,
-    }
+    token_families()
+        .suspicious_discoverers
+        .get(id)
+        .map(String::as_str)
 }
 
 #[cfg(test)]

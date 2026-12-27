@@ -107,6 +107,8 @@ impl Tracker {
         }
         let cs = &mut self.cs;
         cs.history.clear_repackaged_live_facts();
+        // R17.9-02：重连断层期间无法观测对手手内变形/偷牌/移除，清空 Kingslayers 洗入目标防误标无关暗手牌。
+        cs.history.opp_known_shuffled_targets.clear();
         cs.lightbug_bottles.clear();
         cs.secret_zone_owners.clear();
         cs.followup_discover_enchants.clear();
@@ -116,13 +118,22 @@ impl Tracker {
         cs.map_offers.clear();
         cs.godfrey_queues.clear();
         cs.two_mana_payers.clear();
+        cs.two_mana_last_card.clear();
         cs.two_mana_payment_order.clear();
+        cs.one_mana_payers.clear();
+        cs.one_mana_payment_order.clear();
         cs.hero_vitals.clear();
         cs.hero_atk.clear();
+        cs.hero_frozen.clear();
+        cs.hero_windfury.clear();
+        cs.hero_attacks_this_turn.clear();
+        cs.hero_extra_attacks_this_turn.clear();
+        cs.hero_cannot_attack_heroes.clear();
         cs.hero_power_entity.clear();
         cs.hero_power_cards.clear();
         cs.board.clear();
         cs.weapon_atk.clear();
+        cs.weapon_cannot_attack_heroes.clear();
         let hand = std::mem::take(&mut cs.my_hand);
         cs.reconnect_board_replay = ReconnectBoardReplay {
             minions: std::mem::take(&mut cs.minions_in_play),
@@ -340,49 +351,145 @@ impl Tracker {
 
     /// 先按旧牌库记录扣减，再补充新揭示的身份；身份未知的原始牌继续挂账。
     /// 生成牌的空来源代表「?」桶，即使刚揭示的卡号已有一张明牌，也从未知数扣减。
+    /// R17.17-03（统一入口 II）：结算我方离库时消费 `opp_to_me_placeholders` 并按 `started_on_opp` /
+    /// `setup_copy` / `mine_origin` 精准扣账，杜绝多轮双偷直出或阿扎莉娜跨侧复刻误扣无关 `"?"` / 剩余张数。
     pub(in crate::tracker) fn settle_deck_exit(
         &mut self,
         entity_id: i64,
         mine: bool,
         revealed_id: &str,
+        setup_copy: bool,
     ) -> bool {
+        use crate::tracker::session::PreStealMineOrigin;
+
+        let pending = self.cs.pending_deck_exit.get(&entity_id).copied();
+        let has_mine_accounting = mine
+            && pending.is_some_and(|p| {
+                p.opp_to_me_placeholders > 0 || p.mine_origin_saved || p.started_on_opp
+            });
+        // 跨侧偷牌挂账严禁在 `revealed_id` 为空时消费占位或读取原态（零泄漏）。
+        if has_mine_accounting && revealed_id.is_empty() {
+            return false;
+        }
+        let placeholders = if mine && !revealed_id.is_empty() {
+            pending.map_or(0, |p| p.opp_to_me_placeholders)
+        } else {
+            0
+        };
         let newly_debited = !self.deck_debited(mine).contains(&entity_id);
         let origin = self.deck_origins(mine).get(&entity_id).cloned();
-        let generated = self.deck_generated(mine).contains(&entity_id);
+        let generated = self.deck_generated(mine).contains(&entity_id)
+            || (!mine && self.cs.history.opp_hidden_transformed.contains(&entity_id));
         let card_id = origin
             .as_deref()
             .filter(|id| !id.is_empty())
             .unwrap_or(revealed_id);
         if newly_debited {
-            if card_id.is_empty() && !generated {
+            if card_id.is_empty() && !generated && !has_mine_accounting {
                 return false;
             }
+            for _ in 0..placeholders {
+                self.dec_created_only("");
+            }
             if mine {
-                let debit_id = if generated && origin.as_deref() == Some("") {
-                    ""
+                let p = pending.unwrap_or_default();
+                let uncounted_setup_copy = setup_copy
+                    && !revealed_id.is_empty()
+                    && ((p.mine_origin_saved && p.mine_origin == PreStealMineOrigin::StartingDeck)
+                        || (!p.mine_origin_saved
+                            && !self.cs.my_deck_generated.contains(&entity_id)));
+                if (!revealed_id.is_empty() && p.started_on_opp) || uncounted_setup_copy {
+                    self.cs.my_deck_generated.insert(entity_id);
+                } else if !revealed_id.is_empty() && p.mine_origin_saved {
+                    match p.mine_origin {
+                        PreStealMineOrigin::StartingDeck => {
+                            self.cs.my_deck_generated.swap_remove(&entity_id);
+                            self.debit_my_deck_card(entity_id, card_id);
+                        }
+                        PreStealMineOrigin::GeneratedUnknown => {
+                            self.cs.my_deck_generated.insert(entity_id);
+                            self.debit_my_deck_card(entity_id, "");
+                        }
+                        PreStealMineOrigin::GeneratedKnown => {
+                            self.cs.my_deck_generated.insert(entity_id);
+                            self.debit_my_deck_card(entity_id, card_id);
+                        }
+                    }
                 } else {
-                    card_id
-                };
-                self.debit_my_deck_card(entity_id, debit_id);
+                    let debit_id = if generated && origin.as_deref() == Some("") {
+                        ""
+                    } else {
+                        card_id
+                    };
+                    self.debit_my_deck_card(entity_id, debit_id);
+                }
             } else if !generated {
                 self.opp_dec_remaining(card_id);
             }
             self.deck_debited_mut(mine).insert(entity_id);
-            self.drop_deck_known(entity_id);
+            let keep_hidden = revealed_id.is_empty()
+                && if mine {
+                    self.cs
+                        .history
+                        .deck_known
+                        .mine
+                        .get(&entity_id)
+                        .is_some_and(|e| e.hidden_left_deck)
+                } else {
+                    self.cs
+                        .history
+                        .deck_known
+                        .opp
+                        .get(&entity_id)
+                        .is_some_and(|e| e.hidden_left_deck)
+                };
+            if !keep_hidden {
+                self.drop_deck_known_side(entity_id, mine);
+            }
+        } else if placeholders > 0 {
+            for _ in 0..placeholders {
+                self.dec_created_only("");
+            }
         }
-        if origin.as_ref().is_none_or(String::is_empty) && !revealed_id.is_empty() {
+        if origin.as_ref().is_none_or(String::is_empty)
+            && !revealed_id.is_empty()
+            && if mine {
+                !self.cs.my_deck_transformed.contains(&entity_id)
+            } else {
+                !self.cs.history.opp_hidden_transformed.contains(&entity_id)
+            }
+        {
             self.deck_origins_mut(mine)
                 .insert(entity_id, revealed_id.to_string());
         }
-        if self
-            .cs
-            .pending_deck_exit
-            .get(&entity_id)
-            .is_some_and(|p| p.mine == mine)
-        {
-            self.cs.pending_deck_exit.shift_remove(&entity_id);
+        if let Some(entry) = self.cs.pending_deck_exit.get_mut(&entity_id) {
+            entry.clear(mine);
+            if mine && !revealed_id.is_empty() {
+                entry.clear_mine_accounting();
+            }
+            if entry.is_empty() {
+                self.cs.pending_deck_exit.shift_remove(&entity_id);
+            }
         }
         newly_debited
+    }
+
+    /// 按双侧挂账位结算实体已揭示的离库（先结我方再结对手，各清各侧位，R17.6-04 / R17.17-03）。
+    pub(in crate::tracker) fn settle_pending_deck_exit(
+        &mut self,
+        entity_id: i64,
+        card_id: &str,
+        setup_copy: bool,
+    ) {
+        let Some(pending) = self.cs.pending_deck_exit.get(&entity_id).copied() else {
+            return;
+        };
+        if pending.has_mine_accounting() {
+            self.settle_deck_exit(entity_id, true, card_id, setup_copy);
+        }
+        if pending.opp {
+            self.settle_deck_exit(entity_id, false, card_id, false);
+        }
     }
 
     /// FULL_ENTITY 的当前区域没有旧区域：只用既有来源对齐牌库，不推测未观察的打出 / 阵亡。
@@ -397,13 +504,37 @@ impl Tracker {
             return (false, None);
         }
         let eid = ev.entity_id;
+        let hidden_opp_dest =
+            !mine && ev.card_id.is_empty() && matches!(ev.to, "HAND" | "SECRET" | "SETASIDE");
+        let hidden_opp_deck = !mine && ev.card_id.is_empty() && ev.to == "DECK";
         for side in [true, false] {
+            // R17.2-05 / R17.5-01：对手侧 `ev.card_id.is_empty()`（无论目标区）或对手侧回填时，
+            // 均禁止将 `deck_known` 回填到 `deck_origins`；我方 `deck_known.mine` 同样排除 `hidden_left_deck`。
+            if (!mine && ev.card_id.is_empty()) || (!side && ev.card_id.is_empty()) {
+                continue;
+            }
             let known = if side {
-                self.cs.history.deck_known.mine.get(&eid)
+                self.cs
+                    .history
+                    .deck_known
+                    .mine
+                    .get(&eid)
+                    .filter(|r| !r.hidden_left_deck && !r.post_transform)
             } else {
-                self.cs.history.deck_known.opp.get(&eid)
+                self.cs
+                    .history
+                    .deck_known
+                    .opp
+                    .get(&eid)
+                    .filter(|r| !r.hidden_left_deck && !r.post_transform)
+            };
+            let transformed = if side {
+                self.cs.my_deck_transformed.contains(&eid)
+            } else {
+                self.cs.history.opp_hidden_transformed.contains(&eid)
             };
             if (!side || self.cs.reconnect_board_replay.hand_baseline.is_some())
+                && !transformed
                 && !self.deck_origins(side).contains_key(&eid)
             {
                 if let Some(card_id) = known.map(|r| r.card_id.clone()) {
@@ -413,59 +544,162 @@ impl Tracker {
         }
         let mut replayed_card_id = None;
         if ev.card_id.is_empty() {
-            let prior_owner = [mine, !mine].into_iter().find(|side| {
-                self.deck_origins(*side).contains_key(&eid)
-                    && !self.deck_debited(*side).contains(&eid)
-            });
-            let known_hand = self
-                .cs
-                .reconnect_board_replay
-                .hand_baseline
-                .as_ref()
-                .and_then(|hand| hand.get(&eid))
-                .or_else(|| {
-                    self.cs
-                        .reconnect_my_hand_gained_replay
-                        .get(&eid)
-                        .map(|r| &r.card_id)
-                })
-                .or_else(|| {
-                    self.cs
-                        .reconnect_opp_hand_replay
-                        .get(&eid)
-                        .and_then(|r| r.card_id.as_ref())
-                });
-            let known = known_hand
-                .filter(|id| !id.is_empty())
-                .or_else(|| {
-                    self.cs
-                        .reconnect_board_replay
-                        .minions
-                        .get(&eid)
-                        .map(|r| &r.card_id)
-                        .filter(|id| !id.is_empty())
-                })
-                .or_else(|| {
-                    self.cs
-                        .reconnect_board_replay
-                        .effects
-                        .get(&eid)
-                        .map(|r| &r.card_id)
-                        .filter(|id| !id.is_empty())
-                })
-                .or_else(|| {
-                    prior_owner
-                        .and_then(|side| self.deck_origins(side).get(&eid))
-                        .filter(|id| !id.is_empty())
-                })
-                .or_else(|| {
-                    self.deck_origins(mine)
-                        .get(&eid)
-                        .filter(|id| !id.is_empty())
-                });
-            replayed_card_id = known.cloned();
+            if hidden_opp_dest {
+                // 对手隐藏目标区（HAND / SECRET / SETASIDE）重连快照绝不回退到牌库来源，
+                // 仅允许沿用断线前已经公开的对手手牌或公开已知奥秘身份（R17.1-01 零泄漏）。
+                let public_known = self
+                    .cs
+                    .reconnect_opp_hand_replay
+                    .get(&eid)
+                    .and_then(|r| r.card_id.as_ref())
+                    .filter(|id| !id.is_empty())
+                    .or_else(|| {
+                        (ev.to == "SECRET")
+                            .then(|| {
+                                self.cs
+                                    .reconnect_board_replay
+                                    .opp_known_secrets
+                                    .get(&eid)
+                                    .or_else(|| self.cs.opp_known_secrets.get(&eid))
+                            })
+                            .flatten()
+                            .filter(|id| !id.is_empty())
+                    });
+                replayed_card_id = public_known.cloned();
+            } else if hidden_opp_deck {
+                // R17.5-01：对手隐藏牌库重连快照绝不从 `deck_origins` 恢复 `replayed_card_id`，
+                // 杜绝被暗偷到对手牌库的我方实体（带有 `my_deck_origin`）在重连时明牌写入 `opp_vm().deck_known`。
+            } else {
+                // R17.6-03 / R17.7-04 / R17.8-06：我方隐藏牌库（`mine && ev.to == "DECK"`）绝不跨侧扫描
+                // `opp_deck_origin`、`reconnect_opp_hand_replay` 或对手在场随从/持续物，
+                // 且对已挂账或标记 `hidden_left_deck` 的我方实体禁止从 `my_deck_origin` 恢复 `replayed_card_id`。
+                let hidden_mine_deck = mine && ev.to == "DECK";
+                let hidden_mine_return = hidden_mine_deck
+                    && (self.cs.pending_deck_exit.get(&eid).is_some_and(|p| p.mine)
+                        || self
+                            .cs
+                            .history
+                            .deck_known
+                            .mine
+                            .get(&eid)
+                            .is_some_and(|e| e.hidden_left_deck));
+                let prior_owner = if hidden_mine_deck {
+                    (!hidden_mine_return
+                        && self.deck_origins(mine).contains_key(&eid)
+                        && !self.deck_debited(mine).contains(&eid))
+                    .then_some(mine)
+                } else {
+                    [mine, !mine].into_iter().find(|side| {
+                        self.deck_origins(*side).contains_key(&eid)
+                            && !self.deck_debited(*side).contains(&eid)
+                    })
+                };
+                let known_hand = self
+                    .cs
+                    .reconnect_board_replay
+                    .hand_baseline
+                    .as_ref()
+                    .and_then(|hand| hand.get(&eid))
+                    .or_else(|| {
+                        self.cs
+                            .reconnect_my_hand_gained_replay
+                            .get(&eid)
+                            .map(|r| &r.card_id)
+                    })
+                    .or_else(|| {
+                        (!hidden_mine_deck)
+                            .then(|| {
+                                self.cs
+                                    .reconnect_opp_hand_replay
+                                    .get(&eid)
+                                    .and_then(|r| r.card_id.as_ref())
+                            })
+                            .flatten()
+                    });
+                let known = known_hand
+                    .filter(|id| !id.is_empty())
+                    .or_else(|| {
+                        self.cs
+                            .reconnect_board_replay
+                            .minions
+                            .get(&eid)
+                            .filter(|r| !hidden_mine_deck || r.controller == self.cs.my_player_id)
+                            .map(|r| &r.card_id)
+                            .filter(|id| !id.is_empty())
+                    })
+                    .or_else(|| {
+                        self.cs
+                            .reconnect_board_replay
+                            .effects
+                            .get(&eid)
+                            .filter(|r| !hidden_mine_deck || r.controller == self.cs.my_player_id)
+                            .map(|r| &r.card_id)
+                            .filter(|id| !id.is_empty())
+                    })
+                    .or_else(|| {
+                        prior_owner
+                            .and_then(|side| self.deck_origins(side).get(&eid))
+                            .filter(|id| !id.is_empty())
+                    })
+                    .or_else(|| {
+                        (!hidden_mine_return)
+                            .then(|| self.deck_origins(mine).get(&eid))
+                            .flatten()
+                            .filter(|id| !id.is_empty())
+                    });
+                replayed_card_id = known.cloned();
+            }
         }
         let card_id = replayed_card_id.as_deref().unwrap_or(ev.card_id);
+        let keep_hidden_opp_reconnect = hidden_opp_dest && replayed_card_id.is_none();
+        let keep_hidden_opp_any =
+            (hidden_opp_dest || hidden_opp_deck) && replayed_card_id.is_none();
+        let keep_hidden_cross_deck =
+            ev.card_id.is_empty() && ev.to == "DECK" && replayed_card_id.is_none();
+        if keep_hidden_opp_reconnect {
+            // 纯公开条件：断线期间新现的对手隐藏手牌 / 奥秘 / 置外实体同步推进双侧公开计数，
+            // 并无论实体已知与否对称置位 `pending_deck_exit[eid].opp = true`（R17.2-05 / R17.6-01 / R17.6-04）。
+            let newly_hidden_in_zone = match ev.to {
+                "HAND" => !self.cs.reconnect_opp_hand_replay.contains_key(&eid),
+                "SECRET" => !self.cs.reconnect_board_replay.secrets.contains_key(&eid),
+                "SETASIDE" => !self.cs.reconnect_board_replay.void_cards.contains_key(&eid),
+                _ => false,
+            };
+            if newly_hidden_in_zone {
+                self.cs.history.opp_hidden_non_top_exits =
+                    self.cs.history.opp_hidden_non_top_exits.saturating_add(1);
+                self.cs.history.deck_ends.opp.on_hidden_non_top_exit();
+                self.cs.history.my_hidden_non_top_exits =
+                    self.cs.history.my_hidden_non_top_exits.saturating_add(1);
+                self.cs.history.deck_ends.mine.on_hidden_non_top_exit();
+                if !self.deck_debited(false).contains(&eid) {
+                    self.cs.pending_deck_exit.entry(eid).or_default().opp = true;
+                }
+            }
+            // R17.8-04：移除按私有 `deck_known.opp` 补挂 `pending_deck_exit[eid].opp` 的分支，
+            // 仅保留 `hidden_left_deck = true`；断线前对手挂账已由 `ReconnectHistory::opp_pending_deck_exit` 无条件持久化。
+            if let Some(entry) = self.cs.history.deck_known.opp.get_mut(&eid) {
+                entry.hidden_left_deck = true;
+            }
+        }
+        if keep_hidden_opp_any {
+            // R17.3-03 / R17.7-01：对手隐藏目标区及隐藏牌库（含断线期 `DECK -> DECK` 暗偷）
+            // 均不得残留牌库阶段 `entity_cost` / `entity_alternate_cost` / `old_god_cost_reads`。
+            self.cs.entity_cost.shift_remove(&eid);
+            self.cs.entity_alternate_cost.shift_remove(&eid);
+            self.cs.history.old_god_cost_reads.shift_remove(&eid);
+            if let Some(entry) = self.cs.history.deck_known.mine.get_mut(&eid) {
+                entry.hidden_left_deck = true;
+            }
+            if let Some(entry) = self.cs.history.deck_known.opp.get_mut(&eid) {
+                entry.hidden_left_deck = true;
+            }
+        }
+        if keep_hidden_cross_deck && mine {
+            if let Some(entry) = self.cs.history.deck_known.opp.get_mut(&eid) {
+                entry.hidden_left_deck = true;
+            }
+        }
         if mine
             && ev.to == "HAND"
             && !card_id.is_empty()
@@ -482,12 +716,23 @@ impl Tracker {
         }
         let mut from_my_deck = false;
         for side in [true, false] {
-            let Some(origin) = self.deck_origins(side).get(&eid).cloned() else {
+            let has_origin = self.deck_origins(side).contains_key(&eid);
+            let has_pending = self
+                .cs
+                .pending_deck_exit
+                .get(&eid)
+                .is_some_and(|p| p.has(side));
+            if !has_origin && !has_pending {
                 continue;
-            };
+            }
             if self.deck_debited(side).contains(&eid) {
                 continue;
             }
+            let origin = self
+                .deck_origins(side)
+                .get(&eid)
+                .cloned()
+                .unwrap_or_default();
             let stays_in_deck = side == mine && ev.to == "DECK";
             let changed_in_deck = stays_in_deck
                 && !card_id.is_empty()
@@ -496,8 +741,14 @@ impl Tracker {
             if stays_in_deck && !changed_in_deck {
                 continue;
             }
+            if keep_hidden_opp_any || (keep_hidden_cross_deck && side != mine) {
+                if keep_hidden_opp_reconnect && !side {
+                    self.cs.pending_deck_exit.entry(eid).or_default().opp = true;
+                }
+                continue;
+            }
             let original = self.original_deck_entity(eid, side);
-            let settled = self.settle_deck_exit(eid, side, card_id);
+            let settled = self.settle_deck_exit(eid, side, card_id, false);
             from_my_deck |= side && settled;
             if changed_in_deck && original {
                 if side {
@@ -508,8 +759,9 @@ impl Tracker {
                 self.deck_generated_mut(side).insert(eid);
             }
         }
-        // 已在手 / 场上的他方来源也可能回到本方库；来源分类不依赖旧离库账是否已结算。
+        // 已在手 / 场上的他方来源也可能回到本方库；仅公开可见卡面才写入生成集合，避免断线期隐藏偷牌分叉（R17.6-03）。
         if ev.to == "DECK"
+            && !card_id.is_empty()
             && self.deck_origins(!mine).contains_key(&eid)
             && !self.original_deck_entity(eid, mine)
         {
@@ -535,7 +787,7 @@ impl Tracker {
         {
             return;
         }
-        if self.settle_deck_exit(eid, true, ev.card_id) {
+        if self.settle_deck_exit(eid, true, ev.card_id, false) {
             self.cs.history.cards_drawn.mine += 1;
         }
     }

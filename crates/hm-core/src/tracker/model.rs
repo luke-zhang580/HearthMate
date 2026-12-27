@@ -58,6 +58,7 @@ pub struct PlayTimeline {
 #[derive(Debug)]
 struct CastTarget {
     side: hm_contract::types::MatchSide,
+    card_id: String,
     target: crate::events::PlayTargetObservation,
 }
 
@@ -65,6 +66,7 @@ impl Clone for CastTarget {
     fn clone(&self) -> Self {
         Self {
             side: self.side,
+            card_id: self.card_id.clone(),
             target: self.target.detached(),
         }
     }
@@ -118,6 +120,7 @@ impl PlayTimeline {
             }
             self.cast_targets.push(CastTarget {
                 side: play.side,
+                card_id: play.card_id.clone(),
                 target: target.clone(),
             });
             self.casts.push(RecordedCast {
@@ -197,6 +200,74 @@ impl PlayTimeline {
                     countered: false,
                     target: crate::events::PlayTarget::Character { .. },
                 } => n = n.saturating_add(1),
+                PlayResolution::Abandoned => return None,
+                PlayResolution::Sealed { .. } | PlayResolution::Pending => {}
+            }
+        }
+        Some(n)
+    }
+
+    /// 这一方本局确定成功、目标是角色的施放卡面明细（供对角色施法计数器悬停预览）。
+    pub(super) fn character_cast_cards(
+        &self,
+        side: hm_contract::types::MatchSide,
+    ) -> indexmap::IndexMap<String, i64> {
+        let mut counts = indexmap::IndexMap::new();
+        for cast in self.cast_targets.iter().filter(|c| c.side == side) {
+            if matches!(
+                cast.target.resolution(),
+                PlayResolution::Sealed {
+                    countered: false,
+                    target: crate::events::PlayTarget::Character { .. },
+                }
+            ) && !cast.card_id.is_empty()
+            {
+                *counts.entry(cast.card_id.clone()).or_insert(0) += 1;
+            }
+        }
+        counts
+    }
+
+    /// 这一方当前回合打出的法术卡面明细（供女王守卫 / 凯尔萨斯计数器悬停预览）。
+    pub(super) fn turn_cast_cards(
+        &self,
+        side: hm_contract::types::MatchSide,
+        turn: i64,
+    ) -> indexmap::IndexMap<String, i64> {
+        let mut counts = indexmap::IndexMap::new();
+        for cast in self.casts.iter().skip(self.cast_floor) {
+            if cast.play.side != side || cast.play.turn != turn || cast.play.card_id.is_empty() {
+                continue;
+            }
+            if !matches!(
+                cast.target.resolution(),
+                PlayResolution::Sealed {
+                    countered: true,
+                    ..
+                }
+            ) {
+                *counts.entry(cast.play.card_id.clone()).or_insert(0) += 1;
+            }
+        }
+        counts
+    }
+
+    /// 这一方本局确定成功、目标是己方角色（控制者等于 `side_pid`）的施放次数；缺口或未决遗弃返回 `None`。
+    pub(super) fn friendly_character_casts(
+        &self,
+        side: hm_contract::types::MatchSide,
+        side_pid: i64,
+    ) -> Option<i64> {
+        if self.gap != HistoryGap::None || side_pid <= 0 {
+            return None;
+        }
+        let mut n: i64 = 0;
+        for cast in self.cast_targets.iter().filter(|c| c.side == side) {
+            match cast.target.resolution() {
+                PlayResolution::Sealed {
+                    countered: false,
+                    target: crate::events::PlayTarget::Character { controller, .. },
+                } if controller == side_pid => n = n.saturating_add(1),
                 PlayResolution::Abandoned => return None,
                 PlayResolution::Sealed { .. } | PlayResolution::Pending => {}
             }
@@ -290,7 +361,9 @@ pub struct EffectEntry {
     pub damage: Option<i64>,
     pub atk: Option<i64>,
     pub cooldown: Option<i64>,
-    /// Controller and turn of a public Fire bonus flag on Erupting Volcano.
+    /// 效果进入 PLAY 时的对局回合号（供卢妮等固定回合倒计时计算剩余回合）。
+    pub entered_turn: Option<i64>,
+    /// 喷发火山上公开火焰加成标记所属的控制者与回合。
     pub(in crate::tracker) fire_bonus_turn: Option<(i64, i64)>,
     pub(in crate::tracker) uldir_runes: Option<UldirRuneProgress>,
 }
@@ -367,6 +440,9 @@ pub(super) fn push_effect_vm(
         {
             if !rule.unique && rule.mode != PlayerEffectMode::SpellSchools {
                 existing.stacks = Some(existing.stacks.unwrap_or(1) + 1);
+            }
+            if vm.danger == Some(true) {
+                existing.danger = Some(true);
             }
             return;
         }

@@ -1,3 +1,5 @@
+//! 昆虫学家托鲁（`TLC_841`）手牌移出与标本罐（`TLC_841t`）目标配对窗口追踪。
+
 use super::{BlockType, PlayFrame, PowerLogParser, SubSpellFrame};
 use crate::card_id::{ENTOMOLOGIST_TORU, SPECIMEN_JAR};
 use crate::events::PowerEvent;
@@ -150,26 +152,36 @@ impl PowerLogParser {
                     && pending.jar_first_arrival.is_some()
                     && pending.depth > self.play_stack.len()
             })
-            || batch.removed_from_hand.keys().any(|entity| {
-                !batch
-                    .windows
-                    .iter()
-                    .any(|window| window.targets.contains(entity))
-            })
         {
             return;
         }
+        let valid_windows: Vec<&JarTargetWindow> = batch
+            .windows
+            .iter()
+            .filter(|w| {
+                !w.targets.is_empty()
+                    && w.targets
+                        .iter()
+                        .all(|id| batch.removed_from_hand.contains_key(id))
+            })
+            .collect();
+        if batch.removed_from_hand.keys().any(|entity| {
+            !valid_windows
+                .iter()
+                .any(|window| window.targets.contains(entity))
+        }) {
+            return;
+        }
         let mut used_targets = IndexSet::new();
-        for (index, window) in batch.windows.iter().enumerate() {
+        for (index, window) in valid_windows.iter().enumerate() {
             let targets: IndexSet<_> = window.targets.iter().copied().collect();
             let repeats_target = targets.iter().any(|id| used_targets.contains(id));
             used_targets.extend(targets.iter().copied());
             if !window.complete || repeats_target || targets.len() != window.targets.len() {
                 continue;
             }
-            // Firestone pairs SUB_SPELL targets with arrivals. Require the entire batch so
-            // a missing jar or concealed target cannot shift the rest of the assignments.
-            let next = batch.windows.get(index + 1);
+            // 按托鲁子法术窗口与新入手标本罐一一配对；无关的非手牌子法术不挤移切片边界。
+            let next = valid_windows.get(index + 1);
             let start = if index == 0 { 0 } else { window.first_arrival };
             let end = next.map_or(batch.arrivals.len(), |next| next.first_arrival);
             let Some(arrivals) = batch.arrivals.get(start..end) else {

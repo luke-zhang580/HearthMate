@@ -44,6 +44,13 @@ struct SecretSlot {
     elim: IndexSet<String>,
 }
 
+/// 全部未知活跃奥秘槽解析与不动点传播结果：（候选卡索引，各已知池槽位，未解析槽位的排除集）。
+type ResolvedSecretSlots = (
+    IndexMap<String, CardData>,
+    Vec<(i64, SecretSlot)>,
+    Vec<IndexSet<String>>,
+);
+
 /// 学派是公开抽牌条件；费用等可在牌库内被修改，不能拿卡库基础值硬排除。
 fn drawn_school_matches(card: &CardData, filter: &DrawPoolFilter) -> bool {
     if let Some(any) = filter.any.as_ref().filter(|a| !a.is_empty()) {
@@ -398,9 +405,12 @@ impl Tracker {
 
     /// 奥秘没有可用的来源池规则时采用的格式档。
     ///
-    /// `created`：该奥秘有未归类的来源（CREATOR）。竞技场里这类奥秘可能是复制品，放宽到狂野。
+    /// 竞技场局里即使是未归类来源的奥秘也使用当季竞技场池，避免混入全狂野数十张噪声奥秘。
     #[must_use]
     pub fn secret_pool_format(&self, created: bool) -> CardPoolFormat {
+        if hm_contract::game_type::is_arena_type(self.cs.meta.game_type.as_deref()) {
+            return CardPoolFormat::Arena;
+        }
         self.card_pool_format(created)
     }
 
@@ -565,7 +575,9 @@ impl Tracker {
         if let Some(creator) = creator.filter(|_| frozen_ids.is_none()) {
             // 列出的确切 id 以生成池为准（Tavish 的 RELATED 只有 7 张），不再按 RELATED 收窄。
             if explicit_ids.is_none() {
-                let related = self.cards.related_groups_of(creator);
+                let related = self
+                    .cards
+                    .related_groups_in(creator, self.related_parent_scope());
                 let allowed = self.rules.secret_ids_from_related_cards(&related.tokens);
                 for id in self
                     .rules
@@ -726,12 +738,10 @@ impl Tracker {
         Some(pool)
     }
 
-    /// 奥秘助手的 VM（键名是 `secrets`，故方法名取复数）。
-    #[must_use]
-    pub fn secrets_vm(&self) -> Option<SecretVM> {
-        if self.cs.active_secrets.is_empty() {
-            return None;
-        }
+    /// 收集全部未知活跃奥秘槽并执行多奥秘唯一性不动点传播：
+    /// 炉石同局对手场上不允许存在两张同名奥秘；若某个槽位的剩余合法候选已收窄为唯一 1 张，
+    /// 则将其从其余槽位及未解析槽位中划掉（前提是不把目标槽位清零），循环至不动点。
+    fn resolve_secret_slots(&self) -> ResolvedSecretSlots {
         let hero_class = self.class_of_player(self.resolve_opp_pid(None));
         // 身份已知的在场奥秘：同名奥秘不可同时在场，其余未知奥秘都排除它们
         let known_ids: Vec<String> = self
@@ -741,10 +751,8 @@ impl Tracker {
             .filter(|(eid, _)| self.cs.active_secrets.contains_key(*eid))
             .map(|(_, card_id)| self.rules.normalize_secret_id(card_id))
             .collect();
-        // 身份已知的奥秘（被偷走的我方奥秘 / 以明牌入区的对手奥秘）不参与候选推断。
-        // 候选 = 各奥秘池的并集，按首次出现的池序（同职业同格式时与旧口径逐张一致）。
         let mut cards: IndexMap<String, CardData> = IndexMap::new();
-        let mut slots: Vec<SecretSlot> = Vec::new();
+        let mut slots: Vec<(i64, SecretSlot)> = Vec::new();
         // 池算不出来的奥秘只知道排除过什么，可能是任何一张
         let mut unresolved: Vec<IndexSet<String>> = Vec::new();
         for (eid, elim) in self
@@ -754,10 +762,71 @@ impl Tracker {
             .filter(|(eid, _)| !self.cs.opp_known_secrets.contains_key(*eid))
         {
             match self.secret_slot(*eid, elim, hero_class.as_deref(), &known_ids, &mut cards) {
-                Some(slot) => slots.push(slot),
+                Some(slot) => slots.push((*eid, slot)),
                 None => unresolved.push(elim.iter().chain(&known_ids).cloned().collect()),
             }
         }
+        // 不动点传播（参考 Firestone secret-uniqueness.ts）：
+        // 某个槽位只剩 1 张未排除候选时，从其它槽位排除同名奥秘（若对方槽位还有其它合法候选）。
+        let manual = &self.cs.history.secret_manual_excluded;
+        let max_passes = slots.len().saturating_add(1);
+        for _ in 0..max_passes {
+            let locked: Vec<(usize, String)> = slots
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, (_, slot))| {
+                    let mut iter = slot
+                        .pool
+                        .iter()
+                        .filter(|id| !slot.elim.contains(*id) && !manual.contains(*id));
+                    let only = iter.next()?;
+                    if iter.next().is_none() {
+                        Some((idx, only.clone()))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if locked.is_empty() {
+                break;
+            }
+            let mut changed = false;
+            for (src_idx, locked_id) in locked {
+                for (dst_idx, (_, slot)) in slots.iter_mut().enumerate() {
+                    if dst_idx == src_idx
+                        || !slot.pool.contains(&locked_id)
+                        || slot.elim.contains(&locked_id)
+                    {
+                        continue;
+                    }
+                    let has_other_valid = slot.pool.iter().any(|id| {
+                        id != &locked_id && !slot.elim.contains(id) && !manual.contains(id)
+                    });
+                    if has_other_valid {
+                        slot.elim.insert(locked_id.clone());
+                        changed = true;
+                    }
+                }
+                for elim in &mut unresolved {
+                    if elim.insert(locked_id.clone()) {
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        (cards, slots, unresolved)
+    }
+
+    /// 奥秘助手的 VM（键名是 `secrets`，故方法名取复数）。
+    #[must_use]
+    pub fn secrets_vm(&self) -> Option<SecretVM> {
+        if self.cs.active_secrets.is_empty() {
+            return None;
+        }
+        let (cards, slots, unresolved) = self.resolve_secret_slots();
         // 全部活跃奥秘身份已知时无候选可猜
         let mut candidates: Vec<SecretCardVM> = if slots.is_empty() {
             Vec::new()
@@ -768,7 +837,7 @@ impl Tracker {
                     let nid = self.rules.normalize_secret_id(&c.id);
                     let possible_somewhere = slots
                         .iter()
-                        .any(|s| s.pool.contains(&nid) && !s.elim.contains(&nid))
+                        .any(|(_, s)| s.pool.contains(&nid) && !s.elim.contains(&nid))
                         || unresolved.iter().any(|elim| !elim.contains(&nid));
                     let manual = self.cs.history.secret_manual_excluded.contains(&nid);
                     let info = self.rules.secret_trigger_info(&nid);
@@ -817,6 +886,199 @@ impl Tracker {
             candidates,
             known: (!known.is_empty()).then_some(known),
         })
+    }
+
+    /// 组装奥秘候选与已确认奥秘的职业色带、多奥秘命中槽位数及最窄候选池张数；
+    /// 当悬停聚焦到单颗敌方活跃奥秘球时仅按该槽位计算命中数与最窄池宽，
+    /// 避免其它奥秘槽的多槽计数 `×2`/`×3` 泄漏到单球聚焦视图。
+    #[must_use]
+    pub fn secret_cand_meta_focused(
+        &self,
+        focused_eid: Option<i64>,
+    ) -> Vec<hm_contract::opp_panel::SecretCandMetaVM> {
+        use hm_contract::opp_panel::SecretCandMetaVM;
+        if self.cs.active_secrets.is_empty() {
+            return Vec::new();
+        }
+        let focused = focused_eid.filter(|eid| self.cs.active_secrets.contains_key(eid));
+        if let Some(eid) = focused {
+            if let Some(card_id) = self.cs.opp_known_secrets.get(&eid) {
+                let card = self
+                    .cards
+                    .get(card_id)
+                    .or_else(|| self.cards.get_by_alias(card_id));
+                return vec![SecretCandMetaVM {
+                    card_id: card_id.clone(),
+                    card_class: card.and_then(|c| c.card_class.clone()),
+                    slot_hits: 1,
+                    narrowest_pool: 1,
+                }];
+            }
+        }
+        let (cards, slots, unresolved) = self.resolve_secret_slots();
+        if let Some(eid) = focused {
+            if let Some((_, slot)) = slots.iter().find(|(slot_eid, _)| *slot_eid == eid) {
+                let live_len = slot
+                    .pool
+                    .iter()
+                    .filter(|id| {
+                        !slot.elim.contains(*id)
+                            && !self.cs.history.secret_manual_excluded.contains(*id)
+                    })
+                    .count() as i64;
+                return cards
+                    .values()
+                    .filter(|c| slot.pool.contains(&self.rules.normalize_secret_id(&c.id)))
+                    .map(|c| {
+                        let nid = self.rules.normalize_secret_id(&c.id);
+                        let manual = self.cs.history.secret_manual_excluded.contains(&nid);
+                        let alive = !manual && !slot.elim.contains(&nid);
+                        SecretCandMetaVM {
+                            card_id: c.id.clone(),
+                            card_class: c.card_class.clone(),
+                            slot_hits: i64::from(alive),
+                            narrowest_pool: if alive { live_len.max(1) } else { 999 },
+                        }
+                    })
+                    .collect();
+            }
+        }
+        let slot_live_sizes: Vec<i64> = slots
+            .iter()
+            .map(|(_, s)| {
+                s.pool
+                    .iter()
+                    .filter(|id| {
+                        !s.elim.contains(*id)
+                            && !self.cs.history.secret_manual_excluded.contains(*id)
+                    })
+                    .count() as i64
+            })
+            .collect();
+        let mut out = Vec::with_capacity(cards.len() + self.cs.opp_known_secrets.len());
+        for card_id in self.cs.opp_known_secrets.values() {
+            let card = self
+                .cards
+                .get(card_id)
+                .or_else(|| self.cards.get_by_alias(card_id));
+            out.push(SecretCandMetaVM {
+                card_id: card_id.clone(),
+                card_class: card.and_then(|c| c.card_class.clone()),
+                slot_hits: 1,
+                narrowest_pool: 1,
+            });
+        }
+        for c in cards.values() {
+            let nid = self.rules.normalize_secret_id(&c.id);
+            let manual = self.cs.history.secret_manual_excluded.contains(&nid);
+            let mut hits = 0_i64;
+            let mut narrowest = i64::MAX;
+            if !manual {
+                for ((_, slot), &live_len) in slots.iter().zip(&slot_live_sizes) {
+                    if slot.pool.contains(&nid) && !slot.elim.contains(&nid) {
+                        hits += 1;
+                        narrowest = narrowest.min(live_len.max(1));
+                    }
+                }
+                for elim in &unresolved {
+                    if !elim.contains(&nid) {
+                        hits += 1;
+                    }
+                }
+            }
+            if narrowest == i64::MAX {
+                narrowest = 999;
+            }
+            out.push(SecretCandMetaVM {
+                card_id: c.id.clone(),
+                card_class: c.card_class.clone(),
+                slot_hits: hits,
+                narrowest_pool: narrowest,
+            });
+        }
+        out
+    }
+
+    /// 按当前局内悬停的敌方奥秘实体过滤候选池：
+    /// 未悬停或实体不在当前活跃奥秘列表时返回完整合并视图；命中第 `idx` 颗活跃奥秘球时仅投影该球的候选或已知牌。
+    #[must_use]
+    pub fn secrets_vm_focused(
+        &self,
+        focused_eid: Option<i64>,
+    ) -> (Option<SecretVM>, Option<(usize, usize)>) {
+        let Some(eid) = focused_eid else {
+            return (self.secrets_vm(), None);
+        };
+        let Some((pos, _)) = self
+            .cs
+            .active_secrets
+            .iter()
+            .enumerate()
+            .find(|(_, (active_eid, _))| **active_eid == eid)
+        else {
+            return (self.secrets_vm(), None);
+        };
+        let total_active = self.cs.active_secrets.len();
+        let slot_meta = Some((pos + 1, total_active));
+        if let Some(card_id) = self.cs.opp_known_secrets.get(&eid) {
+            let card = self
+                .cards
+                .get(card_id)
+                .or_else(|| self.cards.get_by_alias(card_id));
+            return (
+                Some(SecretVM {
+                    count: total_active as i64,
+                    possible_count: None,
+                    candidates: Vec::new(),
+                    known: Some(vec![CardLiteVM {
+                        card_id: card_id.clone(),
+                        name: card.map_or_else(|| card_id.clone(), |c| c.name.clone()),
+                        cost: card.map_or(0, |c| c.cost),
+                        ..CardLiteVM::default()
+                    }]),
+                }),
+                slot_meta,
+            );
+        }
+        let (cards, slots, _) = self.resolve_secret_slots();
+        let Some((_, slot)) = slots.into_iter().find(|(slot_eid, _)| *slot_eid == eid) else {
+            return (self.secrets_vm(), slot_meta);
+        };
+        let mut candidates: Vec<SecretCardVM> = cards
+            .values()
+            .filter(|c| slot.pool.contains(&self.rules.normalize_secret_id(&c.id)))
+            .map(|c| {
+                let nid = self.rules.normalize_secret_id(&c.id);
+                let possible = !slot.elim.contains(&nid);
+                let manual = self.cs.history.secret_manual_excluded.contains(&nid);
+                let info = self.rules.secret_trigger_info(&nid);
+                SecretCardVM {
+                    card_id: c.id.clone(),
+                    name: c.name.clone(),
+                    cost: c.cost,
+                    possible: !manual && possible,
+                    triggers: (!info.triggers.is_empty()).then(|| {
+                        info.triggers
+                            .iter()
+                            .map(|t| t.as_str().to_string())
+                            .collect()
+                    }),
+                    manual_only: info.manual_only.then_some(true),
+                    conditional: info.conditional.then_some(true),
+                    manual: manual.then_some(true),
+                }
+            })
+            .collect();
+        crate::game_view::sort_secret_candidates(&mut candidates);
+        (
+            Some(SecretVM {
+                count: total_active as i64,
+                possible_count: Some(crate::game_view::secret_possible_count(&candidates)),
+                candidates,
+                known: None,
+            }),
+            slot_meta,
+        )
     }
 
     /* ═══════════ 解析器转发的实体标签 ═══════════ */
@@ -1081,5 +1343,56 @@ mod tests {
         possible.sort_unstable();
         assert_eq!(possible, improved);
         assert!(vm.candidates.iter().all(|c| c.card_id != "EX1_610"));
+    }
+
+    #[test]
+    fn secrets_vm_focused_narrows_to_hovered_secret_orb_slot() {
+        let mage_sec = CardData {
+            id: "MAGE_SEC".into(),
+            dbf_id: 201,
+            name: "法师奥秘".into(),
+            cost: 3,
+            card_type: Some("SPELL".into()),
+            card_class: Some("MAGE".into()),
+            set: Some("CORE".into()),
+            collectible: true,
+            mechanics: Some(vec!["SECRET".into()]),
+            ..Default::default()
+        };
+        let hunter_sec = CardData {
+            id: "HUNT_SEC".into(),
+            dbf_id: 202,
+            name: "猎人奥秘".into(),
+            cost: 2,
+            card_type: Some("SPELL".into()),
+            card_class: Some("HUNTER".into()),
+            set: Some("CORE".into()),
+            collectible: true,
+            mechanics: Some(vec!["SECRET".into()]),
+            ..Default::default()
+        };
+        let db = MapCardsDb {
+            secrets_by_mechanic: SecretPoolRule::ByClassAndFormat {
+                standard_sets: vec!["CORE".into()],
+                arena_sets: vec!["CORE".into()],
+            },
+            ..MapCardsDb::from_cards([mage_sec, hunter_sec])
+        };
+        let mut t = ready(Tracker::new(Box::new(db)));
+        t.cs.active_secrets.insert(71, IndexSet::new());
+        t.cs.secret_classes.insert(71, "MAGE".into());
+        t.cs.active_secrets.insert(72, IndexSet::new());
+        t.cs.secret_classes.insert(72, "HUNTER".into());
+
+        let (all_vm, slot_none) = t.secrets_vm_focused(None);
+        assert_eq!(slot_none, None);
+        assert_eq!(all_vm.expect("合并奥秘").candidates.len(), 2);
+
+        let (orb2_vm, slot2) = t.secrets_vm_focused(Some(72));
+        assert_eq!(slot2, Some((2, 2)));
+        let orb2 = orb2_vm.expect("第二颗奥秘球");
+        assert_eq!(orb2.count, 2);
+        assert_eq!(orb2.candidates.len(), 1);
+        assert_eq!(orb2.candidates[0].card_id, "HUNT_SEC");
     }
 }

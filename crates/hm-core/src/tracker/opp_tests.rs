@@ -553,4 +553,105 @@ mod snapshot_keyword_tests {
             "补发的真值也只是一部分：标记仍不出；补发的潜行能确定敌方随从不可选，友方的休眠仍未知"
         );
     }
+
+    #[test]
+    fn r8_generic_enchant_parent_copy_links_dredge_and_opp_status_tags() {
+        let mut db_cards = vec![
+            CardData {
+                id: "TEST_BASE".into(),
+                dbf_id: 9001,
+                name: "源卡".into(),
+                cost: 3,
+                card_type: Some("MINION".into()),
+                ..CardData::default()
+            },
+            CardData {
+                id: "TEST_BASEe2".into(),
+                dbf_id: 9002,
+                name: "附魔".into(),
+                cost: 0,
+                card_type: Some("ENCHANTMENT".into()),
+                ..CardData::default()
+            },
+            CardData {
+                id: "CS2_029".into(),
+                dbf_id: 315,
+                name: "火球术".into(),
+                cost: 4,
+                card_type: Some("SPELL".into()),
+                ..CardData::default()
+            },
+            CardData {
+                id: "CS2_tk1".into(),
+                dbf_id: 1098,
+                name: "绵羊".into(),
+                cost: 1,
+                card_type: Some("MINION".into()),
+                ..CardData::default()
+            },
+        ];
+        db_cards.push(minion("STOLEN_1", 9003, 2, &[]));
+        let mut t = ready(Tracker::new(Box::new(MapCardsDb::from_cards(db_cards))));
+        t.cs.my_player_id = 1;
+        t.cs.game.in_game = true;
+        t.cs.game.turn = 4;
+
+        // 1) 通用 ENCHANTMENT 父卡剥离（TEST_BASEe2 -> TEST_BASE）
+        assert_eq!(
+            t.display_creator(Some("TEST_BASEe2")).as_deref(),
+            Some("TEST_BASE")
+        );
+
+        // 2) 双向复制链接与 sequence_info / dredged
+        for entity_id in [50, 51] {
+            t.cs.opp_hand.insert(
+                entity_id,
+                crate::tracker::session::OppHandRec {
+                    entity_id,
+                    turn: 4,
+                    origin: hm_contract::types::OppHandOrigin::Created,
+                    dredged: entity_id == 50,
+                    ..Default::default()
+                },
+            );
+        }
+        t.link_opp_hand_copies(50, 51);
+        let vm_before = t.opp_vm();
+        let c50 = vm_before.hand.iter().find(|h| h.entity_id == 50).unwrap();
+        let c51 = vm_before.hand.iter().find(|h| h.entity_id == 51).unwrap();
+        assert_eq!(c50.dredged, Some(true));
+        assert_eq!(c50.sequence_info.as_deref(), Some("=1"));
+        assert_eq!(c51.sequence_info.as_deref(), Some("=1"));
+
+        // 揭示 50 后，双向传播至 51
+        t.on_power(&E::Reveal {
+            deck_observation: Default::default(),
+            entity_id: 50,
+            card_id: "CS2_029".into(),
+            controller: 2,
+            zone: "HAND".into(),
+            premium: 0,
+            identity_changed: None,
+            creator_dbf_id: None,
+            creator_card_id: None,
+        });
+        let vm_after = t.opp_vm();
+        let c51_after = vm_after.hand.iter().find(|h| h.entity_id == 51).unwrap();
+        assert_eq!(c51_after.card_id.as_deref(), Some("CS2_029"));
+
+        // 3) 对手已使用区行内状态标签（变形 / 被偷）
+        t.cs.opp_transformed
+            .insert(("CS2_029".into(), "CS2_tk1".into()), 1);
+        t.cs.opp_stolen.insert("STOLEN_1".into(), 1);
+        let vm_tags = t.opp_vm();
+        assert!(vm_tags.played.iter().any(|p| {
+            p.card_id == "CS2_029"
+                && p.tag == Some(hm_contract::deck_panel::MyOtherTag::Transformed)
+                && p.into_card_id.as_deref() == Some("CS2_tk1")
+                && p.into_name.as_deref() == Some("绵羊")
+        }));
+        assert!(vm_tags.played.iter().any(|p| {
+            p.card_id == "STOLEN_1" && p.tag == Some(hm_contract::deck_panel::MyOtherTag::Stolen)
+        }));
+    }
 }

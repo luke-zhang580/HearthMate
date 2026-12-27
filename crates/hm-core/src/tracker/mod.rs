@@ -46,6 +46,7 @@
 //! 缓存，先调用的一路决定缓存结果）；另由宿主负责定时器调度。
 
 mod amalgam;
+pub mod arena_buckets;
 mod assemble;
 mod assemble_related;
 mod beatrix;
@@ -56,6 +57,7 @@ pub mod card_details;
 mod carress;
 mod condition_hints;
 pub mod constructed;
+mod counter_preview;
 pub mod counters;
 pub mod deck;
 mod deck_reverse;
@@ -94,6 +96,7 @@ use crate::events::PowerEvent;
 // 回合口径独立于 Tracker；保留既有公开路径。
 pub use crate::game_turn::{game_round, hand_age_rounds};
 use crate::log::time::LogDayCursor;
+pub use arena_buckets::{ArenaBucketReference, ArenaLegendaryBucketSpec};
 use hm_contract::bg::BgPoolVM;
 use hm_contract::types::{
     AppSettings, BgVM, BoardVM, CoinPlay, DeckSource, DiscoverCardVM, DiscoverVM, EffectVM,
@@ -262,7 +265,7 @@ struct TurnHistory {
 /// 将日志观测聚合为视图状态；子模块通过 `impl Tracker` 操作同一会话。
 pub struct Tracker {
     // A checkpoint owns a second game session. Keep its storage off the startup thread stack.
-    action_checkpoint: Option<Box<rewind::ActionCheckpoint>>,
+    action_checkpoints: IndexMap<i64, Box<rewind::ActionCheckpoint>>,
     /// 最近一个顶层 PLAY 的块序号（`ActionCheckpoint.block_seq`）。回溯恢复不回退它：
     /// 恢复出的挂起推断序号更小，比较落空，只会等到下一个动作边界再结算。
     root_play_seq: Option<i64>,
@@ -357,6 +360,9 @@ pub struct Tracker {
     catchup_used_queue_seq_base: i64,
     /// Firestone 竞技场发现样本的卡号和补丁号。
     arena_discover_samples: Option<(IndexSet<String>, Option<i64>)>,
+    /// Firestone 竞技场 / 地下竞技场传说卡牌包参考表。
+    arena_legendary_buckets_normal: std::sync::Arc<ArenaBucketReference>,
+    arena_legendary_buckets_ug: std::sync::Arc<ArenaBucketReference>,
     /// 备牌区「并入牌库」的主牌条目 dbf（Commander Beatrix 的 10 张复制）：条目完全由备牌区
     /// 复制组成时才登记。抽到按游戏口径记「不在初始卡组」（Techysaurus）。
     sideboard_joined: IndexSet<i64>,
@@ -388,7 +394,7 @@ impl Tracker {
     pub fn new(cards: Box<dyn CardsDb>) -> Self {
         Self {
             cs: ConstructedSession::default(),
-            action_checkpoint: None,
+            action_checkpoints: IndexMap::new(),
             root_play_seq: None,
             cards_generation: 0,
             opp_deck_revision: 0,
@@ -436,6 +442,8 @@ impl Tracker {
             used_queue_seq: 0,
             catchup_used_queue_seq_base: 0,
             arena_discover_samples: None,
+            arena_legendary_buckets_normal: std::sync::Arc::default(),
+            arena_legendary_buckets_ug: std::sync::Arc::default(),
             sideboard_joined: IndexSet::new(),
         }
     }
@@ -711,7 +719,7 @@ impl Tracker {
 
     /// 清空一局对局的全部状态。
     fn reset_after_game(&mut self) {
-        self.action_checkpoint = None;
+        self.action_checkpoints.clear();
         self.root_play_seq = None;
         self.invalidate_live_assembly();
         self.cs = ConstructedSession::default();
@@ -863,7 +871,6 @@ impl Tracker {
             | PowerEvent::TomeTranslatorDecoded { .. }
             | PowerEvent::ImpFormantInserted { .. }
             | PowerEvent::ImpFormantDrawSummon { .. }
-            | PowerEvent::ArcaneSealAbility { .. }
             | PowerEvent::KazakusTrialComponentResolved { .. }
             | PowerEvent::CthunAbilitiesResolved { .. }
             | PowerEvent::CthunAbilitiesTriggered { .. }
@@ -886,6 +893,8 @@ impl Tracker {
             | PowerEvent::HoggerCopyRevealed { .. }
             | PowerEvent::HoggerDeckCopies { .. }
             | PowerEvent::GodfreyQueue { .. }
+            | PowerEvent::TouristRevealed { .. }
+            | PowerEvent::StartOfGameAura { .. }
             | PowerEvent::Zone { .. }
             | PowerEvent::ControlChange { .. }
             | PowerEvent::CreatorUpdate { .. }
@@ -1001,11 +1010,15 @@ impl Tracker {
     ) {
         // 客户端内断线重连：同一局重打 CREATE_GAME + 全量实体快照。
         if reconnect == Some(true) && self.cs.game.in_game {
+            self.action_checkpoints.clear();
+            self.cs.entity_copied_from.clear();
             self.cs.pending_board_copies.clear();
+            self.cs.deck_exit_pending = Default::default();
             self.cs.fins_copies.clear();
             self.cs.cheese_upgrades.clear();
             self.cs.murozond_members.clear();
             self.cs.shuffled_hand_products.clear();
+            self.cs.whispers_deck_known_writes.clear();
             self.cs.history.my_amalgam_plays.clear();
             self.cs.play_timeline.mark_history_gap();
             self.cs.history.origin_history.mark_incomplete();
@@ -1014,10 +1027,11 @@ impl Tracker {
             self.cs.game.during_mulligan = Some(false);
             // 重打的全量快照不是起手：调度记录到此为止
             self.cs.mulligan_capture.freeze();
-            // 快照之前的法伤可能已改变，等玩家标签重发。
+            // 快照之前的法伤与当前发掘档位可能已在断线期间改变（回绕到 0 时快照不打印该标签），等玩家标签重发。
             self.cs.spell_power.clear();
             self.cs.temporary_spell_power.clear();
             self.cs.spell_power_double.clear();
+            self.cs.excavate_tier.clear();
             self.synthesized_bind = false;
             self.match_recorded = false;
             // 随后的全量快照会把整手牌重放成 CREATED→HAND：与崩溃重连同一套 replay 表逐张
@@ -1143,6 +1157,15 @@ impl Tracker {
     fn forget_deck_order_after_gap(&mut self) {
         self.cs.history.deck_ends = Default::default();
         self.cs.history.deck_positions.clear();
+        self.cs.history.deck_dredged.mine.clear();
+        self.cs.history.deck_dredged.opp.clear();
+        self.cs.history.opp_anonymous_dredged_top = None;
+        // R17.7-01：任何未观测历史断层都可能包含断线期暗抽/暗偷，同步递增双侧隐藏离库计数，
+        // 确保缺口前记下的牌库已知牌不再保留虚假的「公开保证仍在库」口径。
+        self.cs.history.my_hidden_non_top_exits =
+            self.cs.history.my_hidden_non_top_exits.saturating_add(1);
+        self.cs.history.opp_hidden_non_top_exits =
+            self.cs.history.opp_hidden_non_top_exits.saturating_add(1);
         for entry in self
             .cs
             .history
@@ -1246,6 +1269,7 @@ impl Tracker {
         }
         if turn != self.cs.game.turn {
             self.cs.map_offers.clear();
+            self.cs.whispers_deck_known_writes.clear();
             self.cs.forget_following_ghosts(None);
         }
         if current_player_id == 0 {
@@ -1262,7 +1286,11 @@ impl Tracker {
         let player_changed_before_turn = self.turn_history.player_changed_before_turn;
         // TURN 先到、CURRENT_PLAYER 后到；同一玩家的第二次通知才确认额外回合。
         let extra_turn = self.cs.extra_turn_candidate && !flipped && !turn_advanced;
+        if turn_advanced {
+            self.action_checkpoints.clear();
+        }
         if flipped || extra_turn {
+            self.finish_owner_turn_start_secret();
             self.settle_play_secret_elims();
             self.begin_secret_action();
         }
@@ -1288,15 +1316,20 @@ impl Tracker {
         }
         if was_my_turn && (!self.cs.game.my_turn || extra_turn) {
             self.finish_end_mana_secret(turn);
-            self.fire_secret_trigger(crate::rules::secrets::SecretTrigger::EndMyTurn, None, None);
+            self.apply_secret_trigger_now(crate::rules::secrets::SecretTrigger::EndMyTurn);
         }
         // 奥秘方（对手）的回合开始：正常交给对手，或对手的额外回合；我方额外回合时它没有开始
         if !self.cs.game.my_turn && (was_my_turn || extra_turn) {
-            self.fire_secret_trigger(
-                crate::rules::secrets::SecretTrigger::OwnerTurnStart,
-                None,
-                None,
-            );
+            if self.cs.in_turn_start_window {
+                self.cs.pending_owner_turn_start = self
+                    .secret_elimination_candidates(
+                        crate::rules::secrets::SecretTrigger::OwnerTurnStart,
+                        None,
+                    )
+                    .map(|p| (turn, p));
+            } else {
+                self.apply_secret_trigger_now(crate::rules::secrets::SecretTrigger::OwnerTurnStart);
+            }
         }
         // 回合切换清零「本回合出牌数」（END_MY_TURN 采样之后）
         if flipped || extra_turn {
@@ -1325,6 +1358,41 @@ impl Tracker {
             self.cs.turn_played.clear();
             self.cs.turn_drawn.clear();
             self.cs.turn_graved.clear();
+            self.cs.hero_attacks_this_turn.clear();
+            self.cs.hero_extra_attacks_this_turn.clear();
+            for state in self.cs.board.values_mut() {
+                state.num_attacks_this_turn = 0;
+                state.extra_attacks_this_turn = 0;
+            }
+            // 对手回合刚结束（切换到我方回合）：为「每回合结束减费 1」（如 `BE_257` 破冰而出）
+            // 的隐藏手牌补记 -1；若本回合已经收到公开附魔减费则跳过，避免重复扣费。
+            if !self.bg.bg_mode && flipped && !was_my_turn && now_my_turn && prev_turn > 0 {
+                let targets: Vec<i64> = self
+                    .cs
+                    .opp_hand
+                    .values()
+                    .filter(|rec| {
+                        rec.visible_card_id().is_none()
+                            && rec.turn_end_discount_turn != Some(prev_turn)
+                            && rec
+                                .creator_card_id
+                                .as_deref()
+                                .or_else(|| self.public_hand_creator(rec.entity_id))
+                                .is_some_and(|id| {
+                                    self.rules
+                                        .card_families()
+                                        .is_some_and(|f| f.is_turn_end_discount_creator(id))
+                                })
+                    })
+                    .map(|rec| rec.entity_id)
+                    .collect();
+                for eid in targets {
+                    *self.cs.opp_hand_cost_delta.entry(eid).or_insert(0) -= 1;
+                    if let Some(rec) = self.cs.opp_hand.get_mut(&eid) {
+                        rec.turn_end_discount_turn = Some(prev_turn);
+                    }
+                }
+            }
         }
         if self.turn_history.active.is_none() && turn > 0 {
             self.turn_history.active = Some(turn);
@@ -1551,6 +1619,17 @@ impl Tracker {
         self.cards
             .class_of(hero)
             .or_else(|| self.cs.hero_classes.get(&pid).cloned())
+    }
+
+    /// 我方当前英雄技能卡号（如 `HERO_08bp` 或异画皮肤技能卡号）；尚未看到实体时 `None`。
+    #[must_use]
+    pub fn my_hero_power_card_id(&self) -> Option<String> {
+        let eid = self.cs.hero_power_entity.get(&self.cs.my_player_id)?;
+        self.cs
+            .hero_power_cards
+            .get(eid)
+            .filter(|id| !id.is_empty())
+            .cloned()
     }
 
     fn generation_hero(&self, player: i64) -> session::GenerationHero {
@@ -1850,10 +1929,7 @@ impl Tracker {
     #[must_use]
     pub fn effects_vm(&self) -> Option<EffectsVM> {
         use crate::rules::deck_affect::{PlayerEffectMode, PlayerEffectTarget};
-        if self.cs.effects.is_empty()
-            && self.cs.history.void_cards.is_empty()
-            && self.cs.godfrey_queues.is_empty()
-        {
+        if self.cs.my_player_id <= 0 {
             return None;
         }
         let mut mine: Vec<EffectVM> = Vec::new();
@@ -1871,7 +1947,7 @@ impl Tracker {
             .then(|| self.rules.player_effect_of(&e.card_id))
             .flatten();
             if (player_effect.is_some() || e.kind == hm_contract::types::EffectKind::Objective)
-                && self.cs.my_player_id <= 0
+                && self.bg.bg_mode
             {
                 continue;
             }
@@ -1918,10 +1994,53 @@ impl Tracker {
             }
             // Countdown-style rows show their progress in `keywords` as well.
             if let Some(progress) = player_effect.and_then(|rule| rule.progress) {
-                if let Some(text) =
+                if let Some((text, danger)) =
                     self.effect_progress(e.entity_id, e.controller, &e.card_id, progress)
                 {
                     vm.keywords = Some(vec![text]);
+                    if danger {
+                        vm.danger = Some(true);
+                    }
+                }
+            } else if vm.keywords.is_none()
+                && self.rules.counter_table_contains(
+                    crate::tracker::rules_api::CounterTable::RuniGuardianEnchantmentIds,
+                    &e.card_id,
+                )
+            {
+                if let Some(entered) = e.entered_turn.filter(|&t| t > 0 && self.cs.game.turn >= t) {
+                    let rem = (2 - (self.cs.game.turn - entered + 1).div_euclid(2)).clamp(1, 2);
+                    vm.keywords = Some(vec![hm_contract::presentation::UiText::raw(
+                        rem.to_string(),
+                    )]);
+                    if rem <= 1 {
+                        vm.danger = Some(true);
+                    }
+                }
+            }
+            let is_eliza = self.rules.counter_table_contains(
+                crate::tracker::rules_api::CounterTable::ElizaGorebladeEnchantmentIds,
+                &e.card_id,
+            );
+            if is_eliza {
+                let total_atk = self
+                    .cs
+                    .effects
+                    .iter()
+                    .filter(|(_, other)| {
+                        other.controller == e.controller
+                            && self.rules.counter_table_contains(
+                                crate::tracker::rules_api::CounterTable::ElizaGorebladeEnchantmentIds,
+                                &other.card_id,
+                            )
+                    })
+                    .fold(0_i64, |sum, (eid, _)| {
+                        sum.saturating_add(self.cs.spawn_time_count.get(eid).copied().unwrap_or(1))
+                    });
+                if total_atk > 0 {
+                    vm.keywords = Some(vec![hm_contract::presentation::UiText::raw(format!(
+                        "+{total_atk}"
+                    ))]);
                 }
             }
             // A quest's progress means nothing until its goal has been read.
@@ -1964,6 +2083,7 @@ impl Tracker {
                 push_effect_vm(&mut opp, vm, player_effect);
             }
         }
+        self.append_played_global_effects(&mut mine, &mut opp);
         let sort = |list: &mut Vec<EffectVM>| {
             list.sort_by(|a, b| {
                 effect_kind_order(a.kind)
@@ -1996,6 +2116,105 @@ impl Tracker {
         })
     }
 
+    fn append_played_global_effects(&self, mine: &mut Vec<EffectVM>, opp: &mut Vec<EffectVM>) {
+        use crate::rules::deck_affect::{PlayerEffectMode, PlayerEffectRule, PlayerEffectTarget};
+        use hm_contract::types::EffectKind;
+        if self.bg.bg_mode || self.cs.my_player_id <= 0 {
+            return;
+        }
+        let mut entries: Vec<(i64, String)> = self.cs.history.global_card_effects.clone();
+        // 对战开始全局效果卡：我方查套牌表及我方公开/手牌实体，对手仅查公开实体（绝不读隐藏手牌/导入卡组），去重登记。
+        let mut note_start_of_game = |pid: i64, card_id: &str| {
+            if pid <= 0 || card_id.is_empty() {
+                return;
+            }
+            if self
+                .rules
+                .played_global_effect_of(card_id)
+                .is_some_and(|r| r.start_of_game)
+            {
+                let base = crate::card_id::strip_set_prefix(card_id).to_owned();
+                if !entries.iter().any(|(c, id)| *c == pid && id == &base) {
+                    entries.push((pid, base));
+                }
+            }
+        };
+        let my_pid = self.cs.my_player_id;
+        for e in self.deck.values() {
+            if let Some(card) = self.cards.get_by_dbf(e.dbf_id) {
+                note_start_of_game(my_pid, &card.id);
+            }
+        }
+        for cid in self.cs.my_hand.values() {
+            note_start_of_game(my_pid, cid);
+        }
+        for cid in self.cs.played.mine.keys() {
+            note_start_of_game(my_pid, cid);
+        }
+        for cid in &self.cs.counter_seen.mine {
+            note_start_of_game(my_pid, cid);
+        }
+        let opp_pid = self.resolve_opp_pid(None);
+        if opp_pid > 0 {
+            for cid in self.cs.played.opp.keys() {
+                note_start_of_game(opp_pid, cid);
+            }
+            for rec in self.cs.opp_hand.values() {
+                if let Some(cid) = rec.card_id.as_deref() {
+                    note_start_of_game(opp_pid, cid);
+                }
+            }
+            for m in self.cs.minions_in_play.values() {
+                if m.controller == opp_pid {
+                    note_start_of_game(opp_pid, &m.card_id);
+                }
+            }
+            for cid in &self.cs.counter_seen.opp {
+                note_start_of_game(opp_pid, cid);
+            }
+        }
+        for (controller, card_id) in entries {
+            let Some(rule) = self.rules.played_global_effect_of(&card_id) else {
+                continue;
+            };
+            let kind = match rule.mode {
+                PlayerEffectMode::Permanent => EffectKind::Permanent,
+                PlayerEffectMode::Conditional | PlayerEffectMode::SpellSchools => {
+                    EffectKind::Conditional
+                }
+                PlayerEffectMode::Temporary => EffectKind::Temporary,
+            };
+            let card = self.cards.get_by_alias(&card_id);
+            let vm = EffectVM {
+                entity_id: None,
+                card_id: card_id.clone(),
+                name: card.map_or_else(|| card_id.clone(), |c| c.name.clone()),
+                cost: card.map_or(0, |c| c.cost),
+                kind,
+                ..EffectVM::default()
+            };
+            let synth_rule = PlayerEffectRule {
+                card_id,
+                unique: rule.unique,
+                mode: rule.mode,
+                target: rule.target,
+                progress: None,
+            };
+            let controlled_by_me = controller == self.cs.my_player_id;
+            let (affects_me, affects_opp) = match rule.target {
+                PlayerEffectTarget::Controller => (controlled_by_me, !controlled_by_me),
+                PlayerEffectTarget::Opponent => (!controlled_by_me, controlled_by_me),
+                PlayerEffectTarget::Both => (true, true),
+            };
+            if affects_me {
+                push_effect_vm(mine, vm.clone(), Some(&synth_rule));
+            }
+            if affects_opp {
+                push_effect_vm(opp, vm, Some(&synth_rule));
+            }
+        }
+    }
+
     fn void_zone_vm(&self, mine: bool) -> Option<SpecialZoneVM> {
         if self.cs.my_player_id <= 0 || self.cs.history.void_cards.is_empty() {
             return None;
@@ -2015,25 +2234,91 @@ impl Tracker {
     }
 
     fn godfrey_zone_vm(&self, mine: bool) -> Option<SpecialZoneVM> {
-        if self.cs.my_player_id <= 0 || self.cs.godfrey_queues.is_empty() {
+        if self.cs.my_player_id <= 0 {
             return None;
         }
-        let queues = self.cs.godfrey_queues.values().filter(|queue| {
-            queue.controller > 0 && (queue.controller == self.cs.my_player_id) == mine
-        });
-        let hidden = queues.clone().fold(0_i64, |total, queue| {
-            total.saturating_add(queue.count - queue.known_cards.len() as i64)
-        });
-        let cards = queues.flat_map(|queue| queue.known_cards.iter().map(|(_, id)| id.as_str()));
-        self.special_zone_vm(cards, hidden, false)
+        if mine {
+            if self.cs.godfrey_queues.is_empty() {
+                return None;
+            }
+            let queues = self
+                .cs
+                .godfrey_queues
+                .values()
+                .filter(|queue| queue.controller == self.cs.my_player_id);
+            let hidden = queues.clone().fold(0_i64, |total, queue| {
+                total.saturating_add((queue.count - queue.known_cards.len() as i64).max(0))
+            });
+            let cards =
+                queues.flat_map(|queue| queue.known_cards.iter().map(|(_, id)| id.as_str()));
+            return self.special_zone_vm(cards, hidden, false);
+        }
+        self.godfrey_opp_zone_vm()
+    }
+
+    /// 对手戈弗雷区域（R15-D3-02）：绝不按 `godfrey_queues[atlas].known_cards` 逐张扣减隐藏回手牌
+    /// （防烧 `{A, B}` 回手 `A` 后只展示 `[B]` 差集反推泄密 `A`）；仅由公开烧毁池减去已公开打出/揭示的牌构成。
+    fn godfrey_opp_zone_vm(&self) -> Option<SpecialZoneVM> {
+        let mut remaining_cards: Vec<&str> = Vec::new();
+        let mut hidden: i64 = 0;
+        let mut seen_atlases = IndexSet::new();
+        for (&atlas_eid, (ctrl, burned)) in &self.cs.history.godfrey_burned_pool {
+            if *ctrl <= 0 || *ctrl == self.cs.my_player_id {
+                continue;
+            }
+            seen_atlases.insert(atlas_eid);
+            let queue_count = self
+                .cs
+                .godfrey_queues
+                .get(&atlas_eid)
+                .filter(|q| q.controller == *ctrl)
+                .map_or(0, |q| q.count);
+            let mut resolved_counts: std::collections::HashMap<&str, usize> =
+                std::collections::HashMap::new();
+            if let Some(resolved) = self.cs.history.godfrey_resolved_cards.get(&atlas_eid) {
+                for cid in resolved.values() {
+                    *resolved_counts.entry(cid.as_str()).or_default() += 1;
+                }
+            }
+            let mut atlas_known = 0_i64;
+            for cid in burned.values() {
+                if let Some(left) = resolved_counts.get_mut(cid.as_str()) {
+                    if *left > 0 {
+                        *left -= 1;
+                        continue;
+                    }
+                }
+                if !cid.is_empty() {
+                    remaining_cards.push(cid.as_str());
+                    atlas_known += 1;
+                }
+            }
+            if queue_count > atlas_known {
+                hidden = hidden.saturating_add(queue_count - atlas_known);
+            }
+        }
+        for (&atlas_eid, queue) in &self.cs.godfrey_queues {
+            if queue.controller <= 0
+                || queue.controller == self.cs.my_player_id
+                || seen_atlases.contains(&atlas_eid)
+            {
+                continue;
+            }
+            hidden = hidden.saturating_add((queue.count - queue.known_cards.len() as i64).max(0));
+            for (_, cid) in &queue.known_cards {
+                remaining_cards.push(cid.as_str());
+            }
+        }
+        self.special_zone_vm(remaining_cards.into_iter(), hidden, false)
     }
 
     fn special_zone_vm<'a>(
         &self,
         ids: impl Iterator<Item = &'a str>,
-        mut hidden_count: i64,
+        hidden_count: i64,
         partial: bool,
     ) -> Option<SpecialZoneVM> {
+        let mut hidden_count = hidden_count.max(0);
         let mut counts: IndexMap<&str, i64> = IndexMap::new();
         for id in ids {
             if id.is_empty() {
@@ -2096,7 +2381,7 @@ impl Tracker {
         controller: i64,
         card_id: &str,
         rule: crate::rules::deck_affect::EffectProgressRule,
-    ) -> Option<hm_contract::presentation::UiText> {
+    ) -> Option<(hm_contract::presentation::UiText, bool)> {
         use crate::rules::deck_affect::ScriptDataTag;
         use hm_contract::presentation::UiText;
         if rule.total.is_some_and(|total| total <= 0) {
@@ -2124,16 +2409,26 @@ impl Tracker {
             ScriptDataTag::Num2 => &self.cs.script_data_num2,
         };
         let value = values.get(&entity_id).copied().unwrap_or(0);
+        let rem_danger = rule.danger_rem_le.is_some_and(|lim| {
+            rule.total.is_some_and(|total| {
+                let rem = if rule.countdown { value } else { total - value };
+                value > 0 && rem <= lim
+            })
+        });
+        let danger = rule.danger_le.is_some_and(|lim| value > 0 && value <= lim) || rem_danger;
         let Some(total) = rule.total else {
-            return Some(UiText::raw(value.to_string()));
+            return Some((UiText::raw(value.to_string()), danger));
         };
         let done = if rule.countdown { total - value } else { value }.clamp(0, total);
-        Some(UiText::with_vars(
-            "overlay.questProgress",
-            [
-                ("x", UiText::raw(done.to_string())),
-                ("y", UiText::raw(total.to_string())),
-            ],
+        Some((
+            UiText::with_vars(
+                "overlay.questProgress",
+                [
+                    ("x", UiText::raw(done.to_string())),
+                    ("y", UiText::raw(total.to_string())),
+                ],
+            ),
+            danger,
         ))
     }
 
@@ -2197,6 +2492,8 @@ impl Tracker {
                 .get(&effect.entity_id)
                 .and_then(|n| usize::try_from(*n).ok())
                 .filter(|n| (1..=7).contains(n))?;
+            // `remaining_spell_schools` 按 7 槽数组天然去重（对齐 Firestone 19.5.14 therazane-spell-schools.ts），
+            // `spell_school_charges` 同时保留多重附魔的准确充能计数。
             counts[school - 1] += 1;
         }
         Some(SCHOOLS.into_iter().zip(counts).filter(|&(_, n)| n > 0))

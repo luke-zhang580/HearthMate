@@ -1,12 +1,12 @@
-//! Capture a Swarm's own summons and the exact bottle that arrived in hand.
+//! 捕获荧光虫群自身的召唤批次与精确落入手牌的瓶装荧光虫实体。
 
-use super::{strict_int, BlockType, PlayFrame, PowerLogParser, SubSpellFrame};
+use super::{
+    strict_int, BlockType, PlayFrame, PowerLogParser, SubSpellFrame,
+    LIGHTBUG_BOTTLE_TO_HAND_PREFAB, LIGHTBUG_SWARM_SPAWN_PREFAB,
+};
 use crate::card_id::{BOTTLED_LIGHTBUGS, LIGHTBUG, LIGHTBUG_BOTTLE_TAG, SWARM_OF_LIGHTBUGS};
 use crate::events::PowerEvent;
 use indexmap::IndexSet;
-
-const SWARM_SPAWN: &str = "ReuseFX_Generic_OverrideSpawn_FlyIn_Super_Random_Quick";
-const BOTTLE_TO_HAND: &str = "ReuseFX_Holy_SpawnToHand_Hero_Super";
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct LightbugSwarm {
@@ -70,7 +70,7 @@ impl PowerLogParser {
             return;
         };
         let in_spawn = self.sub_spells.last().is_some_and(|sub| {
-            sub.prefab == SWARM_SPAWN
+            sub.prefab == LIGHTBUG_SWARM_SPAWN_PREFAB
                 && sub.source_entity_id == block.entity_id
                 && sub.depth == self.play_stack.len()
         });
@@ -94,14 +94,14 @@ impl PowerLogParser {
             return;
         };
         match sub.prefab.as_str() {
-            SWARM_SPAWN => {
+            LIGHTBUG_SWARM_SPAWN_PREFAB => {
                 swarm.spawn_completed = Some(
                     swarm.spawn_completed.is_none()
                         && sub.expected_targets == Some(0)
                         && sub.targets.is_empty(),
                 );
             }
-            BOTTLE_TO_HAND => match sub.targets.as_slice() {
+            LIGHTBUG_BOTTLE_TO_HAND_PREFAB => match sub.targets.as_slice() {
                 &[entity] if sub.expected_targets == Some(1) && swarm.bottle.is_none() => {
                     swarm.bottle = Some(entity);
                 }
@@ -154,11 +154,19 @@ impl PowerLogParser {
             strict_int(native)
         } else {
             let summoned = swarm.summoned.len();
-            // A complete spawn batch is required. An absent batch is not evidence
-            // that the board was full or that no Lightbugs were summoned.
+            let board_minions = self
+                .entities
+                .values()
+                .filter(|e| {
+                    e.tags.get("ZONE").is_some_and(|z| z == "PLAY")
+                        && e.tags.get("CARDTYPE").is_some_and(|t| t == "MINION")
+                        && e.tags.get("CONTROLLER").and_then(|c| strict_int(c)) == Some(controller)
+                })
+                .count();
+            // 必须观察到完整的生成批次；场面已满（7 随从）时允许召唤数为 0，其余仍要求至少召唤 1 只。
             (swarm.spawn_completed == Some(true)
                 && !swarm.unscoped_summon
-                && (1..=7).contains(&summoned)
+                && ((1..=7).contains(&summoned) || (summoned == 0 && board_minions >= 7))
                 && swarm.summoned.iter().copied().all(|child| {
                     self.card_id_str(child) == LIGHTBUG
                         && self.controller_of(child) == controller
@@ -186,8 +194,10 @@ impl PowerLogParser {
             card_id: BOTTLED_LIGHTBUGS.to_owned(),
             tag: LIGHTBUG_BOTTLE_TAG.to_owned(),
             value: count.filter(|n| (0..=10).contains(n)).unwrap_or(-1),
+            pending_one_mana_cancelled: false,
             pending_two_mana_cancelled: false,
             cached_cost: false,
+            whispers_cost_blocks: Vec::new(),
             card_type: Some("SPELL".into()),
             zone: self.tag_opt(entity, "ZONE"),
         });

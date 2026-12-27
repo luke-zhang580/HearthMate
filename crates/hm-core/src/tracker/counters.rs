@@ -31,6 +31,8 @@ pub fn roll_turn_counters(cs: &mut ConstructedSession, side: Side) {
             };
             cs.spells_last_turn.mine = cs.spells_this_turn.mine;
             cs.elementals_last_turn.mine = cs.elementals_this_turn.mine;
+            cs.elemental_cards_last_turn.mine =
+                std::mem::take(&mut cs.elemental_cards_this_turn.mine);
             cs.spells_this_turn.mine = 0;
             cs.elementals_this_turn.mine = 0;
             cs.history.kindred.mine.roll();
@@ -43,6 +45,8 @@ pub fn roll_turn_counters(cs: &mut ConstructedSession, side: Side) {
             };
             cs.spells_last_turn.opp = cs.spells_this_turn.opp;
             cs.elementals_last_turn.opp = cs.elementals_this_turn.opp;
+            cs.elemental_cards_last_turn.opp =
+                std::mem::take(&mut cs.elemental_cards_this_turn.opp);
             cs.spells_this_turn.opp = 0;
             cs.elementals_this_turn.opp = 0;
             cs.history.kindred.opp.roll();
@@ -56,10 +60,14 @@ pub fn roll_turn_counters(cs: &mut ConstructedSession, side: Side) {
     cs.minions_died_this_turn.mine = 0;
     cs.minions_died_this_turn.opp = 0;
     cs.reported_turn_deaths.clear();
-    // 亚基巨怪 / 狡诈的郊狼的窗口量也从交接重新计
+    // 亚基巨怪 / 狡诈的郊狼及第二轮回合窗口量均从交接重新计
     cs.combo_this_turn.clear();
     cs.combo_unknown_this_turn.clear();
     cs.hero_hits_this_turn.clear();
+    cs.spell_damage_this_turn = Default::default();
+    cs.hero_damage_taken_this_turn = Default::default();
+    cs.first_battlecry_this_turn = Default::default();
+    cs.nature_spells_this_turn = Default::default();
 }
 
 /// 已打出牌里「成功施放」口径：反制与尚未完成的 PLAY 均不计。
@@ -290,6 +298,7 @@ fn blood_runes_played(played: &IndexMap<String, i64>, cards: &dyn CardsDb) -> Op
 
 /// 已打出牌里卡面法力值消耗不低于 `min_cost` 的法术张数（`card-support-questions.md` Q17，HDT `ExpensiveSpellsPlayedCounter`）；
 /// 卡库查不到的牌不算。
+#[cfg(test)]
 fn count_played_spells_costing_at_least(
     played: &IndexMap<String, i64>,
     min_cost: i64,
@@ -492,8 +501,6 @@ struct SynergyCard {
     id: String,
     mechanics: Vec<String>,
     races: Vec<String>,
-    card_type: Option<String>,
-    spell_school: Option<String>,
 }
 
 impl From<&CardData> for SynergyCard {
@@ -502,8 +509,6 @@ impl From<&CardData> for SynergyCard {
             id: c.id.clone(),
             mechanics: c.mechanics.clone().unwrap_or_default(),
             races: c.races.clone().unwrap_or_default(),
-            card_type: c.card_type.clone(),
-            spell_school: c.spell_school.clone(),
         }
     }
 }
@@ -514,15 +519,6 @@ impl SynergyCard {
     }
     fn has_race(&self, r: &str) -> bool {
         matches_minion_race(&self.races, r)
-    }
-    fn is_spell_of_school(&self, school: &str) -> bool {
-        self.card_type
-            .as_deref()
-            .is_some_and(|t| t.eq_ignore_ascii_case("SPELL"))
-            && self
-                .spell_school
-                .as_deref()
-                .is_some_and(|s| s.eq_ignore_ascii_case(school))
     }
 }
 
@@ -634,7 +630,67 @@ fn counter_related_tables(id: SpecialCounterId) -> &'static [T] {
         C::FelSpells => &[T::FelSpellsCounterCards],
         C::Renferal => &[T::RenferalIds],
         C::AnimalCompanion => &[T::AnimalCompanionCounterCards],
+        C::DarkGifts => &[T::DarkGiftsCounterCards],
+        C::WindrunnerSisters => &[T::WindrunnerSistersIds],
+        C::AnimalCompanionAura => &[T::AnimalCompanionUpgradeIds],
+        C::Bashana => &[T::BashanaIds],
+        C::StarshipsLaunched => &[T::StarshipsLaunchedCounterCards],
+        C::ColossusOfTheCold => &[T::ColossusOfTheColdIds],
+        C::CthunCost => &[T::CthunCostCounterCards],
+        C::SpellweaversBrilliance => &[T::SpellweaversBrillianceIds],
+        C::DamageTakenThisTurn => &[T::DamageTakenThisTurnCounterCards],
+        C::TableFlip => &[T::TableFlipIds],
+        C::Queensguard => &[T::QueensguardCounterCards],
+        C::HeroPowerDamage => &[T::HeroPowerDamageCounterCards],
+        C::TotemsSummoned => &[T::TotemsSummonedCounterCards],
+        C::Outcast => &[T::OutcastCounterCards],
+        C::ChainedGuardian => &[T::ChainedGuardianIds],
+        C::WeaponsEquipped => &[T::WeaponsEquippedCounterCards],
+        C::FrostSpells => &[T::FrostSpellsCounterCards],
+        C::FleshGiant => &[T::FleshGiantIds],
+        C::GardensGrace => &[T::GardensGraceIds],
+        C::Shirvallah => &[T::ShirvallahIds],
+        C::Lightray => &[T::LightrayIds],
+        C::ThirstyDrifter => &[T::ThirstyDrifterIds],
+        C::OverloadCardsPlayed => &[T::OverloadCardsPlayedCounterCards],
+        C::Overdraft => &[T::OverdraftIds],
+        C::SpellsOnFriendly => &[T::SpellsOnFriendlyCounterCards],
+        C::NonClassCardsAddedToHand => &[T::NonClassAddedCounterCards],
+        C::DamageToOpponentThisTurn => &[T::DamageToOppThisTurnCounterCards],
+        C::Bolner => &[T::BolnerIds],
+        C::BonelordFrostwhisper => &[T::BonelordFrostwhisperIds],
+        C::Hodir => &[T::HodirIds],
+        C::Freebird => &[T::FreebirdIds],
+        C::KaelthasSpellCycle => &[T::KaelthasIds],
+        C::CrashOfThunder => &[T::CrashOfThunderIds],
     }
+}
+
+/// 返回某枚计数器关联的代表卡与全部规则表卡号（去重保序），供设置页中英文卡名检索使用。
+#[must_use]
+pub fn counter_related_card_ids(
+    rules: &crate::rules::RuleSet,
+    id: SpecialCounterId,
+) -> Vec<String> {
+    use SpecialCounterId as C;
+    let mut out = indexmap::IndexSet::new();
+    let sc = rules.special_counters();
+    if let Some(icon) = sc.icon_of(id.as_str()) {
+        out.insert(icon.to_owned());
+    }
+    let extra_search: &[T] = match id {
+        C::Died => &[T::DiedCounterCards],
+        C::HeroPower => &[T::HeroPowerCounterCards],
+        C::Menagerie => &[T::MenagerieCounterCards],
+        C::Holy => &[T::HolyCounterCards],
+        _ => &[],
+    };
+    for table in counter_related_tables(id).iter().chain(extra_search) {
+        for cid in sc.table(table.as_key()) {
+            out.insert(cid.clone());
+        }
+    }
+    out.into_iter().collect()
 }
 
 impl Tracker {
@@ -679,7 +735,7 @@ impl Tracker {
     }
 
     /// 「谁是对手」单一判定。
-    fn is_opp_controller(&self, controller: i64, opp_pid: i64) -> bool {
+    pub(super) fn is_opp_controller(&self, controller: i64, opp_pid: i64) -> bool {
         if controller == self.cs.my_player_id {
             return false;
         }
@@ -696,17 +752,8 @@ impl Tracker {
         let turn_window_known = !self.bg.bg_mode && cs.unobserved_turn.is_none();
         let combo_window_known =
             |player: i64| turn_window_known && !cs.combo_unknown_this_turn.contains(&player);
-        let mut my_board_atk = 0;
-        let mut opp_board_atk = 0;
-        for (eid, m) in &cs.minions_in_play {
-            let atk = cs.board.get(eid).and_then(|b| b.atk).unwrap_or(0);
-            // ATK 来自日志，极值下求和饱和而不是溢出
-            if m.controller == me {
-                my_board_atk = i64::saturating_add(my_board_atk, atk);
-            } else if self.is_opp_controller(m.controller, opp_pid) {
-                opp_board_atk = i64::saturating_add(opp_board_atk, atk);
-            }
-        }
+        let my_board_atk = self.effective_board_atk(true, opp_pid);
+        let opp_board_atk = self.effective_board_atk(false, opp_pid);
         let cards = &*self.cards;
         let r = &*self.rules;
         let opp_relic = cs
@@ -920,14 +967,7 @@ impl Tracker {
             opp_libram_reduction: r.libram_reduction_total(&cs.played.opp, &cs.history.grave.opp),
             my_discovers: cs.history.my_discovers,
             my_dragons_in_hand: count_hand_with_race(&cs.my_hand, "DRAGON", cards),
-            ceaseless: ceaseless_events(
-                sum_counts(&cs.played.mine),
-                sum_counts(&cs.played.opp),
-                cs.history.cards_drawn.mine,
-                cs.history.cards_drawn.opp,
-                cs.history.minions_died.mine,
-                cs.history.minions_died.opp,
-            ),
+            ceaseless: self.ceaseless_event_count(),
             my_herald: non_zero(my_of(&cs.herald)),
             opp_herald: non_zero(opp_of(&cs.herald)),
             my_deathrattle_summons: non_zero(cs.history.deathrattle_summons.mine),
@@ -944,38 +984,41 @@ impl Tracker {
             opp_rafaam: non_zero(self.distinct_played(&cs.played.opp, T::RafaamTokenIds)),
             my_blood_runes: blood_runes_played(&cs.played.mine, cards),
             opp_blood_runes: blood_runes_played(&cs.played.opp, cards),
-            my_void_soul: non_zero(cast_count(
-                &cs.played.mine,
-                &cs.history.countered_played.mine,
-                &cs.history.unconfirmed_spells.mine,
-                |m| r.count_played_against(m, T::VoidSoulIds),
-            )),
-            opp_void_soul: non_zero(cast_count(
-                &cs.played.opp,
-                &cs.history.countered_played.opp,
-                &cs.history.unconfirmed_spells.opp,
-                |m| r.count_played_against(m, T::VoidSoulIds),
-            )),
+            my_void_soul: non_zero(
+                cast_count(
+                    &cs.played.mine,
+                    &cs.history.countered_played.mine,
+                    &cs.history.unconfirmed_spells.mine,
+                    |m| r.count_played_against(m, T::VoidSoulIds),
+                )
+                .max(cs.history.void_soul_triggers.mine),
+            ),
+            opp_void_soul: non_zero(
+                cast_count(
+                    &cs.played.opp,
+                    &cs.history.countered_played.opp,
+                    &cs.history.unconfirmed_spells.opp,
+                    |m| r.count_played_against(m, T::VoidSoulIds),
+                )
+                .max(cs.history.void_soul_triggers.opp),
+            ),
             my_archmage: non_zero(
                 r.count_died_against(&cs.history.grave.mine, T::CapturedArchmageIds),
             ),
             opp_archmage: non_zero(
                 r.count_died_against(&cs.history.grave.opp, T::CapturedArchmageIds),
             ),
-            my_ysondre: non_zero(r.count_died_against(&cs.history.grave.mine, T::YsondreIds)),
-            opp_ysondre: non_zero(r.count_died_against(&cs.history.grave.opp, T::YsondreIds)),
-            my_big_spells: non_zero(cast_count(
-                &cs.played.mine,
-                &cs.history.countered_played.mine,
-                &cs.history.unconfirmed_spells.mine,
-                |m| count_played_spells_costing_at_least(m, 5, cards, &self.played_card_types),
-            )),
-            opp_big_spells: non_zero(cast_count(
-                &cs.played.opp,
-                &cs.history.countered_played.opp,
-                &cs.history.unconfirmed_spells.opp,
-                |m| count_played_spells_costing_at_least(m, 5, cards, &self.played_card_types),
-            )),
+            // 伊森德雷亡语按本局双方伊森德雷总死亡次数召唤龙（不区分控制者）
+            my_ysondre: non_zero(
+                r.count_died_against(&cs.history.grave.mine, T::YsondreIds)
+                    .saturating_add(r.count_died_against(&cs.history.grave.opp, T::YsondreIds)),
+            ),
+            opp_ysondre: non_zero(
+                r.count_died_against(&cs.history.grave.mine, T::YsondreIds)
+                    .saturating_add(r.count_died_against(&cs.history.grave.opp, T::YsondreIds)),
+            ),
+            my_big_spells: non_zero(cs.history.big_spells_cast.mine),
+            opp_big_spells: non_zero(cs.history.big_spells_cast.opp),
             my_colossus: non_zero(cast_count(
                 &cs.played.mine,
                 &cs.history.countered_played.mine,
@@ -1031,16 +1074,20 @@ impl Tracker {
                 self.counter_enchant_count(T::JadeDisplayEnchantments, false),
             ),
             my_recruit_buff_atk: non_zero(
-                self.counter_enchant_count(T::RecruitAttackEnchantments, true),
+                my_of(&cs.recruit_atk_buff)
+                    .max(self.counter_enchant_count(T::RecruitAttackEnchantments, true)),
             ),
             opp_recruit_buff_atk: non_zero(
-                self.counter_enchant_count(T::RecruitAttackEnchantments, false),
+                opp_of(&cs.recruit_atk_buff)
+                    .max(self.counter_enchant_count(T::RecruitAttackEnchantments, false)),
             ),
             my_recruit_buff_hp: non_zero(
-                self.counter_enchant_count(T::RecruitHealthEnchantments, true),
+                my_of(&cs.recruit_hp_buff)
+                    .max(self.counter_enchant_count(T::RecruitHealthEnchantments, true)),
             ),
             opp_recruit_buff_hp: non_zero(
-                self.counter_enchant_count(T::RecruitHealthEnchantments, false),
+                opp_of(&cs.recruit_hp_buff)
+                    .max(self.counter_enchant_count(T::RecruitHealthEnchantments, false)),
             ),
             my_protoss: non_zero(self.protoss_discount(true)),
             opp_protoss: non_zero(self.protoss_discount(false)),
@@ -1097,14 +1144,171 @@ impl Tracker {
         })
     }
 
-    /// 星灵随从累计减费（`card-support-questions.md` Q17，HDT `ProtossMinionCostReductionCounter`）：本侧灵能之力之和。
-    fn protoss_discount(&self, mine: bool) -> i64 {
+    /// 无界空宇本局累计触发事件总数（双方出牌 + 抽牌 + 随从阵亡 + 爆牌/武器与地标摧毁）。
+    pub(super) fn ceaseless_event_count(&self) -> i64 {
+        let cs = &self.cs;
+        ceaseless_events(
+            sum_counts(&cs.played.mine),
+            sum_counts(&cs.played.opp),
+            cs.history.cards_drawn.mine,
+            cs.history.cards_drawn.opp,
+            cs.history.minions_died.mine,
+            cs.history.minions_died.opp,
+        )
+        .saturating_add(cs.history.ceaseless_extra_destroyed)
+    }
+
+    /// 有效可进攻场攻（构筑 / 竞技场）：排除冻结 / 休眠 / 无法攻击 / 不能攻击英雄 / 未发射星舰 /
+    /// 未用完技能的泰坦与古神 / 当回合召唤失调随从，扣除当前行动方随从与英雄的本回合已攻击次数
+    /// （计入风怒 ×2 / 超级风怒 ×4 与额外攻击次数）并纳入未冻结英雄/武器可打脸伤害。
+    fn effective_board_atk(&self, mine: bool, opp_pid: i64) -> i64 {
+        let cs = &self.cs;
+        let me = cs.my_player_id;
+        let pid = if mine { me } else { opp_pid };
+        let is_active = cs.game.turn > 0 && cs.game.my_turn == mine;
+        let mut total: i64 = 0;
+        for (eid, m) in &cs.minions_in_play {
+            let belongs = if mine {
+                m.controller == me
+            } else {
+                self.is_opp_controller(m.controller, opp_pid)
+            };
+            if !belongs {
+                continue;
+            }
+            let board = cs.board.get(eid);
+            let atk = board.and_then(|b| b.atk).unwrap_or(0);
+            if atk <= 0 {
+                continue;
+            }
+            let silenced = board.is_some_and(|b| b.flags.silenced);
+            if board.is_some_and(|b| {
+                b.flags.frozen || b.flags.dormant || b.flags.cant_attack || b.cannot_attack_heroes
+            }) {
+                continue;
+            }
+            if cs.launchpad.get(eid) == Some(&1) {
+                continue;
+            }
+            let card = self.cards.get_by_alias(&m.card_id);
+            if !silenced {
+                if self.rules.counter_table_contains(T::OldGodIds, &m.card_id) {
+                    let used = [
+                        &cs.titan_used1,
+                        &cs.titan_used2,
+                        &cs.titan_used3,
+                        &cs.titan_used4,
+                    ]
+                    .into_iter()
+                    .filter(|map| map.get(eid).copied().unwrap_or(0) > 0)
+                    .count();
+                    if used < 4 {
+                        continue;
+                    }
+                } else if super::constructed::card_has_mechanic(card, "TITAN") {
+                    let used = [&cs.titan_used1, &cs.titan_used2, &cs.titan_used3]
+                        .into_iter()
+                        .filter(|map| map.get(eid).copied().unwrap_or(0) > 0)
+                        .count();
+                    if used < 3 {
+                        continue;
+                    }
+                }
+            }
+            if is_active && m.entered_turn == Some(cs.game.turn) {
+                let has_charge = !silenced
+                    && (board.is_some_and(|b| b.charge)
+                        || super::constructed::card_has_mechanic(card, "CHARGE"));
+                if !has_charge {
+                    continue;
+                }
+            }
+            let mult: i64 = if silenced {
+                1
+            } else if board.is_some_and(|b| b.mega_windfury) {
+                4
+            } else if board.is_some_and(|b| b.flags.windfury)
+                || super::constructed::card_has_mechanic(card, "WINDFURY")
+            {
+                2
+            } else {
+                1
+            };
+            let avail = if is_active {
+                let used = board.map_or(0, |b| b.num_attacks_this_turn);
+                let extra = board.map_or(0, |b| b.extra_attacks_this_turn);
+                (mult - used + extra).max(0)
+            } else {
+                mult
+            };
+            total = total.saturating_add(atk.saturating_mul(avail));
+        }
+        if !self.bg.bg_mode
+            && pid > 0
+            && !cs.hero_frozen.contains(&pid)
+            && !cs.hero_cannot_attack_heroes.contains(&pid)
+        {
+            let weapon = cs
+                .effects
+                .values()
+                .find(|e| e.kind == hm_contract::types::EffectKind::Weapon && e.controller == pid);
+            if weapon.is_some_and(|w| cs.weapon_cannot_attack_heroes.contains(&w.entity_id)) {
+                return total;
+            }
+            let weapon_dur = weapon.and_then(|w| {
+                let dur = w.durability?;
+                Some((dur - w.damage.unwrap_or(0)).max(0))
+            });
+            let hero_mult: i64 = if cs.hero_windfury.contains(&pid) {
+                2
+            } else {
+                1
+            };
+            let base_atk = if is_active {
+                cs.hero_atk.get(&pid).copied().unwrap_or(0).max(0)
+            } else {
+                weapon
+                    .and_then(|w| cs.weapon_atk.get(&w.entity_id).copied().or(w.atk))
+                    .unwrap_or(0)
+                    .max(0)
+            };
+            if base_atk > 0 {
+                let avail = if is_active {
+                    let used = cs.hero_attacks_this_turn.get(&pid).copied().unwrap_or(0);
+                    let extra = cs
+                        .hero_extra_attacks_this_turn
+                        .get(&pid)
+                        .copied()
+                        .unwrap_or(0);
+                    let rem_hero = (hero_mult - used + extra).max(0);
+                    weapon_dur.map_or(rem_hero, |d| rem_hero.min(d))
+                } else {
+                    weapon_dur.map_or(hero_mult, |d| hero_mult.min(d))
+                };
+                if avail > 0 {
+                    total = total.saturating_add(base_atk.saturating_mul(avail));
+                }
+            }
+        }
+        total
+    }
+
+    /// 星灵随从累计减费（永久 `SC_755e` + 当前在场的折跃门临时 `SC_751e` -3）。
+    pub(super) fn protoss_discount(&self, mine: bool) -> i64 {
         let me = self.cs.my_player_id;
-        self.cs
+        let perm = self
+            .cs
             .protoss_discounts
             .values()
             .filter(|(controller, _)| (*controller == me) == mine)
-            .fold(0_i64, |sum, (_, n)| sum.saturating_add(*n))
+            .fold(0_i64, |sum, (_, n)| sum.saturating_add(*n));
+        let temp = self
+            .cs
+            .protoss_temp_discounts
+            .values()
+            .filter(|(controller, _)| (*controller == me) == mine)
+            .fold(0_i64, |sum, (_, n)| sum.saturating_add(*n));
+        perm.saturating_add(temp)
     }
 
     /// 阿沙隆的完美异变记下的进化（`card-support-questions.md` Q17，HDT `AshalonRidgeGuardianCounter`）：本侧各附魔两格里的
@@ -1142,7 +1346,11 @@ impl Tracker {
 
     /// 按控制者记的最近一次值，取本侧的（`card-support-questions.md` Q17：葛拉卡、基尔加丹）：没见过为 `Some(0)`，
     /// 最近一次观测作废（账上值 `None`）为「不知道」（`None`）。
-    fn latest_of_side(&self, values: &IndexMap<i64, Option<i64>>, mine: bool) -> Option<i64> {
+    pub(super) fn latest_of_side(
+        &self,
+        values: &IndexMap<i64, Option<i64>>,
+        mine: bool,
+    ) -> Option<i64> {
         let me = self.cs.my_player_id;
         values
             .iter()
@@ -1193,7 +1401,903 @@ impl Tracker {
             {
                 out.push((C::Ashalon, side));
             }
+            let m_side = if mine {
+                hm_contract::types::MatchSide::Me
+            } else {
+                hm_contract::types::MatchSide::Opp
+            };
+            if !self.cs.play_timeline.has_gap() && self.q8_nightmare_pool(m_side, None).is_none() {
+                out.push((C::DarkGifts, side));
+            }
+            if !self.cs.play_timeline.has_gap()
+                && owner > 0
+                && self
+                    .animal_companion_target_cost(m_side, 0, false)
+                    .is_none()
+            {
+                out.push((C::AnimalCompanionAura, side));
+            }
+            if !self.bg.bg_mode
+                && owner > 0
+                && self
+                    .cs
+                    .play_timeline
+                    .friendly_character_casts(m_side, owner)
+                    .is_none()
+            {
+                out.push((C::SpellsOnFriendly, side));
+            }
+            if !self.bg.bg_mode && self.cs.unobserved_turn.is_some() {
+                for tid in [
+                    C::SpellweaversBrilliance,
+                    C::DamageTakenThisTurn,
+                    C::Queensguard,
+                    C::DamageToOpponentThisTurn,
+                    C::Bolner,
+                    C::KaelthasSpellCycle,
+                    C::CrashOfThunder,
+                ] {
+                    out.push((tid, side));
+                }
+            }
         }
+        out
+    }
+
+    /// 组装新增 33 枚专用计数器的双侧扩展快照与全部 122 枚计数器的代表卡插画映射。
+    #[must_use]
+    pub fn extra_counters(&self) -> crate::counters::ExtraCounters {
+        use crate::counters::{ExtraCounterSides, ExtraCounterVal, ExtraCounters};
+        use hm_contract::counters::SpecialCounterId as C;
+        use hm_contract::types::MatchSide;
+
+        let mut out = ExtraCounters::default();
+        for id in SPECIAL_COUNTER_IDS {
+            if let Some(icon) = self.rules.counter_icon(id.as_str()) {
+                out.icons.insert(id, icon.to_owned());
+            }
+        }
+        let cs = &self.cs;
+        let me = cs.my_player_id;
+        let opp_pid = self.resolve_opp_pid(None);
+        for (side, pid, mine) in [
+            (CounterSide::Mine, me, true),
+            (CounterSide::Opp, opp_pid, false),
+        ] {
+            let cls = self.class_of_player(pid).unwrap_or_default().to_uppercase();
+            if !cls.is_empty() {
+                if let Some(ic) = self.rules.counter_class_icon("galakrond", &cls) {
+                    out.side_icons.insert((C::Galakrond, side), ic.to_owned());
+                }
+                if let Some(ic) = self.rules.counter_class_icon("herald", &cls) {
+                    out.side_icons.insert((C::Herald, side), ic.to_owned());
+                }
+                if let Some(ic) = self.rules.counter_class_icon("imbue", &cls) {
+                    out.side_icons.insert((C::Imbue, side), ic.to_owned());
+                }
+            }
+            if cs.imbue.get(&pid).copied().unwrap_or(0) > 0 {
+                if let Some(hp_eid) = cs.hero_power_entity.get(&pid) {
+                    if let Some(hp_cid) = cs.hero_power_cards.get(hp_eid).filter(|s| !s.is_empty())
+                    {
+                        out.side_icons.insert((C::Imbue, side), hp_cid.clone());
+                    }
+                }
+            }
+            let first_bc = if mine {
+                cs.first_battlecry_this_turn.mine.as_deref()
+            } else {
+                cs.first_battlecry_this_turn.opp.as_deref()
+            };
+            if let Some(bc_id) = first_bc.filter(|s| !s.is_empty()) {
+                out.side_icons.insert((C::Bolner, side), bc_id.to_owned());
+            }
+        }
+
+        if self.bg.bg_mode {
+            return out;
+        }
+
+        let r = &*self.rules;
+        let cards = &*self.cards;
+        let my_cards = self.my_deck_cards();
+        let opp_cards = self.opp_known_cards();
+        let opp_revealed = self.opp_revealed_cards();
+        let unused = |list: &[SynergyCard], side| -> Vec<String> {
+            list.iter()
+                .map(|c| c.id.clone())
+                .filter(|id| !self.once_per_game_used(side, id))
+                .collect()
+        };
+        let my_ids = unused(&my_cards, MatchSide::Me);
+        let opp_ids = unused(&opp_cards, MatchSide::Opp);
+        let opp_rev_ids = unused(&opp_revealed, MatchSide::Opp);
+        let touches = |ids: &[String], table: T| -> bool {
+            let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+            r.ids_touch_counter(&refs, table)
+        };
+        let count_played_class = |played: &IndexMap<String, i64>, want_cls: &str| -> i64 {
+            played
+                .iter()
+                .filter(|(cid, _)| {
+                    cards.get_by_alias(cid).is_some_and(|c| {
+                        c.card_class
+                            .as_deref()
+                            .is_some_and(|k| k.eq_ignore_ascii_case(want_cls))
+                            || c.classes.as_ref().is_some_and(|ks| {
+                                ks.iter().any(|k| k.eq_ignore_ascii_case(want_cls))
+                            })
+                    })
+                })
+                .map(|(_, &n)| n)
+                .sum()
+        };
+
+        let my_raf_total = r.count_played_against(&cs.played.mine, T::RafaamTokenIds);
+        let opp_raf_total = r.count_played_against(&cs.played.opp, T::RafaamTokenIds);
+        out.slots.insert(
+            C::Rafaam,
+            ExtraCounterSides {
+                mine: ExtraCounterVal {
+                    secondary: (my_raf_total > 0).then_some(my_raf_total),
+                    ..Default::default()
+                },
+                opp: ExtraCounterVal {
+                    secondary: (opp_raf_total > 0).then_some(opp_raf_total),
+                    ..Default::default()
+                },
+            },
+        );
+
+        let mut set = |id: C, mine: ExtraCounterVal, opp: ExtraCounterVal| {
+            out.slots.insert(id, ExtraCounterSides { mine, opp });
+        };
+
+        // 己方回合受伤：把受伤次数放进 secondary，与总伤害同徽章展示 `{hits} | {damage}`
+        set(
+            C::DamageOnTurn,
+            ExtraCounterVal {
+                value: Some(cs.history.damage_on_turn.mine),
+                secondary: Some(cs.history.damage_on_turn_hits.mine),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: Some(cs.history.damage_on_turn.opp),
+                secondary: Some(cs.history.damage_on_turn_hits.opp),
+                ..Default::default()
+            },
+        );
+
+        // 万灵节：补足多种族协同卡表（卡组 / 手牌 / 已打出持有即提前自动显示）
+        set(
+            C::Menagerie,
+            ExtraCounterVal {
+                synergy: touches(&my_ids, T::MenagerieCounterCards),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                synergy: touches(&opp_ids, T::MenagerieCounterCards),
+                ..Default::default()
+            },
+        );
+
+        // 无界空宇：从卡库读取印刷基础费用（不写死 100）
+        let ceaseless_base = r
+            .counter_table_ids(T::CeaselessCounterCards)
+            .into_iter()
+            .find_map(|id| cards.get_by_alias(id))
+            .map(|c| c.cost)
+            .unwrap_or(100);
+        set(
+            C::Ceaseless,
+            ExtraCounterVal {
+                secondary: Some(ceaseless_base),
+                ..Default::default()
+            },
+            ExtraCounterVal::default(),
+        );
+
+        // 鲜血符文对手侧自动显示信号：对手已打出鲜血符文牌且未打出套牌原生冰霜/邪恶符文牌（纯血 DK，忽略发现/生成的跨符文牌）
+        let opp_pure_blood = cs.played.opp.iter().any(|(cid, &n)| {
+            n > 0
+                && cards
+                    .get_by_alias(cid)
+                    .and_then(|c| c.rune_cost)
+                    .is_some_and(|rc| rc.blood > 0)
+        }) && !cs.history.opp_starter_off_blood_played
+            && (!cs.history.opp_deck_imported
+                || !cs.history.opp_deck.values().any(|e| {
+                    cards
+                        .get_by_dbf(e.dbf_id)
+                        .and_then(|c| c.rune_cost)
+                        .is_some_and(|rc| rc.frost > 0 || rc.unholy > 0)
+                }));
+        set(
+            C::BloodRunes,
+            ExtraCounterVal::default(),
+            ExtraCounterVal {
+                secondary: Some(i64::from(opp_pure_blood)),
+                ..Default::default()
+            },
+        );
+
+        let my_dg = self
+            .q8_nightmare_pool(MatchSide::Me, None)
+            .map(|v| v.len() as i64);
+        let opp_dg = self
+            .q8_nightmare_pool(MatchSide::Opp, None)
+            .map(|v| v.len() as i64);
+        set(
+            C::DarkGifts,
+            ExtraCounterVal {
+                value: my_dg,
+                synergy: touches(&my_ids, T::DarkGiftsCounterCards),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: opp_dg,
+                synergy: touches(&opp_ids, T::DarkGiftsCounterCards),
+                ..Default::default()
+            },
+        );
+
+        set(
+            C::WindrunnerSisters,
+            ExtraCounterVal {
+                value: Some(self.distinct_played(&cs.played.mine, T::WindrunnerSistersIds)),
+                synergy: touches(&my_ids, T::WindrunnerSistersIds),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: Some(self.distinct_played(&cs.played.opp, T::WindrunnerSistersIds)),
+                synergy: touches(&opp_ids, T::WindrunnerSistersIds),
+                ..Default::default()
+            },
+        );
+
+        let my_ac_cost = self.animal_companion_target_cost(MatchSide::Me, 0, false);
+        let opp_ac_cost = self.animal_companion_target_cost(MatchSide::Opp, 0, false);
+        set(
+            C::AnimalCompanionAura,
+            ExtraCounterVal {
+                value: my_ac_cost,
+                synergy: touches(&my_ids, T::AnimalCompanionUpgradeIds),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: opp_ac_cost,
+                synergy: opp_ac_cost.is_some_and(|c| c > 3)
+                    || touches(&opp_rev_ids, T::AnimalCompanionUpgradeIds),
+                ..Default::default()
+            },
+        );
+
+        let bashana_val =
+            |mine: bool,
+             played: &IndexMap<String, i64>,
+             ids: &[String],
+             mana_used_legacy: i64,
+             treants_cast_legacy: i64| {
+                let plays = r.count_played_against(played, T::BashanaIds);
+                let has_batches = cs.history.bashana_batches.values().any(|b| b.mine == mine);
+                let (rem, secondary, exhausted) =
+                    if has_batches {
+                        if let Some(batch) = cs.history.bashana_batches.values().rev().find(|b| {
+                            b.mine == mine && !b.live_treants.is_empty() && b.mana_used < 12
+                        }) {
+                            (
+                                12_i64.saturating_sub(batch.mana_used).max(0),
+                                plays.max(1).saturating_add(batch.mana_used),
+                                false,
+                            )
+                        } else {
+                            (0, 0, true)
+                        }
+                    } else {
+                        let used_treants = r
+                            .count_played_against(played, T::BashanaTreantIds)
+                            .max(treants_cast_legacy);
+                        let treants_rem = if plays > 0 {
+                            plays.saturating_mul(3).saturating_sub(used_treants).max(0)
+                        } else {
+                            0
+                        };
+                        let exhausted = plays > 0 && treants_rem == 0;
+                        let rem = (plays.max(1).saturating_mul(12))
+                            .saturating_sub(mana_used_legacy)
+                            .max(0);
+                        let sec = if exhausted {
+                            0
+                        } else {
+                            plays.saturating_add(mana_used_legacy)
+                        };
+                        (rem, sec, exhausted)
+                    };
+                ExtraCounterVal {
+                    value: Some(rem),
+                    secondary: Some(secondary),
+                    synergy: !exhausted
+                        && (touches(ids, T::BashanaIds) || touches(ids, T::BashanaTreantIds)),
+                    ..Default::default()
+                }
+            };
+        set(
+            C::Bashana,
+            bashana_val(
+                true,
+                &cs.played.mine,
+                &my_ids,
+                cs.history.bashana_mana_used.mine,
+                cs.history.bashana_treants_cast.mine,
+            ),
+            bashana_val(
+                false,
+                &cs.played.opp,
+                &opp_ids,
+                cs.history.bashana_mana_used.opp,
+                cs.history.bashana_treants_cast.opp,
+            ),
+        );
+
+        let my_sl = cs
+            .history
+            .starships_launched
+            .iter()
+            .filter(|l| l.controller == me)
+            .count() as i64;
+        let opp_sl = cs
+            .history
+            .starships_launched
+            .iter()
+            .filter(|l| self.is_opp_controller(l.controller, opp_pid))
+            .count() as i64;
+        set(
+            C::StarshipsLaunched,
+            ExtraCounterVal {
+                value: Some(my_sl),
+                synergy: touches(&my_ids, T::StarshipsLaunchedCounterCards),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: Some(opp_sl),
+                synergy: touches(&opp_ids, T::StarshipsLaunchedCounterCards),
+                ..Default::default()
+            },
+        );
+
+        set(
+            C::ColossusOfTheCold,
+            ExtraCounterVal {
+                value: Some(cs.history.spell_mana.mine),
+                synergy: touches(&my_ids, T::ColossusOfTheColdIds),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: Some(cs.history.spell_mana.opp),
+                synergy: touches(&opp_rev_ids, T::ColossusOfTheColdIds),
+                ..Default::default()
+            },
+        );
+
+        let cthun_lash = |is_me: bool| -> i64 {
+            let base_lash = cs
+                .history
+                .cthun_triggers
+                .values()
+                .filter(|rec| {
+                    ((rec.controller == me) == is_me)
+                        && r.counter_table_contains(T::TentacleLashIds, &rec.source)
+                })
+                .count() as i64;
+            let whisper = if is_me {
+                cs.history.old_god_cost_reduction.mine
+            } else {
+                cs.history.old_god_cost_reduction.opp
+            };
+            base_lash.saturating_add(whisper.max(0))
+        };
+        set(
+            C::CthunCost,
+            ExtraCounterVal {
+                value: Some(cthun_lash(true)),
+                synergy: touches(&my_ids, T::CthunCostCounterCards),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: Some(cthun_lash(false)),
+                synergy: touches(&opp_ids, T::CthunCostCounterCards),
+                ..Default::default()
+            },
+        );
+
+        set(
+            C::SpellweaversBrilliance,
+            ExtraCounterVal {
+                value: Some(cs.spell_damage_this_turn.mine),
+                synergy: touches(&my_ids, T::SpellweaversBrillianceIds),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: Some(cs.spell_damage_this_turn.opp),
+                synergy: touches(&opp_rev_ids, T::SpellweaversBrillianceIds),
+                ..Default::default()
+            },
+        );
+
+        set(
+            C::DamageTakenThisTurn,
+            ExtraCounterVal {
+                value: Some(cs.hero_damage_taken_this_turn.mine),
+                synergy: touches(&my_ids, T::DamageTakenThisTurnCounterCards),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: Some(cs.hero_damage_taken_this_turn.opp),
+                synergy: touches(&opp_rev_ids, T::DamageTakenThisTurnCounterCards),
+                ..Default::default()
+            },
+        );
+
+        let my_tf_in_hand = cs
+            .my_hand
+            .values()
+            .any(|cid| r.counter_table_contains(T::TableFlipIds, cid));
+        let my_other_hand = (cs.counts.hand.mine - i64::from(my_tf_in_hand)).max(0);
+        // 对手侧按手牌中持有掀桌子本身估算「其他手牌数」
+        let opp_other_hand = (cs.counts.hand.opp - 1).max(0);
+        set(
+            C::TableFlip,
+            ExtraCounterVal {
+                value: Some(my_other_hand),
+                synergy: touches(&my_ids, T::TableFlipIds),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: Some(opp_other_hand),
+                synergy: touches(&opp_rev_ids, T::TableFlipIds),
+                ..Default::default()
+            },
+        );
+
+        set(
+            C::Queensguard,
+            ExtraCounterVal {
+                value: Some(cs.spells_this_turn.mine),
+                synergy: touches(&my_ids, T::QueensguardCounterCards),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: Some(cs.spells_this_turn.opp),
+                synergy: touches(&opp_rev_ids, T::QueensguardCounterCards),
+                ..Default::default()
+            },
+        );
+
+        set(
+            C::HeroPowerDamage,
+            ExtraCounterVal {
+                value: Some(cs.history.hero_power_damage.mine),
+                synergy: touches(&my_ids, T::HeroPowerDamageCounterCards),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: Some(cs.history.hero_power_damage.opp),
+                synergy: touches(&opp_rev_ids, T::HeroPowerDamageCounterCards),
+                ..Default::default()
+            },
+        );
+
+        set(
+            C::TotemsSummoned,
+            ExtraCounterVal {
+                value: Some(cs.history.totems_summoned.mine),
+                synergy: touches(&my_ids, T::TotemsSummonedCounterCards),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: Some(cs.history.totems_summoned.opp),
+                synergy: touches(&opp_rev_ids, T::TotemsSummonedCounterCards),
+                ..Default::default()
+            },
+        );
+
+        set(
+            C::Outcast,
+            ExtraCounterVal {
+                value: Some(count_played_with_mechanic(
+                    &cs.played.mine,
+                    "OUTCAST",
+                    cards,
+                )),
+                synergy: touches(&my_ids, T::OutcastCounterCards),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: Some(count_played_with_mechanic(&cs.played.opp, "OUTCAST", cards)),
+                synergy: touches(&opp_rev_ids, T::OutcastCounterCards),
+                ..Default::default()
+            },
+        );
+
+        set(
+            C::ChainedGuardian,
+            ExtraCounterVal {
+                value: Some(cs.history.plagues_shuffled.mine),
+                synergy: touches(&my_ids, T::ChainedGuardianIds),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: Some(cs.history.plagues_shuffled.opp),
+                synergy: touches(&opp_ids, T::ChainedGuardianIds),
+                ..Default::default()
+            },
+        );
+
+        set(
+            C::WeaponsEquipped,
+            ExtraCounterVal {
+                value: Some(cs.history.weapons_equipped.mine),
+                synergy: touches(&my_ids, T::WeaponsEquippedCounterCards),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: Some(cs.history.weapons_equipped.opp),
+                synergy: touches(&opp_rev_ids, T::WeaponsEquippedCounterCards),
+                ..Default::default()
+            },
+        );
+
+        set(
+            C::FrostSpells,
+            ExtraCounterVal {
+                value: Some(school_casts(&cs.history.spell_schools.mine, "FROST")),
+                synergy: touches(&my_ids, T::FrostSpellsCounterCards),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: Some(school_casts(&cs.history.spell_schools.opp, "FROST")),
+                synergy: touches(&opp_rev_ids, T::FrostSpellsCounterCards),
+                ..Default::default()
+            },
+        );
+
+        set(
+            C::FleshGiant,
+            ExtraCounterVal {
+                value: Some(cs.history.hero_life_changes_on_turn.mine),
+                synergy: touches(&my_ids, T::FleshGiantIds),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: Some(cs.history.hero_life_changes_on_turn.opp),
+                synergy: touches(&opp_rev_ids, T::FleshGiantIds),
+                ..Default::default()
+            },
+        );
+
+        set(
+            C::GardensGrace,
+            ExtraCounterVal {
+                value: Some(cs.history.holy_spell_mana.mine),
+                synergy: touches(&my_ids, T::GardensGraceIds),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: Some(cs.history.holy_spell_mana.opp),
+                synergy: touches(&opp_rev_ids, T::GardensGraceIds),
+                ..Default::default()
+            },
+        );
+
+        set(
+            C::Shirvallah,
+            ExtraCounterVal {
+                value: Some(cs.history.spell_mana.mine),
+                synergy: touches(&my_ids, T::ShirvallahIds),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: Some(cs.history.spell_mana.opp),
+                synergy: touches(&opp_rev_ids, T::ShirvallahIds),
+                ..Default::default()
+            },
+        );
+
+        set(
+            C::Lightray,
+            ExtraCounterVal {
+                value: Some(count_played_class(&cs.played.mine, "PALADIN")),
+                synergy: touches(&my_ids, T::LightrayIds),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: Some(count_played_class(&cs.played.opp, "PALADIN")),
+                synergy: touches(&opp_rev_ids, T::LightrayIds),
+                ..Default::default()
+            },
+        );
+
+        set(
+            C::ThirstyDrifter,
+            ExtraCounterVal {
+                value: Some(cs.history.one_mana.mine),
+                synergy: touches(&my_ids, T::ThirstyDrifterIds),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: Some(cs.history.one_mana.opp),
+                synergy: touches(&opp_rev_ids, T::ThirstyDrifterIds),
+                ..Default::default()
+            },
+        );
+
+        set(
+            C::OverloadCardsPlayed,
+            ExtraCounterVal {
+                value: Some(count_played_with_mechanic(
+                    &cs.played.mine,
+                    "OVERLOAD",
+                    cards,
+                )),
+                synergy: touches(&my_ids, T::OverloadCardsPlayedCounterCards),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: Some(count_played_with_mechanic(
+                    &cs.played.opp,
+                    "OVERLOAD",
+                    cards,
+                )),
+                synergy: touches(&opp_rev_ids, T::OverloadCardsPlayedCounterCards),
+                ..Default::default()
+            },
+        );
+
+        set(
+            C::Overdraft,
+            ExtraCounterVal {
+                synergy: touches(&my_ids, T::OverdraftIds),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                synergy: touches(&opp_rev_ids, T::OverdraftIds),
+                ..Default::default()
+            },
+        );
+
+        set(
+            C::SpellsOnFriendly,
+            ExtraCounterVal {
+                value: cs.play_timeline.friendly_character_casts(MatchSide::Me, me),
+                synergy: touches(&my_ids, T::SpellsOnFriendlyCounterCards),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: cs
+                    .play_timeline
+                    .friendly_character_casts(MatchSide::Opp, opp_pid),
+                synergy: touches(&opp_rev_ids, T::SpellsOnFriendlyCounterCards),
+                ..Default::default()
+            },
+        );
+
+        set(
+            C::NonClassCardsAddedToHand,
+            ExtraCounterVal {
+                value: Some(cs.history.non_class_added_to_hand),
+                synergy: touches(&my_ids, T::NonClassAddedCounterCards),
+                ..Default::default()
+            },
+            ExtraCounterVal::default(),
+        );
+
+        set(
+            C::DamageToOpponentThisTurn,
+            ExtraCounterVal {
+                value: Some(cs.hero_damage_taken_this_turn.opp),
+                synergy: touches(&my_ids, T::DamageToOppThisTurnCounterCards),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: Some(cs.hero_damage_taken_this_turn.mine),
+                synergy: touches(&opp_rev_ids, T::DamageToOppThisTurnCounterCards),
+                ..Default::default()
+            },
+        );
+
+        let bc_label = |cid: Option<&str>| -> Option<String> {
+            let cid = cid.filter(|s| !s.is_empty())?;
+            Some(
+                cards
+                    .get_by_alias(cid)
+                    .map_or_else(|| cid.to_owned(), |c| c.name.clone()),
+            )
+        };
+        let my_bolner_on_board = cs
+            .minions_in_play
+            .values()
+            .any(|m| m.controller == me && r.counter_table_contains(T::BolnerIds, &m.card_id));
+        let opp_bolner_on_board = cs.minions_in_play.values().any(|m| {
+            self.is_opp_controller(m.controller, opp_pid)
+                && r.counter_table_contains(T::BolnerIds, &m.card_id)
+        });
+        set(
+            C::Bolner,
+            ExtraCounterVal {
+                value: Some(i64::from(cs.first_battlecry_this_turn.mine.is_some())),
+                label: bc_label(cs.first_battlecry_this_turn.mine.as_deref()),
+                synergy: my_bolner_on_board || touches(&my_ids, T::BolnerIds),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: Some(i64::from(cs.first_battlecry_this_turn.opp.is_some())),
+                label: bc_label(cs.first_battlecry_this_turn.opp.as_deref()),
+                synergy: opp_bolner_on_board || touches(&opp_rev_ids, T::BolnerIds),
+                ..Default::default()
+            },
+        );
+
+        let bonelord_rem = |pid: i64| -> Option<i64> {
+            let &trig = cs.history.bonelord_trigger_turn.get(&pid)?;
+            let elapsed = (cs.game.turn - trig).max(0);
+            // 超过 3 个己方回合（6 个半回合）后倒计时结束，自动隐藏
+            if elapsed >= 6 {
+                return None;
+            }
+            Some(((6 - elapsed + 1) / 2).clamp(1, 3))
+        };
+        let my_bl = bonelord_rem(me);
+        let opp_bl = bonelord_rem(opp_pid);
+        set(
+            C::BonelordFrostwhisper,
+            ExtraCounterVal {
+                value: my_bl,
+                secondary: Some(i64::from(my_bl.is_some())),
+                synergy: my_bl.is_some(),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: opp_bl,
+                secondary: Some(i64::from(opp_bl.is_some())),
+                synergy: opp_bl.is_some(),
+                ..Default::default()
+            },
+        );
+
+        let hodir_state = |is_me: bool| -> (i64, i64) {
+            let mut charges = 0_i64;
+            let mut cap = 0_i64;
+            for (eid, (c, _)) in &cs.hodir_enchants {
+                if (*c == me) != is_me {
+                    continue;
+                }
+                let used = cs.script_data_num1.get(eid).copied().unwrap_or(0).max(0);
+                let rem = (3 - used).max(0);
+                if rem > 0 {
+                    charges = charges.saturating_add(rem);
+                    cap = cap.saturating_add(3);
+                }
+            }
+            (charges, cap.max(3))
+        };
+        let (my_hodir, my_hodir_cap) = hodir_state(true);
+        let (opp_hodir, opp_hodir_cap) = hodir_state(false);
+        set(
+            C::Hodir,
+            ExtraCounterVal {
+                value: Some(my_hodir),
+                secondary: Some(my_hodir_cap),
+                synergy: touches(&my_ids, T::HodirIds),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: Some(opp_hodir),
+                secondary: Some(opp_hodir_cap),
+                synergy: touches(&opp_ids, T::HodirIds),
+                ..Default::default()
+            },
+        );
+
+        let abyssal_in_hand = |mine_given: bool| -> i64 {
+            if mine_given {
+                cs.opp_hand
+                    .iter()
+                    .filter(|(_, rec)| {
+                        rec.card_id
+                            .as_deref()
+                            .is_some_and(|cid| r.counter_table_contains(T::AbyssalCurseTokens, cid))
+                    })
+                    .map(|(eid, _)| cs.script_data_num1.get(eid).copied().unwrap_or(0).max(0))
+                    .sum()
+            } else {
+                cs.my_hand
+                    .iter()
+                    .filter(|(_, cid)| r.counter_table_contains(T::AbyssalCurseTokens, cid))
+                    .map(|(eid, _)| cs.script_data_num1.get(eid).copied().unwrap_or(0).max(0))
+                    .sum()
+            }
+        };
+        set(
+            C::AbyssalCurse,
+            ExtraCounterVal {
+                secondary: Some(abyssal_in_hand(true)),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                secondary: Some(abyssal_in_hand(false)),
+                ..Default::default()
+            },
+        );
+
+        set(
+            C::Discovers,
+            ExtraCounterVal {
+                value: Some(cs.history.my_discovers),
+                synergy: touches(&my_ids, T::DiscoverCounterCards),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: Some(cs.history.opp_discovers),
+                secondary: Some(i64::from(touches(
+                    &opp_rev_ids,
+                    T::DiscoverOppRelevantCards,
+                ))),
+                synergy: touches(&opp_rev_ids, T::DiscoverCounterCards),
+                ..Default::default()
+            },
+        );
+
+        set(
+            C::Freebird,
+            ExtraCounterVal {
+                value: Some(r.count_played_against(&cs.played.mine, T::FreebirdIds)),
+                synergy: touches(&my_ids, T::FreebirdIds),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: Some(r.count_played_against(&cs.played.opp, T::FreebirdIds)),
+                synergy: touches(&opp_ids, T::FreebirdIds),
+                ..Default::default()
+            },
+        );
+
+        let my_kael_board = cs
+            .minions_in_play
+            .values()
+            .any(|m| m.controller == me && r.counter_table_contains(T::KaelthasIds, &m.card_id));
+        let opp_kael_board = cs.minions_in_play.values().any(|m| {
+            self.is_opp_controller(m.controller, opp_pid)
+                && r.counter_table_contains(T::KaelthasIds, &m.card_id)
+        });
+        set(
+            C::KaelthasSpellCycle,
+            ExtraCounterVal {
+                value: Some(cs.spells_this_turn.mine),
+                // 仅当凯尔萨斯实际在场时自动显示（在牌库或手牌里不拉起）
+                synergy: my_kael_board,
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: Some(cs.spells_this_turn.opp),
+                synergy: opp_kael_board,
+                ..Default::default()
+            },
+        );
+
+        set(
+            C::CrashOfThunder,
+            ExtraCounterVal {
+                value: Some(cs.nature_spells_this_turn.mine),
+                synergy: touches(&my_ids, T::CrashOfThunderIds),
+                ..Default::default()
+            },
+            ExtraCounterVal {
+                value: Some(cs.nature_spells_this_turn.opp),
+                synergy: touches(&opp_rev_ids, T::CrashOfThunderIds),
+                ..Default::default()
+            },
+        );
+
         out
     }
 
@@ -1335,7 +2439,11 @@ impl Tracker {
     }
 
     /// 本侧进场过几张表内附魔（`card-support-questions.md` Q17：星界自动机、青玉展品、白银之手新兵增益）。
-    fn counter_enchant_count(&self, table: super::rules_api::CounterTable, mine: bool) -> i64 {
+    pub(super) fn counter_enchant_count(
+        &self,
+        table: super::rules_api::CounterTable,
+        mine: bool,
+    ) -> i64 {
         let me = self.cs.my_player_id;
         self.cs
             .counter_enchants
@@ -1397,26 +2505,49 @@ impl Tracker {
         } else {
             &mut self.cs.history.kindred.opp
         };
+        let has_kindred_attr = !races.is_empty() || school.is_some();
         log.races_this_turn.extend(races);
         if let Some(school) = school {
             log.schools_this_turn.insert(school);
         }
+        if has_kindred_attr && !ev.card_id.is_empty() {
+            *log.cards_this_turn
+                .entry(ev.card_id.to_owned())
+                .or_insert(0) += 1;
+        }
     }
 
-    /// 收集当前星舰组件。
+    /// 收集当前星舰组件（含场上存活零件 + 已挂入当前未发射发射台的零件，按实体去重）。
     fn starship_pieces(&self, is_side: &dyn Fn(i64) -> bool) -> i64 {
-        self.cs
-            .minions_in_play
-            .values()
-            .filter(|m| is_side(m.controller))
-            // 零件挂的是 STARSHIP_PIECE；STARSHIP 只在 8 个已发射星舰衍生物上
-            .filter(|m| {
-                super::constructed::card_has_mechanic(
+        let mut seen: indexmap::IndexSet<i64> = indexmap::IndexSet::new();
+        for (&eid, m) in &self.cs.minions_in_play {
+            if is_side(m.controller)
+                && super::constructed::card_has_mechanic(
                     self.cards.get_by_alias(&m.card_id),
                     "STARSHIP_PIECE",
                 )
-            })
-            .count() as i64
+            {
+                seen.insert(eid);
+            }
+        }
+        for (&piece_eid, (parent, piece_id)) in &self.cs.parent_card {
+            if self.cs.launchpad.get(parent) != Some(&1) {
+                continue;
+            }
+            let owner = self.cs.launchpad_owner.get(parent).copied().unwrap_or(0);
+            if owner <= 0 || !is_side(owner) {
+                continue;
+            }
+            let is_piece = piece_id.is_empty()
+                || super::constructed::card_has_mechanic(
+                    self.cards.get_by_alias(piece_id),
+                    "STARSHIP_PIECE",
+                );
+            if is_piece {
+                seen.insert(piece_eid);
+            }
+        }
+        seen.len() as i64
     }
 
     /// 深渊诅咒（`card-support-questions.md` Q20，按 HDT `AbyssalCurseCounter`）：本侧给对方的诅咒，即对方控制的诅咒最近一次的
@@ -1544,9 +2675,6 @@ impl Tracker {
         let race = |cards: &[SynergyCard], x: &str| -> Option<bool> {
             Some(cards.iter().any(|c| c.has_race(x)))
         };
-        let school = |cards: &[SynergyCard], s: &str| -> Option<bool> {
-            Some(cards.iter().any(|c| c.is_spell_of_school(s)))
-        };
         let or = |a: Option<bool>, b: Option<bool>| -> Option<bool> {
             Some(a == Some(true) || b == Some(true))
         };
@@ -1587,7 +2715,7 @@ impl Tracker {
         vm.my_secrets_synergy = mech(&my_cards, "SECRET");
         vm.my_secrets_triggered_synergy =
             touches(&my_ids, T::SecretsTriggeredCounterCards).filter(|v| *v);
-        vm.my_holy_synergy = school(&my_cards, "HOLY");
+        vm.my_holy_synergy = touches(&my_ids, T::HolyCounterCards);
         vm.my_spells_played_synergy = touches(&my_ids, T::SpellsPlayedCounterCards);
         vm.my_combo_synergy = touches(&my_ids, T::ComboCounterCards);
         vm.my_other_class_synergy = touches(&my_ids, T::OtherClassCounterCards);
@@ -1666,7 +2794,7 @@ impl Tracker {
         vm.opp_secrets_synergy = mech(&opp_cards, "SECRET");
         vm.opp_secrets_triggered_synergy =
             touches(&opp_ids, T::SecretsTriggeredCounterCards).filter(|v| *v);
-        vm.opp_holy_synergy = school(&opp_cards, "HOLY");
+        vm.opp_holy_synergy = touches(&opp_ids, T::HolyCounterCards);
         vm.opp_spells_played_synergy = touches(&opp_ids, T::SpellsPlayedCounterCards);
         vm.opp_combo_synergy = touches(&opp_ids, T::ComboCounterCards);
         vm.opp_other_class_synergy = touches(&opp_ids, T::OtherClassCounterCards);
@@ -1706,8 +2834,14 @@ impl Tracker {
         vm.opp_void_soul_synergy = only_true(touches(&opp_ids, T::VoidSoulCounterCards));
         vm.my_archmage_synergy = only_true(touches(&my_ids, T::CapturedArchmageIds));
         vm.opp_archmage_synergy = only_true(touches(&opp_ids, T::CapturedArchmageIds));
-        vm.my_ysondre_synergy = only_true(touches(&my_ids, T::YsondreIds));
-        vm.opp_ysondre_synergy = only_true(touches(&opp_ids, T::YsondreIds));
+        vm.my_ysondre_synergy = only_true(Some(
+            touches(&my_ids, T::YsondreIds).unwrap_or(false)
+                || r.count_died_against(&self.cs.history.grave.mine, T::YsondreIds) > 0,
+        ));
+        vm.opp_ysondre_synergy = only_true(Some(
+            touches(&opp_ids, T::YsondreIds).unwrap_or(false)
+                || r.count_died_against(&self.cs.history.grave.opp, T::YsondreIds) > 0,
+        ));
         vm.my_big_spells_synergy = only_true(touches(&my_ids, T::BigSpellsCounterCards));
         vm.opp_big_spells_synergy = only_true(touches(&opp_ids, T::BigSpellsCounterCards));
         vm.my_colossus_synergy = only_true(touches(&my_ids, T::ColossusCounterCards));
@@ -2367,6 +3501,9 @@ mod tests {
                 turn: 3,
                 unknown: &[],
                 unreachable: &[],
+                my_starship_pool: false,
+                opp_starship_pool: false,
+                extra: None,
             }
             .with_spell_results_lost(lost.0, lost.1),
         );
@@ -2438,6 +3575,6 @@ mod tests {
                 assert!(COUNTER_TABLES_ALL.contains(table));
             }
         }
-        assert_eq!(gated, 71);
+        assert_eq!(gated, 104);
     }
 }

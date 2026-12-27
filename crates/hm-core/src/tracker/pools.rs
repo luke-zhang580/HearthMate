@@ -123,7 +123,7 @@ impl Tracker {
                     MatchSide::Opp => self.cs.counts.deck.opp,
                 });
                 let mut public = IndexMap::<String, i64>::new();
-                for card in self.public_deck_copies(side) {
+                for card in self.publicly_guaranteed_deck_copies(side) {
                     *public.entry(card.id.clone()).or_default() += 1;
                 }
                 let mut copies = public.clone();
@@ -327,6 +327,40 @@ impl Tracker {
         }
     }
 
+    fn hogger_copies_related(
+        &self,
+        side: MatchSide,
+        entity_id: Option<i64>,
+    ) -> Option<DynamicRelatedVM> {
+        let owner = self.related_player_id(side);
+        let mut triggers = self
+            .cs
+            .history
+            .hogger_copies
+            .iter()
+            .filter(|((actor, source), _)| {
+                *actor == owner && entity_id.is_none_or(|id| id == *source)
+            });
+        let (_, entries) = triggers.next()?;
+        if triggers.next().is_some() {
+            return None;
+        }
+        let cards: Vec<_> = entries
+            .values()
+            .filter_map(super::session::OpeningCopyFace::known)
+            .filter_map(|id| self.cards.get_by_alias(id))
+            .map(CardData::to_lite)
+            .collect();
+        let unknown = entries.len() - cards.len();
+        Some(DynamicRelatedVM {
+            kind: DynamicRelatedKind::Genpool,
+            title_key: Some("pop.hoggerCopies".into()),
+            unknown_count: (unknown > 0).then_some(unknown as i64),
+            cards,
+            ..Default::default()
+        })
+    }
+
     pub(super) fn dynamic_related_inner(
         &self,
         card_id: &str,
@@ -376,33 +410,7 @@ impl Tracker {
             _ => {}
         }
         if strip_set_prefix(card_id) == crate::card_id::CHAINBREAKER_HOGGER {
-            let owner = self.related_player_id(side);
-            let mut triggers =
-                self.cs
-                    .history
-                    .hogger_copies
-                    .iter()
-                    .filter(|((actor, source), _)| {
-                        *actor == owner && entity_id.is_none_or(|id| id == *source)
-                    });
-            let (_, entries) = triggers.next()?;
-            if triggers.next().is_some() {
-                return None;
-            }
-            let cards: Vec<_> = entries
-                .values()
-                .filter_map(super::session::OpeningCopyFace::known)
-                .filter_map(|id| self.cards.get_by_alias(id))
-                .map(CardData::to_lite)
-                .collect();
-            let unknown = entries.len() - cards.len();
-            return Some(DynamicRelatedVM {
-                kind: DynamicRelatedKind::Genpool,
-                title_key: Some("pop.hoggerCopies".into()),
-                unknown_count: (unknown > 0).then_some(unknown as i64),
-                cards,
-                ..Default::default()
-            });
+            return self.hogger_copies_related(side, entity_id);
         }
         if strip_set_prefix(card_id) == crate::card_id::MUROZOND {
             return self.murozond_related(None);
@@ -416,8 +424,8 @@ impl Tracker {
         }
         if card_id == crate::card_id::NIGHTMARE_FUEL {
             return self
-                .nightmare_fuel_deck_candidates(side)
-                .map(|pool| self.nightmare_fuel_related(&pool));
+                .opp_deck_birth_candidates(card_id, side)
+                .map(|pool| self.birth_snapshot_related(&pool, PoolSource::OppDeck));
         }
         if card_id == crate::card_id::ECTOPLASM {
             let entity = entity_id
@@ -460,6 +468,9 @@ impl Tracker {
             });
         }
         if let Some(vm) = self.r12_enchant_link_related(card_id, entity_id) {
+            return vm;
+        }
+        if let Some(vm) = self.r12_discard_link_related(card_id, entity_id) {
             return vm;
         }
         if let Some(vm) = self.entity_link_related(card_id, side, entity_id) {
@@ -624,35 +635,61 @@ impl Tracker {
         }
         // 手牌减费 / 牌库加成 / 抽牌池（命中即 return，哪怕是「隐藏」）
         if let Some(hit) = self.deck_affect_related(card_id, side) {
-            return hit.map(|r| DynamicRelatedVM {
-                kind: r.kind,
-                affect_kind: r.affect_kind,
-                unknown_count: r.unknown_count,
-                pool_source: r.pool_source,
-                cards: r
+            return hit.map(|r| {
+                let copy_counts = (r.kind == DynamicRelatedKind::Drawpool
+                    && r.unknown_count.unwrap_or(0) == 0)
+                    .then(|| self.deck_copy_counts(side))
+                    .flatten();
+                let total_copies: i64 = copy_counts.as_ref().map_or(0, |counts| {
+                    r.cards
+                        .iter()
+                        .map(|c| counts.get(&c.id).copied().unwrap_or(1).max(1))
+                        .sum()
+                });
+                let cards = r
                     .cards
                     .iter()
-                    .map(crate::cards_db::CardData::to_lite)
-                    .collect(),
-                ..DynamicRelatedVM::default()
+                    .map(|c| {
+                        let mut lite = c.to_lite();
+                        if let Some(counts) = copy_counts.as_ref() {
+                            let n = counts.get(&c.id).copied().unwrap_or(1).max(1);
+                            lite.copies = (n > 1).then_some(n);
+                            lite.odds_bp = ratio_bp(n, total_copies);
+                        }
+                        lite
+                    })
+                    .collect();
+                DynamicRelatedVM {
+                    kind: r.kind,
+                    affect_kind: r.affect_kind,
+                    unknown_count: r.unknown_count,
+                    pool_source: r.pool_source,
+                    cards,
+                    ..DynamicRelatedVM::default()
+                }
             });
         }
         // 两张活动牌引用同一组克苏恩技能。目录预览与是否触发由各自的证据决定。
         if matches!(card_id, "BE_EVENT_106" | "BE_EVENT_107") {
             self.cards.get(card_id)?;
-            return self.gen_pool_related("BE_013", side, None);
+            return self
+                .gen_pool_related("BE_013", side, None)
+                .map(|vm| self.stamp_uniform_pool_odds("BE_013", vm));
         }
         // 生成 / 发现池（同上，命中即 return）
         if card_id == crate::card_id::ALAKIR_LORD_OF_STORMS
             || self.rules.gen_pool_of(card_id).is_some()
         {
-            return self.gen_pool_related(card_id, side, entity_id).or_else(|| {
-                if hand_preview {
-                    self.known_hand_deck_pool(card_id, side, entity_id?)
-                } else {
-                    None
-                }
-            });
+            return self
+                .gen_pool_related(card_id, side, entity_id)
+                .or_else(|| {
+                    if hand_preview {
+                        self.known_hand_deck_pool(card_id, side, entity_id?)
+                    } else {
+                        None
+                    }
+                })
+                .map(|vm| self.stamp_uniform_pool_odds(card_id, vm));
         }
         match self.rules.oracle_of(card_id) {
             Some(OracleKind::Tess) => self.tess_oracle(side),
@@ -661,10 +698,56 @@ impl Tracker {
                 self.held3_oracle(card_id, entity_id)
             }
             Some(OracleKind::Fizzle) if side == MatchSide::Me => self.fizzle_oracle(),
-            Some(OracleKind::Macaw) if side == MatchSide::Me => self.macaw_oracle(),
+            Some(OracleKind::Macaw) => self.macaw_oracle(side),
             _ => None,
         }
     }
+
+    pub(in crate::tracker) fn restamp_uniform_pool_odds(
+        &self,
+        card_id: &str,
+        vm: &mut DynamicRelatedVM,
+    ) {
+        vm.uniform_odds_bp = None;
+        vm.discover_hit_bp = None;
+        if vm.kind == DynamicRelatedKind::Genpool
+            && vm.assemble.is_none()
+            && vm.branches.is_none()
+            && vm.unknown_count.unwrap_or(0) == 0
+            && vm.cards.len() >= 2
+        {
+            let n = vm.cards.len() as i64;
+            vm.uniform_odds_bp = ratio_bp(1, n);
+            if self
+                .cards
+                .get_by_alias(card_id)
+                .is_some_and(|c| c.has_mechanic("DISCOVER"))
+            {
+                vm.discover_hit_bp = Some(if n <= 3 {
+                    10_000
+                } else {
+                    ratio_bp(3, n).unwrap_or(1)
+                });
+            }
+        }
+    }
+
+    pub(in crate::tracker) fn stamp_uniform_pool_odds(
+        &self,
+        card_id: &str,
+        mut vm: DynamicRelatedVM,
+    ) -> DynamicRelatedVM {
+        self.restamp_uniform_pool_odds(card_id, &mut vm);
+        vm
+    }
+}
+
+pub(super) fn ratio_bp(part: i64, total: i64) -> Option<u16> {
+    if total <= 0 || part <= 0 {
+        return None;
+    }
+    let bp = (part.saturating_mul(10_000).saturating_add(total / 2)) / total;
+    Some(bp.clamp(1, 10_000) as u16)
 }
 
 /// `GenPoolSource`（规则层）→ `PoolSource`（VM 契约）：同名同集。
@@ -780,12 +863,12 @@ fn gen_pool_has_set_keys(filter: &GenPoolFilter) -> bool {
 }
 
 /// Firestone `rankOptions`：只留统计里见过的牌（按精确卡号或剥 `CORE_` / `VAN_` 后的基础卡号查），按出现局数
-/// 从多到少、同数按卡名；有局数时占比四舍五入到 0.1% 为 0 的不列。
+/// 从多到少、同数按卡名；有局数时占比四舍五入到 0.1% 为 0 的不列。返回 `(带局数的牌列表, 总样本局数)`。
 fn ranked_by_games(
     cards: Vec<CardData>,
     games: &IndexMap<String, i64>,
     offered: impl Fn(&str) -> bool,
-) -> Vec<CardData> {
+) -> (Vec<(CardData, i64)>, i64) {
     let mut seen: Vec<_> = cards
         .into_iter()
         .filter_map(|c| {
@@ -805,7 +888,7 @@ fn ranked_by_games(
         seen.retain(|(_, n, pinned)| *pinned || n.saturating_mul(2000) >= total);
     }
     seen.sort_by(|(a, x, _), (b, y, _)| y.cmp(x).then_with(|| a.name.cmp(&b.name)));
-    seen.into_iter().map(|(c, _, _)| c).collect()
+    (seen.into_iter().map(|(c, n, _)| (c, n)).collect(), total)
 }
 
 /// `myPlayed` / `oppPlayed`（`cardId → 次数`）里张数为正的那些 id。

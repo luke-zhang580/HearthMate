@@ -30,7 +30,7 @@ use super::{
 use super::{GenPoolContext, HandMechanics, UNCAST_SPELL_SCHOOLS};
 
 impl Tracker {
-    /// Use the same play's deck snapshot for a confirmed physical copy in hand.
+    /// 对手中已确认的物理复制牌，使用同一次打出冻结的牌库快照。
     pub(in crate::tracker) fn deck_discover_hand_evidence(
         &self,
         entity: i64,
@@ -123,21 +123,29 @@ impl Tracker {
             return self.scion_rune_pool(side, &hero, 0);
         }
         if card_id == crate::card_id::ALAKIR_LORD_OF_STORMS {
-            let attack = self
-                .gen_pool_state_cost(card_id, GenPoolCostState::SourceAttack, side, entity_id)
-                .or_else(|| {
-                    let entity = entity_id?;
-                    if side != MatchSide::Me
-                        || self.cs.my_hand.get(&entity).map(String::as_str) != Some(card_id)
-                    {
-                        return None;
-                    }
-                    let count = self
-                        .cs
-                        .herald
-                        .get(&self.cs.my_player_id)
-                        .copied()
-                        .unwrap_or(0);
+            // 场上已有实体直接读在场攻击力（避免把巨型附属已加成的攻击力二次叠加）；
+            // 手牌 / 牌库 / 无实体查询（我方或对手）按当前攻击力 + 2 * 兆示单手加成计算。
+            let attack =
+                if let Some(entity) = entity_id.filter(|e| self.cs.minions_in_play.contains_key(e))
+                {
+                    self.cs.board.get(&entity).and_then(|b| b.atk)
+                } else {
+                    let base =
+                        entity_id
+                            .filter(|e| {
+                                side == MatchSide::Me
+                                    || self.cs.opp_hand.get(e).is_some_and(|h| {
+                                        self.projected_opp_hand_card_id(h).is_some()
+                                    })
+                            })
+                            .and_then(|e| self.cs.hand_attack.get(&e).copied())
+                            .or_else(|| self.cards.get_by_alias(card_id)?.attack)?;
+                    let player = self.related_player_id(side);
+                    let count = if player > 0 {
+                        self.cs.herald.get(&player).copied().unwrap_or(0)
+                    } else {
+                        0
+                    };
                     let bonus_per_hand = if count >= 4 {
                         4
                     } else if count >= 2 {
@@ -145,11 +153,8 @@ impl Tracker {
                     } else {
                         1
                     };
-                    self.cards
-                        .get_by_alias(card_id)?
-                        .attack?
-                        .checked_add(2 * bonus_per_hand)
-                })?;
+                    base.checked_add(2 * bonus_per_hand)
+                }?;
             let hero = self.generation_hero(self.related_player_id(side));
             return self.attack_generated_pool(card_id, attack, side, &hero);
         }
@@ -169,6 +174,12 @@ impl Tracker {
             && self.known_current_deck_duplicates(card_id, side)
         {
             return None;
+        }
+        if self.rules.counter_table_contains(
+            crate::tracker::rules_api::CounterTable::AnimalCompanionSummonCards,
+            card_id,
+        ) {
+            return self.animal_companion_summon_pool(card_id, side);
         }
         let filter = self.rules.gen_pool_of(card_id)?.clone();
         if card_id == "CATA_614" {
@@ -190,6 +201,71 @@ impl Tracker {
             pool.title_key = Some("pop.bwonsamdiCurrentPool".into());
         }
         Some(pool)
+    }
+
+    fn animal_companion_summon_pool(
+        &self,
+        card_id: &str,
+        side: MatchSide,
+    ) -> Option<DynamicRelatedVM> {
+        use crate::tracker::rules_api::CounterTable as T;
+        let player = self.related_player_id(side);
+        let has_upgrade = player > 0
+            && (self
+                .cs
+                .history
+                .companion_upgrades
+                .iter()
+                .any(|u| u.controller == player)
+                || self.latest_companion_hidden_dbfs(player).is_some());
+        if !has_upgrade {
+            let mut cards: Vec<_> = self
+                .rules
+                .counter_table_ids(T::AnimalCompanionBaseTokens)
+                .iter()
+                .filter_map(|cid| self.cards.get_by_alias(cid))
+                .map(|c| c.to_lite())
+                .collect();
+            if cards.is_empty() {
+                return None;
+            }
+            cards.sort_by(|a, b| a.cost.cmp(&b.cost).then_with(|| a.name.cmp(&b.name)));
+            return Some(DynamicRelatedVM {
+                kind: DynamicRelatedKind::Genpool,
+                cards,
+                ..Default::default()
+            });
+        }
+        if side == MatchSide::Me {
+            if let Some(dbfs) = self.latest_companion_hidden_dbfs(player) {
+                let mut beasts: Vec<_> = dbfs
+                    .iter()
+                    .filter(|&&dbf| dbf > 0)
+                    .filter_map(|&dbf| self.cards.get_by_dbf(dbf))
+                    .map(|c| c.to_lite())
+                    .collect();
+                if !beasts.is_empty() {
+                    beasts.sort_by(|a, b| a.cost.cmp(&b.cost).then_with(|| a.name.cmp(&b.name)));
+                    return Some(DynamicRelatedVM {
+                        kind: DynamicRelatedKind::Genpool,
+                        cards: beasts,
+                        ..Default::default()
+                    });
+                }
+            }
+        }
+        let target_cost = self.animal_companion_target_cost(side, 0, false)?;
+        let filter = crate::cards_db::pool_filter::GenPoolFilter {
+            card_type: Some("MINION".into()),
+            race: Some("BEAST".into()),
+            min_cost: Some(target_cost),
+            max_cost: Some(target_cost),
+            any_class: Some(true),
+            exclude_self: Some(false),
+            exclude_mechanic: Some("COLOSSAL".into()),
+            ..Default::default()
+        };
+        self.related_filter(card_id, &filter, side, None)
     }
 
     pub(in crate::tracker) fn deck_minion_pool(
@@ -318,6 +394,7 @@ impl Tracker {
                         }))
             })
         });
+        self.restamp_uniform_pool_odds(id, &mut pool);
         Some(pool)
     }
 
@@ -339,6 +416,7 @@ impl Tracker {
             let max_cost = pool.cards.iter().map(|card| card.cost).max()?;
             let cost = attack.min(max_cost).min(10);
             pool.cards.retain(|card| card.cost == cost);
+            self.restamp_uniform_pool_odds(id, &mut pool);
             return Some(pool);
         }
         let mut filter = self.rules.gen_pool_of(id)?.clone();
@@ -406,7 +484,7 @@ impl Tracker {
         )
     }
 
-    /// Every copy comes from one of the three public summons of this particular ritual.
+    /// 每张复制都来自该次特定仪式公开召唤出的三个随从之一。
     pub(in crate::tracker) fn ritual_copy_pool(
         &self,
         actor: &CreatorPoolActor,
@@ -486,11 +564,19 @@ impl Tracker {
                 return None;
             }
         }
-        if card_id == crate::card_id::NIGHTMARE_FUEL {
+        if matches!(
+            filter.source,
+            Some(GenPoolSource::OppDeck | GenPoolSource::Died)
+        ) {
+            let pool_source = if filter.source == Some(GenPoolSource::Died) {
+                PoolSource::Died
+            } else {
+                PoolSource::OppDeck
+            };
             return actor?
                 .deck_candidates
                 .as_ref()
-                .map(|pool| self.nightmare_fuel_related(pool));
+                .map(|pool| self.birth_snapshot_related(pool, pool_source));
         }
         let filter = if card_id == crate::card_id::SANDS_OF_TIME && actor?.sands_of_time_rewound? {
             self.rules
@@ -616,31 +702,98 @@ impl Tracker {
         })
     }
 
-    /// Nightmare Fuel can list known eligible minions even when another
-    /// deck slot has unknown identity. Its type is unknown, so no card back
-    /// is added to the minion candidates.
-    pub(in crate::tracker) fn nightmare_fuel_deck_candidates(
+    pub(in crate::tracker) fn is_opp_deck_gen_pool(&self, card_id: &str) -> bool {
+        self.rules
+            .gen_pool_of(card_id)
+            .is_some_and(|filter| filter.source == Some(GenPoolSource::OppDeck))
+    }
+
+    pub(in crate::tracker) fn is_died_gen_pool(&self, card_id: &str) -> bool {
+        self.rules
+            .gen_pool_of(card_id)
+            .is_some_and(|filter| filter.source == Some(GenPoolSource::Died))
+    }
+
+    pub(in crate::tracker) fn birth_pool_snapshot(
         &self,
+        card_id: &str,
         side: MatchSide,
     ) -> Option<NightmareFuelPool> {
-        let filter = self.rules.gen_pool_of(crate::card_id::NIGHTMARE_FUEL)?;
+        let filter = self.rules.gen_pool_of(card_id)?;
+        match filter.source {
+            Some(GenPoolSource::OppDeck) => self.opp_deck_birth_candidates(card_id, side),
+            Some(GenPoolSource::Died) => self.died_birth_candidates(card_id, side),
+            _ => None,
+        }
+    }
+
+    /// Snapshot eligible cards from the opposing deck at birth time (e.g. Nightmare Fuel,
+    /// Psychic Conjurer, and all other `source: oppDeck` creators).
+    pub(in crate::tracker) fn opp_deck_birth_candidates(
+        &self,
+        card_id: &str,
+        side: MatchSide,
+    ) -> Option<NightmareFuelPool> {
+        let filter = self.rules.gen_pool_of(card_id)?;
+        if filter.source != Some(GenPoolSource::OppDeck) {
+            return None;
+        }
         let deck_side = other_side(side);
-        let partial =
-            !self.deck_count_observed(deck_side) || self.related_deck_unknown(deck_side) > 0;
-        let cards = self
-            .related_deck_cards(deck_side)?
+        let partial = !self.deck_count_observed(deck_side)
+            || self.unmodeled_own_deck_observed(deck_side)
+            || self.related_deck_unknown(deck_side) > 0;
+        let raw: Vec<CardData> = self
+            .opposing_deck_candidates(deck_side)?
             .into_iter()
             .filter(|card| zone_matches_gen_pool(card, filter, None))
+            .collect();
+        let cards = exclude_gen_pool_self(card_id, filter, raw)
+            .into_iter()
             .map(|card| card.id)
             .collect::<Box<[_]>>();
         (!cards.is_empty() || !partial).then_some(NightmareFuelPool { cards, partial })
     }
 
-    pub(super) fn nightmare_fuel_related(&self, pool: &NightmareFuelPool) -> DynamicRelatedVM {
+    /// Snapshot eligible friendly minions that died prior to birth (e.g. Raza the Resealed).
+    pub(in crate::tracker) fn died_birth_candidates(
+        &self,
+        card_id: &str,
+        side: MatchSide,
+    ) -> Option<NightmareFuelPool> {
+        if self.cs.play_timeline.has_gap() {
+            return None;
+        }
+        let filter = self.rules.gen_pool_of(card_id)?;
+        if filter.source != Some(GenPoolSource::Died) {
+            return None;
+        }
+        let raw = self.grave_gen_pool(
+            self.related_grave(side),
+            filter,
+            None,
+            GraveKind::Died,
+            side,
+        );
+        let cards = exclude_gen_pool_self(card_id, filter, raw)
+            .into_iter()
+            .map(|card| card.id)
+            .collect::<Box<[_]>>();
+        (!cards.is_empty()).then_some(NightmareFuelPool {
+            cards,
+            partial: false,
+        })
+    }
+
+    pub(super) fn birth_snapshot_related(
+        &self,
+        pool: &NightmareFuelPool,
+        pool_source: PoolSource,
+    ) -> DynamicRelatedVM {
         DynamicRelatedVM {
             kind: DynamicRelatedKind::Genpool,
-            pool_source: Some(PoolSource::OppDeck),
-            title_key: pool.partial.then(|| "overlay.oppDeckKnown".into()),
+            pool_source: Some(pool_source),
+            title_key: (pool_source == PoolSource::OppDeck && pool.partial)
+                .then(|| "overlay.oppDeckKnown".into()),
             cards: pool
                 .cards
                 .iter()
@@ -896,8 +1049,17 @@ impl Tracker {
                     continue;
                 }
                 let cards = exclude_gen_pool_self(card_id, &b.filter, raw);
+                let label = if context.side == MatchSide::Opp {
+                    match b.label.as_str() {
+                        "mine" => "opp".to_owned(),
+                        "opp" => "mine".to_owned(),
+                        _ => b.label.clone(),
+                    }
+                } else {
+                    b.label.clone()
+                };
                 out.push(DynamicRelatedBranchVM {
-                    label: b.label.clone(),
+                    label,
                     cards: cards.iter().map(CardData::to_lite).collect(),
                     // 分支各有来源（`TIME_432` 我方 / 对手牌库），不能丢
                     pool_source: b.filter.source.map(pool_source_of),
@@ -920,28 +1082,13 @@ impl Tracker {
                 ..DynamicRelatedVM::default()
             });
         }
-        let mut raw = self.resolve_gen_pool_at(card_id, filter, context, true)?;
+        let raw = self.resolve_gen_pool_at(card_id, filter, context, true)?;
         let unknown = self.gen_pool_unknowns(filter, context);
         if !unknown.certainly_in(filter) {
             return None;
         }
-        let source = strip_set_prefix(card_id);
-        let [clocksworth, rewind_forms @ ..] = crate::card_id::CLOCKSWORTH_FORMS;
-        if filter.exclude_self != Some(false)
-            && crate::card_id::CLOCKSWORTH_FORMS.contains(&source)
-            && raw.iter().any(|card| card.id == clocksworth)
-        {
-            // Blizzard confirmed the different remaining Rewind forms may summon each other.
-            // The base card's normal pool membership also gates the forms by format.
-            raw.extend(
-                rewind_forms
-                    .iter()
-                    .filter_map(|id| self.cards.get(id).cloned()),
-            );
-            raw = sort_gen_pool(raw);
-        }
         let cards = exclude_gen_pool_self(card_id, filter, raw);
-        let mut cards = if filter.source == Some(GenPoolSource::Died)
+        let cards = if filter.source == Some(GenPoolSource::Died)
             && matches!(
                 strip_set_prefix(card_id),
                 "BE_017t5"
@@ -959,23 +1106,16 @@ impl Tracker {
         } else {
             cards.iter().map(CardData::to_lite).collect()
         };
-        // Firestone excludes the source for these transformations. Same-card outcomes remain unconfirmed.
-        if filter.source.is_none()
-            && matches!(source, "EDR_493" | "WON_026" | "WON_039" | "WON_077")
-        {
-            for card in &mut cards {
-                if strip_set_prefix(&card.card_id) == source {
-                    card.unconfirmed_self_candidate = Some(true);
-                }
-            }
-        }
-        Some(DynamicRelatedVM {
-            kind: DynamicRelatedKind::Genpool,
-            cards,
-            pool_source: filter.source.map(pool_source_of),
-            unknown_count: unknown.count(),
-            ..DynamicRelatedVM::default()
-        })
+        Some(self.stamp_uniform_pool_odds(
+            card_id,
+            DynamicRelatedVM {
+                kind: DynamicRelatedKind::Genpool,
+                cards,
+                pool_source: filter.source.map(pool_source_of),
+                unknown_count: unknown.count(),
+                ..DynamicRelatedVM::default()
+            },
+        ))
     }
 
     /// `root` 表示可以判空并回退到来源职业。常规 `any` 按并集判空，烟雾弹的连击选项单独判空。
@@ -992,12 +1132,14 @@ impl Tracker {
             entity_id,
             ..
         } = context;
-        if self.battlecry_source_left_hand(filter, query_side, entity_id) {
+        if self.battlecry_source_left_hand(card_id, filter, query_side, entity_id) {
             return None;
         }
         if let Some(relative) = &filter.relative_cost {
             let transformed = entity_id
-                .filter(|_| query_side == MatchSide::Opp)
+                .filter(|id| {
+                    query_side == MatchSide::Opp && !self.is_retained_opp_deck_query(*id, card_id)
+                })
                 .and_then(|id| self.cs.opp_hand.get(&id)?.cost_transform)
                 .filter(|change| change.effect.card_id() == card_id);
             let mut costs = if let Some(change) = transformed {
@@ -1005,8 +1147,16 @@ impl Tracker {
                     return None;
                 }
                 vec![(change.previous_cost?, relative.offset)]
+            } else if let Some(costs) = self.relative_pool_costs(relative, query_side, entity_id) {
+                costs
+            } else if query_side == MatchSide::Opp {
+                let min_cost = relative.opp_fallback_min_cost?;
+                let mut base = filter.clone();
+                base.relative_cost = None;
+                base.min_cost = Some(base.min_cost.map_or(min_cost, |prev| prev.max(min_cost)));
+                return self.resolve_gen_pool_at(card_id, &base, context, root);
             } else {
-                self.relative_pool_costs(relative, query_side, entity_id)?
+                return None;
             };
             let build = self.cs.meta.build_number.filter(|&n| n > 0);
             if card_id == "RLK_545" {
@@ -1254,7 +1404,7 @@ impl Tracker {
         let mut resolved = false;
         for sub in filter.any.iter().flatten() {
             let merged = filter.merged_for_any_branch(sub);
-            // Smoke Bomb offered a Rogue/Shaman Combo minion to a Druid alongside native options.
+            // 烟雾弹在实盘中会向德鲁伊同时提供潜行者/萨满连击随从与本职业选项。
             let retry_combo = root
                 && strip_set_prefix(card_id) == "FIR_920"
                 && merged.mechanic.as_deref() == Some("COMBO");
@@ -1577,7 +1727,10 @@ impl Tracker {
 
     /// 本局尚未成功施放的七种派系。历史有缺口，或待结算的施法可能消耗一个
     /// 仍未施放的派系（卡库查不到的牌派系未知）时无从判定。
-    pub(super) fn uncast_spell_schools(&self, side: MatchSide) -> Option<Vec<&'static str>> {
+    pub(in crate::tracker) fn uncast_spell_schools(
+        &self,
+        side: MatchSide,
+    ) -> Option<Vec<&'static str>> {
         if self.cs.play_timeline.has_gap() {
             return None;
         }
@@ -1625,6 +1778,7 @@ impl Tracker {
     /// 预览，不受影响；亡语 / 持续效果会再读状态的牌（`battlecryOnly: false` 或不写）也不受影响。
     pub(super) fn battlecry_source_left_hand(
         &self,
+        card_id: &str,
         filter: &GenPoolFilter,
         side: MatchSide,
         entity_id: Option<i64>,
@@ -1639,7 +1793,13 @@ impl Tracker {
         };
         let in_hand = match side {
             MatchSide::Me => self.cs.my_hand.contains_key(&entity),
-            MatchSide::Opp => self.cs.opp_hand.contains_key(&entity),
+            MatchSide::Opp => self.cs.opp_hand.get(&entity).is_some_and(|h| {
+                self.projected_opp_hand_card_id(h).is_some()
+                    || (h
+                        .cost_transform
+                        .is_some_and(|c| c.effect.card_id() == card_id)
+                        && !self.is_retained_opp_deck_query(entity, card_id))
+            }),
         };
         !in_hand
     }
@@ -1667,11 +1827,15 @@ impl Tracker {
         }
         match state {
             GenPoolCostState::ObservedOverheal => None,
-            GenPoolCostState::UnexpectedResultsCost => {
+            GenPoolCostState::UnexpectedResultsCost | GenPoolCostState::SpellDamagePlusOne => {
                 if let Some(entity) = entity_id {
                     let in_hand = match side {
                         MatchSide::Me => self.cs.my_hand.contains_key(&entity),
-                        MatchSide::Opp => self.cs.opp_hand.contains_key(&entity),
+                        MatchSide::Opp => self
+                            .cs
+                            .opp_hand
+                            .get(&entity)
+                            .is_some_and(|h| self.projected_opp_hand_card_id(h).is_some()),
                     };
                     if !in_hand {
                         return None;
@@ -1694,7 +1858,12 @@ impl Tracker {
                 {
                     return None;
                 }
-                2_i64
+                let base_cost = if state == GenPoolCostState::SpellDamagePlusOne {
+                    1_i64
+                } else {
+                    2_i64
+                };
+                base_cost
                     .checked_add(base)?
                     .checked_add(temporary)
                     .filter(|cost| *cost >= 0)
@@ -1729,7 +1898,11 @@ impl Tracker {
                 let entity = entity_id?;
                 let in_hand = match side {
                     MatchSide::Me => self.cs.my_hand.contains_key(&entity),
-                    MatchSide::Opp => self.cs.opp_hand.contains_key(&entity),
+                    MatchSide::Opp => self
+                        .cs
+                        .opp_hand
+                        .get(&entity)
+                        .is_some_and(|hand| self.projected_opp_hand_card_id(hand).is_some()),
                 };
                 if !in_hand {
                     return None;
@@ -1787,7 +1960,11 @@ impl Tracker {
                     matches!(strip_set_prefix(card_id), "CATA_EVENT_400" | "OG_101");
                 let in_hand = match side {
                     MatchSide::Me => self.cs.my_hand.contains_key(&entity),
-                    MatchSide::Opp => self.cs.opp_hand.contains_key(&entity),
+                    MatchSide::Opp => self
+                        .cs
+                        .opp_hand
+                        .get(&entity)
+                        .is_some_and(|hand| self.projected_opp_hand_card_id(hand).is_some()),
                 };
                 if (side == MatchSide::Me || affordable)
                     && in_hand
@@ -1809,8 +1986,7 @@ impl Tracker {
                         }
                         Some(HandPayment::Unknown) => return None,
                     };
-                    // An exact-cost Discover can show a zero-cost choice. The
-                    // spend-to-summon cards still need evidence at zero mana.
+                    // 精确费用发现在 0 费时可给出 0 费选项；消耗全部法力召唤类的牌在 0 法力下仍需明确证据。
                     return (after >= 0 && (discovers || after > 0)).then_some(after);
                 }
                 if affordable {
@@ -1860,8 +2036,7 @@ impl Tracker {
                 } else {
                     None
                 };
-                // 36.6.3 made the base cost 2. Only a complete attack history can fill
-                // in for a missing or lagging script value on this player's copy.
+                // 36.6.3 将基础费用改为 2；只有完整的英雄攻击历史才能补齐该玩家手中缺失或滞后的脚本数值。
                 let counted = (self.cs.meta.build_number.is_some_and(|n| n >= 253_932)
                     && !self.cs.play_timeline.has_gap()
                     && !self.cs.pending_overflowed)
@@ -1881,7 +2056,11 @@ impl Tracker {
                 let entity = entity_id?;
                 let in_hand = match side {
                     MatchSide::Me => self.cs.my_hand.contains_key(&entity),
-                    MatchSide::Opp => self.cs.opp_hand.contains_key(&entity),
+                    MatchSide::Opp => self
+                        .cs
+                        .opp_hand
+                        .get(&entity)
+                        .is_some_and(|hand| self.projected_opp_hand_card_id(hand).is_some()),
                 };
                 let in_play = self
                     .cs
@@ -1889,7 +2068,7 @@ impl Tracker {
                     .get(&entity)
                     .is_some_and(|m| m.controller == player);
                 if !in_hand && !in_play {
-                    // Portal previews follow the public deck entity before its on-draw trigger.
+                    // 传送门预览跟牌库中的公开实体走，早于其抽到时施放触发。
                     let deck = match side {
                         MatchSide::Me => &self.cs.history.deck_known.mine,
                         MatchSide::Opp => &self.cs.history.deck_known.opp,
@@ -1999,11 +2178,20 @@ impl Tracker {
         } else {
             Vec::new()
         };
+        let excluded = source_entity.filter(|eid| {
+            side == MatchSide::Me
+                || self
+                    .cs
+                    .opp_hand
+                    .get(eid)
+                    .is_some_and(|h| self.projected_opp_hand_card_id(h).is_some())
+        });
         let mut current = Vec::new();
         for (eid, card) in self.related_hand_entries(filter, side) {
             // Hand previews describe the resolution after this card has left
             // hand. Another copy can still be an eligible hand entity.
-            if source_entity == Some(eid) {
+            // R17.3-01：对手隐藏手牌槽禁止按私有 `source_entity` 自排除（零泄漏）。
+            if excluded == Some(eid) {
                 continue;
             }
             let Some(mut card) = card else { continue };
@@ -2164,8 +2352,16 @@ impl Tracker {
             side,
             total.saturating_sub(entries.len() as i64).max(0),
         );
+        let excluded = source_entity.filter(|eid| {
+            side == MatchSide::Me
+                || self
+                    .cs
+                    .opp_hand
+                    .get(eid)
+                    .is_some_and(|h| self.projected_opp_hand_card_id(h).is_some())
+        });
         for (eid, card) in entries {
-            if card.is_none() && source_entity != Some(eid) {
+            if card.is_none() && excluded != Some(eid) {
                 unknown.add_hand_entity(side, eid);
             }
         }

@@ -43,9 +43,13 @@ impl Tracker {
     ) -> Option<DynamicRelatedVM> {
         use crate::card_id::SPECIMEN_JAR;
 
-        let contents = self
-            .cards
-            .get_by_dbf(*self.cs.script_data_num6.get(&entity)?)?;
+        let dbf = self
+            .cs
+            .script_data_num6
+            .get(&entity)
+            .or_else(|| self.cs.specimen_jar_contents.get(&entity))
+            .copied()?;
+        let contents = self.cards.get_by_dbf(dbf)?;
         if contents.id == SPECIMEN_JAR || contents.card_type.as_deref() != Some("MINION") {
             return None;
         }
@@ -184,7 +188,7 @@ impl Tracker {
             strip_set_prefix(card_id),
             crate::card_id::CHRONO_LORD_EPOCH | crate::card_id::LYNESSA_SUNSORROW
         ) {
-            // Each play or cast is a separate occurrence, even for the same card id.
+            // 每次打出或施放都是独立事件，同名卡牌亦分别计次。
             return (complete && unresolved.is_empty())
                 .then(|| ordered.into_iter().map(|(_, card)| card).collect());
         }
@@ -301,14 +305,17 @@ impl Tracker {
     /// 查询上一个战吼；历史缺口期间可能另有战吼打出，
     /// 缺口后未重新观测到记下的战吼时，无法证明它仍是最后一次，整块隐藏（与
     /// [`Self::timeline_cards`] 的 `lastPlayed`——缺口之后的记录可以重新确定「最后一张」）。
-    pub(super) fn macaw_oracle(&self) -> Option<DynamicRelatedVM> {
-        let last = self.cs.last_battlecry_card_id.as_deref();
+    pub(super) fn macaw_oracle(&self, side: MatchSide) -> Option<DynamicRelatedVM> {
+        let last = match side {
+            MatchSide::Me => self.cs.last_battlecry_card_id.as_deref(),
+            MatchSide::Opp => self.cs.opp_last_battlecry_card_id.as_deref(),
+        };
         if self.cs.play_timeline.has_gap()
             && !last.is_some_and(|last| {
                 self.cs
                     .play_timeline
                     .records(false)
-                    .any(|(play, _)| play.side == MatchSide::Me && play.card_id == last)
+                    .any(|(play, _)| play.side == side && play.card_id == last)
             })
         {
             return None;
@@ -369,7 +376,7 @@ impl Tracker {
         Some(sort_gen_pool(cards))
     }
 
-    pub(super) fn q8_nightmare_pool(
+    pub(in crate::tracker) fn q8_nightmare_pool(
         &self,
         side: MatchSide,
         entity_id: Option<i64>,
@@ -451,12 +458,14 @@ impl Tracker {
         card_id: &str,
         entity_id: Option<i64>,
     ) -> Option<Option<DynamicRelatedVM>> {
-        // 霜之哀伤的附魔沿用旧版 `ICC_314t1e`（Trapped Soul），不是 `RLK_086e`
-        let enchant = match strip_set_prefix(card_id) {
-            crate::card_id::HUNGERING_ANCIENT => crate::card_id::HUNGERING_ANCIENT_FEED,
-            "RLK_086" => "ICC_314t1e",
-            _ => return None,
-        };
+        let enchant = self
+            .rules
+            .card_families()
+            .and_then(|f| f.enchant_linked_enchant(card_id))
+            .or_else(|| {
+                (strip_set_prefix(card_id) == crate::card_id::HUNGERING_ANCIENT)
+                    .then_some(crate::card_id::HUNGERING_ANCIENT_FEED)
+            })?;
         // 候选按宿主实体算；没有实体（卡组列表 / 不带实体的入口）分不清哪一棵 / 哪一把，不猜
         let Some(host) = entity_id.filter(|id| *id > 0) else {
             return Some(None);
@@ -474,6 +483,59 @@ impl Tracker {
         };
         Some((!cards.is_empty()).then(|| DynamicRelatedVM {
             kind: DynamicRelatedKind::Genpool,
+            cards: cards.iter().map(CardData::to_lite).collect(),
+            ..DynamicRelatedVM::default()
+        }))
+    }
+
+    /// 弃牌关联实体池（如佐拉玛特的监狱 `JAIL_887` 及其随从 `JAIL_887t2`）：
+    /// - 监狱自身：收集 `LAST_AFFECTED_BY == prison_id` 的已弃卡牌；
+    /// - 佐拉玛特本体：先沿 `entity_creator_id` 找到所属监狱 `prison_id`，按多重集扣除本实体已归还（创建）过的卡牌。
+    pub(super) fn r12_discard_link_related(
+        &self,
+        card_id: &str,
+        entity_id: Option<i64>,
+    ) -> Option<Option<DynamicRelatedVM>> {
+        let families = self.rules.card_families()?;
+        let is_prison = families.is_discard_linked_prison(card_id);
+        let is_obliterator = families.discard_linked_prison(card_id).is_some();
+        if !is_prison && !is_obliterator {
+            return None;
+        }
+        let Some(host) = entity_id.filter(|&id| id > 0) else {
+            return Some(None);
+        };
+        let prison_id = if is_prison {
+            host
+        } else {
+            match self.cs.entity_creator_id.get(&host).copied() {
+                Some(pid) if pid > 0 => pid,
+                _ => return Some(None),
+            }
+        };
+        let mut remaining: Vec<String> = self
+            .cs
+            .discarded_entities
+            .iter()
+            .filter(|(_, _, affected)| *affected == Some(prison_id))
+            .map(|(_, cid, _)| cid.clone())
+            .collect();
+        if is_obliterator {
+            if let Some(created) = self.cs.created_by_entity.get(&host) {
+                for returned in created {
+                    if let Some(pos) = remaining.iter().position(|c| c == returned) {
+                        remaining.remove(pos);
+                    }
+                }
+            }
+        }
+        let cards: Vec<CardData> = remaining
+            .iter()
+            .filter_map(|id| self.cards.get_by_alias(id).cloned())
+            .collect();
+        Some((!cards.is_empty()).then(|| DynamicRelatedVM {
+            kind: DynamicRelatedKind::Genpool,
+            title_key: Some("pop.genPoolDiscardedBy".to_owned()),
             cards: cards.iter().map(CardData::to_lite).collect(),
             ..DynamicRelatedVM::default()
         }))
@@ -525,53 +587,52 @@ impl Tracker {
         entity_id: Option<i64>,
     ) -> Option<Option<DynamicRelatedVM>> {
         let source = strip_set_prefix(card_id);
-        let card = match source {
+        let families = self.rules.card_families();
+        let is_linked_dbf = source == crate::card_id::ARCHAEDAS_HAMMER
+            || families.is_some_and(|f| f.is_linked_dbf_card(source));
+        let card = if is_linked_dbf {
             // 1078：锤子要施放的法术 / 蛋要孵化的随从 / 学徒要施放的法术（值 = 关联牌 dbfId）
-            crate::card_id::ARCHAEDAS_HAMMER | "EDR_454t" | "TIME_704t" => {
-                let hammer = source == crate::card_id::ARCHAEDAS_HAMMER;
-                let dbf = entity_id
-                    .filter(|&entity| {
-                        !hammer
-                            || side == MatchSide::Me
-                            || self.opponent_hammer_was_equipped(entity, card_id)
-                    })
-                    .and_then(|entity| self.cs.linked_dbf.get(&entity));
-                let public_spell = entity_id
-                    .filter(|_| hammer && dbf.is_none() && self.cs.my_player_id > 0)
-                    .and_then(|entity| self.cs.history.archaedas_hammer_spells.get(&entity))
-                    .filter(|(controller, _)| {
-                        (*controller == self.cs.my_player_id) == (side == MatchSide::Me)
-                    })
-                    .and_then(|(_, id)| self.cards.get_by_alias(id))
-                    .filter(|card| card.card_type.as_deref() == Some("SPELL"));
-                if hammer
-                    && dbf.is_none()
-                    && public_spell.is_none()
-                    && entity_id.is_some_and(|entity| {
-                        self.detail_zone_entity_matches(entity, card_id, side)
-                    })
-                    && self.supports_opponent_creator_pool()
-                {
-                    let filter = GenPoolFilter {
-                        card_type: Some("SPELL".into()),
-                        any_class: Some(true),
-                        ..GenPoolFilter::default()
-                    };
-                    return Some(
-                        self.related_filter(card_id, &filter, side, entity_id)
-                            .filter(|pool| !pool.cards.is_empty()),
-                    );
-                }
-                dbf.and_then(|dbf| self.cards.get_by_dbf(*dbf))
-                    .or(public_spell)
-                    .filter(|card| !hammer || card.card_type.as_deref() == Some("SPELL"))
-            }
+            let hammer = source == crate::card_id::ARCHAEDAS_HAMMER;
+            let dbf = entity_id
+                .filter(|&entity| {
+                    !hammer
+                        || side == MatchSide::Me
+                        || self.opponent_hammer_was_equipped(entity, card_id)
+                })
+                .and_then(|entity| self.cs.linked_dbf.get(&entity));
+            let public_spell = entity_id
+                .filter(|_| hammer && dbf.is_none() && self.cs.my_player_id > 0)
+                .and_then(|entity| self.cs.history.archaedas_hammer_spells.get(&entity))
+                .filter(|(controller, _)| {
+                    (*controller == self.cs.my_player_id) == (side == MatchSide::Me)
+                })
+                .and_then(|(_, id)| self.cards.get_by_alias(id))
+                .filter(|card| card.card_type.as_deref() == Some("SPELL"));
+            dbf.and_then(|dbf| self.cards.get_by_dbf(*dbf))
+                .or(public_spell)
+                .filter(|card| !hammer || card.card_type.as_deref() == Some("SPELL"))
+        } else if families.is_some_and(|f| f.is_linked_entity_card(source)) {
             // 4：光环要重放的那张牌的实体 → 卡号（查不到不猜）
-            "EDR_259e1" => entity_id
+            entity_id
                 .and_then(|entity| self.cs.linked_entity.get(&entity))
                 .and_then(|target| self.linked_entity_card_id(*target))
-                .and_then(|id| self.cards.get_by_alias(&id)),
-            _ => return None,
+                .and_then(|id| self.cards.get_by_alias(&id))
+        } else {
+            // 2655/2656（`CARDTEXT_ENTITY_0/1`）：随身行李箱（`VAC_935t`）等封存的两张实体牌。
+            let pair = entity_id.and_then(|e| self.cs.entity_cardtext_entities.get(&e))?;
+            let cards: Vec<hm_contract::types::CardLiteVM> = pair
+                .iter()
+                .flatten()
+                .filter_map(|&target| self.linked_entity_card_id(target))
+                .filter_map(|id| self.cards.get_by_alias(&id))
+                .map(CardData::to_lite)
+                .collect();
+            return Some((!cards.is_empty()).then(|| DynamicRelatedVM {
+                kind: DynamicRelatedKind::Genpool,
+                title_key: Some("pop.linkedCard".to_owned()),
+                cards,
+                ..DynamicRelatedVM::default()
+            }));
         };
         Some(card.map(|card| DynamicRelatedVM {
             kind: DynamicRelatedKind::Genpool,
@@ -681,6 +742,25 @@ impl Tracker {
     /// 查询方未知。对手侧同一本账但缺省**不加查询卡的偏移**：对手的升级牌一般只在打出后才看得见、那次已经记进账里，
     /// 再加偏移会多算一档（Firestone 19.3.2 `animal-companion.ts` 同口径：我方当前费用 + 偏移、对手当前费用）；
     /// 只有查询的是**还在对手手里、身份已知**的那张（`queried_in_opp_hand`，如弹回手的雷象）才加偏移——它还没打出。
+    pub(in crate::tracker) fn latest_companion_hidden_dbfs(&self, player: i64) -> Option<[i64; 3]> {
+        let from_upgrade = self
+            .cs
+            .history
+            .companion_upgrades
+            .iter()
+            .rev()
+            .find(|u| u.controller == player)
+            .and_then(|u| self.cs.hidden_script_data.get(&u.entity_id).copied())
+            .filter(|arr| arr.iter().any(|&dbf| dbf > 0));
+        from_upgrade.or_else(|| {
+            self.cs
+                .companion_hidden_entity
+                .get(&player)
+                .and_then(|eid| self.cs.hidden_script_data.get(eid).copied())
+                .filter(|arr| arr.iter().any(|&dbf| dbf > 0))
+        })
+    }
+
     pub(in crate::tracker) fn animal_companion_target_cost(
         &self,
         side: MatchSide,
@@ -689,11 +769,31 @@ impl Tracker {
     ) -> Option<i64> {
         const BASE_COST: i64 = 3;
         const MAX_COST: i64 = 10;
-        if self.cs.play_timeline.has_gap() {
-            return None;
-        }
         let player = self.related_player_id(side);
         if player <= 0 {
+            return None;
+        }
+        let applied_offset = if side == MatchSide::Me || queried_in_opp_hand {
+            offset
+        } else {
+            0
+        };
+        if let Some(dbfs) = self.latest_companion_hidden_dbfs(player) {
+            if let Some(revealed_cost) = dbfs
+                .iter()
+                .filter(|&&dbf| dbf > 0)
+                .find_map(|&dbf| self.cards.get_by_dbf(dbf))
+                .map(|c| c.cost)
+            {
+                return Some(
+                    revealed_cost
+                        .clamp(BASE_COST, MAX_COST)
+                        .saturating_add(applied_offset)
+                        .min(MAX_COST),
+                );
+            }
+        }
+        if self.cs.play_timeline.has_gap() {
             return None;
         }
         let mut cost = BASE_COST;
@@ -711,11 +811,10 @@ impl Tracker {
                 .filter(|r| r.source == GenPoolCostSource::AnimalCompanion)?;
             cost = cost.saturating_add(relative.offset);
         }
-        let offset = if side == MatchSide::Me || queried_in_opp_hand {
-            offset
-        } else {
-            0
-        };
-        Some(cost.min(MAX_COST).saturating_add(offset).min(MAX_COST))
+        Some(
+            cost.min(MAX_COST)
+                .saturating_add(applied_offset)
+                .min(MAX_COST),
+        )
     }
 }

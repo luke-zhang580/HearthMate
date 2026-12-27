@@ -1,3 +1,5 @@
+//! 众神之父的恩赐（`TIME_042`）过量治疗量观测与结算费用绑定。
+
 use super::{strict_int, BlockType, PlayFrame, PowerLogParser, RE_META_INFO};
 use crate::card_id::GRACE_OF_THE_HIGHFATHER;
 use crate::events::CostBoundDiscover;
@@ -62,7 +64,7 @@ impl PowerLogParser {
         let player = self.players.get(&controller)?.entity_id;
         let caster_hero = self.tag_int(player, "HERO_ENTITY");
         if self.active_heal_target_owner(caster_hero) != Some(controller)
-            || self.healing_is_modified(controller, player, caster_hero)
+            || self.healing_is_modified(controller, player, caster_hero, target)
         {
             return None;
         }
@@ -152,7 +154,7 @@ impl PowerLogParser {
         let heal = effect.card().highfather_heal.as_deref()?;
         let controller = effect.actor_controller;
         let player = self.players.get(&controller)?.entity_id;
-        // A full-health target has no damage change or positive healing packet.
+        // 满血目标不会产生伤害值变化或正数治疗元数据包。
         let settled = heal.evidence == HealEvidence::Observed
             || (heal.damage == 0 && heal.evidence == HealEvidence::AwaitingPacket);
         if !settled
@@ -161,7 +163,7 @@ impl PowerLogParser {
             || self.active_heal_target_owner(heal.target) != Some(heal.target_controller)
             || self.tag_of(heal.target, "HEALTH").and_then(strict_int) != Some(heal.health)
             || self.tag_of(heal.target, "DAMAGE").and_then(strict_int) != Some(0)
-            || self.healing_is_modified(controller, player, heal.caster_hero)
+            || self.healing_is_modified(controller, player, heal.caster_hero, heal.target)
         {
             return None;
         }

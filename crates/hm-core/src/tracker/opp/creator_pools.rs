@@ -9,7 +9,7 @@ use hm_contract::types::{MatchSide, PossibleCardVM};
 use crate::tracker::Tracker;
 
 impl Tracker {
-    /// Bind the displayed creator to the spell that produced this replacement.
+    /// 将显示的创建者绑定到产生本次替换的法术。
     pub(in crate::tracker) fn confirmed_savory_deviate_replacement(
         &self,
         card: &crate::tracker::session::OppHandRec,
@@ -25,22 +25,47 @@ impl Tracker {
         })
     }
 
-    /// 界面上显示的创建者：日志里的 CREATOR 是附魔 / 衍生（`deckModel.json` 的 `creatorDisplayParents`，
-    /// 如永燃火凤的附魔「永燃」、布洛克斯加的奔逃的恐惧卫士）时换成父卡，其余照原 id；只跳一层，不递归。
+    /// 附魔 / 衍生的一跳显示父卡：
+    /// 1) `deckModel.json::creatorDisplayParents` 显式映射；
+    /// 2) `deckAffect.json::playerEffects` 已知玩家效果附魔映射；
+    /// 3) 卡库里确认为 `ENCHANTMENT` 时剥去末尾 `e\d*`，仅当基础卡存在且非 `ENCHANTMENT` 时返回。
+    pub(in crate::tracker) fn resolved_display_parent<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> Option<&'a str> {
+        if let Some(parent) = self.rules.creator_display_parent(id) {
+            return Some(parent);
+        }
+        if let Some(parent) = self.rules.player_effect_parent(id) {
+            if parent != id {
+                return Some(parent);
+            }
+        }
+        let card = self.cards.get_by_alias(id)?;
+        if card.card_type.as_deref() != Some("ENCHANTMENT") {
+            return None;
+        }
+        let trimmed = id.trim_end_matches(|c: char| c.is_ascii_digit());
+        let base = trimmed.strip_suffix('e').filter(|s| !s.is_empty())?;
+        let parent = self.cards.get_by_alias(base)?;
+        (parent.card_type.as_deref() != Some("ENCHANTMENT")).then_some(parent.id.as_str())
+    }
+
+    /// 界面上显示的创建者：日志里的 CREATOR 是附魔 / 衍生（`deckModel.json` 的 `creatorDisplayParents`、
+    /// `deckAffect.json` 的玩家附魔或卡库通用附魔剥离）时换成父卡，其余照原 id；只跳一层，不递归。
     /// 对手手牌 / 召唤物的卡名、卡图锚点按它取（候选见 [`Self::creator_candidates`]）；
     /// 来源账本（`origin.rs`）按原始 CREATOR 判可信与否，不走这里。
     pub(in crate::tracker) fn display_creator(&self, creator: Option<&str>) -> Option<String> {
-        creator.map(|id| {
-            self.rules
-                .creator_display_parent(id)
-                .unwrap_or(id)
-                .to_owned()
-        })
+        creator.map(|id| self.resolved_display_parent(id).unwrap_or(id).to_owned())
     }
 
     pub(in crate::tracker) fn public_hand_creator(&self, entity: i64) -> Option<&str> {
         let source = self.cs.displayed_hand_creators.get(&entity)?;
         let hand = self.cs.opp_hand.get(&entity);
+        let hand_reward_orig = hand
+            .and_then(|card| card.hand_reward_creator.as_ref())
+            .filter(|(creator_eid, _)| creator_eid == source)
+            .map(|(_, orig_card_id)| orig_card_id.as_str());
         if let Some(actor) = hand.and_then(|card| card.creator_pool_actor.as_ref()) {
             if actor.displayed_source.is_some() && !self.conflicting_displayed_source(entity, actor)
             {
@@ -66,7 +91,14 @@ impl Tracker {
                     {
                         return None;
                     }
-                    return Some(card_id);
+                    if let Some(src) = actor
+                        .displayed_source
+                        .filter(|&src| self.assembled_halves(src).is_some())
+                    {
+                        return self.assembled_creator_card_id(src, card_id, entity);
+                    }
+                    // Firestone 19.5.14 handRewardCreator：TRIGGER 附魔往手牌造牌且母实体已变身时，按附魔 CREATOR_DBID 还原真实来源卡。
+                    return Some(hand_reward_orig.unwrap_or(card_id));
                 }
             } else if actor.action.is_some() {
                 // An exact birth action and the later displayed creator disagree.
@@ -74,22 +106,34 @@ impl Tracker {
                 return None;
             }
         }
-        self.cs
-            .minions_in_play
-            .get(source)
-            .map(|c| c.card_id.as_str())
-            .or_else(|| self.cs.effects.get(source).map(|c| c.card_id.as_str()))
-            .or_else(|| self.cs.grave_entity_cards.get(source).map(String::as_str))
+        let base = hand_reward_orig
+            .or_else(|| {
+                self.cs
+                    .minions_in_play
+                    .get(source)
+                    .map(|c| c.card_id.as_str())
+                    .or_else(|| self.cs.effects.get(source).map(|c| c.card_id.as_str()))
+                    .or_else(|| self.cs.ench_cards.get(source).map(String::as_str))
+                    .or_else(|| self.cs.hero_power_cards.get(source).map(String::as_str))
+                    .or_else(|| self.cs.grave_entity_cards.get(source).map(String::as_str))
+                    .or_else(|| self.cs.setaside_identity.get(source).map(String::as_str))
+            })
             .filter(|id| !id.is_empty())
-            // Transforms require the displayed creator to match the hand's recorded action.
+            // 变形牌与牌库定向洗入牌（费林/玛克扎尔）要求显示的创建者与确认的动作/牌库出生记录一致，禁止走未确认的 DISPLAYED_CREATOR 兜底。
             .filter(|&id| {
                 !matches!(
                     id,
                     crate::card_id::TRANSMOGRIFIER
                         | crate::card_id::SAVORY_DEVIATE_DELIGHT
                         | crate::card_id::CHALK_ARTIST
+                        | crate::card_id::AMBASSADOR_FAELIN
+                        | crate::card_id::PRINCE_MALCHEZAAR
                 )
-            })
+            })?;
+        if self.assembled_halves(*source).is_some() {
+            return self.assembled_creator_card_id(*source, base, entity);
+        }
+        Some(base)
     }
 
     pub(in crate::tracker) fn confirmed_hand_copy_pool<'a>(
@@ -151,6 +195,7 @@ impl Tracker {
         );
         if (crate::card_id::fixed_play_hand_card(id).is_some()
             || crate::card_id::fixed_trigger_hand_card(id).is_some()
+            || crate::card_id::fixed_location_hand_card(id).is_some()
             || crate::card_id::strip_set_prefix(id) == crate::card_id::MUROZOND
             || sized_copy
             || matches!(
@@ -202,9 +247,6 @@ impl Tracker {
             {
                 return Some(id.as_str());
             }
-            if let Some(id) = self.beatrix_hand_face(card.entity_id) {
-                return Some(id);
-            }
             if let Some(id) = self.repackaged_hand_face(card.entity_id) {
                 return Some(id);
             }
@@ -227,6 +269,9 @@ impl Tracker {
             }
             if let Some(choice) = &card.confirmed_choice {
                 return Some(&choice.card);
+            }
+            if let Some(id) = card.copied_card_id.as_deref() {
+                return Some(id);
             }
             let (actor, id, birth) = self.confirmed_public_hand_birth(card)?;
             if matches!(
@@ -266,8 +311,7 @@ impl Tracker {
                     }
                     Some(CreatorPoolAction::Location(activation))
                         if activation.is_confirmed()
-                            && crate::card_id::strip_set_prefix(id)
-                                == crate::card_id::SPAWNING_POOL =>
+                            && crate::card_id::fixed_location_hand_card(id).is_some() =>
                     {
                         Some(fixed)
                     }
@@ -446,8 +490,7 @@ impl Tracker {
         (action_matches && buff_confirmed).then_some(id)
     }
 
-    /// Only effects whose actual hand product is the exact-cost card in the rule.
-    /// Summons, shuffled triggers and intermediate tokens can use a different pool.
+    /// 仅限实际手牌产物就是规则中精确费用卡的效果；召唤、洗入触发与中间衍生物可能使用不同的池。
     pub(super) fn fixed_cost_hand_product(
         &self,
         card: &crate::tracker::session::OppHandRec,
@@ -519,11 +562,7 @@ impl Tracker {
         } else {
             return None;
         };
-        if filter.any.is_some()
-            || filter.all.is_some()
-            || filter.branches.is_some()
-            || filter.ids.is_some()
-        {
+        if filter.all.is_some() {
             return None;
         }
         Some(filter)
@@ -540,6 +579,180 @@ impl Tracker {
         matches!(kind, "MINION" | "SPELL" | "WEAPON" | "LOCATION" | "HERO").then_some(kind)
     }
 
+    /// 抽牌检索过滤器的统一牌型（如 `BE_009t4` 尤格-萨隆的领域 `{"type": "SPELL"}`）。
+    pub(super) fn single_draw_pool_type_with_db<'a>(
+        &'a self,
+        filter: &'a crate::rules::pools::DrawPoolFilter,
+    ) -> Option<&'a str> {
+        if let Some(kind) = filter.card_type.as_deref() {
+            return matches!(kind, "MINION" | "SPELL" | "WEAPON" | "LOCATION" | "HERO")
+                .then_some(kind);
+        }
+        if let Some(any) = filter.any.as_deref().filter(|a| !a.is_empty()) {
+            let first = self.single_draw_pool_type_with_db(&any[0])?;
+            return any[1..]
+                .iter()
+                .all(|sub| self.single_draw_pool_type_with_db(sub) == Some(first))
+                .then_some(first);
+        }
+        if let Some(ids) = filter.ids.as_deref().filter(|ids| !ids.is_empty()) {
+            let mut kind: Option<&str> = None;
+            for id in ids {
+                let card_type = self.cards.get_by_alias(id)?.card_type.as_deref()?;
+                if !matches!(
+                    card_type,
+                    "MINION" | "SPELL" | "WEAPON" | "LOCATION" | "HERO"
+                ) {
+                    return None;
+                }
+                if let Some(prev) = kind {
+                    if prev != card_type {
+                        return None;
+                    }
+                } else {
+                    kind = Some(card_type);
+                }
+            }
+            return kind;
+        }
+        None
+    }
+
+    /// 该卡面是否带有 `SHATTER` 关键词（碎裂牌进手通常会拆成两半并带 `SHATTERED` 标签）。
+    pub(in crate::tracker) fn card_has_shatter_mechanic(&self, card_id: &str) -> bool {
+        self.cards.get_by_alias(card_id).is_some_and(|card| {
+            card.mechanics
+                .as_deref()
+                .is_some_and(|ms| ms.iter().any(|m| m == "SHATTER"))
+        })
+    }
+
+    /// 该来源卡生成的碎裂牌是否豁免 `removeShatterCardsFromHandPool`（如 `CATA_202` `canEnterHandCombined: true`）。
+    pub(in crate::tracker) fn creator_allows_combined_shatter(
+        &self,
+        creator_id: Option<&str>,
+    ) -> bool {
+        creator_id.is_some_and(|id| {
+            self.rules
+                .gen_pool_of(id)
+                .is_some_and(|f| f.can_enter_hand_combined == Some(true))
+                || self
+                    .resolved_display_parent(id)
+                    .and_then(|parent| self.rules.gen_pool_of(parent))
+                    .is_some_and(|f| f.can_enter_hand_combined == Some(true))
+        })
+    }
+
+    /// 解析带 `branches` / `any` / `ids` 的规则的统一牌型：所有分支/子条件/定点卡必须一致。
+    pub(super) fn single_creation_type_with_db<'a>(
+        &'a self,
+        filter: &'a GenPoolFilter,
+    ) -> Option<&'a str> {
+        if let Some(branches) = filter.branches.as_deref() {
+            if branches.is_empty() {
+                return None;
+            }
+            let first = self.single_creation_type_with_db(&branches[0].filter)?;
+            return branches[1..]
+                .iter()
+                .all(|b| self.single_creation_type_with_db(&b.filter) == Some(first))
+                .then_some(first);
+        }
+        if let Some(any) = filter.any.as_deref() {
+            if any.is_empty() {
+                return None;
+            }
+            let first = Self::single_creation_type(&any[0])
+                .or_else(|| Self::single_creation_type(filter))?;
+            return any[1..]
+                .iter()
+                .all(|sub| {
+                    Self::single_creation_type(sub).or_else(|| Self::single_creation_type(filter))
+                        == Some(first)
+                })
+                .then_some(first);
+        }
+        if let Some(ids) = filter.ids.as_deref() {
+            if ids.is_empty()
+                || !matches!(
+                    filter.source,
+                    None | Some(
+                        crate::rules::gen_pool::GenPoolSource::Collectible
+                            | crate::rules::gen_pool::GenPoolSource::Past
+                    )
+                )
+            {
+                return None;
+            }
+            let first = self
+                .cards
+                .get_by_alias(&ids[0])?
+                .card_type
+                .as_deref()
+                .filter(|k| matches!(*k, "MINION" | "SPELL" | "WEAPON" | "LOCATION" | "HERO"))?;
+            return ids[1..]
+                .iter()
+                .all(|id| {
+                    self.cards
+                        .get_by_alias(id)
+                        .and_then(|c| c.card_type.as_deref())
+                        == Some(first)
+                })
+                .then_some(first);
+        }
+        Self::single_creation_type(filter)
+    }
+
+    /// 解析带 `branches` / `any` / `ids` 的规则的统一稀有度：所有分支/子条件/定点卡一致才标。
+    pub(super) fn single_creation_rarity_with_db(&self, filter: &GenPoolFilter) -> Option<String> {
+        if let Some(branches) = filter.branches.as_deref() {
+            if branches.is_empty() {
+                return None;
+            }
+            let first = self.single_creation_rarity_with_db(&branches[0].filter)?;
+            return branches[1..]
+                .iter()
+                .all(|b| self.single_creation_rarity_with_db(&b.filter).as_deref() == Some(&first))
+                .then_some(first);
+        }
+        if let Some(any) = filter.any.as_deref() {
+            if any.is_empty() {
+                return None;
+            }
+            let first = any[0]
+                .rarity
+                .as_deref()
+                .or(filter.rarity.as_deref())?
+                .to_owned();
+            return any[1..]
+                .iter()
+                .all(|sub| sub.rarity.as_deref().or(filter.rarity.as_deref()) == Some(&first))
+                .then_some(first);
+        }
+        if let Some(ids) = filter.ids.as_deref() {
+            if ids.is_empty()
+                || !matches!(
+                    filter.source,
+                    None | Some(
+                        crate::rules::gen_pool::GenPoolSource::Collectible
+                            | crate::rules::gen_pool::GenPoolSource::Past
+                    )
+                )
+            {
+                return None;
+            }
+            let first = self.cards.get_by_alias(&ids[0])?.rule_rarity()?;
+            return ids[1..]
+                .iter()
+                .all(|id| {
+                    self.cards.get_by_alias(id).and_then(CardData::rule_rarity)
+                        == Some(first.clone())
+                })
+                .then_some(first);
+        }
+        filter.rarity.clone()
+    }
+
     pub(in crate::tracker) fn forged_card(&self, original: &str) -> Option<&CardData> {
         self.cards.get(self.forged_variant(original)?)
     }
@@ -548,9 +761,8 @@ impl Tracker {
         self.rules.card_families()?.forged_variant(original)
     }
 
-    pub(in crate::tracker) fn informant_class(&self, source: i64) -> Option<&'static str> {
-        // TAG_SCRIPT_DATA_NUM_1 holds a CardClass, not a hero card number.
-        match self.cs.script_data_num1.get(&source)? {
+    pub(in crate::tracker) fn card_class_from_tag(tag: i64) -> Option<&'static str> {
+        match tag {
             1 => Some("DEATHKNIGHT"),
             2 => Some("DRUID"),
             3 => Some("HUNTER"),
@@ -564,6 +776,11 @@ impl Tracker {
             14 => Some("DEMONHUNTER"),
             _ => None,
         }
+    }
+
+    pub(in crate::tracker) fn informant_class(&self, source: i64) -> Option<&'static str> {
+        // TAG_SCRIPT_DATA_NUM_1 holds a CardClass, not a hero card number.
+        Self::card_class_from_tag(*self.cs.script_data_num1.get(&source)?)
     }
 
     pub(in crate::tracker) fn displayed_informant_class(
@@ -586,13 +803,17 @@ impl Tracker {
         // Past pools use ranked-wild rules even in Arena. Zephrys supplies explicit lists.
         (crate::card_id::zephrys_tour_id(creator).is_some()
             || self.supports_opponent_creator_pool()
-            || ((filter.source == Some(crate::rules::gen_pool::GenPoolSource::Past)
-                || creator == crate::card_id::NIGHTMARE_FUEL)
-                && hm_contract::game_type::is_arena_type(self.cs.meta.game_type.as_deref())))
+            || (matches!(
+                filter.source,
+                Some(
+                    crate::rules::gen_pool::GenPoolSource::Past
+                        | crate::rules::gen_pool::GenPoolSource::OppDeck
+                )
+            ) && hm_contract::game_type::is_arena_type(self.cs.meta.game_type.as_deref())))
         .then_some(filter)
     }
 
-    /// A source's board pool cannot describe a different product in the opponent's hand.
+    /// 来源牌的场面召唤池不能拿来描述对手手牌中的另一件产物。
     pub(in crate::tracker) fn excludes_hand_product_pool(
         &self,
         creator: &str,
@@ -709,7 +930,7 @@ impl Tracker {
                 }) {
                     return None;
                 }
-                // Only the transformed hand card comes from the Legendary pool.
+                // 只有被变形的那张手牌来自传说随从池。
                 return rule
                     .branches
                     .as_deref()?
@@ -719,8 +940,7 @@ impl Tracker {
             }
             return Some(rule);
         }
-        // Some fixed-cost hand effects have no Firestone guessInfo registration.
-        // Resolve their own pool only for the hidden product of the observed action.
+        // 部分固定费用手牌效果在 Firestone 中未登记 `guessInfo`；仅对已观测动作产生的隐藏手牌解析其专属候选池。
         let card = self.cs.opp_hand.get(&entity)?;
         if card.visible_card_id().is_some()
             || card.forged_in_hand
@@ -807,19 +1027,15 @@ impl Tracker {
     pub(in crate::tracker) fn creator_pool_suppressed(&self, creator: &str) -> bool {
         let denied =
             |id: &str| self.rules.unreliable_creator(id) || self.rules.creator_pool_excluded(id);
-        denied(creator)
-            || self
-                .rules
-                .creator_display_parent(creator)
-                .is_some_and(denied)
+        denied(creator) || self.resolved_display_parent(creator).is_some_and(denied)
     }
 
     /// 创建者造出来的牌的候选：卡面点名的确定牌最准，先看日志里原始创建者（附魔 / 衍生自己）登记的 `ids` 池，
     /// 再看显示父卡的；都没有才退到卡库给显示父卡的衍生物关系（布洛克斯加的关联衍生物是五道传送门，
     /// 而奔逃的恐惧卫士还回来的只会是布洛克斯加本人）。
-    pub(super) fn creator_candidates(&self, creator_card_id: &str) -> Vec<CardData> {
+    pub(in crate::tracker) fn creator_candidates(&self, creator_card_id: &str) -> Vec<CardData> {
         let mut out = self.fixed_identity_pool(creator_card_id);
-        let shown = self.rules.creator_display_parent(creator_card_id);
+        let shown = self.resolved_display_parent(creator_card_id);
         if out.is_empty() {
             out = shown
                 .map(|parent| self.fixed_identity_pool(parent))
@@ -828,7 +1044,10 @@ impl Tracker {
         if out.is_empty() {
             out = self
                 .cards
-                .related_groups_of(shown.unwrap_or(creator_card_id))
+                .related_groups_in(
+                    shown.unwrap_or(creator_card_id),
+                    self.related_parent_scope(),
+                )
                 .tokens;
         }
         out
@@ -849,11 +1068,12 @@ impl Tracker {
         }
         if tokens.is_empty() {
             if let Some(known) = known_card_id {
-                let groups = self.cards.related_groups_of(known);
+                let scope = self.related_parent_scope();
+                let groups = self.cards.related_groups_in(known, scope);
                 tokens.extend(groups.tokens);
                 if tokens.is_empty() {
                     for parent in &groups.parents {
-                        tokens.extend(self.cards.related_groups_of(&parent.id).tokens);
+                        tokens.extend(self.cards.related_groups_in(&parent.id, scope).tokens);
                     }
                 }
             }
@@ -882,6 +1102,7 @@ impl Tracker {
                     card_id: c.card_id,
                     name: c.name,
                     cost: c.cost,
+                    ..PossibleCardVM::default()
                 })
                 .collect(),
         )

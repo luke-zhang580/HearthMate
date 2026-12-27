@@ -1143,3 +1143,30 @@ fn deck_known_source_covers_five_wire_literals() {
         ["copied", "dredge", "joust", "reveal", "shuffledByMe"]
     );
 }
+
+#[test]
+fn r10_dredged_marks_only_remaining_cards_from_dredge_source() {
+    let mut state = state_with(deck_of(vec![card("A", 1), card("B", 0), card("C", 1)]));
+    state.deck.as_mut().expect("deck").top_known = vec![
+        DeckKnownCardVM {
+            card_id: "A".into(),
+            source: DeckKnownSource::Dredge,
+            ..DeckKnownCardVM::default()
+        },
+        DeckKnownCardVM {
+            card_id: "B".into(),
+            source: DeckKnownSource::Dredge,
+            ..DeckKnownCardVM::default()
+        },
+        DeckKnownCardVM {
+            card_id: "C".into(),
+            source: DeckKnownSource::Reveal,
+            ..DeckKnownCardVM::default()
+        },
+    ];
+    let s = attached(state, odds_on());
+    let deck = s.deck.as_ref().expect("deck");
+    assert_eq!(deck.cards[0].dredged, Some(true), "remaining + Dredge");
+    assert_eq!(deck.cards[1].dredged, None, "depleted card not marked");
+    assert_eq!(deck.cards[2].dredged, None, "non-Dredge source not marked");
+}

@@ -114,10 +114,47 @@ contract! {
 }
 
 contract! {
+    /// 37.2 拼装单半词条聚合项（按半段文案去重，同时记录出现率与选取率万分比）。
+    pub struct AssembleOptionRateVM {
+        pub card_id: String,
+        pub name: String,
+        pub en: String,
+        pub zh: String,
+        /// 共享同一半段文案的卡牌数量（> 1 时写出）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub count: Option<u16>,
+        /// 出现率万分比（0–10000）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub appearance_bp: Option<u16>,
+        /// 选取率万分比（0–10000）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub pick_rate_bp: Option<u16>,
+    }
+}
+
+contract! {
     /// 已核实的组件范围；不能作为合法组合判断。
     pub struct AssemblePoolVM {
         pub game_build: String,
         pub components: IndexMap<String, AssembleComponentVM>,
+        /// 主组件统计样本总数（按局数汇总）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub base_total: Option<i64>,
+        /// 副组件统计样本总数（按局数汇总）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub donor_total: Option<i64>,
+        /// 第 1 列：前半词条去重聚合（同时含出现率与选取率）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub first_options: Option<Vec<AssembleOptionRateVM>>,
+        /// 第 2 列：随从本体网格（`bases` 出现率）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub body_options: Option<Vec<CardLiteVM>>,
+        /// 第 3 列：后半词条去重聚合（同时含出现率与选取率）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub second_options: Option<Vec<AssembleOptionRateVM>>,
+        /// 独立额外衍生底栏（如 `BE_553t` 超频，绝不挤入主三列）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub extra_cards: Option<Vec<CardLiteVM>>,
     }
 }
 
@@ -142,6 +179,12 @@ contract! {
         pub branches: Option<Vec<DynamicRelatedBranchVM>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub assemble: Option<AssemblePoolVM>,
+        /// 等权候选池单次命中率（万分比 0–10000，仅无未知项时给出）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub uniform_odds_bp: Option<u16>,
+        /// 等权发现池三选一命中率（万分比 0–10000，仅发现来源且无未知项时给出）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub discover_hit_bp: Option<u16>,
     }
 }
 
@@ -163,6 +206,9 @@ contract! {
         /// The contributing half's text, in enUS and zhCN order.
         pub label: [String; 2],
         pub dynamic: DynamicRelatedVM,
+        /// 该半段自身存在活跃正向 `highlights.json` 规则时为真，禁止将本半段 `Drawpool` 回落灌入无区域协同集合。
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub suppress_drawpool_synergy: bool,
     }
 }
 
@@ -174,7 +220,7 @@ pub enum HighlightTargetZone {
     Hand,
     Deck,
     StartingDeck,
-    /// The aggregate row for added copies in the local deck.
+    /// 本地牌库中洗入/衍生副本的聚合汇总行。
     AddedDeck,
     Board,
     Graveyard,
@@ -206,6 +252,9 @@ contract! {
         pub known_deck_only: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pub secondary: bool,
+        /// 多条件 / 多分支协同的语义色槽（1..=5），单条件缺省。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub channel: Option<u8>,
     }
 }
 
@@ -223,90 +272,53 @@ contract! {
     }
 }
 
+/// 宿主预归类的详情卡面角标展示口径。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CardDetailStats {
+    OnSummon,
+    OnTransform,
+}
+
+contract! {
+    /// 宿主按卡牌规则预装配的关联牌 / 对局结果分组（前端不再硬编码卡号拆分）。
+    pub struct CardDetailGroupVM {
+        pub label_key: String,
+        pub cards: Vec<CardLiteVM>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub stats: Option<CardDetailStats>,
+        /// 视觉勾划清单标记：`Some(true)` = 已打出/已达成（带勾标降级），`Some(false)` = 剩余未打出（高亮）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub checked: Option<bool>,
+    }
+}
+
 contract! {
     /// 卡面详情（`get-card-details` IPC）。
     pub struct CardDetailVM {
-        /// Relative sources and branch labels use this controller as their perspective.
+        /// 查询所属阵营视角（相对来源与分支标题以此为准）。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub query_side: Option<MatchSide>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub assemble: Option<AssembleComponentVM>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub dynamic_parts: Option<Vec<CardDynamicPartVM>>,
+        /// 宿主预装配的古神技能或对手出牌 / 召唤结果分组。
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub discover_selected: Vec<CardLiteVM>,
+        pub outcome_groups: Vec<CardDetailGroupVM>,
+        /// 宿主按源牌规则预分组的静态衍生关联（黑暗之赐 / 玛里苟斯 / 格里伏塔等）。
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub discover_shuffled: Vec<CardLiteVM>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub earlier_discover_selected: Vec<CardLiteVM>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub earlier_discover_shuffled: Vec<CardLiteVM>,
-        /// Public minions summoned by the exact last opponent play being inspected.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub played_summons: Vec<CardLiteVM>,
-        /// Public minions summoned by earlier plays represented by this card row.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub earlier_play_summons: Vec<CardLiteVM>,
-        /// Public weapons equipped by the exact last opponent play being inspected.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub played_equips: Vec<CardLiteVM>,
-        /// Public weapons equipped by earlier plays represented by this card row.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub earlier_play_equips: Vec<CardLiteVM>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub summoned_for_us: Vec<CardLiteVM>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub equipped_for_us: Vec<CardLiteVM>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub earlier_summoned_for_us: Vec<CardLiteVM>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub earlier_equipped_for_us: Vec<CardLiteVM>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub given_to_us: Vec<CardLiteVM>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub earlier_given_to_us: Vec<CardLiteVM>,
-        /// Public minions summoned by separate effects attributed to the inspected source.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub later_summons: Vec<CardLiteVM>,
-        /// Public spells cast from the deck by the latest play represented by this row.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub deck_casts: Vec<CardLiteVM>,
-        /// Public spells cast from the deck by earlier plays represented by this row.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub earlier_deck_casts: Vec<CardLiteVM>,
-        /// Minions created by the confirmed cast of a spell shuffled by this play.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub deck_cast_summons: Vec<CardLiteVM>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub earlier_deck_cast_summons: Vec<CardLiteVM>,
-        /// Public spells cast from the deck by independent triggers of this card.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub triggered_deck_casts: Vec<CardLiteVM>,
-        /// Generated cards tied to the queried play and later publicly played unchanged.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub played_reveals: Vec<CardLiteVM>,
-        /// Revealed products of earlier plays represented by the same opponent card row.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub earlier_play_reveals: Vec<CardLiteVM>,
-        /// Publicly played products of confirmed uses of this location.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub location_reveals: Vec<CardLiteVM>,
-        /// Publicly played products of the opponent card's independent trigger blocks.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub trigger_reveals: Vec<CardLiteVM>,
-        /// Visible cards given to us by the opponent card's triggers.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub trigger_gifts: Vec<CardLiteVM>,
-        /// Current public choice for this exact friendly entity, alongside its full constructed pool.
+        pub related_groups: Vec<CardDetailGroupVM>,
+        /// 当前我方实体的公开抉择 / 发现分支。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub observed_choices: Option<DynamicRelatedVM>,
-        /// Selected option of the last recorded play in the opponent's history.
+        /// 对手上次打出时选择的抉择牌面。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub played_choice: Option<CardLiteVM>,
-        /// Additional Discover pools granted to the exact hand entity for this turn.
+        /// 本回合赋予该手牌实体的额外发现池。
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub followup_discovers: Vec<DynamicRelatedVM>,
-        /// Candidates for the next hand transformation, independent of the current face.
+        /// 下一次手牌变形的候选池。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub next_hand_form: Option<DynamicRelatedVM>,
         /// 卡牌详情或显式 `null`；序列化时不跳过字段
@@ -315,12 +327,6 @@ contract! {
         pub parents: Vec<CardLiteVM>,
         /// 本卡产生的衍生物 / 相关卡
         pub related: Vec<CardLiteVM>,
-        /// 官网金色卡图
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub gold_image: Option<String>,
-        /// 当前品质官网插画 URL（金色/钻石/异画）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub premium_image: Option<String>,
         /// 对局动态关联：备牌区内容 / 受影响的牌。
         ///
         /// 单层 `Option` 将缺省与 `null` 都解码为 `None`，渲染层均按无动态关联处理。
@@ -335,5 +341,8 @@ contract! {
         /// 与动态池、拼装半段及条件区块独立的我方协同高亮。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub highlight: Option<HighlightVM>,
+        /// 后端存在显式正向 `highlights.json` 规则（即便 0 命中）时为真，禁止将 `Drawpool` 回落灌入无区域 `keys.dynamic`。
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub suppress_drawpool_synergy: bool,
     }
 }

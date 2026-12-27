@@ -75,8 +75,18 @@ pub fn counter_section(id: SpecialCounterId) -> CounterSection {
     use CounterSection as S;
     use SpecialCounterId as C;
     match id {
-        // 亚基巨怪 / 狡诈的郊狼的两个窗口量按回合清零，归回合节
-        C::Played | C::Atk | C::Spells | C::ComboThisTurn | C::EnemyHeroHitsThisTurn => S::Turn,
+        C::Played
+        | C::Atk
+        | C::Spells
+        | C::ComboThisTurn
+        | C::EnemyHeroHitsThisTurn
+        | C::SpellweaversBrilliance
+        | C::DamageTakenThisTurn
+        | C::Queensguard
+        | C::DamageToOpponentThisTurn
+        | C::Bolner
+        | C::KaelthasSpellCycle
+        | C::CrashOfThunder => S::Turn,
         C::Died
         | C::Drawn
         | C::Schools
@@ -101,14 +111,27 @@ pub fn counter_section(id: SpecialCounterId) -> CounterSection {
         | C::Healed
         | C::Discarded
         | C::FelSpells
-        | C::TwoMana => S::Match,
+        | C::TwoMana
+        | C::HeroPowerDamage
+        | C::Outcast
+        | C::WeaponsEquipped
+        | C::FrostSpells
+        | C::FleshGiant
+        | C::Lightray
+        | C::ThirstyDrifter
+        | C::SpellsOnFriendly
+        | C::NonClassCardsAddedToHand => S::Match,
         C::Fatigue
         | C::Corpses
         | C::CorpsesSpent
         | C::MaxResources
         | C::Overload
         | C::OverloadGame
-        | C::SpellMana => S::Resource,
+        | C::SpellMana
+        | C::GardensGrace
+        | C::Shirvallah
+        | C::OverloadCardsPlayed
+        | C::Overdraft => S::Resource,
         C::Dragons
         | C::Elementals
         | C::Menagerie
@@ -120,7 +143,8 @@ pub fn counter_section(id: SpecialCounterId) -> CounterSection {
         | C::EarthenGolem
         | C::DragonsInHand
         | C::Kindred
-        | C::BeastsSummoned => S::Tribe,
+        | C::BeastsSummoned
+        | C::TotemsSummoned => S::Tribe,
         C::Excavate
         | C::Cthun
         | C::Jade
@@ -160,7 +184,19 @@ pub fn counter_section(id: SpecialCounterId) -> CounterSection {
         | C::Leyline
         | C::Asteroid
         | C::Renferal
-        | C::AnimalCompanion => S::Card,
+        | C::AnimalCompanion
+        | C::DarkGifts
+        | C::WindrunnerSisters
+        | C::AnimalCompanionAura
+        | C::Bashana
+        | C::StarshipsLaunched
+        | C::ColossusOfTheCold
+        | C::CthunCost
+        | C::TableFlip
+        | C::ChainedGuardian
+        | C::BonelordFrostwhisper
+        | C::Hodir
+        | C::Freebird => S::Card,
     }
 }
 
@@ -168,15 +204,15 @@ pub fn counter_section(id: SpecialCounterId) -> CounterSection {
 
 /// 计数器在该侧是否可设置 / 可渲染：我方恒可；对手侧排除单例计数器
 /// （`SINGLETON_COUNTER_IDS` = 无界空宇，双方合计一份）与对手日志不可得的（`OPP_UNAVAILABLE_COUNTER_IDS` =
-/// 发现次数 / 手牌龙数）。`drawn` 的对手抽牌**张数**可得（设置页此前多禁了这一项）。
+/// 手牌龙数 / 置入手牌的异职业牌数）。`discovers` 与 `drawn` 的对手侧均可得。
 #[must_use]
 pub fn counter_side_available(id: SpecialCounterId, side: CounterSide) -> bool {
     side == CounterSide::Mine
         || !matches!(
             id,
             SpecialCounterId::Ceaseless
-                | SpecialCounterId::Discovers
                 | SpecialCounterId::DragonsInHand
+                | SpecialCounterId::NonClassCardsAddedToHand
         )
 }
 
@@ -562,8 +598,8 @@ mod tests {
             // 敌方英雄本回合受击归回合节；弃牌数、邪能法术数归对局节，雷弗拉尔归卡牌节；
             // 动物伙伴（塔雅计次）归卡牌节。
             // 2 费打出的牌数（HDT `CardsPlayedFor2ManaCounter`）与弃牌数同为通用对局量，归对局节。
-            vec![5, 25, 7, 12, 40],
-            "与 TS SPECIAL_COUNTER_TONE 逐节条数一致"
+            vec![12, 34, 11, 13, 52],
+            "与 SPECIAL_COUNTER_TONE 逐节条数一致"
         );
         // 节内行序 = SPECIAL_COUNTER_IDS 的顺序
         let turn: Vec<SpecialCounterId> = section(&table, CounterSection::Turn)
@@ -578,7 +614,14 @@ mod tests {
                 SpecialCounterId::Atk,
                 SpecialCounterId::Spells,
                 SpecialCounterId::ComboThisTurn,
-                SpecialCounterId::EnemyHeroHitsThisTurn
+                SpecialCounterId::EnemyHeroHitsThisTurn,
+                SpecialCounterId::SpellweaversBrilliance,
+                SpecialCounterId::DamageTakenThisTurn,
+                SpecialCounterId::Queensguard,
+                SpecialCounterId::DamageToOpponentThisTurn,
+                SpecialCounterId::Bolner,
+                SpecialCounterId::KaelthasSpellCycle,
+                SpecialCounterId::CrashOfThunder,
             ]
         );
         let fatigue = &section(&table, CounterSection::Resource).rows[0];
@@ -613,7 +656,7 @@ mod tests {
                 1,
                 [
                     ("tone", UiText::key("settings.counterTone.turn")),
-                    ("total", UiText::raw("5")),
+                    ("total", UiText::raw("12")),
                 ],
             )
         );
@@ -623,14 +666,14 @@ mod tests {
                 "settings.counterTone.summary",
                 [
                     ("tone", UiText::key("settings.counterTone.match")),
-                    ("total", UiText::raw("25")),
+                    ("total", UiText::raw("34")),
                 ],
             )
         );
         assert_eq!(table.changed, 2);
         assert_eq!(
             table.note,
-            UiText::plural("settings.counterChanged", 2, [("rest", UiText::raw("87"))])
+            UiText::plural("settings.counterChanged", 2, [("rest", UiText::raw("120"))])
         );
     }
 
@@ -781,14 +824,18 @@ mod tests {
         );
         for sole in [
             SpecialCounterId::Ceaseless,
-            SpecialCounterId::Discovers,
             SpecialCounterId::DragonsInHand,
+            SpecialCounterId::NonClassCardsAddedToHand,
         ] {
             assert!(!counter_side_available(sole, CounterSide::Opp));
             assert_eq!(auto[&sole].opp, CounterVis::Auto, "{sole:?} 对手侧不可得");
         }
         assert!(counter_side_available(
             SpecialCounterId::Drawn,
+            CounterSide::Opp
+        ));
+        assert!(counter_side_available(
+            SpecialCounterId::Discovers,
             CounterSide::Opp
         ));
     }

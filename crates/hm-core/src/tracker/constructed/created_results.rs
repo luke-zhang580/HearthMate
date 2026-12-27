@@ -273,22 +273,28 @@ impl Tracker {
 
         let results = [(cards[0], "PIRATE"), (cards[1], "ELEMENTAL")];
         if source <= 0
+            || cards[0] <= 0
             || cards[0] == cards[1]
             || !cards
                 .iter()
-                .all(|entity| self.cs.opp_hand.contains_key(entity))
-            || results.iter().any(|(entity, race)| {
-                self.cs
-                    .opp_hand
-                    .get(entity)
-                    .and_then(|card| card.visible_card_id())
-                    .and_then(|id| self.cards.get_by_alias(id))
-                    .is_some_and(|face| !face.has_race(race))
-            })
+                .copied()
+                .filter(|&entity| entity > 0)
+                .all(|entity| self.cs.opp_hand.contains_key(&entity))
+            || results
+                .iter()
+                .filter(|(entity, _)| *entity > 0)
+                .any(|(entity, race)| {
+                    self.cs
+                        .opp_hand
+                        .get(entity)
+                        .and_then(|card| card.visible_card_id())
+                        .and_then(|id| self.cards.get_by_alias(id))
+                        .is_some_and(|face| !face.has_race(race))
+                })
         {
             return;
         }
-        for (entity, race) in results {
+        for (entity, race) in results.into_iter().filter(|(entity, _)| *entity > 0) {
             let bound = self
                 .cs
                 .opp_hand
@@ -330,22 +336,33 @@ impl Tracker {
             return;
         };
         let [left, middle, right] = cards;
+        if left <= 0 {
+            return;
+        }
         let results = [
             (left, EmergencyMeetingProduct::Crewmate, crew),
             (middle, EmergencyMeetingProduct::Demon, demon),
             (right, EmergencyMeetingProduct::Crewmate, crew),
         ];
-        if results.iter().any(|&(id, _, filter)| {
-            self.cs
-                .opp_hand
-                .get(&id)
-                .and_then(|card| card.visible_card_id())
-                .and_then(|face| self.cards.get_by_alias(face))
-                .is_some_and(|face| !card_matches_gen_pool_shape(&gen_pool_card_of(face), filter))
-        }) {
+        if results
+            .iter()
+            .filter(|&&(id, _, _)| id > 0)
+            .any(|&(id, _, filter)| {
+                !self.cs.opp_hand.contains_key(&id)
+                    || self
+                        .cs
+                        .opp_hand
+                        .get(&id)
+                        .and_then(|card| card.visible_card_id())
+                        .and_then(|face| self.cards.get_by_alias(face))
+                        .is_some_and(|face| {
+                            !card_matches_gen_pool_shape(&gen_pool_card_of(face), filter)
+                        })
+            })
+        {
             return;
         }
-        for (id, product, _) in results {
+        for (id, product, _) in results.into_iter().filter(|&(id, _, _)| id > 0) {
             let bound = self
                 .cs
                 .opp_hand
@@ -540,8 +557,7 @@ impl Tracker {
                         && (!fixed
                             || match actor.action.as_ref() {
                                 Some(CreatorPoolAction::Location(_)) => {
-                                    crate::card_id::strip_set_prefix(creator)
-                                        == crate::card_id::SPAWNING_POOL
+                                    crate::card_id::fixed_location_hand_card(creator).is_some()
                                 }
                                 Some(CreatorPoolAction::Trigger(_)) => {
                                     crate::card_id::fixed_trigger_hand_card(creator).is_some()
@@ -555,15 +571,14 @@ impl Tracker {
                             })
                 })
         } else if cost_bound_discover {
-            // The resolution determines the cost. A public result is corroborated
-            // by the source play, the hand entity and its later reveal.
+            // 结算时刻决定费用上限；公开结果可由来源打出、手牌实体与后续揭示共同印证。
             card.creator_pool_actor.as_ref().is_some_and(|actor| {
                 matches!(
                     actor.action,
                     Some(crate::tracker::session::CreatorPoolAction::Play(_))
                 )
             })
-        } else if creator == crate::card_id::NIGHTMARE_FUEL {
+        } else if self.is_opp_deck_gen_pool(creator) || self.is_died_gen_pool(creator) {
             true
         } else {
             observed_filter.is_some()
@@ -585,10 +600,9 @@ impl Tracker {
                     || breakout
                     || cost_bound_discover
                     || observed_filter.is_some()
-                    || matches!(
-                        creator,
-                        crate::card_id::NIGHTMARE_FUEL | crate::card_id::MUROZOND
-                    ))
+                    || self.is_opp_deck_gen_pool(creator)
+                    || self.is_died_gen_pool(creator)
+                    || creator == crate::card_id::MUROZOND)
         }) else {
             return;
         };
@@ -855,7 +869,10 @@ impl Tracker {
             player_effect_play: None,
             dark_gift_proxy: None,
             creator_proxy: None,
-            deck_candidates: None,
+            deck_candidates: action
+                .is_some()
+                .then(|| self.birth_pool_snapshot(source_id, MatchSide::Opp))
+                .flatten(),
             opponent_deck_spells_at_birth: (action.is_some()
                 && strip_set_prefix(source_id) == crate::card_id::HIPSTER)
                 .then(|| {
@@ -1078,7 +1095,7 @@ impl Tracker {
         }
     }
 
-    /// A visible hand card can be Temporary in logs recorded before the keyword existed.
+    /// 在「临时」关键词正式引入前的旧日志里，可见手牌也可能具有临时弃置属性。
     pub(super) fn note_visible_temporary_hand_birth(&mut self, ev: &ZoneEv<'_>) {
         use crate::tracker::session::{CreatorPoolAction, HandTemporary};
         let block = ev.block_ctx;
@@ -1563,7 +1580,7 @@ impl Tracker {
         }
     }
 
-    /// A discard or a forced summon can reveal a generated hand card without playing it.
+    /// 弃牌或强制召唤同样可以在未打出的情况下揭示一张衍生手牌。
     pub(super) fn note_generated_hand_exit(&mut self, ev: &ZoneEv<'_>) {
         use crate::tracker::session::CreatorPoolAction;
         if ev.synthesized_snapshot
@@ -2070,5 +2087,483 @@ impl Tracker {
         (actor.confirmed_by_creator
             || self.cs.displayed_hand_creators.get(&ev.entity_id) == Some(&birth.source))
         .then_some(actor)
+    }
+
+    /// 重复发现减费来源（如重装上阵 `BE_555`）：同一来源实体再生成一张对手隐藏手牌时，
+    /// 同一来源实体先前进入手牌的隐藏牌必因溢出减费而变为 0 费。
+    pub(super) fn note_reload_repeat(&mut self, entity_id: i64, source_entity: Option<i64>) {
+        if self.bg.bg_mode {
+            return;
+        }
+        let Some(source) = source_entity.filter(|&id| id > 0) else {
+            return;
+        };
+        let Some(rec) = self.cs.opp_hand.get(&entity_id) else {
+            return;
+        };
+        let creator = rec
+            .creator_card_id
+            .as_deref()
+            .or_else(|| self.public_hand_creator(entity_id));
+        if !creator.is_some_and(|id| {
+            self.rules
+                .card_families()
+                .is_some_and(|f| f.is_reload_creator(id))
+        }) {
+            return;
+        }
+        let matching_earlier: Vec<i64> = self
+            .cs
+            .opp_hand
+            .values()
+            .filter(|other| {
+                other.entity_id != entity_id
+                    && other.visible_card_id().is_none()
+                    && (self.cs.displayed_hand_creators.get(&other.entity_id) == Some(&source)
+                        || other
+                            .creator_pool_actor
+                            .as_ref()
+                            .is_some_and(|actor| actor.displayed_source == Some(source)))
+                    && other
+                        .creator_card_id
+                        .as_deref()
+                        .or_else(|| self.public_hand_creator(other.entity_id))
+                        .is_some_and(|id| {
+                            self.rules
+                                .card_families()
+                                .is_some_and(|f| f.is_reload_creator(id))
+                        })
+            })
+            .map(|other| other.entity_id)
+            .collect();
+        for earlier in matching_earlier {
+            if let Some(slot) = self.cs.opp_hand.get_mut(&earlier) {
+                slot.reload_fully_reduced = true;
+            }
+        }
+    }
+
+    /// 对手打出皇家线人（`TIME_036`）并选择复制我方最右侧手牌：
+    /// 仅当我方当前手牌最右侧位置唯一且身份已知时，直接定住对手刚获得的复制身份。
+    pub(super) fn note_rightmost_hand_copy_birth(&mut self, ev: &ZoneEv<'_>) {
+        if self.bg.bg_mode
+            || ev.synthesized_snapshot
+            || ev.setup_phase
+            || ev.identity_changed
+            || ev.block_ctx.in_game_reset
+            || !ev.card_id.is_empty()
+            || !matches!(ev.from, "SETASIDE" | "CREATED")
+        {
+            return;
+        }
+        let creator = ev
+            .creator_card_id
+            .or(ev.block_ctx.draw_source_card_id.as_deref())
+            .or_else(|| self.public_hand_creator(ev.entity_id));
+        if !creator.is_some_and(|id| {
+            self.rules
+                .card_families()
+                .and_then(|f| f.rightmost_hand_copy_token(id))
+                .is_some()
+        }) {
+            return;
+        }
+        let mut rightmost: Option<(i64, String)> = None;
+        let mut tied = false;
+        for (&eid, cid) in &self.cs.my_hand {
+            let Some(&pos) = self.cs.entity_pos.get(&eid) else {
+                continue;
+            };
+            match &rightmost {
+                None => rightmost = Some((pos, cid.clone())),
+                Some((best, _)) if pos > *best => {
+                    rightmost = Some((pos, cid.clone()));
+                    tied = false;
+                }
+                Some((best, _)) if pos == *best => tied = true,
+                _ => {}
+            }
+        }
+        if tied {
+            return;
+        }
+        let Some((_, card_id)) = rightmost.filter(|(_, id)| !id.is_empty()) else {
+            return;
+        };
+        if let Some(rec) = self.cs.opp_hand.get_mut(&ev.entity_id) {
+            if rec.copied_card_id.is_none() {
+                rec.copied_card_id = Some(card_id);
+            }
+        }
+    }
+
+    /// 我方打出皇家线人（`TIME_036`）：发现选项中非增费衍生物（`TIME_036t`）的那张即对手最右侧手牌。
+    pub(super) fn note_rightmost_hand_discover(
+        &mut self,
+        session: &crate::tracker::session::DiscoverSession,
+    ) {
+        if self.bg.bg_mode || self.cs.my_player_id <= 0 {
+            return;
+        }
+        if session.player_id != Some(self.cs.my_player_id) {
+            return;
+        }
+        let Some(source) = session.source_card_id.as_deref() else {
+            return;
+        };
+        let Some(token_id) = self
+            .rules
+            .card_families()
+            .and_then(|f| f.rightmost_hand_copy_token(source))
+        else {
+            return;
+        };
+        let revealed: Vec<&str> = session
+            .cards
+            .iter()
+            .map(|c| c.card_id.as_str())
+            .filter(|id| !id.is_empty() && strip_set_prefix(id) != token_id)
+            .collect();
+        if revealed.len() != 1 {
+            return;
+        }
+        let mut rightmost: Option<(i64, i64)> = None;
+        let mut tied = false;
+        for (&eid, _) in &self.cs.opp_hand {
+            let Some(&pos) = self.cs.entity_pos.get(&eid) else {
+                continue;
+            };
+            match rightmost {
+                None => rightmost = Some((pos, eid)),
+                Some((best, _)) if pos > best => {
+                    rightmost = Some((pos, eid));
+                    tied = false;
+                }
+                Some((best, _)) if pos == best => tied = true,
+                _ => {}
+            }
+        }
+        if tied {
+            return;
+        }
+        if let Some((_, eid)) = rightmost {
+            let face = revealed[0].to_owned();
+            if let Some(rec) = self.cs.opp_hand.get_mut(&eid) {
+                if rec.visible_card_id().is_none() {
+                    rec.copied_card_id = Some(face.clone());
+                }
+            }
+            // R17.2-07：不在 `copied_card_id` 揭示时窥视私有 `entity_id` 删除 `deck_known.opp`，
+            // 与可收藏牌保持对称零泄漏，统一在公开打出/弃置/空库时清理。
+            self.propagate_card_copy_links(eid, &face);
+        }
+    }
+
+    /// 暴走车手（`JAIL_462`）战吼从牌库抽入对手手牌时先记下实体；
+    /// 若 `CFMFX_HogChopper_FX` 触发且非拼装随从，再标两张均为随从。
+    pub(super) fn note_hogdriver_draw_entry(&mut self, ev: &ZoneEv<'_>) {
+        if self.bg.bg_mode
+            || ev.from != "DECK"
+            || ev.synthesized_snapshot
+            || ev.setup_phase
+            || ev.identity_changed
+            || ev.from_controller.is_some()
+        {
+            return;
+        }
+        let Some(source_entity) = ev.block_ctx.block_source_entity else {
+            return;
+        };
+        let Some(source_card) = ev.block_ctx.draw_source_card_id.as_deref() else {
+            return;
+        };
+        if !self
+            .rules
+            .card_families()
+            .is_some_and(|f| f.is_hogdriver_draw_source(source_card))
+            || self.assembled_halves(source_entity).is_some()
+        {
+            return;
+        }
+        let list = self.cs.hogdriver_draws.entry(source_entity).or_default();
+        if !list.contains(&ev.entity_id) {
+            list.push(ev.entity_id);
+        }
+    }
+
+    /// 建立两张对手手牌实体之间的双向复制链接；若任一方身份已明则立即互传。
+    pub(in crate::tracker) fn link_opp_hand_copies(&mut self, a: i64, b: i64) {
+        if a <= 0 || b <= 0 || a == b {
+            return;
+        }
+        if !self.cs.opp_hand.contains_key(&a) || !self.cs.opp_hand.contains_key(&b) {
+            return;
+        }
+        if let Some(rec) = self.cs.opp_hand.get_mut(&a) {
+            if !rec.card_copy_links.contains(&b) {
+                rec.card_copy_links.push(b);
+            }
+        }
+        if let Some(rec) = self.cs.opp_hand.get_mut(&b) {
+            if !rec.card_copy_links.contains(&a) {
+                rec.card_copy_links.push(a);
+            }
+        }
+        let face_a = self
+            .cs
+            .opp_hand
+            .get(&a)
+            .filter(|r| !r.forged_in_hand)
+            .and_then(|r| self.projected_opp_hand_card_id(r))
+            .map(str::to_owned);
+        let face_b = self
+            .cs
+            .opp_hand
+            .get(&b)
+            .filter(|r| !r.forged_in_hand)
+            .and_then(|r| self.projected_opp_hand_card_id(r))
+            .map(str::to_owned);
+        if let Some(face) = face_a {
+            self.propagate_card_copy_links(a, &face);
+        } else if let Some(face) = face_b {
+            self.propagate_card_copy_links(b, &face);
+        }
+    }
+
+    /// 某张手牌变形或锻造时断开它与所有复制对端的双向链接，避免把变形后的卡面错误传染给原牌。
+    pub(super) fn unlink_opp_hand_copy_links(&mut self, entity: i64) {
+        let peers = self
+            .cs
+            .opp_hand
+            .get_mut(&entity)
+            .map(|rec| std::mem::take(&mut rec.card_copy_links))
+            .unwrap_or_default();
+        for peer in peers {
+            if let Some(rec) = self.cs.opp_hand.get_mut(&peer) {
+                rec.card_copy_links.retain(|&id| id != entity);
+            }
+        }
+    }
+
+    /// 当对手手牌中任一实体揭示真实身份（或离手打出）时，向其仍隐藏的复制对端传播身份。
+    pub(super) fn propagate_card_copy_links(&mut self, entity: i64, card_id: &str) {
+        if card_id.is_empty() || self.bg.bg_mode {
+            return;
+        }
+        let mut stack = match self.cs.opp_hand.get(&entity) {
+            Some(rec) if !rec.forged_in_hand && !rec.card_copy_links.is_empty() => {
+                rec.card_copy_links.clone()
+            }
+            _ => return,
+        };
+        let mut visited = vec![entity];
+        while let Some(peer) = stack.pop() {
+            if visited.contains(&peer) {
+                continue;
+            }
+            visited.push(peer);
+            let next_links = if let Some(rec) = self.cs.opp_hand.get_mut(&peer) {
+                if rec.forged_in_hand {
+                    continue;
+                }
+                if rec.visible_card_id().is_none() && rec.copied_card_id.is_none() {
+                    rec.copied_card_id = Some(card_id.to_owned());
+                }
+                rec.card_copy_links.clone()
+            } else {
+                continue;
+            };
+            stack.extend(next_links);
+        }
+    }
+
+    /// 入手时刻按创建者规则建立双向复制链接（`TIME_030` / `TLC_888` / `WW_383e` / `GDB_841` / `MIS_026` / `RLK_713` / `BOT_093`）。
+    pub(super) fn note_card_copy_links_at_birth(&mut self, ev: &ZoneEv<'_>) {
+        if self.bg.bg_mode
+            || ev.synthesized_snapshot
+            || ev.setup_phase
+            || ev.identity_changed
+            || ev.block_ctx.in_game_reset
+            || !matches!(ev.from, "SETASIDE" | "CREATED")
+        {
+            return;
+        }
+        let creator = ev
+            .creator_card_id
+            .or(ev.block_ctx.draw_source_card_id.as_deref())
+            .or_else(|| self.public_hand_creator(ev.entity_id))
+            .map(str::to_owned);
+        let Some(creator) = creator else {
+            return;
+        };
+        let source = ev
+            .block_ctx
+            .creator_entity_id
+            .map(|id| id.get())
+            .or(ev.block_ctx.block_source_entity)
+            .or_else(|| self.cs.displayed_hand_creators.get(&ev.entity_id).copied());
+        self.apply_card_copy_link_rules(ev.entity_id, &creator, source);
+    }
+
+    /// 延迟补到 `CREATOR` / `DISPLAYED_CREATOR` 后再补连同源双牌（如 `TIME_030`）。
+    pub(super) fn note_card_copy_links_on_creator(
+        &mut self,
+        entity_id: i64,
+        source_entity: Option<i64>,
+    ) {
+        if self.bg.bg_mode {
+            return;
+        }
+        let Some(rec) = self.cs.opp_hand.get(&entity_id) else {
+            return;
+        };
+        if !rec.card_copy_links.is_empty() {
+            return;
+        }
+        let creator = rec
+            .creator_card_id
+            .as_deref()
+            .or_else(|| self.public_hand_creator(entity_id))
+            .map(str::to_owned);
+        let Some(creator) = creator else {
+            return;
+        };
+        let source = source_entity
+            .filter(|&id| id > 0)
+            .or_else(|| self.cs.displayed_hand_creators.get(&entity_id).copied());
+        self.apply_card_copy_link_rules(entity_id, &creator, source);
+    }
+
+    fn apply_same_source_copy_pair(&mut self, entity_id: i64, creator: &str, source: Option<i64>) {
+        let Some(src) = source.filter(|&id| id > 0) else {
+            return;
+        };
+        let peers: Vec<i64> = self
+            .cs
+            .opp_hand
+            .values()
+            .filter(|other| {
+                other.entity_id != entity_id
+                    && (self.cs.displayed_hand_creators.get(&other.entity_id) == Some(&src)
+                        || other
+                            .creator_pool_actor
+                            .as_ref()
+                            .is_some_and(|a| a.displayed_source == Some(src)))
+                    && other
+                        .creator_card_id
+                        .as_deref()
+                        .or_else(|| self.public_hand_creator(other.entity_id))
+                        .is_some_and(|id| strip_set_prefix(id) == strip_set_prefix(creator))
+            })
+            .map(|other| other.entity_id)
+            .collect();
+        if peers.len() == 1 {
+            self.link_opp_hand_copies(entity_id, peers[0]);
+        }
+    }
+
+    fn apply_card_copy_link_rules(&mut self, entity_id: i64, creator: &str, source: Option<i64>) {
+        let Some(families) = self.rules.card_families() else {
+            return;
+        };
+        if families.is_same_source_copy_pair_creator(creator) {
+            self.apply_same_source_copy_pair(entity_id, creator, source);
+            return;
+        }
+        if families.is_tribe_hand_copy_creator(creator) {
+            // `TLC_888` 云蛇：复制手牌中的一张元素或龙随从；仅当唯一候选时才链接。
+            let candidates: Vec<i64> = self
+                .cs
+                .opp_hand
+                .values()
+                .filter(|other| {
+                    if other.entity_id == entity_id {
+                        return false;
+                    }
+                    if let Some(cid) = self.projected_opp_hand_card_id(other) {
+                        if strip_set_prefix(cid) == strip_set_prefix(creator) {
+                            return false;
+                        }
+                        self.cards.get_by_alias(cid).is_some_and(|card| {
+                            card.card_type.as_deref() == Some("MINION")
+                                && card.races.as_deref().is_some_and(|races| {
+                                    races.iter().any(|r| {
+                                        matches!(r.as_str(), "ELEMENTAL" | "DRAGON" | "ALL")
+                                    })
+                                })
+                        })
+                    } else {
+                        // 隐藏牌：未被明确判成非法随从（法术/武器/地标）即保留作潜在候选，
+                        // 有多个隐藏候选时不猜。
+                        let not_minion = other.icebelt_draw
+                            == Some(crate::tracker::session::IcebeltDraw::NonMinion)
+                            || self
+                                .ordered_draw_type(other)
+                                .is_some_and(|kind| kind != "MINION");
+                        !not_minion
+                    }
+                })
+                .map(|other| other.entity_id)
+                .collect();
+            if candidates.len() == 1 {
+                self.link_opp_hand_copies(entity_id, candidates[0]);
+            }
+            return;
+        }
+        if families.is_deathrattle_hand_copy_creator(creator) {
+            // `BE_541` 恩佐斯密探：亡语复制手牌中另一张亡语随从；仅当唯一候选时才链接。
+            let candidates: Vec<i64> = self
+                .cs
+                .opp_hand
+                .values()
+                .filter(|other| {
+                    if other.entity_id == entity_id {
+                        return false;
+                    }
+                    if let Some(cid) = self.projected_opp_hand_card_id(other) {
+                        if strip_set_prefix(cid) == strip_set_prefix(creator) {
+                            return false;
+                        }
+                        self.cards.get_by_alias(cid).is_some_and(|card| {
+                            card.card_type.as_deref() == Some("MINION")
+                                && card.has_mechanic("DEATHRATTLE")
+                        })
+                    } else {
+                        let not_minion = other.icebelt_draw
+                            == Some(crate::tracker::session::IcebeltDraw::NonMinion)
+                            || self
+                                .ordered_draw_type(other)
+                                .is_some_and(|kind| kind != "MINION");
+                        !not_minion
+                    }
+                })
+                .map(|other| other.entity_id)
+                .collect();
+            if candidates.len() == 1 {
+                self.link_opp_hand_copies(entity_id, candidates[0]);
+            }
+            return;
+        }
+        if families.is_preceding_hand_copy_creator(creator) {
+            // 复制紧邻前一张入手的牌：严格要求当前槽位 > 1（避免索引 0 回绕误配）。
+            let Some(&my_pos) = self.cs.entity_pos.get(&entity_id) else {
+                return;
+            };
+            if my_pos <= 1 {
+                return;
+            }
+            let prev: Vec<i64> = self
+                .cs
+                .opp_hand
+                .keys()
+                .copied()
+                .filter(|&eid| {
+                    eid != entity_id && self.cs.entity_pos.get(&eid).copied() == Some(my_pos - 1)
+                })
+                .collect();
+            if prev.len() == 1 {
+                self.link_opp_hand_copies(entity_id, prev[0]);
+            }
+        }
     }
 }

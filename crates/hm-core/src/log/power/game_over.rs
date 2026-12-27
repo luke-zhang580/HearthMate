@@ -21,6 +21,7 @@ impl PowerLogParser {
             return;
         }
         self.conceal_kiljaeden_deck_birth(&mut def);
+        self.conceal_opening_opp_hand_definition(&mut def);
         self.emit_pending_alarashi_transform(&def);
         self.record_pending_births(&def);
         if !def.synthesized_snapshot && !def.identity_changed {
@@ -54,7 +55,7 @@ impl PowerLogParser {
         self.emit_pending_combat_and_attach(&def, deferred_play, &combat_tags);
         let (entered_play, counts_published, burned) =
             self.emit_pending_zone_and_reveal(&mut def, deferred_play);
-        // The reveal clears script data from the old face before this new tag can take effect.
+        // 揭示事件会先清掉旧卡面的脚本数据，随后新标签才生效。
         if let Some(value) = new_jar_contents {
             self.forward_constructed_entity_tag(id, "TAG_SCRIPT_DATA_NUM_6", value);
         }
@@ -71,6 +72,48 @@ impl PowerLogParser {
         );
     }
 
+    fn conceal_opening_opp_hand_definition(&mut self, def: &mut PendingEntityDefinition) {
+        let id = def.id;
+        if self.is_bg() || self.local_player_id <= 0 {
+            return;
+        }
+        let controller = self.tag_int(id, "CONTROLLER");
+        if controller <= 0 || controller == self.local_player_id {
+            return;
+        }
+        if self.tag_of(id, "ZONE") != Some("HAND") {
+            return;
+        }
+        let is_opening_trigger = self.play_stack.last().is_some_and(|f| {
+            f.block_type == BlockType::Trigger
+                && f.entity_id == id
+                && (f.card().opening_trigger
+                    || self.tag_by_alias(id, &["START_OF_GAME_KEYWORD", "968"]) == Some("1"))
+        });
+        if !is_opening_trigger {
+            return;
+        }
+        let aura_card_id = self.card_id_of(id);
+        if !aura_card_id.is_empty() {
+            self.emit(PowerEvent::StartOfGameAura {
+                controller,
+                card_id: aura_card_id,
+            });
+        }
+        if self.tag_by_alias(id, &["REVEALED", "410"]) == Some("1") {
+            return;
+        }
+        if let Some(entity) = self.entity_mut(id) {
+            Self::scrub_concealed_opp_hand_tags(entity, true);
+        }
+        def.revealed = false;
+        def.explicit_face = false;
+        def.live_deck_reveal = false;
+        def.entity_tags.clear();
+        def.combat_tags.clear();
+        self.pending_cost_reads.shift_remove(&id);
+    }
+
     fn emit_pending_alarashi_transform(&mut self, def: &PendingEntityDefinition) {
         let Some(PendingAlarashiTransform {
             controller,
@@ -83,7 +126,7 @@ impl PowerLogParser {
         let id = def.id;
         let same_hand =
             self.controller_of(id) == controller && self.tag_of(id, "ZONE") == Some("HAND");
-        // Other definitions or prior faces can leave cached combat tags on the entity.
+        // 其他定义或旧卡面可能在实体上残留缓存的战斗标签。
         let observed = |tag: &str| {
             def.combat_tags
                 .get(tag)
@@ -195,6 +238,17 @@ impl PowerLogParser {
             self.note_specimen_jar_creation(id);
             self.note_lightbug_creation(id);
             self.note_spore_creation(id);
+            if self.tag_int(id, "TOURIST") > 0 {
+                let is_tourist_trigger = self.play_stack.last().is_some_and(|frame| {
+                    frame.block_type == BlockType::Trigger
+                        && self.card_id_str(frame.entity_id) == "VAC_422e"
+                });
+                if is_tourist_trigger {
+                    if let Some(frame) = self.play_stack.last_mut() {
+                        frame.card_mut().tourist_entities.push(id);
+                    }
+                }
+            }
         }
         if is_create
             && definition == OriginDefinition::LiveCreationObserved
@@ -219,6 +273,7 @@ impl PowerLogParser {
             && definition == OriginDefinition::LiveCreationObserved
             && !self.is_bg()
             && !self.spectating
+            && !self.catchup_guard
             && self.local_player_id > 0
             && controller > 0
             && controller != self.local_player_id
@@ -341,8 +396,10 @@ impl PowerLogParser {
         if let Some(attached) = attached.filter(|s| !s.is_empty()) {
             if self.tag_of(id, "CARDTYPE") == Some("ENCHANTMENT") {
                 let ev = PowerEvent::EntityTag {
+                    pending_one_mana_cancelled: false,
                     pending_two_mana_cancelled: false,
                     cached_cost: false,
+                    whispers_cost_blocks: Vec::new(),
                     entity_id: id,
                     controller: self.tag_int(id, "CONTROLLER"),
                     card_id: self.card_id_of(id),
@@ -367,10 +424,12 @@ impl PowerLogParser {
         let id = def.id;
         let mut entered_play = false;
         let mut counts_published = false;
-        let burned = def
-            .zone
-            .as_ref()
-            .is_some_and(|z| z.from == "DECK" && z.to == "GRAVEYARD");
+        let burned = def.zone.as_ref().is_some_and(|z| {
+            z.to == "GRAVEYARD"
+                && (z.from == "DECK"
+                    || (z.from == "SETASIDE"
+                        && self.entities.get(&id).is_some_and(|e| e.left_deck)))
+        });
         if def.is_create {
             let zone = self.tag_str(id, "ZONE");
             if def.origin_fresh && !def.synthesized_snapshot {
@@ -388,7 +447,17 @@ impl PowerLogParser {
                     }
                 }
             }
-            self.emit_zone_change(id, "CREATED", &zone, None, false, def.synthesized_snapshot);
+            self.emit_zone_change(
+                id,
+                "CREATED",
+                &zone,
+                None,
+                ZoneEmitFlags {
+                    identity_changed: false,
+                    synthesized_snapshot: def.synthesized_snapshot,
+                    revealed_by_block: def.revealed || def.explicit_face,
+                },
+            );
             counts_published = true;
             entered_play = zone == "PLAY";
             self.emit_deck_effect_edge(id);
@@ -407,19 +476,31 @@ impl PowerLogParser {
                     &z.from,
                     &z.to,
                     from_controller,
-                    def.identity_changed,
-                    def.synthesized_snapshot,
+                    ZoneEmitFlags {
+                        identity_changed: def.identity_changed,
+                        synthesized_snapshot: def.synthesized_snapshot,
+                        revealed_by_block: def.revealed || def.explicit_face,
+                    },
                 );
             }
             counts_published = true;
             entered_play = z.to == "PLAY";
         } else if let Some(c) = def.ctrl.take() {
+            let zone = self.tag_str(id, "ZONE");
+            let card_id =
+                self.public_control_change_card_id(id, c.to, def.revealed || def.explicit_face);
+            // R17.17-01：与 `tags.rs:apply_controller_change` 镜像，定义块内的牌库匿名换控同样置 `hidden_in_deck = true`。
+            if !self.is_bg() && zone == "DECK" && card_id.is_empty() {
+                if let Some(ent) = self.entity_mut(id) {
+                    ent.hidden_in_deck = true;
+                }
+            }
             let ev = PowerEvent::ControlChange {
                 entity_id: id,
-                card_id: self.card_id_of(id),
+                card_id,
                 from_controller: c.from,
                 to_controller: c.to,
-                zone: self.tag_str(id, "ZONE"),
+                zone,
             };
             self.emit(ev);
             self.emit_counts();
@@ -439,6 +520,9 @@ impl PowerLogParser {
                     (true, false) => crate::events::LiveDeckReveal::Confirmed,
                     (false, _) => crate::events::LiveDeckReveal::None,
                 };
+                if let Some(entity) = self.entity_mut(id) {
+                    entity.concealed_face = false;
+                }
                 self.emit_reveal(id, &zone, def.identity_changed, observation);
                 if let Some(source) = self.direct_effect_frames().last().and_then(|power| {
                     (def.revealed
@@ -454,6 +538,28 @@ impl PowerLogParser {
                 }
                 if def.revealed {
                     self.emit_deck_effect_edge(id);
+                    if !self.is_bg()
+                        && !self.in_game_reset()
+                        && zone == "DECK"
+                        && controller > 0
+                        && self.play_stack.last().is_some_and(|f| {
+                            matches!(f.block_type, BlockType::Power | BlockType::Trigger)
+                                && (self.tag_of(f.entity_id, "DREDGE") == Some("1")
+                                    || crate::card_id::is_manual_dredge(
+                                        self.card_id_str(f.entity_id),
+                                    ))
+                        })
+                    {
+                        let card_id = self.card_id_of(id);
+                        self.emit(PowerEvent::DeckEdge {
+                            entity_id: id,
+                            controller,
+                            card_id,
+                            edge: hm_contract::types::DeckPositionNamed::Top,
+                            observed_cost: None,
+                            dredged: true,
+                        });
+                    }
                 }
             }
         }
@@ -472,6 +578,7 @@ impl PowerLogParser {
         let id = def.id;
         if !def.synthesized_snapshot {
             self.resolve_sphere_choice(id, false);
+            self.note_late_magnetic_attachment(id);
         }
         // 英雄实体揭示
         let hero_pid = self.hero_wanted.get(&id).copied().unwrap_or(0);
@@ -485,16 +592,21 @@ impl PowerLogParser {
             self.emit_cached_constructed_play_combat(id, combat_tags);
         }
         if self.tag_of(id, "ZONE") == Some("HAND") {
-            self.emit_cached_hand_state(id);
+            self.emit_cached_hand_state(id, def.alarashi_transform.is_some());
         }
         if let Some(active) = def.powered_up.filter(|_| self.tracks_powered_up(id)) {
             self.emit_named_entity_tag(id, "POWERED_UP", if active { "1" } else { "0" });
         }
-        if self.tag_of(id, "ZONE") == Some("DECK") && !self.is_bg() {
-            self.emit_cached_cost(id);
+        if self.tag_of(id, "ZONE") == Some("DECK")
+            && !self.is_bg()
+            && !self
+                .entities
+                .get(&id)
+                .is_some_and(|e| e.hidden_in_deck || e.concealed_face)
+        {
+            self.emit_cached_cost_with_reveal(id, def.revealed || def.explicit_face);
         }
-        // Any cost read on a non-published zone (SETASIDE / GRAVEYARD / SECRET / etc.) must not
-        // linger in pending_cost_reads and masquerade as a fresh read on a later zone move.
+        // 非公开区域（`SETASIDE` / `GRAVEYARD` / `SECRET` 等）上的费用读数不得滞留在 `pending_cost_reads` 中冒充后续移区的新读数。
         self.pending_cost_reads.shift_remove(&id);
         if card_id == "GBL_003e" && self.tag_of(id, "ZONE") == Some("PLAY") {
             if let Some(frame) = self
@@ -712,7 +824,7 @@ impl PowerLogParser {
         self.hand_options.clear();
         self.option_parent = None;
         self.assembly_refs_to_publish.clear();
-        self.action_checkpoint = None;
+        self.action_checkpoints.clear();
         self.entities.clear();
         self.pending_cost_reads.clear();
         self.origin_entity_high_water = 0;
@@ -729,16 +841,20 @@ impl PowerLogParser {
         self.pending_play_zones.clear();
         self.pending_bribe_copies.clear();
         self.two_mana_payment_order = 0;
+        self.one_mana_payment_order = 0;
         self.last_two_mana_payment.clear();
+        self.last_one_mana_payment.clear();
         self.suppressed_play_ctrl.clear();
         self.hero_wanted.clear();
         self.current_hero_by_pid.clear();
         self.hero_emitted.clear();
         self.local_player_id = 0;
         self.mulligan_phase = false;
+        self.mulligan_dealing.clear();
         self.mulligan_choice_by_player.clear();
         self.unnamed_mulligan_owners.clear();
         self.setup_phase = true;
+        self.in_secret_turn_start_window = false;
         self.last_turn = 0;
         self.current_player_id = 0;
         self.completed_attack_copy = None;
@@ -759,9 +875,12 @@ impl PowerLogParser {
         self.synthesized_snapshot_active = false;
         self.pending_create_game = None;
         self.pending_joust_infos = 0;
+        self.pending_dredge_targets = 0;
+        self.pending_hand_buff_targets = None;
         self.pending_damage_meta = None;
         self.damage_meta_targets.clear();
         self.armor_damage = None;
+        self.spell_damage_turns.clear();
         self.pending_discover = None;
         self.bg_next_opp_by_pid.clear();
         self.chosen_deck_effect = None;

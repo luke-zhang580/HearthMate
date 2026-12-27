@@ -232,7 +232,7 @@ impl Clone for OriginPlay {
 pub(crate) struct OriginHistory {
     entities: IndexMap<i64, EntityOriginFact>,
     setup_deck_copies: IndexMap<i64, SetupDeckCopy>,
-    /// Starting-deck C'Thun proved by a conditional skill source, keyed by its controller.
+    /// 由条件型克苏恩技能来源证实的起始套牌克苏恩（按控制者分边记录）。
     pub(super) starting_cthun_owners: IndexSet<i64>,
     plays: VecDeque<OriginPlay>,
     complete: bool,
@@ -414,13 +414,16 @@ impl Tracker {
     }
 
     pub(super) fn observed_setup_deck_copies(&self, side: MatchSide) -> impl Iterator<Item = &str> {
-        let actor = self.related_player_id(side);
+        let copier = self.related_player_id(match side {
+            MatchSide::Me => MatchSide::Opp,
+            MatchSide::Opp => MatchSide::Me,
+        });
         self.cs
             .history
             .origin_history
             .setup_deck_copies
             .values()
-            .filter(move |copy| copy.owner == actor)
+            .filter(move |copy| copier > 0 && copy.owner == copier)
             .filter_map(|copy| copy.card_id.as_deref())
     }
 
@@ -704,8 +707,7 @@ impl Tracker {
             return None;
         }
         let prior_plays = if let Some(entity) = before_play {
-            // The play was just recorded by note_origin_zone. Skip this
-            // occurrence while keeping earlier plays of the same entity.
+            // 本次打出刚由 `note_origin_zone` 记入；跳过当次记录，仅保留同一实体的更早打出历史。
             let play = history.plays.back()?;
             if play.entity_id != entity || play.actor != actor || play.card_id != query_card {
                 return None;

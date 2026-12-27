@@ -36,7 +36,7 @@ use hm_contract::mulligan::MulliganAdvice;
 use hm_contract::presentation::UiText;
 use hm_contract::types::{
     CardLiteVM, CloudConstructedVM, MetaStatEntry, MetaStatSource, MetaStatSourceEntry,
-    OppHandCardVM, OppHandOrigin,
+    MulliganDataSource, OppHandCardVM, OppHandOrigin,
 };
 
 /* ═════════════════════════ 留牌贴牌舞台 ═════════════════════════ */
@@ -62,6 +62,8 @@ pub struct MulliganStageInput<'a> {
     pub constructed_observations: Option<&'a IndexMap<String, ConstructedMulliganStageStat>>,
     /// 宿主已确认的取数状态，在所有卡都缺数据时显示。
     pub miss_key: Option<&'static str>,
+    /// 展示来源筛选：双显 / 仅社区 / 仅个人。
+    pub data_source: MulliganDataSource,
 }
 
 #[derive(Debug, Clone)]
@@ -85,6 +87,7 @@ pub struct PersonalMulliganStageStat {
     pub kept: i64,
     pub kept_wins: i64,
     pub kept_decided: i64,
+    pub baseline_wr: Option<f64>,
     pub source: UiText,
 }
 
@@ -104,12 +107,178 @@ pub fn mulligan_stage_vm(i: &MulliganStageInput<'_>) -> Option<MulliganStageVM> 
         .collect();
     // 样本量写进格子：有一格有就都出头行
     let with_head = cards.iter().any(|c| c.sample.is_some());
-    let miss = miss_reason(&cards, constructed.is_some(), i.has_local, i.miss_key);
+    let miss = miss_reason(
+        &cards,
+        constructed.is_some(),
+        i.has_local,
+        i.miss_key,
+        i.data_source,
+    );
     Some(MulliganStageVM {
         cards,
         with_head,
         miss,
+        deck: Vec::new(),
+        slice: None,
+        slice_key: None,
+        slice_next: None,
+        filters: Vec::new(),
+        sample_pill: None,
     })
+}
+
+/// 生成「全卡组留牌一览」抽屉行：按当前模式同口径计算每张主牌的留牌率与胜率影响，并标记起手在手 / 已换走状态。
+#[must_use]
+pub fn mulligan_deck_rows(
+    deck: &hm_contract::types::DeckVM,
+    i: &MulliganStageInput<'_>,
+) -> Vec<MulliganDeckRowVM> {
+    if deck.cards.is_empty() {
+        return Vec::new();
+    }
+    let constructed = i.cloud.and_then(constructed_of);
+    let offer_ids: std::collections::HashSet<&str> = i
+        .hand
+        .iter()
+        .filter(|c| !is_the_coin(&c.card_id))
+        .map(|c| crate::card_id::strip_set_prefix(&c.card_id))
+        .collect();
+    let cur_hand_ids: std::collections::HashSet<&str> = deck
+        .hand
+        .iter()
+        .flatten()
+        .map(|h| h.card_id.as_str())
+        .filter(|s| !s.is_empty())
+        .map(crate::card_id::strip_set_prefix)
+        .collect();
+    let has_scoped_constructed = constructed.as_ref().is_some_and(|src| !src.aggregate)
+        && i.constructed_observations.is_some();
+    deck.cards
+        .iter()
+        .filter(|c| c.initial > 0)
+        .map(|c| {
+            let base = crate::card_id::strip_set_prefix(&c.card_id);
+            let offered = offer_ids.contains(base);
+            let now_in_hand = if deck.hand.is_some() {
+                cur_hand_ids.contains(base)
+            } else {
+                offered
+            };
+            let mulliganed = offered && !now_in_hand;
+            let lite = CardLiteVM {
+                card_id: c.card_id.clone(),
+                name: c.name.clone(),
+                cost: c.cost,
+                rarity: c.rarity.clone(),
+                ..CardLiteVM::default()
+            };
+            let cell = stage_card(&lite, i, constructed.as_ref());
+            let constructed_row =
+                constructed
+                    .as_ref()
+                    .filter(|src| !src.aggregate)
+                    .and_then(|_| {
+                        let rows = i.constructed_observations?;
+                        card_id_lookup_keys(&c.card_id)
+                            .into_iter()
+                            .find_map(|id| rows.get(id.as_str()))
+                    });
+            let show_community = i.data_source != MulliganDataSource::Personal;
+            let show_personal = i.data_source != MulliganDataSource::Community;
+            let (wr, baseline, drawn_wr, sample) = if !show_community {
+                (None, None, None, None)
+            } else {
+                match i.arena {
+                    Some(stats) => stats.get(&c.card_id).map_or((None, None, None, None), |r| {
+                        (
+                            r.entry.mull_wr,
+                            r.baseline.map(|b| b.0),
+                            r.entry.wr,
+                            r.entry.mull_keep_n.or(r.entry.mull_wr_n).or(r.entry.wr_n),
+                        )
+                    }),
+                    None => {
+                        let fallback_meta = (!has_scoped_constructed)
+                            .then(|| meta_entry(i.meta, &c.card_id))
+                            .flatten();
+                        let wr = constructed_row
+                            .and_then(|r| r.entry.mull_wr)
+                            .or_else(|| fallback_meta.as_ref().and_then(|e| e.mull_wr));
+                        let base_wr = constructed_row.and_then(|r| r.baseline.map(|b| b.0));
+                        let drawn_wr = constructed_row
+                            .and_then(|r| r.entry.wr)
+                            .or_else(|| fallback_meta.as_ref().and_then(|e| e.wr));
+                        let sample = constructed_row
+                            .and_then(|r| {
+                                r.entry.mull_keep_n.or(r.entry.mull_wr_n).or(r.entry.wr_n)
+                            })
+                            .or_else(|| {
+                                fallback_meta
+                                    .as_ref()
+                                    .and_then(|e| e.mull_keep_n.or(e.mull_wr_n).or(e.wr_n))
+                            });
+                        (wr, base_wr, drawn_wr, sample)
+                    }
+                }
+            };
+            let wr_impact = wr
+                .zip(baseline)
+                .map(|(w, b)| ((w - b) * 100.0).round() / 100.0);
+            let p_row = show_personal
+                .then(|| {
+                    i.personal
+                        .and_then(|stats| stats.get(&c.card_id))
+                        .filter(|row| row.offered > 0)
+                })
+                .flatten();
+            let personal_keep = p_row
+                .map(|row| ((100.0 * row.kept as f64 / row.offered as f64) * 10.0).round() / 10.0);
+            let personal_wr_impact = p_row.and_then(|row| {
+                if row.kept_decided <= 0 {
+                    return None;
+                }
+                let base = row.baseline_wr?;
+                let kept_wr = 100.0 * row.kept_wins as f64 / row.kept_decided as f64;
+                Some(((kept_wr - base) * 10.0).round() / 10.0)
+            });
+            let (keep_pct, wr_impact, personal_keep, personal_wr_impact, drawn_wr, row_sample) =
+                if !show_community {
+                    (
+                        personal_keep.or(cell.keep_pct),
+                        personal_wr_impact,
+                        None,
+                        None,
+                        None,
+                        p_row.map(|row| row.offered),
+                    )
+                } else {
+                    (
+                        cell.keep_pct,
+                        wr_impact,
+                        personal_keep,
+                        personal_wr_impact,
+                        drawn_wr,
+                        sample.or_else(|| p_row.map(|row| row.offered)),
+                    )
+                };
+            MulliganDeckRowVM {
+                card_id: c.card_id.clone(),
+                name: c.name.clone(),
+                cost: c.cost,
+                rarity: c.rarity.clone(),
+                count: c.initial,
+                keep_pct,
+                wr_impact,
+                personal_keep,
+                personal_wr_impact,
+                drawn_wr,
+                sample: row_sample,
+                tip: cell.tip,
+                in_hand: now_in_hand.then_some(true),
+                mulliganed: mulliganed.then_some(true),
+            }
+        })
+        .collect()
 }
 
 /// 整排都没有留牌率时的原因（真机缺陷 #9：狂野自定义卡组对阵画面四格全是「无统计 + —」，读不出为什么）：
@@ -121,12 +290,20 @@ fn miss_reason(
     has_constructed: bool,
     has_local: bool,
     miss_key: Option<&str>,
+    data_source: MulliganDataSource,
 ) -> Option<UiText> {
     if cards
         .iter()
         .any(|c| c.keep_pct.is_some() || c.keep_wr.is_some() || c.personal_keep.is_some())
     {
         return None;
+    }
+    if data_source == MulliganDataSource::Personal {
+        return Some(UiText::key(if has_local {
+            "overlay.mullMissLocal"
+        } else {
+            "overlay.mullMissPersonal"
+        }));
     }
     let reason = UiText::key(miss_key.unwrap_or(if has_constructed {
         "overlay.mullMissCards"
@@ -181,12 +358,18 @@ fn stage_card(
         pos: c.pos,
         ..MulliganStageCardVM::default()
     };
-    let personal = i
-        .personal
-        .and_then(|stats| stats.get(&c.card_id))
-        .filter(|row| row.offered > 0);
+    let show_community = i.data_source != MulliganDataSource::Personal;
+    let show_personal = i.data_source != MulliganDataSource::Community;
+    let personal = show_personal
+        .then(|| {
+            i.personal
+                .and_then(|stats| stats.get(&c.card_id))
+                .filter(|row| row.offered > 0)
+        })
+        .flatten();
     let personal_tip = personal.map(|row| {
-        let keep = pct_text(100.0 * row.kept as f64 / row.offered as f64);
+        let keep_rate = 100.0 * row.kept as f64 / row.offered as f64;
+        let keep = pct_text(keep_rate);
         card.personal_keep = Some(UiText::with_vars(
             "overlay.mullPersonalValue",
             [
@@ -215,12 +398,64 @@ fn stage_card(
         }
         UiText::join(lines, "\n")
     });
+    if !show_community {
+        if let Some(row) = personal {
+            let keep_rate = 100.0 * row.kept as f64 / row.offered as f64;
+            card.keep_pct = Some(keep_rate);
+            card.keep_text = pct_text(keep_rate);
+            card.sample = Some(UiText::with_vars(
+                "meta.sampleN",
+                [("n", UiText::raw(compact_count(row.offered as f64)))],
+            ));
+            let mut p_impact = None;
+            if row.kept_decided > 0 {
+                let kept_wr = 100.0 * row.kept_wins as f64 / row.kept_decided as f64;
+                card.keep_wr = Some(kept_wr);
+                card.wr_text = pct_text(kept_wr);
+                if let Some(base_wr) = row.baseline_wr {
+                    let diff = ((kept_wr - base_wr) * 10.0).round() / 10.0;
+                    p_impact = Some(diff);
+                    let val = if diff == 0.0 {
+                        "0.0".to_owned()
+                    } else {
+                        format!("{diff:+.1}")
+                    };
+                    card.wr_impact = Some(UiText::with_vars(
+                        "overlay.mullArenaImpactValue",
+                        [("value", UiText::raw(val))],
+                    ));
+                }
+            }
+            let tone = if let Some(diff) = p_impact {
+                if diff >= 0.8 {
+                    MulliganAdvice::Keep
+                } else if diff <= -0.8 {
+                    MulliganAdvice::Swap
+                } else {
+                    MulliganAdvice::Mid
+                }
+            } else {
+                mulligan_advice_of_keep(keep_rate)
+            };
+            card.tone = Some(tone);
+            card.advice = UiText::key(match tone {
+                MulliganAdvice::Keep => "overlay.mullAdvKeep",
+                MulliganAdvice::Swap => "overlay.mullAdvSwap",
+                MulliganAdvice::Mid => "overlay.mullAdvMid",
+            });
+            card.personal_keep = None;
+        }
+        card.tip = personal_tip.map(|tip| cell_tip(c, tip));
+        return card;
+    }
     let constructed_row = constructed.filter(|src| !src.aggregate).and_then(|_| {
         let rows = i.constructed_observations?;
         card_id_lookup_keys(&c.card_id)
             .into_iter()
             .find_map(|id| rows.get(id.as_str()))
     });
+    let has_scoped_constructed =
+        constructed.is_some_and(|src| !src.aggregate) && i.constructed_observations.is_some();
     let (meta, arena_row) = match i.arena {
         Some(stats) => {
             let Some(row) = stats.get(&c.card_id) else {
@@ -231,7 +466,11 @@ fn stage_card(
         None => (
             constructed_row
                 .map(|row| row.entry.clone())
-                .or_else(|| meta_entry(i.meta, &c.card_id))
+                .or_else(|| {
+                    (!has_scoped_constructed)
+                        .then(|| meta_entry(i.meta, &c.card_id))
+                        .flatten()
+                })
                 .unwrap_or_default(),
             None,
         ),
@@ -316,10 +555,12 @@ fn stage_card(
     let baseline = arena_row
         .and_then(|row| row.baseline)
         .or_else(|| constructed_row.and_then(|row| row.baseline));
+    let mut impact_pp: Option<f64> = None;
     if let Some((wr, (baseline_wr, baseline_n))) = meta.mull_wr.zip(baseline) {
         let precision = if arena_row.is_some() { 1 } else { 2 };
         let scale = 10f64.powi(precision as i32);
         let impact = ((wr - baseline_wr) * scale).round() / scale;
+        impact_pp = Some(impact);
         let value = if impact == 0.0 {
             format!("{:.precision$}", 0.0)
         } else {
@@ -353,13 +594,26 @@ fn stage_card(
         tip = UiText::join(vec![tip, personal_tip], "\n\n");
     }
     card.tip = Some(cell_tip(c, tip));
-    if scoped && meta.mull_keep_reliable != Some(true) {
+    let reliable_for_advice = !scoped
+        || meta.mull_keep_reliable == Some(true)
+        || (impact_pp.is_some() && meta.mull_wr_reliable == Some(true));
+    if !reliable_for_advice {
         return card;
     }
-    let Some(keep) = meta.mull_keep else {
+    // 优先按胜率影响（wr_impact，±0.8 百分点阈值）给留/换建议，缺失时回落到留牌率（55/45）
+    let tone = if let Some(impact) = impact_pp {
+        if impact >= 0.8 {
+            MulliganAdvice::Keep
+        } else if impact <= -0.8 {
+            MulliganAdvice::Swap
+        } else {
+            MulliganAdvice::Mid
+        }
+    } else if let Some(keep) = meta.mull_keep {
+        mulligan_advice_of_keep(keep)
+    } else {
         return card;
     };
-    let tone = mulligan_advice_of_keep(keep);
     card.tone = Some(tone);
     card.advice = UiText::key(match tone {
         MulliganAdvice::Keep => "overlay.mullAdvKeep",
@@ -499,6 +753,9 @@ fn marker_chip(c: &OppHandCardVM, compact: bool, streamer_mode: bool) -> OppHand
         turn: marker_turn(c),
         badge: marker_badge(c).filter(|_| !(compact && known)),
         prepared: (c.prepared == Some(true) && !compact).then_some(true),
+        prepare_discount: c
+            .prepare_discount
+            .filter(|&d| d > 0 && c.prepared == Some(true) && !compact),
         health_payment: c.health_payment,
         temporary: c.temporary,
         cost: c.visible_cost(),
@@ -517,6 +774,12 @@ fn marker_chip(c: &OppHandCardVM, compact: bool, streamer_mode: bool) -> OppHand
             .map(|b| i64::try_from(b.len()).unwrap_or(i64::MAX)),
         aged: c.aged.filter(|aged| *aged),
         round: marker_round(c),
+        sequence_info: c
+            .sequence_info
+            .as_deref()
+            .filter(|s| !s.is_empty() && !compact)
+            .map(str::to_owned),
+        immolate_turns: c.immolate_turns,
     }
 }
 
@@ -536,6 +799,8 @@ fn marker_badge(c: &OppHandCardVM) -> Option<OppHandMarkerBadge> {
         Some(OppHandMarkerBadge::Gift)
     } else if c.source_kind == hm_contract::opp_panel::OppHandSource::Recovered {
         Some(OppHandMarkerBadge::Recovered)
+    } else if c.dredged == Some(true) {
+        Some(OppHandMarkerBadge::Dredged)
     } else if c.origin == OppHandOrigin::Created && c.opening_coin != Some(true) {
         Some(OppHandMarkerBadge::Created)
     } else {
@@ -724,6 +989,7 @@ mod tests {
             arena: None,
             constructed_observations: None,
             miss_key: None,
+            data_source: MulliganDataSource::Both,
         })
         .expect("三张候选应出舞台")
     }
@@ -760,6 +1026,80 @@ mod tests {
         // 没有留牌胜率：那一格是空文案，不写占位
         assert_eq!(vm.cards[0].wr_text, UiText::default());
         assert_eq!(vm.cards[0].keep_wr, None);
+    }
+
+    /// 有胜率影响（wr_impact）时优先以 ±0.8 百分点判定 Keep / Swap / Mid，而非仅看留牌率 55/45。
+    #[test]
+    fn r7_04_wr_impact_drives_mulligan_advice_before_keep_pct() {
+        let mut arena = IndexMap::new();
+        arena.insert(
+            "A1".to_owned(),
+            ArenaMulliganStageStat {
+                entry: MetaStatEntry {
+                    mull_keep: Some(48.0), // 留牌率不高但胜率影响 +1.5 pp → Keep
+                    mull_keep_n: Some(500),
+                    mull_keep_reliable: Some(true),
+                    mull_wr: Some(53.5),
+                    mull_wr_n: Some(300),
+                    ..Default::default()
+                },
+                source: UiText::raw("Firestone"),
+                baseline: Some((52.0, 2000)),
+            },
+        );
+        arena.insert(
+            "B2".to_owned(),
+            ArenaMulliganStageStat {
+                entry: MetaStatEntry {
+                    mull_keep: Some(62.0), // 留牌率偏高但胜率影响 -1.2 pp → Swap
+                    mull_keep_n: Some(500),
+                    mull_keep_reliable: Some(true),
+                    mull_wr: Some(50.8),
+                    mull_wr_n: Some(300),
+                    ..Default::default()
+                },
+                source: UiText::raw("Firestone"),
+                baseline: Some((52.0, 2000)),
+            },
+        );
+        arena.insert(
+            "C3".to_owned(),
+            ArenaMulliganStageStat {
+                entry: MetaStatEntry {
+                    mull_keep: Some(70.0), // 胜率影响 +0.3 pp（在 ±0.8 内）→ Mid
+                    mull_keep_n: Some(500),
+                    mull_keep_reliable: Some(true),
+                    mull_wr: Some(52.3),
+                    mull_wr_n: Some(300),
+                    ..Default::default()
+                },
+                source: UiText::raw("Firestone"),
+                baseline: Some((52.0, 2000)),
+            },
+        );
+        let vm = mulligan_stage_vm(&MulliganStageInput {
+            hand: &three(),
+            meta: &Value::Null,
+            sources: &Value::Null,
+            sample: false,
+            cloud: None,
+            has_local: false,
+            personal: None,
+            arena: Some(&arena),
+            constructed_observations: None,
+            miss_key: None,
+            data_source: MulliganDataSource::Both,
+        })
+        .expect("三张候选应出舞台");
+        let tones: Vec<Option<MulliganAdvice>> = vm.cards.iter().map(|c| c.tone).collect();
+        assert_eq!(
+            tones,
+            [
+                Some(MulliganAdvice::Keep),
+                Some(MulliganAdvice::Swap),
+                Some(MulliganAdvice::Mid),
+            ]
+        );
     }
 
     /// 样本不可靠（演示 / 非切片补回 / 未标可靠或无样本数 / 云端来源）的格子形状照旧：建议徽章与色阶照常，
@@ -897,6 +1237,7 @@ mod tests {
                 arena: None,
                 constructed_observations: None,
                 miss_key: None,
+                data_source: MulliganDataSource::Both,
             })
             .expect("三张候选应出舞台")
         };
@@ -918,7 +1259,7 @@ mod tests {
         let one = stage(&json!({ "B2": { "mullKeep": 52.0 } }), &Value::Null, false);
         assert_eq!(one.miss, None, "有一格有留牌率就不给整排原因");
         assert_eq!(
-            miss_reason(&one.cards, false, true, None),
+            miss_reason(&one.cards, false, true, None, MulliganDataSource::Both),
             None,
             "有一格有留牌率时本机提示也不出"
         );
@@ -1097,6 +1438,7 @@ mod tests {
                 arena: None,
                 constructed_observations: None,
                 miss_key: None,
+                data_source: MulliganDataSource::Both,
             })
             .expect("三张候选应出舞台")
             .cards[0]
@@ -1260,6 +1602,7 @@ mod tests {
             card_id: "P1".to_string(),
             name: "导弹".to_string(),
             cost: 5,
+            ..PossibleCardVM::default()
         }]);
         let mut stolen = known(opp_card(9, OppHandOrigin::Drawn), "D", "奥术飞弹", 1);
         stolen.stolen = Some(true);

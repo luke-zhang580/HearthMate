@@ -135,6 +135,84 @@ deck_panel_contract! {
     }
 }
 
+/// 我方「已使用 / 其他」区单行的状态归类。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MyOtherTag {
+    #[default]
+    Played,
+    Countered,
+    Burned,
+    Discarded,
+    Transformed,
+    Stolen,
+}
+
+deck_panel_contract! {
+    /// 我方「已使用 / 其他」区的一行：覆盖已打出、反制、爆牌、弃牌、变形（含原卡到目标卡）与被偷。
+    pub struct MyOtherCardVM {
+        pub card_id: String,
+        pub name: String,
+        pub cost: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub rarity: Option<String>,
+        pub count: i64,
+        pub tag: MyOtherTag,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub into_name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub into_card_id: Option<String>,
+    }
+}
+
+deck_panel_contract! {
+    /// 我方牌库内单卡的实时费用偏移（仅在实时费用与印刷费用不同时下发）。
+    pub struct DeckLiveCostVM {
+        pub card_id: String,
+        pub cost: i64,
+        pub base_cost: i64,
+    }
+}
+
+deck_panel_contract! {
+    /// 当前卡组对阵本局对手职业的历史胜率摘要（样本为 0 时缺省）。
+    pub struct DeckVsClassVM {
+        pub opp_class: String,
+        pub w: i64,
+        pub l: i64,
+        pub rate: f64,
+    }
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+deck_panel_contract! {
+    /// 战场随从登场序舞台锚点槽位（`zone_pos` 为 1..=slots 物理槽位，`order` 为本方在场登场序 1..=N）。
+    pub struct BoardStageSlotVM {
+        pub entity_id: i64,
+        pub card_id: String,
+        pub zone_pos: i64,
+        pub order: i64,
+        pub global_index: i64,
+        #[serde(default, skip_serializing_if = "is_false")]
+        pub has_deathrattle: bool,
+    }
+}
+
+deck_panel_contract! {
+    /// 战场随从登场序舞台叠加层数据（`my_slots` / `opp_slots` 含地标与休眠实体占位）。
+    pub struct BoardStageVM {
+        pub my_slots: i64,
+        pub opp_slots: i64,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub mine: Vec<BoardStageSlotVM>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub opp: Vec<BoardStageSlotVM>,
+    }
+}
+
 deck_panel_contract! {
     /// 卡组面板的面板级宿主口径（`AppState.deckPanel`）：只画在悬浮层类窗口（帧按窗口裁剪，主窗不带）。
     ///
@@ -153,6 +231,18 @@ deck_panel_contract! {
         /// TURN 半回合已折算）：没有结算结果、对局中且 TURN > 0 时才给；结算态与局外缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub turn_no: Option<UiText>,
+        /// 当前卡组对阵本局对手职业的历史胜率摘要
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub vs_class: Option<DeckVsClassVM>,
+        /// 我方「已使用 / 其他」区条目
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub my_other: Vec<MyOtherCardVM>,
+        /// 我方牌库内单卡的实时费用修正
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub live_costs: Vec<DeckLiveCostVM>,
+        /// 战场随从登场序舞台叠加层数据
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub board_stage: Option<BoardStageVM>,
     }
 }
 

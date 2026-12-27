@@ -1,9 +1,9 @@
 {
   "schema": "hearthmate.rules.deckModel/1",
-  "gameBuild": "258741",
+  "gameBuild": "260747",
   "generatedAt": "2026-09-23",
   "src": "HSJSON enUS cards.json (2026-09-16) + hearthstone.wiki.gg; delta reviewed against HSJSON 256589 and https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml; TD-E-109 (2026-11-07): setupDeckCopyCreators JAIL_430 (HSJSON 256589 card text) and unreliableCreators CS2_053 / BOT_914 / BOT_914h / TOY_700 / VAC_444 / VAC_958 (HDT@2698623dc0e91491671a614ae176f9db68831aa7 CreatorChanged handling and Firestone 19.3.2 original-card reinsertion exceptions; rationale in card-support-questions.md Q13), both formerly hardcoded in hm-core tracker; Firestone 19.3.2 reviewed creator lists, standard 16 and wild 37 rows; one-hop display parents and independent hover exclusions",
-  "verified": "2026-12-02",
+  "verified": "2026-12-26",
   "sideboards": {
     "JAIL_397": {
       "kind": "merge",
@@ -24,7 +24,11 @@
     "JAIL_831": {
       "kind": "separate",
       "dbfId": 125998,
-      "arenaCards": ["DINO_401", "EDR_259", "EDR_471"],
+      "arenaCards": [
+        "DINO_401",
+        "EDR_259",
+        "EDR_471"
+      ],
       "note": "King of the Underbelly：三张私藏野兽由战吼发现其一。竞技场固定名单见 36.0 暴雪备牌演示和 Firestone 19.5.8"
     }
   },
@@ -83,6 +87,7 @@
     "SW_041": "Firestone 19.3.2 effective creator/tutor entry: drawn card is not a live creation",
     "SW_052t5": "Firestone 19.3.2 effective creator/tutor entry: drawn card is not a live creation",
     "SW_433t": "Firestone 19.3.2 effective creator/tutor entry: drawn card is not a live creation",
+    "TLC_102": "Firestone 19.5.14 publicTutor entry: drawn card creator is not evidence of generation",
     "TRL_060": "Firestone 19.3.2 effective creator/tutor entry: drawn card is not a live creation",
     "TRL_409": "Firestone 19.3.2 effective creator/tutor entry: drawn card is not a live creation",
     "TSC_608": "Firestone 19.3.2 effective creator/tutor entry: drawn card is not a live creation",
@@ -131,7 +136,8 @@
     "VAC_427e": "VAC_427",
     "WW_337e": "WW_337",
     "WW_379e": "WW_379",
-    "WW_383e": "WW_383"
+    "WW_383e": "WW_383",
+    "TLC_900e": "TLC_900"
   },
   "creatorPoolExclusions": {
     "WW_337e": "No reliable creator hover pool; does not change origin evidence",
@@ -139,6 +145,14 @@
     "UNG_060": "No reliable creator hover pool; does not change origin evidence",
     "GIL_691": "No reliable creator hover pool; does not change origin evidence",
     "WW_383e": "No reliable creator hover pool; does not change origin evidence",
-    "TLC_247": "No reliable creator hover pool; does not change origin evidence"
-  }
+    "TLC_247": "No reliable creator hover pool; does not change origin evidence",
+    "BE_784": "Old God ability tokens (BE_784t1..t4) are played abilities, not hand products"
+  },
+  "handBuffTargetTypes": {
+    "CFM_026": "MINION",
+    "CFM_026e": "MINION"
+  },
+  "silentDeckRemovals": [
+    "TIME_875t"
+  ]
 }

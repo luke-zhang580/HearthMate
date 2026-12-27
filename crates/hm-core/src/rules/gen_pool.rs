@@ -360,6 +360,11 @@ fn card_matches_gen_pool_fields(card: &GenPoolCard, filter: &GenPoolFilter) -> b
     if filter.spell_school.is_some() && card.spell_school != filter.spell_school {
         return false;
     }
+    if let Some(excluded) = filter.exclude_spell_school.as_deref() {
+        if card.spell_school.as_deref() == Some(excluded) {
+            return false;
+        }
+    }
     if let Some(rune) = filter.rune.as_deref() {
         let cost = card.rune_cost.unwrap_or_default();
         let present = match rune {
@@ -434,6 +439,11 @@ fn card_matches_gen_pool_fields(card: &GenPoolCard, filter: &GenPoolFilter) -> b
     }
     if filter.odd_attack == Some(true) && !card.attack.is_some_and(|a| a % 2 == 1) {
         return false;
+    }
+    if let Some(odd) = filter.odd_cost {
+        if (card.cost.rem_euclid(2) == 1) != odd {
+            return false;
+        }
     }
     true
 }

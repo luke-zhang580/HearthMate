@@ -27,7 +27,12 @@ impl Tracker {
     }
 
     pub(in crate::tracker) fn cheese_held_cost(&self, entity: i64) -> Option<i64> {
-        let observed = self.cs.script_data_num1.get(&entity).copied();
+        let observed = self
+            .cs
+            .script_data_num1
+            .get(&entity)
+            .copied()
+            .filter(|n| *n > 0);
         let upgraded = self
             .cs
             .cheese_upgrades

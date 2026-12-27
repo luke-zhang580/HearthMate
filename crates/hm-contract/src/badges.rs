@@ -57,4 +57,7 @@ pub struct CounterBadgeVM {
     /// 数值文案恰为 `0`：`.zero` 降级；只写 `true`
     #[serde(skip_serializing_if = "Option::is_none")]
     pub zero: Option<bool>,
+    /// 代表卡牌原画 ID（圆形缩略图 `tile/{id}.png`；支持职业/本回合动态替换）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_card_id: Option<String>,
 }

@@ -58,6 +58,7 @@ pub struct SubSpellEndEv<'a> {
     pub targets: &'a [i64],
     pub result_entity_id: Option<i64>,
     pub aya_coin_batch: Option<i64>,
+    pub deck_draw_or_burn: bool,
 }
 
 fn icebelt_public_type(kind: &str) -> Option<&'static str> {
@@ -179,7 +180,7 @@ impl Tracker {
             return None;
         }
         let index = slots.iter().rposition(|s| s.entity == hand.entity_id)?;
-        // Each missing type is skipped. Only show a type shared by every valid subsequence.
+        // 跳过缺失的类型槽位，仅展示所有合法子序列共有的卡牌类型。
         let mut candidates = (1u8..(1 << types.len())).filter_map(|mask| {
             if mask.count_ones() as usize != slots.len() {
                 return None;
@@ -305,6 +306,83 @@ impl Tracker {
         if self.bg.bg_mode {
             return;
         }
+        if !ev.deck_draw_or_burn
+            && self.cs.my_player_id > 0
+            && ev.controller == self.cs.my_player_id
+        {
+            if let Some(target_card) = self
+                .rules
+                .card_families()
+                .and_then(|f| f.kingslayer_whiff_target(ev.source_card_id))
+                .map(str::to_owned)
+            {
+                let base_target = crate::card_id::strip_set_prefix(&target_card);
+                // R17.8-03 [P0]：Kingslayers 空发公开证明对手牌库内已无目标卡：
+                // 1. 公开清除全部匹配 `base_target` 的 `deck_known.opp` 与 `opp_known_shuffled_targets`；
+                // 2. 严禁按私有 `entity_id` 在多张暗手牌中精确点位，仅当符合公开来源条件的隐藏手牌槽
+                //    总数恰好 == 1 时才标记该唯一手牌槽。
+                let deck_eids: Vec<i64> = self
+                    .cs
+                    .history
+                    .deck_known
+                    .opp
+                    .iter()
+                    .filter(|(_, entry)| {
+                        crate::card_id::strip_set_prefix(&entry.card_id) == base_target
+                    })
+                    .map(|(&eid, _)| eid)
+                    .collect();
+                for eid in deck_eids {
+                    self.drop_deck_known_side(eid, false);
+                }
+                let mut matched_targets: Vec<(String, i64)> = Vec::new();
+                self.cs
+                    .history
+                    .opp_known_shuffled_targets
+                    .retain(|_, (cid, shuffled_turn)| {
+                        if crate::card_id::strip_set_prefix(cid) == base_target {
+                            matched_targets.push((cid.clone(), *shuffled_turn));
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                if let Some((cid, _)) = matched_targets.first() {
+                    let from_setup = matched_targets
+                        .iter()
+                        .any(|(_, shuffled_turn)| *shuffled_turn == 0);
+                    let min_turn = matched_targets
+                        .iter()
+                        .map(|(_, shuffled_turn)| *shuffled_turn)
+                        .min()
+                        .unwrap_or(0);
+                    let eligible_slots: Vec<i64> = self
+                        .cs
+                        .opp_hand
+                        .iter()
+                        .filter(|(_, h)| {
+                            self.projected_opp_hand_card_id(h).is_none()
+                                && if from_setup {
+                                    matches!(
+                                        h.origin,
+                                        hm_contract::types::OppHandOrigin::Drawn
+                                            | hm_contract::types::OppHandOrigin::Start
+                                    )
+                                } else {
+                                    h.origin == hm_contract::types::OppHandOrigin::Drawn
+                                        && (h.turn <= 0 || h.turn >= min_turn)
+                                }
+                        })
+                        .map(|(&eid, _)| eid)
+                        .collect();
+                    if eligible_slots.len() == 1 {
+                        if let Some(hand) = self.cs.opp_hand.get_mut(&eligible_slots[0]) {
+                            hand.card_id = Some(cid.clone());
+                        }
+                    }
+                }
+            }
+        }
         if crate::card_id::grants_bwonsamdi_boon(ev.source_card_id) {
             if let Some(target) = ev.result_entity_id.filter(|target| {
                 ev.targets == [*target] && *target != ev.source_entity_id && ev.controller > 0
@@ -317,13 +395,12 @@ impl Tracker {
                 if existing.is_some_and(|id| id != crate::card_id::BWONSAMDI) {
                     return;
                 }
-                if let Some(origin) = self.cs.pending_deck_exit.get(&target).copied() {
-                    self.settle_deck_exit(target, origin.mine, crate::card_id::BWONSAMDI);
-                }
+                self.settle_pending_deck_exit(target, crate::card_id::BWONSAMDI, false);
                 if self.cs.my_player_id > 0 && ev.controller != self.cs.my_player_id {
                     if let Some(hand) = self.cs.opp_hand.get_mut(&target) {
                         hand.identified_by_bwonsamdi_boon = true;
                     }
+                    self.drop_deck_known(target);
                 } else if ev.controller == self.cs.my_player_id {
                     if let Some(face) = self
                         .cs
@@ -344,6 +421,69 @@ impl Tracker {
         }
         if ev.prefab == crate::log::power::CHEESE_UPGRADE {
             self.note_cheese_upgrade(ev.source_entity_id, ev.controller);
+            return;
+        }
+        if ev.prefab == crate::log::power::HOGDRIVER_CHARGE_FX {
+            let opp_pid = self.related_player_id(MatchSide::Opp);
+            if opp_pid > 0
+                && ev.controller == opp_pid
+                && self
+                    .rules
+                    .card_families()
+                    .is_some_and(|f| f.is_hogdriver_draw_source(ev.source_card_id))
+                && self.assembled_halves(ev.source_entity_id).is_none()
+            {
+                if let Some(draws) = self.cs.hogdriver_draws.shift_remove(&ev.source_entity_id) {
+                    for eid in draws {
+                        if let Some(hand) = self.cs.opp_hand.get_mut(&eid) {
+                            if hand.visible_card_id().is_none() && hand.icebelt_draw.is_none() {
+                                hand.icebelt_draw =
+                                    Some(super::session::IcebeltDraw::PublicType("MINION"));
+                            }
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        if ev.prefab == crate::log::power::TWILIGHT_MEDIUM_DECK_FX {
+            if ev.controller > 0 && self.cs.my_player_id > 0 {
+                let mine = ev.controller == self.cs.my_player_id;
+                let side = if mine { MatchSide::Me } else { MatchSide::Opp };
+                let top_card = if mine {
+                    &self.cs.history.deck_known.mine
+                } else {
+                    &self.cs.history.deck_known.opp
+                }
+                .iter()
+                .find(|(_, e)| {
+                    e.position
+                        == Some(hm_contract::types::DeckPosition::Named(
+                            hm_contract::types::DeckPositionNamed::Top,
+                        ))
+                })
+                .map(|(&eid, e)| (eid, e.card_id.clone()));
+                if let Some((top_eid, top_cid)) = top_card {
+                    let reduction = self.old_god_cost_reduction(side, &top_cid);
+                    let known_map = if mine {
+                        &mut self.cs.history.deck_known.mine
+                    } else {
+                        &mut self.cs.history.deck_known.opp
+                    };
+                    if let Some(entry) = known_map.get_mut(&top_eid) {
+                        entry.observed_cost = Some(0);
+                        entry.observed_old_god_reduction = reduction;
+                    }
+                    self.cs.entity_cost.insert(top_eid, 0);
+                } else {
+                    let pending = if mine {
+                        &mut self.cs.top_deck_zero_cost.mine
+                    } else {
+                        &mut self.cs.top_deck_zero_cost.opp
+                    };
+                    *pending = pending.saturating_add(1);
+                }
+            }
             return;
         }
         if ev.prefab == crate::log::power::ARCANOMICON_SPAWN {
@@ -378,9 +518,26 @@ impl Tracker {
                 return;
             }
             for entity in ev.targets {
-                if self.cs.opp_hand.contains_key(entity) {
-                    self.cs.coin_entities.entry(*entity).or_default();
+                let Some((origin, turn, is_hidden)) = self.cs.opp_hand.get(entity).map(|card| {
+                    (
+                        card.origin,
+                        card.turn,
+                        self.projected_opp_hand_card_id(card).is_none(),
+                    )
+                }) else {
+                    continue;
+                };
+                // R17.10-03：阿雅莲花币变形兜底分支（`aya_coin_batch == None`）同样对称失效
+                // `opp_known_shuffled_targets`，严禁私有 `entity_id` 删表。
+                if is_hidden {
+                    self.invalidate_opp_shuffled_targets_on_hidden_hand_slot(origin, turn);
+                } else {
+                    self.cs
+                        .history
+                        .opp_known_shuffled_targets
+                        .shift_remove(entity);
                 }
+                self.cs.coin_entities.entry(*entity).or_default();
             }
             return;
         }
@@ -431,26 +588,45 @@ impl Tracker {
             .filter(|choice| choice.batch == Some(batch))
             .map_or(AyaCoinVariant::Pending, |choice| choice.variant);
         for entity in targets {
+            let Some((already_confirmed, origin, turn, is_hidden)) =
+                self.cs.opp_hand.get(entity).map(|card| {
+                    (
+                        card.confirmed_aya_coin()
+                            .is_some_and(|coin| coin.batch == batch),
+                        card.origin,
+                        card.turn,
+                        self.projected_opp_hand_card_id(card).is_none(),
+                    )
+                })
+            else {
+                continue;
+            };
+            if already_confirmed {
+                continue;
+            }
+            // R17.9-01：阿雅手内原地变形同样对称失效 `opp_known_shuffled_targets`，严禁私有 `entity_id` 删表。
+            if is_hidden {
+                self.invalidate_opp_shuffled_targets_on_hidden_hand_slot(origin, turn);
+            } else {
+                self.cs
+                    .history
+                    .opp_known_shuffled_targets
+                    .shift_remove(entity);
+            }
             let Some(card) = self.cs.opp_hand.get_mut(entity) else {
                 continue;
             };
-            if card
-                .confirmed_aya_coin()
-                .is_some_and(|coin| coin.batch == batch)
-            {
-                continue;
-            }
-            // A new transformation supersedes any earlier identity of this slot.
+            // 原地变为阿雅莲花币时彻底清空旧身份、旧展示创建者与旧来源上下文，避免残留前任生成池（如 CATA_200）
+            let was_ascent = card.ascent.is_some();
+            card.reset_for_identity_change();
             card.card_id = None;
-            if card.ascent.take().is_some() {
+            if was_ascent {
                 self.cs.entity_cost.shift_remove(entity);
                 self.cs.history.old_god_cost_reads.shift_remove(entity);
-                if card.creator_card_id.as_deref() == Some(crate::card_id::YOGG_ASCENT) {
-                    card.creator_card_id = Some(crate::card_id::AYA.to_owned());
-                }
             }
-            card.coin_birth = None;
-            card.arcanomicon_leyline = None;
+            self.cs.displayed_hand_creators.shift_remove(entity);
+            self.cs.history.entity_drawers.shift_remove(entity);
+            card.creator_card_id = Some(crate::card_id::AYA.to_owned());
             card.aya_coin = Some(AyaCoinTransform {
                 batch,
                 source_entity,
@@ -550,7 +726,7 @@ impl Tracker {
         side: MatchSide,
         entity: Option<i64>,
     ) -> Option<DynamicRelatedVM> {
-        use crate::card_id::{AYA, AYA_COIN_OPTIONS};
+        use crate::card_id::{aya_coin_options, AYA};
         let controller = self.related_player_id(side);
         let chosen = entity.and_then(|entity| {
             let card = self.cs.minions_in_play.get(&entity)?;
@@ -566,13 +742,18 @@ impl Tracker {
                 AyaCoinVariant::Pending | AyaCoinVariant::Conflicting => None,
             }
         });
-        let ids = chosen
-            .as_ref()
-            .map_or(AYA_COIN_OPTIONS.as_slice(), std::slice::from_ref);
-        let cards: Vec<_> = ids
-            .iter()
-            .filter_map(|id| self.cards.get_by_alias(id).map(CardData::to_lite))
-            .collect();
+        let cards: Vec<_> = match chosen {
+            Some(id) => self
+                .cards
+                .get_by_alias(id)
+                .map(CardData::to_lite)
+                .into_iter()
+                .collect(),
+            None => aya_coin_options()
+                .iter()
+                .filter_map(|id| self.cards.get_by_alias(id).map(CardData::to_lite))
+                .collect(),
+        };
         (!cards.is_empty()).then_some(DynamicRelatedVM {
             kind: DynamicRelatedKind::Genpool,
             cards,
@@ -660,6 +841,42 @@ impl Tracker {
                 );
             }
             (Some(MUTANT), _, "HAND") => self.note_mutant_copy(actor, ev),
+            (Some(card), "PLAY", "SETASIDE" | "REMOVEDFROMGAME")
+                if self.rules.counter_table_contains(
+                    crate::tracker::rules_api::CounterTable::AnachronosIds,
+                    card,
+                ) =>
+            {
+                let eff_ctrl = ctx.block_controller;
+                let is_minion = ev.card_type == Some("MINION")
+                    || (ev.card_type.is_none()
+                        && self
+                            .cards
+                            .get_by_alias(ev.card_id)
+                            .is_some_and(|c| c.card_type.as_deref() == Some("MINION")));
+                if eff_ctrl > 0 && !ev.card_id.is_empty() && is_minion {
+                    self.cs
+                        .anachronos_banished
+                        .push(crate::tracker::session::AnachronosBanished {
+                            effect_controller: eff_ctrl,
+                            minion_owner: owner,
+                            card_id: ev.card_id.to_owned(),
+                        });
+                }
+            }
+            (Some(card), "HAND", "SETASIDE")
+                if owner > 0
+                    && self.rules.counter_table_contains(
+                        crate::tracker::rules_api::CounterTable::RuniGuardianIds,
+                        card,
+                    ) =>
+            {
+                self.cs
+                    .runi_stored_cards
+                    .entry(owner)
+                    .or_default()
+                    .push(ev.card_id.to_owned());
+            }
             _ => {}
         }
     }
@@ -696,10 +913,10 @@ impl Tracker {
         }
         let card_id = if ev.block_ctx.draw_source_card_id.as_deref() == Some(HUNGERING_ANCIENT_FEED)
         {
-            // A physical Feed Me enchantment points to the single minion returned here.
+            // 物理「喂我」附魔直接指向此处退回手牌的唯一随从。
             link.and_then(|(_, target)| self.deck_exit_identity(target))
         } else {
-            // The host identifies a single face when every linked minion is the same card.
+            // 当所有关联随从都是同名牌时，宿主仍可唯一确定该卡面身份。
             self.enchant_linked_cards(actor, HUNGERING_ANCIENT_FEED)
                 .and_then(|cards| single_identity(&cards))
         };
@@ -754,26 +971,29 @@ impl Tracker {
             .push(ev.entity_id);
     }
 
-    /// 变异体打出（PLAY 块尾）：目标手牌身份已知才给块内的复制定身份；`Target=0` / 目标身份未知 → 不猜。
+    /// 变异体打出（PLAY 块尾）：目标身份已知时直接定身份，未知时建立双向复制链接，任一侧揭示即互传。
     fn resolve_mutant_copies(&mut self, mutant: i64, target: Option<i64>) {
         let Some(copies) = self.cs.mutant_copies.shift_remove(&mutant) else {
             return;
         };
-        let Some(identity) = target.and_then(|target| {
-            self.cs
-                .opp_hand
-                .get(&target)
-                .and_then(|rec| rec.card_id.clone())
-                .filter(|id| !id.is_empty())
-        }) else {
+        let Some(target) = target.filter(|&id| id > 0) else {
             return;
         };
+        let known = self
+            .cs
+            .opp_hand
+            .get(&target)
+            .and_then(|rec| rec.card_id.clone())
+            .filter(|id| !id.is_empty());
         for copy in copies {
-            if let Some(rec) = self.cs.opp_hand.get_mut(&copy) {
-                if rec.card_id.is_none() {
-                    rec.card_id = Some(identity.clone());
+            if let Some(identity) = &known {
+                if let Some(rec) = self.cs.opp_hand.get_mut(&copy) {
+                    if rec.card_id.is_none() {
+                        rec.card_id = Some(identity.clone());
+                    }
                 }
             }
+            self.link_opp_hand_copies(copy, target);
         }
     }
 

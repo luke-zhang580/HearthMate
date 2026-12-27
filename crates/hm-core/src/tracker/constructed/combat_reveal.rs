@@ -39,14 +39,18 @@ impl Tracker {
         if self
             .local_player_id()
             .is_some_and(|id| Some(id) == player_id)
-            && source_card_id
-                .is_some_and(|id| self.rules.card_families().is_some_and(|f| f.is_discover_map(id)))
+            && source_card_id.is_some_and(|id| {
+                self.rules
+                    .card_families()
+                    .is_some_and(|f| f.is_discover_map(id))
+            })
         {
             self.cs
                 .map_offers
                 .insert(session.choice_id, session.clone());
         }
         self.note_assemble_offers(&session);
+        self.note_rightmost_hand_discover(&session);
         self.note_sideboard_offers(player_id, source_card_id, &session.cards);
         // 我方无面谜团给出的两张
         self.note_faceless_offer(
@@ -99,7 +103,11 @@ impl Tracker {
     }
 
     /// 结束发现会话。
-    pub(super) fn on_discover_end(&mut self, choice_id: Option<i64>) {
+    pub(super) fn on_discover_end(
+        &mut self,
+        choice_id: Option<i64>,
+        hidden_discover: Option<(i64, &str)>,
+    ) {
         // 饰品 / 黑暗赠礼的选择窗口关闭
         if self.bg.bg_mode {
             self.with_bg_ctx(|ops, ctx| ops.on_bg_discover_end(ctx, choice_id));
@@ -113,19 +121,35 @@ impl Tracker {
         if let Some(d) = &d {
             self.remember_first_corrupted_offer(d);
             self.note_assemble_offers(d);
-            if !self.bg.bg_mode
-                && (d.player_id.is_none() || d.player_id == Some(self.cs.my_player_id))
-            {
+            if !self.bg.bg_mode {
                 let has_discover = d
                     .source_card_id
                     .as_deref()
                     .and_then(|id| self.cards.get_by_alias(id))
                     .is_some_and(|c| card_has_mechanic(Some(c), "DISCOVER"));
                 if has_discover {
-                    self.cs.history.my_discovers += 1;
+                    if d.player_id.is_none() || d.player_id == Some(self.cs.my_player_id) {
+                        self.cs.history.my_discovers += 1;
+                    } else if d.player_id.is_some_and(|p| p > 0) {
+                        self.cs.history.opp_discovers += 1;
+                    }
                 }
             }
             self.cs.recent_discovers.shift_remove(&d.choice_id);
+        } else if let Some((pid, src)) = hidden_discover {
+            if !self.bg.bg_mode && pid > 0 {
+                let has_discover = self
+                    .cards
+                    .get_by_alias(src)
+                    .is_some_and(|c| card_has_mechanic(Some(c), "DISCOVER"));
+                if has_discover {
+                    if pid == self.cs.my_player_id {
+                        self.cs.history.my_discovers += 1;
+                    } else {
+                        self.cs.history.opp_discovers += 1;
+                    }
+                }
+            }
         }
         let is_current = d.as_ref().map(|d| d.choice_id) == current_choice && d.is_some();
         self.finish_live_assembly(choice_id);
@@ -197,6 +221,11 @@ impl Tracker {
             } else {
                 self.cs.history.hero_attacks.opp += 1;
             }
+            *self
+                .cs
+                .hero_attacks_this_turn
+                .entry(attacker_controller)
+                .or_insert(0) += 1;
         }
         // 本局友方角色攻击次数（`card-support-questions.md` Q17，穆拉丁的奋战；每个攻击块一次，战棋战斗不计）
         if !self.bg.bg_mode && attacker_controller > 0 {
@@ -231,6 +260,7 @@ impl Tracker {
                         trigger,
                         extra: Some(&extra),
                         require_in_play_entity_id: None,
+                        played_minion_entity_id: None,
                         play: None,
                         require_minion_target: false,
                         action,
@@ -258,10 +288,73 @@ impl Tracker {
         if let Some(action) = ev.secret_action {
             self.settle_secret_elims_before(action.seq);
         }
+        // 火炬 `CATA_585`：记录伤害溢出量供同块回手实体继承。
+        if !self.bg.bg_mode && ev.amount > 0 {
+            if let Some(attacker) = ev.attacker_entity_id {
+                let attacker_card = self
+                    .cs
+                    .my_hand
+                    .get(&attacker)
+                    .map(String::as_str)
+                    .or_else(|| {
+                        self.cs
+                            .opp_hand
+                            .get(&attacker)
+                            .and_then(|h| self.projected_opp_hand_card_id(h))
+                    })
+                    .or_else(|| {
+                        self.cs
+                            .grave_entity_cards
+                            .get(&attacker)
+                            .map(String::as_str)
+                    })
+                    .or_else(|| self.cs.effects.get(&attacker).map(|e| e.card_id.as_str()));
+                if attacker_card.map(strip_set_prefix) == Some("CATA_585") {
+                    let base = self
+                        .cs
+                        .script_data_num1
+                        .get(&attacker)
+                        .copied()
+                        .filter(|&n| n > 0)
+                        .or_else(|| self.cs.stored_hand_damage.get(&attacker).copied())
+                        .unwrap_or(8);
+                    let sp = ev
+                        .attacker_controller
+                        .map(|c| {
+                            let s = self.cs.spell_power.get(&c).copied().unwrap_or(0)
+                                + self.cs.temporary_spell_power.get(&c).copied().unwrap_or(0);
+                            s.max(0)
+                        })
+                        .unwrap_or(0);
+                    let excess = (base + sp - ev.amount).max(0);
+                    if excess > 0 {
+                        if self.cs.torch_pending_excess.len() >= 8 {
+                            self.cs.torch_pending_excess.shift_remove_index(0);
+                        }
+                        self.cs.torch_pending_excess.insert(attacker, excess);
+                    }
+                }
+            }
+        }
         // 本回合英雄受击次数
         self.note_hero_hit_this_turn(ev);
-        // 己方回合内英雄受到的伤害（累计饱和：畸形日志的极值不得溢出）
+        // 己方回合内英雄受到的伤害，以及本回合双方英雄各自受到的伤害（累计饱和：畸形日志的极值不得溢出）
         if !self.bg.bg_mode && ev.is_hero && ev.controller > 0 {
+            if ev.amount > 0 {
+                if ev.controller == self.cs.my_player_id {
+                    self.cs.hero_damage_taken_this_turn.mine = self
+                        .cs
+                        .hero_damage_taken_this_turn
+                        .mine
+                        .saturating_add(ev.amount);
+                } else {
+                    self.cs.hero_damage_taken_this_turn.opp = self
+                        .cs
+                        .hero_damage_taken_this_turn
+                        .opp
+                        .saturating_add(ev.amount);
+                }
+            }
             if ev.controller == self.cs.my_player_id {
                 if self.cs.game.my_turn {
                     self.cs.history.damage_on_turn.mine = self
@@ -270,10 +363,18 @@ impl Tracker {
                         .damage_on_turn
                         .mine
                         .saturating_add(ev.amount);
+                    if ev.amount > 0 {
+                        self.cs.history.damage_on_turn_hits.mine =
+                            self.cs.history.damage_on_turn_hits.mine.saturating_add(1);
+                    }
                 }
             } else if !self.cs.game.my_turn {
                 self.cs.history.damage_on_turn.opp =
                     self.cs.history.damage_on_turn.opp.saturating_add(ev.amount);
+                if ev.amount > 0 {
+                    self.cs.history.damage_on_turn_hits.opp =
+                        self.cs.history.damage_on_turn_hits.opp.saturating_add(1);
+                }
             }
         }
         // 清算（CS3_016）：归因 + 回合闸门 + 攻击者存活门。打在英雄身上被护甲吸收的部分也算（`card-support-questions.md`
@@ -438,6 +539,20 @@ impl Tracker {
                     self.cs.linked_entity.shift_remove(&ev.entity_id);
                 }
             }
+            "CARDTEXT_ENTITY_0" | "CARDTEXT_ENTITY_1" => {
+                let slot = usize::from(ev.tag == "CARDTEXT_ENTITY_1");
+                if ev.value > 0 {
+                    self.cs
+                        .entity_cardtext_entities
+                        .entry(ev.entity_id)
+                        .or_default()[slot] = Some(ev.value);
+                } else if let Some(pair) = self.cs.entity_cardtext_entities.get_mut(&ev.entity_id) {
+                    pair[slot] = None;
+                    if pair.iter().all(Option::is_none) {
+                        self.cs.entity_cardtext_entities.shift_remove(&ev.entity_id);
+                    }
+                }
+            }
             "SHATTERED" => {
                 if ev.value == 1 {
                     self.cs.shattered.insert(ev.entity_id);
@@ -473,6 +588,7 @@ impl Tracker {
         }
         self.cs.linked_dbf.shift_remove(&ev.entity_id);
         self.cs.linked_entity.shift_remove(&ev.entity_id);
+        self.cs.entity_cardtext_entities.shift_remove(&ev.entity_id);
         self.cs
             .history
             .archaedas_hammer_spells
@@ -595,6 +711,34 @@ impl Tracker {
         };
         self.cs.history.deck_ends.mine.awaiting_count = false;
         self.cs.history.deck_ends.opp.awaiting_count = false;
+        // 对齐 Firestone `forgetAdditionalKnownCardsWhenDeckEmpty`：仅在实时离库使牌库归零时清理残留已知牌库行（重连快照期间不误清）。
+        let deck_exit = std::mem::take(&mut self.cs.deck_exit_pending);
+        if deck_exit.opp && self.cs.counts.deck_known.opp && self.cs.counts.deck.opp == 0 {
+            self.cs.history.deck_known.opp.clear();
+            self.cs.history.deck_ends.opp = crate::tracker::session::DeckEnds::default();
+            self.cs.history.deck_dredged.opp.clear();
+            self.cs.history.opp_anonymous_dredged_top = None;
+            if opp_id > 0 {
+                self.cs
+                    .history
+                    .deck_positions
+                    .retain(|_, (ctrl, _)| *ctrl != opp_id);
+                // R17.3-07：对手牌库归零时同步清理残留对手碧阿崔克丝副本。
+                self.clear_beatrix_deck_copies(opp_id);
+            }
+        }
+        if deck_exit.mine && self.cs.counts.deck_known.mine && self.cs.counts.deck.mine == 0 {
+            self.cs.history.deck_known.mine.clear();
+            self.cs.history.deck_ends.mine = crate::tracker::session::DeckEnds::default();
+            self.cs.history.deck_dredged.mine.clear();
+            if my > 0 {
+                self.cs
+                    .history
+                    .deck_positions
+                    .retain(|_, (ctrl, _)| *ctrl != my);
+                self.clear_beatrix_deck_copies(my);
+            }
+        }
     }
 
     /* ═══════════ reveal / joust ═══════════ */
@@ -602,6 +746,67 @@ impl Tracker {
     /// 处理身份揭示；raw 原样交给战棋实现。
     pub(super) fn on_reveal(&mut self, raw: &PowerEvent, ev: RevealEv<'_>) {
         self.note_hand_discovery_reveal(&ev);
+        if !self.bg.bg_mode
+            && ev.identity_changed == Some(true)
+            && !ev.card_id.is_empty()
+            && self.cs.my_player_id > 0
+            && ev.controller > 0
+        {
+            if ev.controller == self.cs.my_player_id {
+                let prev_id = match ev.zone {
+                    "HAND" => self.cs.my_hand.get(&ev.entity_id).cloned(),
+                    "PLAY" => self
+                        .cs
+                        .minions_in_play
+                        .get(&ev.entity_id)
+                        .map(|m| m.card_id.clone()),
+                    "DECK" => self
+                        .cs
+                        .history
+                        .deck_known
+                        .mine
+                        .get(&ev.entity_id)
+                        .map(|e| e.card_id.clone()),
+                    _ => None,
+                };
+                if let Some(orig) = prev_id.filter(|o| !o.is_empty() && o != ev.card_id) {
+                    *self
+                        .cs
+                        .my_transformed
+                        .entry((orig, ev.card_id.to_owned()))
+                        .or_insert(0) += 1;
+                }
+            } else {
+                let prev_id = match ev.zone {
+                    "HAND" => self
+                        .cs
+                        .opp_hand
+                        .get(&ev.entity_id)
+                        .and_then(|r| r.visible_card_id())
+                        .map(str::to_owned),
+                    "PLAY" => self
+                        .cs
+                        .minions_in_play
+                        .get(&ev.entity_id)
+                        .map(|m| m.card_id.clone()),
+                    "DECK" => self
+                        .cs
+                        .history
+                        .deck_known
+                        .opp
+                        .get(&ev.entity_id)
+                        .map(|e| e.card_id.clone()),
+                    _ => None,
+                };
+                if let Some(orig) = prev_id.filter(|o| !o.is_empty() && o != ev.card_id) {
+                    *self
+                        .cs
+                        .opp_transformed
+                        .entry((orig, ev.card_id.to_owned()))
+                        .or_insert(0) += 1;
+                }
+            }
+        }
         if ev.identity_changed != Some(true) && !ev.card_id.is_empty() {
             self.move_repackaged_box(ev.entity_id, ev.controller, ev.card_id);
         }
@@ -635,6 +840,7 @@ impl Tracker {
         }
         if identity_changed == Some(true) {
             self.cs.forget_following_ghosts(Some(entity_id));
+            self.unlink_opp_hand_copy_links(entity_id);
         }
         if zone == "PLAY"
             && controller > 0
@@ -682,6 +888,7 @@ impl Tracker {
         {
             self.reveal_ordered_draw(entity_id, card_id);
             self.note_tea_set_face(entity_id, card_id, creator_card_id);
+            self.propagate_card_copy_links(entity_id, card_id);
             self.note_pillar_hand_face(entity_id, card_id, creator_card_id);
             self.note_hand_transform_reveal(entity_id, card_id, creator_card_id);
             self.note_aya_coin_reveal(entity_id, card_id);
@@ -695,15 +902,28 @@ impl Tracker {
                 }
                 self.note_fixed_hand_result(entity_id, card_id, creator_card_id);
                 self.note_murozond_reveal(entity_id, card_id, creator_card_id);
+                self.note_shaladrassil_reveal(entity_id, controller, card_id, creator_card_id);
             }
             if creator_card_id == Some(crate::card_id::BREAKOUT_ARCHITECT) {
                 self.note_breakout_spell_reveal(entity_id, card_id, None);
+            }
+            if zone != "SETASIDE" {
+                self.note_godfrey_card_resolved(entity_id, controller, card_id, creator_card_id);
             }
         }
         if identity_changed == Some(true) {
             let owner_mine = (controller > 0).then_some(controller == self.cs.my_player_id);
             self.cs.forget_board_grants(entity_id);
             self.forget_changed_identity(entity_id, owner_mine, zone == "DECK");
+            if !card_id.is_empty() {
+                // R17.11-04 / R17.13-02：公开 `CHANGE_ENTITY` 换脸时仍清理旧礼盒身份及当侧牌库 `origins`。
+                self.forget_repackaged_identity(entity_id);
+                if zone == "DECK" && controller > 0 && self.cs.my_player_id > 0 {
+                    self.deck_ends_mut(controller)
+                        .origins
+                        .swap_remove(&entity_id);
+                }
+            }
             if card_id != crate::card_id::GODFREY_ATLAS {
                 self.cs.godfrey_queues.shift_remove(&entity_id);
             }
@@ -845,6 +1065,7 @@ impl Tracker {
                             .or_default()
                             .transformed_count += 1;
                     }
+                    let entered_turn = existing.and_then(|m| m.entered_turn);
                     let seq = existing_seq.unwrap_or_else(|| {
                         self.cs.play_seq += 1;
                         self.cs.play_seq
@@ -856,6 +1077,7 @@ impl Tracker {
                             card_id: card_id.to_string(),
                             seq,
                             hand_play_turn,
+                            entered_turn,
                         },
                     );
                     self.cs.unknown_type_in_play.shift_remove(&entity_id);
@@ -927,18 +1149,39 @@ impl Tracker {
             creator_card_id,
             ..
         } = *ev;
-        // 我方牌库内的牌被揭示（探底/裂魂者的敌方复制 / 从牌库发现等）
+        // 我方牌库内的牌被揭示（探底/裂魂者的敌方复制 / 从牌库发现等）；
+        // R17.15-03：同侧回归（`pending_deck_exit[eid].mine`）不提前把 `"?"` 转成实牌，留给 `reconcile_revealed_deck_owner` 撤销双偷占位。
         if controller == self.cs.my_player_id && zone == "DECK" && !card_id.is_empty() {
             // 揭示时带的创建者同样是逐张来源
             self.note_my_deck_creator(entity_id, controller, creator_card_id, creator_dbf_id);
-            self.note_my_deck_reveal(
-                entity_id,
-                card_id,
-                self.is_azalina_copy(creator_card_id, creator_dbf_id),
-            );
+            if !self
+                .cs
+                .pending_deck_exit
+                .get(&entity_id)
+                .is_some_and(|p| p.has_mine_accounting())
+            {
+                self.note_my_deck_reveal(
+                    entity_id,
+                    card_id,
+                    self.is_azalina_copy(creator_card_id, creator_dbf_id),
+                );
+            }
+        }
+        // 任一侧非牌库实体被明示（含对手暗牌显形及被偷入我方手牌后的 SHOW_ENTITY），
+        // 不再保留隐藏离库占位（含碧阿崔克丝副本与 Kingslayers 洗入目标，R17.3-07 / R17.9-02 / R17.10-01）
+        if zone != "DECK" && !card_id.is_empty() {
+            self.drop_deck_known(entity_id);
+            self.cs
+                .history
+                .opp_known_shuffled_targets
+                .shift_remove(&entity_id);
+            if !self.cs.history.beatrix_batches.is_empty() {
+                self.move_beatrix_copy(entity_id, controller, zone, card_id, false);
+            }
         }
         // 对手手牌被明示
         if controller != self.cs.my_player_id && zone == "HAND" && !card_id.is_empty() {
+            self.move_repackaged_box(entity_id, controller, card_id);
             let cc = creator_card_id
                 .map(str::to_owned)
                 .or_else(|| creator_dbf_id.and_then(|d| self.card_id_of_dbf(d)));
@@ -951,7 +1194,31 @@ impl Tracker {
                 }
             }
         }
-        // 我方手牌变形（CHANGE_ENTITY）
+        // 牌库内揭示：身份就此已知，同步清理对侧幽灵 `deck_known`、Beatrix 跨侧占位、Kingslayers 目标、
+        // `created["?"]` 与跨侧 `pending_deck_exit`（R17.12-05 / R17.14-05 / R17.15-05 / R17.16-03 / R17.17-03）。
+        if zone == "DECK" && !card_id.is_empty() {
+            let az = self.is_azalina_copy(creator_card_id, creator_dbf_id);
+            self.reconcile_revealed_deck_owner(entity_id, controller, card_id, az);
+            self.note_deck_known(
+                entity_id,
+                controller,
+                card_id,
+                DeckKnownSource::Reveal,
+                None,
+            );
+        }
+        // 隐藏离库的挂账实体现在揭示了身份：先按双侧位结算（恢复双偷原态，避免 `my_hand` 误把原牌标作「获得」），
+        // 再执行我方手牌更新与「获得」补记（R17.6-04 / R17.15-05 / R17.17-03）。
+        let px = self.cs.pending_deck_exit.get(&entity_id).copied();
+        let had_pending = px.is_some();
+        let mut settled_az = false;
+        if let (Some(px), false) = (px, card_id.is_empty()) {
+            let az =
+                px.has_mine_accounting() && self.is_azalina_copy(creator_card_id, creator_dbf_id);
+            settled_az = az;
+            self.settle_pending_deck_exit(entity_id, card_id, az);
+        }
+        // 我方手牌变形（CHANGE_ENTITY）与隐藏入手延迟揭示
         if controller == self.cs.my_player_id && zone == "HAND" && !card_id.is_empty() {
             let had_gained = self.cs.my_hand_gained.contains_key(&entity_id);
             if let Some(gained) = self.cs.my_hand_gained.get_mut(&entity_id) {
@@ -964,11 +1231,13 @@ impl Tracker {
                 self.touch_held_oracle(entity_id, card_id, false);
                 // 隐藏入手牌延迟揭示时，已观察的生成 / 他方来源不因重连挂账而丢失。
                 let acquired = self.acquired_hand_entity(entity_id, card_id);
+                let transformed_in_hand = ev.identity_changed == Some(true) && prev != card_id;
                 if !had_gained
-                    && prev.is_empty()
-                    && (acquired
-                        || (!self.cs.pending_deck_exit.contains_key(&entity_id)
-                            && !self.cs.my_deck_origin.contains_key(&entity_id)))
+                    && (transformed_in_hand
+                        || (prev.is_empty()
+                            && (acquired
+                                || (!had_pending
+                                    && !self.cs.my_deck_origin.contains_key(&entity_id)))))
                 {
                     self.cs.my_hand_gained.insert(
                         entity_id,
@@ -979,30 +1248,11 @@ impl Tracker {
                     );
                 }
             }
-        }
-        // 牌库内揭示：身份就此已知
-        if zone == "DECK" && !card_id.is_empty() {
-            self.note_deck_known(
-                entity_id,
-                controller,
-                card_id,
-                DeckKnownSource::Reveal,
-                None,
-            );
-        }
-        // 隐藏离库的挂账实体现在揭示了身份：补记扣减
-        let px = self.cs.pending_deck_exit.get(&entity_id).copied();
-        if let (Some(px), false) = (px, card_id.is_empty()) {
-            let az = px.mine && self.is_azalina_copy(None, creator_dbf_id);
-            if az {
-                self.cs.my_deck_generated.insert(entity_id);
-            }
-            self.settle_deck_exit(entity_id, px.mine, card_id);
-            // 补记「获得」标记
-            if px.mine && zone == "HAND" && controller == self.cs.my_player_id {
-                let foreign = az || self.drawn_face_outside_list(entity_id, card_id);
+            if px.is_some_and(|p| p.has_mine_accounting()) {
+                let foreign = settled_az || self.drawn_face_outside_list(entity_id, card_id);
                 if foreign
                     || self.cs.my_deck_generated.contains(&entity_id)
+                    || self.cs.my_deck_transformed.contains(&entity_id)
                     || self.is_sideboard_joined_copy(entity_id, card_id)
                 {
                     self.cs.my_hand_gained.insert(
@@ -1029,6 +1279,7 @@ impl Tracker {
         if !zone.is_empty() && zone != "DECK" {
             return;
         }
+        self.reconcile_revealed_deck_owner(entity_id, controller, card_id, false);
         self.note_deck_known(entity_id, controller, card_id, DeckKnownSource::Joust, None);
     }
 }

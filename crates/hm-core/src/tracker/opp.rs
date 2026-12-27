@@ -26,6 +26,15 @@ fn possible_cards(pool: hm_contract::types::DynamicRelatedVM) -> Option<Vec<Poss
             card_id: c.card_id,
             name: c.name,
             cost: c.cost,
+            card_type: c.card_type,
+            rarity: c.rarity,
+            attack: c.attack,
+            health: c.health,
+            mechanics: c.mechanics,
+            generation_cost: c.generation_cost,
+            generation_discount: c.generation_discount,
+            generation_stat_bonus: c.generation_stat_bonus,
+            finale_bonus: c.finale_bonus,
         })
         .collect();
     (!cards.is_empty()).then_some(cards)
@@ -192,9 +201,23 @@ impl Tracker {
             .filter_map(|rec| rec.card_id.clone())
             .collect();
         let mut debits: Vec<(String, i64)> = Vec::new();
+        let generated_union;
+        let opp_generated = if self.cs.history.opp_hidden_transformed.is_empty() {
+            &self.cs.history.opp_deck_generated
+        } else {
+            generated_union = self
+                .cs
+                .history
+                .opp_deck_generated
+                .iter()
+                .chain(self.cs.history.opp_hidden_transformed.iter())
+                .copied()
+                .collect();
+            &generated_union
+        };
         replay_deck_history(
             &self.cs.history.opp_deck_debited,
-            &self.cs.history.opp_deck_generated,
+            opp_generated,
             &self.cs.history.opp_deck_origin,
             &self.cs.played.opp,
             &self.cs.history.grave.opp,
@@ -220,26 +243,96 @@ impl Tracker {
         if self.bg.bg_mode {
             return OppVM::default();
         }
-        let mut played: Vec<OppCardVM> = self
-            .cs
-            .played
-            .opp
-            .iter()
-            .map(|(card_id, count)| {
-                let card = self.cards.get_by_alias(card_id);
-                OppCardVM {
-                    card_id: card_id.clone(),
-                    name: card.map_or_else(|| card_id.clone(), |c| c.name.clone()),
-                    cost: card.map_or(0, |c| c.cost),
-                    count: *count,
-                    rarity: card.and_then(|c| c.rarity.clone()),
-                    premium: self.cs.history.opp_premium.get(card_id).copied(),
-                }
+        let mut played: Vec<OppCardVM> = Vec::new();
+        let make_opp_card = |card_id: &str,
+                             count: i64,
+                             tag: Option<hm_contract::deck_panel::MyOtherTag>,
+                             into: Option<&str>|
+         -> Option<OppCardVM> {
+            if count <= 0 || card_id.is_empty() || card_id == "?" {
+                return None;
+            }
+            let card = self.cards.get_by_alias(card_id);
+            let into_card = into.and_then(|id| self.cards.get_by_alias(id));
+            Some(OppCardVM {
+                card_id: card_id.to_owned(),
+                name: card.map_or_else(|| card_id.to_owned(), |c| c.name.clone()),
+                cost: card.map_or(0, |c| c.cost),
+                count,
+                rarity: card.and_then(|c| c.rarity.clone()),
+                premium: self.cs.history.opp_premium.get(card_id).copied(),
+                tag,
+                into_name: into
+                    .map(|id| into_card.map_or_else(|| id.to_owned(), |c| c.name.clone())),
+                into_card_id: into.map(str::to_owned),
             })
-            .collect();
+        };
+        for (card_id, &total) in &self.cs.played.opp {
+            let countered = self
+                .cs
+                .history
+                .countered_played
+                .opp
+                .get(card_id)
+                .copied()
+                .unwrap_or(0);
+            let normal = total.saturating_sub(countered);
+            if let Some(row) = make_opp_card(card_id, normal, None, None) {
+                played.push(row);
+            }
+            if let Some(row) = make_opp_card(
+                card_id,
+                countered,
+                Some(hm_contract::deck_panel::MyOtherTag::Countered),
+                None,
+            ) {
+                played.push(row);
+            }
+        }
+        for entry in self.cs.history.grave.opp.values() {
+            let tag = match entry.kind {
+                hm_contract::types::GraveKind::Milled => {
+                    Some(hm_contract::deck_panel::MyOtherTag::Burned)
+                }
+                hm_contract::types::GraveKind::Discarded => {
+                    Some(hm_contract::deck_panel::MyOtherTag::Discarded)
+                }
+                hm_contract::types::GraveKind::Died => None,
+            };
+            if let Some(tag) = tag {
+                if let Some(row) = make_opp_card(&entry.card_id, entry.count, Some(tag), None) {
+                    played.push(row);
+                }
+            }
+        }
+        for ((orig, into), &cnt) in &self.cs.opp_transformed {
+            if let Some(row) = make_opp_card(
+                orig,
+                cnt,
+                Some(hm_contract::deck_panel::MyOtherTag::Transformed),
+                Some(into),
+            ) {
+                played.push(row);
+            }
+        }
+        for (cid, &cnt) in &self.cs.opp_stolen {
+            if let Some(row) = make_opp_card(
+                cid,
+                cnt,
+                Some(hm_contract::deck_panel::MyOtherTag::Stolen),
+                None,
+            ) {
+                played.push(row);
+            }
+        }
+        let tag_ord = |t: Option<hm_contract::deck_panel::MyOtherTag>| match t {
+            None => 0_u8,
+            Some(v) => (v as u8).saturating_add(1),
+        };
         played.sort_by(|a, b| {
-            a.cost
-                .cmp(&b.cost)
+            tag_ord(a.tag)
+                .cmp(&tag_ord(b.tag))
+                .then_with(|| a.cost.cmp(&b.cost))
                 .then_with(|| compare_card_name(&a.name, &b.name))
         });
 
@@ -433,9 +526,16 @@ impl Tracker {
             history: None,
             // 本机「传说 → 组卡」表在 hm-app，由 `attach_arena_package_hints` 叠加
             arena_package_hints: None,
+            // 竞技场 / 地下竞技场云端传说卡牌包反推
+            arena_legendary_buckets: self.opp_arena_legendary_buckets(),
             // 导入卡组行的概率列开关要读设置，由帧装配叠（`crate::deck_panel`）
             odds_column: None,
         }
+    }
+
+    /// 实体是否属于「原本就生成/洗入对手牌库的牌」（`opp_deck_generated` 与 `opp_hidden_transformed` 彻底隔离，R17.5-04）。
+    pub(super) fn is_opp_originally_generated(&self, entity_id: i64) -> bool {
+        self.cs.history.opp_deck_generated.contains(&entity_id)
     }
 
     /// 从现有来源账本推导，重连沿用同一份证据，不另存第二套推测状态。
@@ -447,7 +547,7 @@ impl Tracker {
             .history
             .opp_deck_origin
             .iter()
-            .filter(|(eid, _)| !self.cs.history.opp_deck_generated.contains(*eid))
+            .filter(|(eid, _)| !self.is_opp_originally_generated(**eid))
             .map(|(_, id)| id.as_str())
             .collect();
         original.extend(
@@ -456,7 +556,9 @@ impl Tracker {
                 .deck_known
                 .opp
                 .iter()
-                .filter(|(eid, _)| !self.cs.history.opp_deck_generated.contains(*eid))
+                .filter(|(eid, entry)| {
+                    !entry.post_transform && !self.is_opp_originally_generated(**eid)
+                })
                 .map(|(_, c)| c.card_id.as_str()),
         );
         original.extend(
@@ -466,7 +568,12 @@ impl Tracker {
                 .filter(|c| {
                     c.origin != hm_contract::types::OppHandOrigin::Created
                         && c.creator_card_id.is_none()
-                        && !self.cs.history.opp_deck_generated.contains(&c.entity_id)
+                        && !self.is_opp_originally_generated(c.entity_id)
+                        && !self
+                            .cs
+                            .history
+                            .opp_hidden_transformed
+                            .contains(&c.entity_id)
                 })
                 .filter_map(|c| c.card_id.as_deref()),
         );
@@ -539,6 +646,65 @@ impl Tracker {
             .collect()
     }
 
+    fn is_godfrey_returned_hand(
+        &self,
+        rec: &super::session::OppHandRec,
+        drawer_card_id: Option<&String>,
+    ) -> bool {
+        rec.creator_card_id.as_deref() == Some(crate::card_id::GODFREY_ATLAS)
+            || drawer_card_id.map(String::as_str) == Some(crate::card_id::GODFREY_ATLAS)
+            || self
+                .cs
+                .entity_creator_id
+                .get(&rec.entity_id)
+                .is_some_and(|cid| self.cs.history.godfrey_burned_pool.contains_key(cid))
+    }
+
+    fn godfrey_returned_possible_cards(&self, entity_id: i64) -> Option<Vec<PossibleCardVM>> {
+        let target_atlas = self
+            .cs
+            .entity_creator_id
+            .get(&entity_id)
+            .copied()
+            .filter(|cid| self.cs.history.godfrey_burned_pool.contains_key(cid));
+        let mut seen = indexmap::IndexSet::new();
+        let mut cards = Vec::new();
+        for (&atlas_eid, (ctrl, burned)) in &self.cs.history.godfrey_burned_pool {
+            if *ctrl <= 0 || *ctrl == self.cs.my_player_id {
+                continue;
+            }
+            if target_atlas.is_some_and(|want| want != atlas_eid) {
+                continue;
+            }
+            let mut resolved_counts: std::collections::HashMap<&str, usize> =
+                std::collections::HashMap::new();
+            if let Some(resolved) = self.cs.history.godfrey_resolved_cards.get(&atlas_eid) {
+                for cid in resolved.values() {
+                    *resolved_counts.entry(cid.as_str()).or_default() += 1;
+                }
+            }
+            for cid in burned.values() {
+                if let Some(left) = resolved_counts.get_mut(cid.as_str()) {
+                    if *left > 0 {
+                        *left -= 1;
+                        continue;
+                    }
+                }
+                if !cid.is_empty() && seen.insert(cid.as_str()) {
+                    if let Some(c) = self.cards.get_by_alias(cid) {
+                        cards.push(PossibleCardVM {
+                            card_id: c.id.clone(),
+                            name: c.name.clone(),
+                            cost: c.cost,
+                            ..PossibleCardVM::default()
+                        });
+                    }
+                }
+            }
+        }
+        (!cards.is_empty()).then_some(cards)
+    }
+
     fn project_opp_hand_card(
         &self,
         rec: &super::session::OppHandRec,
@@ -563,7 +729,7 @@ impl Tracker {
                 .is_none_or(|id| *id == choice.source)
         });
         let hand_choice = public_choice.filter(|choice| choice.paired_entity.is_none());
-        // The resolution itself identifies the generator even with no current rotation or format.
+        // 即便缺少当前轮换或赛制信息，结算本身已足以锁定衍生来源。
         let observed_generator = public_choice
             .filter(|choice| {
                 rec.origin == hm_contract::types::OppHandOrigin::Created
@@ -772,7 +938,7 @@ impl Tracker {
                             || self
                                 .confirmed_creator_pool_actor(rec, id)
                                 .is_some_and(|actor| actor.sands_of_time_rewound.is_some()))
-                        && (id != crate::card_id::NIGHTMARE_FUEL
+                        && (!(self.is_opp_deck_gen_pool(id) || self.is_died_gen_pool(id))
                             || self
                                 .confirmed_creator_pool_actor(rec, id)
                                 .is_some_and(|actor| actor.deck_candidates.is_some()))
@@ -818,6 +984,13 @@ impl Tracker {
                         || discover_cost.is_some()
                         || free_discover.is_some()
                         || *id == crate::card_id::SCION_OF_INSIGHT
+                        || (rec.origin == hm_contract::types::OppHandOrigin::Created
+                            && !self.rules.unreliable_creator(id)
+                            && !self.rules.copies_deck_at_setup(id)
+                            && !matches!(
+                                self.rules.sideboard_kind(Some(id), 0),
+                                Some(crate::rules::deck_model::SideboardKind::Merge { .. })
+                            ))
                 })),
         );
         // 身份已确定的手牌没有其它候选；关联卡的其它衍生物不是这张牌的可能身份。
@@ -842,11 +1015,14 @@ impl Tracker {
                     card_id: c.id.clone(),
                     name: c.name.clone(),
                     cost: c.cost,
+                    ..PossibleCardVM::default()
                 })
                 .collect();
             (!cards.is_empty()).then_some(cards)
         } else if let Some(pair) = pillar_pool {
             possible_cards(pair)
+        } else if card_id.is_none() && self.is_godfrey_returned_hand(rec, drawer_card_id) {
+            self.godfrey_returned_possible_cards(rec.entity_id)
         } else if transformed_spell
             || recovered
             || rec.opening_coin
@@ -870,6 +1046,7 @@ impl Tracker {
                     card_id: card.id.clone(),
                     name: card.name.clone(),
                     cost: card.cost,
+                    ..PossibleCardVM::default()
                 })
                 .collect();
             (!cards.is_empty()).then_some(cards)
@@ -896,11 +1073,16 @@ impl Tracker {
         } else {
             // 未来的时光流汇的复制先于创建者关联池：身份就是同一地标刚召唤的那只
             self.conflux_future_candidate(rec.entity_id).or_else(|| {
-                if raw_creator.is_some_and(|id| self.excludes_hand_product_pool(id, rec.entity_id))
-                {
+                let fallback_creator = raw_creator.or_else(|| {
+                    displayed.filter(|_| rec.origin == hm_contract::types::OppHandOrigin::Created)
+                });
+                if fallback_creator.is_some_and(|id| {
+                    self.excludes_hand_product_pool(id, rec.entity_id)
+                        || !self.created_candidates_allowed(rec.entity_id, Some(id))
+                }) {
                     None
                 } else {
-                    self.possible_from_creator(raw_creator, rec.card_id.as_deref())
+                    self.possible_from_creator(fallback_creator, rec.card_id.as_deref())
                 }
             })
         };
@@ -929,6 +1111,27 @@ impl Tracker {
                         .get_by_alias(&card.card_id)
                         .is_none_or(|data| data.card_type.as_deref() != Some("MINION"))
                 });
+                (!candidates.is_empty()).then_some(candidates)
+            });
+        }
+        let hand_buff_type = (card_id.is_none() && !rec.forged_in_hand)
+            .then(|| self.opp_hand_buff_target_type(rec.entity_id))
+            .flatten();
+        if let Some(req_type) = hand_buff_type.as_deref() {
+            pool = pool.and_then(|mut candidates| {
+                candidates.retain(|card| {
+                    self.cards
+                        .get_by_alias(&card.card_id)
+                        .is_some_and(|data| data.card_type.as_deref() == Some(req_type))
+                });
+                (!candidates.is_empty()).then_some(candidates)
+            });
+        }
+        // Firestone 19.5.14 `removeShatterCardsFromHandPool`：对手未知手牌无 `SHATTERED` 标签时排除 `SHATTER` 牌，
+        // 但允许 `canEnterHandCombined: true` 来源（如 `CATA_202` 窃取的力量）豁免。
+        if card_id.is_none() && !shatter && !self.creator_allows_combined_shatter(creator) {
+            pool = pool.and_then(|mut candidates| {
+                candidates.retain(|card| !self.card_has_shatter_mechanic(&card.card_id));
                 (!candidates.is_empty()).then_some(candidates)
             });
         }
@@ -1039,7 +1242,14 @@ impl Tracker {
             if card_id.is_some() || rec.forged_in_hand || rec.cost_transform.is_some() {
                 return None;
             }
-            self.ordered_draw_type(rec).map(str::to_owned)
+            self.ordered_draw_type(rec).map(str::to_owned).or_else(|| {
+                (rec.origin == hm_contract::types::OppHandOrigin::Drawn)
+                    .then_some(drawer_card_id)
+                    .flatten()
+                    .and_then(|id| self.rules.draw_pool_of(id))
+                    .and_then(|filter| self.single_draw_pool_type_with_db(filter))
+                    .map(str::to_owned)
+            })
         });
         let creation = creator
             .filter(|_| card_id.is_none() && !coin && !rec.opening_coin)
@@ -1057,6 +1267,10 @@ impl Tracker {
             })
             .and_then(|id| self.fixed_cost_hand_product(rec, id));
         let creation = creation.or(printed_product);
+        let hand_buff_type =
+            (card_id.is_none() && shifting.is_none() && !transformed_spell && !rec.forged_in_hand)
+                .then_some(hand_buff_type)
+                .flatten();
         let known_card_type = if let Some(effect) = shifting {
             effect
                 .source()
@@ -1075,8 +1289,9 @@ impl Tracker {
             Some("MINION".into())
         } else {
             creation
-                .and_then(Self::single_creation_type)
+                .and_then(|filter| self.single_creation_type_with_db(filter))
                 .map(str::to_owned)
+                .or(hand_buff_type)
         };
         let transform_hero = shifting
             .and_then(HandShift::source)
@@ -1129,6 +1344,11 @@ impl Tracker {
                 || ectoplasm.is_some_and(|birth| !birth.cards.is_empty()))
             .then_some(true)
         };
+        let transformed_printed_cost = rec
+            .imposter_form
+            .map(crate::events::HandImposter::card_id)
+            .filter(|source| shifting.and_then(HandShift::source) == Some(*source))
+            .and_then(|source| self.rules.gen_pool_of(source)?.cost);
         OppHandCardVM {
             cost_delta: total_cost_delta,
             generation_cost: rec
@@ -1148,24 +1368,43 @@ impl Tracker {
             generated_printed_cost: printed_product.and_then(|filter| filter.cost),
             minimum_discovered_cost: ivory.filter(|pick| pick.at_least).map(|pick| pick.amount),
             previous_printed_cost: ascent.and_then(|cost| cost.printed),
-            transformed_printed_cost: rec
-                .imposter_form
-                .map(crate::events::HandImposter::card_id)
-                .filter(|source| shifting.and_then(HandShift::source) == Some(*source))
-                .and_then(|source| self.rules.gen_pool_of(source)?.cost),
+            transformed_printed_cost,
             generation_stats: match stat_source {
                 Some("TOY_046") => Some([7, 7]),
                 Some("JAIL_448") => Some([1, 1]),
                 _ => None,
             },
-            generation_stat_bonus: trust_fall.map(|p| p.bonus).or(match stat_source {
-                Some("ETC_083") => Some([1, 2]),
-                Some("YOG_511") => Some([1, 1]),
-                Some("TLC_516") => Some([2, 0]),
-                source => source.and_then(|id| {
-                    crate::card_id::discover_stat_bonus(id, self.cs.meta.build_number)
+            generation_stat_bonus: trust_fall
+                .map(|p| p.bonus)
+                .or_else(|| {
+                    card_id
+                        .filter(|id| crate::card_id::strip_set_prefix(id) == "TLC_829t")
+                        .and_then(|_| {
+                            let s1 = self
+                                .cs
+                                .script_data_num1
+                                .get(&rec.entity_id)
+                                .copied()
+                                .filter(|&n| n > 0);
+                            let s2 = self
+                                .cs
+                                .script_data_num2
+                                .get(&rec.entity_id)
+                                .copied()
+                                .filter(|&n| n > 0);
+                            s1.zip(s2)
+                                .map(|(a, h)| [a, h])
+                                .or_else(|| self.cs.stored_hand_stats.get(&rec.entity_id).copied())
+                        })
+                })
+                .or(match stat_source {
+                    Some("ETC_083") => Some([1, 2]),
+                    Some("YOG_511") => Some([1, 1]),
+                    Some("TLC_516") => Some([2, 0]),
+                    source => source.and_then(|id| {
+                        crate::card_id::discover_stat_bonus(id, self.cs.meta.build_number)
+                    }),
                 }),
-            }),
             assemble: rec
                 .card_id
                 .as_deref()
@@ -1178,8 +1417,17 @@ impl Tracker {
             known_card_type,
             known_rarity: creation
                 .filter(|_| shifting.is_none() && !transformed_spell && !rec.forged_in_hand)
-                .and_then(|filter| filter.rarity.clone()),
+                .and_then(|filter| self.single_creation_rarity_with_db(filter)),
             icebelt_draw: icebelt_hint,
+            scion_runes: (creator == Some(crate::card_id::SCION_OF_INSIGHT)
+                && rec.scion_runes != 0
+                && shifting.is_none()
+                && !rec.forged_in_hand
+                && self.supports_opponent_creator_pool())
+            .then_some(rec.scion_runes),
+            cheese_summon_cost: card_id
+                .filter(|id| *id == crate::card_id::DELICIOUS_CHEESE)
+                .and_then(|_| self.cheese_held_cost(rec.entity_id)),
             health_payment: health_payment.then_some(true),
             temporary: temporary.then_some(true),
             pos: self.cs.entity_pos.get(&rec.entity_id).copied(),
@@ -1196,9 +1444,31 @@ impl Tracker {
                 .as_deref()
                 .and_then(|id| self.cards.get_by_alias(id))
                 .map(|c| c.name.clone()),
+            creator_transformed: (creator_id.as_deref() == Some("DRG_092")).then_some(true),
+            hidden_name_key: transformed_printed_cost.and_then(|_| {
+                match shifting.and_then(HandShift::source) {
+                    Some("WON_026") => Some("overlay.poisonousHandMinion".to_owned()),
+                    Some("WON_039") => Some("overlay.spellDamageHandMinion".to_owned()),
+                    Some("WON_077") => Some("overlay.stealthHandMinion".to_owned()),
+                    _ => None,
+                }
+            }),
+            cost_kind: match shifting.and_then(HandShift::source) {
+                Some("TTN_485" | "RLK_545") => {
+                    Some(hm_contract::types::OppHandCostKind::CostTransform)
+                }
+                _ if creator_id.as_deref() == Some("BE_009t3") => {
+                    Some(hm_contract::types::OppHandCostKind::PreTransform)
+                }
+                _ => None,
+            },
+            dredged: rec.dredged.then_some(true),
+            sequence_info: self.opp_hand_sequence_info(rec),
             creator_card_id: creator_id,
-            drawer_card_id: drawer_card_id.cloned(),
-            drawer_name: drawer_card_id
+            drawer_card_id: self.display_creator(drawer_card_id.map(String::as_str)),
+            drawer_name: self
+                .display_creator(drawer_card_id.map(String::as_str))
+                .as_deref()
                 .and_then(|id| self.cards.get_by_alias(id))
                 .map(|c| c.name.clone()),
             turns_in_hand: (turns > 0).then_some(turns),
@@ -1255,9 +1525,36 @@ impl Tracker {
                 .contains_key(&rec.entity_id)
                 .then_some(true),
             prepare_discount: self.cs.history.opp_prepared.get(&rec.entity_id).copied(),
+            immolate_turns: self.immolate_turns_for(rec.entity_id, true),
+            stat_change: card_id.and_then(|cid| self.hand_stat_change(rec.entity_id, cid)),
+            source_kind: if recovered && !self.cs.history.stolen_hand.contains(&rec.entity_id) {
+                hm_contract::opp_panel::OppHandSource::Recovered
+            } else {
+                hm_contract::opp_panel::OppHandSource::default()
+            },
             // 来源 / 已知 / 久持 / 入手回合由下面排好序后的 `decorate_opp_hand` 补
             ..OppHandCardVM::default()
         }
+    }
+
+    pub(in crate::tracker) fn opp_hand_buff_target_type(&self, entity_id: i64) -> Option<String> {
+        self.cs
+            .history
+            .opp_hand_buffs
+            .get(&entity_id)
+            .and_then(|m| {
+                m.values()
+                    .find_map(|enchant_id| self.rules.hand_buff_target_type(enchant_id))
+            })
+            .or_else(|| {
+                self.cs
+                    .history
+                    .opp_hand_buff_sources
+                    .get(&entity_id)?
+                    .iter()
+                    .find_map(|source_id| self.rules.hand_buff_target_type(source_id))
+            })
+            .map(str::to_owned)
     }
 
     fn resolve_opp_hand_cost(
@@ -1302,20 +1599,31 @@ impl Tracker {
                     .is_some_and(|actor| actor.side == MatchSide::Opp))
             .then_some(-2)
         });
+        let cost_unknown = self.cs.opp_hand_cost_unknown.contains(&rec.entity_id);
         let observed_cost = self
             .cs
             .entity_cost
             .get(&rec.entity_id)
             .copied()
             .map(|cost| {
-                card_id.map_or(cost, |id| {
+                let base = card_id.map_or(cost, |id| {
                     self.observed_old_god_cost(MatchSide::Opp, rec.entity_id, id, cost)
-                })
+                });
+                let post_mother = mother_cost_delta.map_or(0, |cur| {
+                    let at_read = self
+                        .cs
+                        .history
+                        .old_god_cost_reads
+                        .get(&rec.entity_id)
+                        .filter(|read| read.cost == cost && read.controller != self.cs.my_player_id)
+                        .map_or(0, |read| read.mother_delta);
+                    cur.saturating_sub(at_read)
+                });
+                base.saturating_add(post_mother).max(0)
             });
         let old_god_reduction = card_id
             .filter(|_| observed_cost.is_none())
             .map_or(0, |id| self.old_god_cost_reduction(MatchSide::Opp, id));
-        let cost_unknown = self.cs.opp_hand_cost_unknown.contains(&rec.entity_id);
         let total_cost_delta = if cost_unknown {
             None
         } else {
@@ -1360,7 +1668,13 @@ impl Tracker {
         let priced_at_one = karov_copy
             || attack_pick
                 .is_some_and(|pick| pick.creator == crate::card_id::ALAKIR_LORD_OF_STORMS)
-            || creator.is_some_and(|id| self.confirmed_one_mana_product(rec, id));
+            || creator.is_some_and(|id| {
+                self.confirmed_one_mana_product(rec, id)
+                    || self
+                        .rules
+                        .card_families()
+                        .is_some_and(|f| f.preserves_one_cost_copy(id))
+            });
         let time_102_cost = creator
             .filter(|id| crate::card_id::strip_set_prefix(id) == "TIME_102")
             .and_then(|id| {
@@ -1369,19 +1683,19 @@ impl Tracker {
                     .is_some_and(|actor| actor.side == MatchSide::Opp);
                 (confirmed || rec.generation_action.is_some()).then_some(8)
             });
-        // Unified priority shared by `generation_cost` and displayed `cost`.
+        // `generation_cost` 与展示 `cost` 共用的统一优先级。
         let generation_cost = replacement_cost
             .or_else(|| {
                 creator
                     .filter(|id| crate::card_id::discovers_at_remaining_mana(id))
                     .and(discover_cost)
             })
-            .or((free_discover || free_this_turn).then_some(0))
+            .or((free_discover || free_this_turn || rec.reload_fully_reduced).then_some(0))
             .or(priced_at_one.then_some(1))
             .or_else(|| public_birth.and_then(|birth| birth.generation_cost))
             .or(time_102_cost);
         if rec.tutor_draw_cost_delta.is_some() {
-            // The printed cost does not establish the card's cost before the draw.
+            // 卡牌印刷费用不能确立抽牌前的未知费用。
             return (total_cost_delta, generation_cost, observed_cost);
         }
         let display_cost = observed_cost
@@ -1395,7 +1709,11 @@ impl Tracker {
                     8
                 } else if priced_at_one && (known_card.is_some() || total_cost_delta.is_some()) {
                     1
-                } else if time_102_cost.is_some() || free_discover || free_this_turn {
+                } else if time_102_cost.is_some()
+                    || free_discover
+                    || free_this_turn
+                    || rec.reload_fully_reduced
+                {
                     generation_cost?
                 } else if total_cost_delta.is_some()
                     && rec.cost_transform.is_none()
@@ -1423,7 +1741,7 @@ impl Tracker {
                 )
             })
             .or_else(|| {
-                // The hammer's cost comes from its stored spell.
+                // 战锤的费用取自其内部封存的法术。
                 known_card
                     .filter(|card| !priced_at_one && card.id != crate::card_id::ARCHAEDAS_HAMMER)
                     .map(|card| {
@@ -1459,6 +1777,48 @@ impl Tracker {
             card_id: card.id.clone(),
             name: card.name.clone(),
             cost: card.cost,
+            ..PossibleCardVM::default()
         }])
+    }
+
+    fn opp_hand_sequence_info(&self, rec: &super::session::OppHandRec) -> Option<String> {
+        let has_live_link = rec
+            .card_copy_links
+            .iter()
+            .any(|id| self.cs.opp_hand.contains_key(id));
+        if !has_live_link {
+            return None;
+        }
+        let min_id = rec
+            .card_copy_links
+            .iter()
+            .copied()
+            .filter(|id| self.cs.opp_hand.contains_key(id))
+            .chain(std::iter::once(rec.entity_id))
+            .min()
+            .unwrap_or(rec.entity_id);
+        let mut group_roots: Vec<i64> = self
+            .cs
+            .opp_hand
+            .values()
+            .filter(|r| {
+                r.card_copy_links
+                    .iter()
+                    .any(|id| self.cs.opp_hand.contains_key(id))
+            })
+            .map(|r| {
+                r.card_copy_links
+                    .iter()
+                    .copied()
+                    .filter(|id| self.cs.opp_hand.contains_key(id))
+                    .chain(std::iter::once(r.entity_id))
+                    .min()
+                    .unwrap_or(r.entity_id)
+            })
+            .collect();
+        group_roots.sort_unstable();
+        group_roots.dedup();
+        let idx = group_roots.iter().position(|&id| id == min_id)?;
+        Some(format!("={}", idx + 1))
     }
 }

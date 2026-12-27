@@ -32,6 +32,19 @@ impl PowerLogParser {
             }
         }
         self.emit_cached_keywords(id);
+        for tag in [
+            "NUM_ATTACKS_THIS_TURN",
+            "EXTRA_ATTACKS_THIS_TURN",
+            "CANNOT_ATTACK_HEROES",
+        ] {
+            if let Some(value) = self
+                .tag_of(id, tag)
+                .filter(|v| *v != "0")
+                .map(str::to_owned)
+            {
+                self.emit_combat_tag(id, tag, &value);
+            }
+        }
         if self.card_id_str(id) == crate::card_id::COLOSSUS_OF_THE_COLD {
             if let Some(value) = self.tag_of(id, "TAG_SCRIPT_DATA_NUM_1").map(str::to_owned) {
                 self.emit_entity_tag(id, "TAG_SCRIPT_DATA_NUM_1", &value);
@@ -61,13 +74,26 @@ impl PowerLogParser {
     }
 
     pub(super) fn emit_cached_cost(&mut self, id: i64) {
+        self.emit_cached_cost_with_reveal(id, false);
+    }
+
+    pub(super) fn emit_cached_cost_with_reveal(&mut self, id: i64, revealed_by_block: bool) {
         if let Some(value) = self.tag_of(id, "COST").map(str::to_owned) {
-            self.emit_entity_tag(id, "COST", &value);
+            self.emit_entity_tag_inner(id, "COST", &value, revealed_by_block);
         }
     }
 
-    pub(super) fn emit_cached_hand_state(&mut self, id: i64) {
+    pub(super) fn emit_cached_hand_state(&mut self, id: i64, allow_concealed: bool) {
         if self.tag_of(id, "ZONE") != Some("HAND") {
+            return;
+        }
+        if !self.is_bg()
+            && self
+                .entities
+                .get(&id)
+                .is_some_and(|e| e.hidden_in_deck || (!allow_concealed && e.concealed_face))
+            && self.tag_by_alias(id, &["REVEALED", "410"]) != Some("1")
+        {
             return;
         }
         self.emit_cached_cost(id);
@@ -80,6 +106,21 @@ impl PowerLogParser {
             }
             if let Some(value) = self.tag_of(id, "ATK").map(str::to_owned) {
                 self.emit_combat_tag(id, "ATK", &value);
+            }
+            if let Some(value) = self.tag_of(id, "HEALTH").map(str::to_owned) {
+                self.emit_combat_tag(id, "HEALTH", &value);
+            }
+            if let Some(value) = self.tag_of(id, "DURABILITY").map(str::to_owned) {
+                self.emit_entity_tag(id, "DURABILITY", &value);
+            }
+            for tag in [
+                "IMMOLATING",
+                "IMMOLATESTAGE",
+                "SUPPRESS_IMMOLATE_VISUAL_FOR_OPPONENT",
+            ] {
+                if let Some(value) = self.tag_of(id, tag).map(str::to_owned) {
+                    self.emit_entity_tag(id, tag, &value);
+                }
             }
             let temporary = crate::card_id::TEMPORARY_TAG;
             if let Some(value) = self
@@ -102,7 +143,7 @@ impl PowerLogParser {
         same_card_and_controller: bool,
         synthesized_snapshot: bool,
     ) {
-        if !same_card_and_controller
+        if (!same_card_and_controller || (from == "PLAY" && to == "HAND"))
             && self
                 .entities
                 .get(&id)
@@ -130,15 +171,85 @@ impl PowerLogParser {
         }
     }
 
+    fn record_opening_deck_and_orion_secret(
+        &mut self,
+        id: i64,
+        controller: i64,
+        from: &str,
+        to: &str,
+        from_controller: Option<i64>,
+        clean: bool,
+    ) {
+        if clean && from_controller.is_none_or(|old| old == 0 || old == controller) {
+            if from == "CREATED" && to == "DECK" && id > 0 {
+                // The opening entity may first show its face inside its own trigger.
+                let beatrix = self.setup_phase
+                    && controller > 0
+                    && !self.synthesized_snapshot_active
+                    && self.play_stack.last().is_some_and(|frame| {
+                        frame.block_type == BlockType::Trigger
+                            && self.card_id_str(frame.entity_id)
+                                == crate::card_id::COMMANDER_BEATRIX
+                            && self.controller_of(frame.entity_id) == controller
+                    })
+                    && !self.in_game_reset();
+                if let Some(frame) = self
+                    .play_stack
+                    .last_mut()
+                    .filter(|frame| frame.entity_id != id)
+                {
+                    let allowed = beatrix || frame.actor_controller == controller;
+                    if beatrix {
+                        frame
+                            .card_mut()
+                            .opening_deck_entries
+                            .get_or_insert_with(Vec::new);
+                    }
+                    if let Some(entries) = frame
+                        .card_opt_mut()
+                        .and_then(|c| c.opening_deck_entries.as_mut())
+                        .filter(|_| allowed)
+                    {
+                        if !entries.contains(&id) {
+                            entries.push(id);
+                        }
+                    }
+                }
+            }
+            self.observe_drawn_spell_shuffle(id, controller, from, to);
+        }
+        if clean
+            && from == "SECRET"
+            && to == "SETASIDE"
+            && from_controller.is_none_or(|old| old == controller)
+            && self.tag_of(id, "SECRET") == Some("1")
+        {
+            let secret = self.card_id_of(id);
+            if let Some(trigger) = self
+                .orion_trigger(controller)
+                .filter(|_| !secret.is_empty())
+            {
+                let seq = trigger.seq;
+                if let Some(frame) = self.play_stack.last_mut().filter(|frame| frame.seq == seq) {
+                    frame.card_mut().orion_replaced_secret = Some(secret);
+                }
+            }
+        }
+    }
+
     pub(super) fn emit_zone_change(
         &mut self,
         id: i64,
         from: &str,
         to: &str,
         from_controller: Option<i64>,
-        identity_changed: bool,
-        synthesized_snapshot: bool,
+        flags: ZoneEmitFlags,
     ) {
+        let ZoneEmitFlags {
+            identity_changed,
+            synthesized_snapshot,
+            revealed_by_block,
+        } = flags;
         let controller = self.tag_int(id, "CONTROLLER");
         let same_controller = from_controller.is_none_or(|old| old == 0 || old == controller);
         self.observe_relic_zone(
@@ -150,8 +261,9 @@ impl PowerLogParser {
             synthesized_snapshot,
         );
         if same_controller && !identity_changed && !synthesized_snapshot {
-            self.note_hand_discovery_entry(id, controller, from, to);
+            self.note_hand_discovery_entry(id, controller, from, to, revealed_by_block);
             self.note_specimen_jar_zone(id, controller, from, to);
+            self.note_repackage_removed(id, controller, from, to);
             self.note_lightbug_zone(id, controller, from, to);
             self.note_spore_entry(id, controller, from, to);
         }
@@ -200,65 +312,14 @@ impl PowerLogParser {
             && !self.setup_phase
             && !self.is_bg()
             && from_controller.is_none_or(|old| old == 0 || old == controller);
-        if !synthesized_snapshot
-            && !identity_changed
-            && from_controller.is_none_or(|old| old == 0 || old == controller)
-        {
-            if from == "CREATED" && to == "DECK" && id > 0 {
-                // The opening entity may first show its face inside its own trigger.
-                let beatrix = self.setup_phase
-                    && controller > 0
-                    && !self.synthesized_snapshot_active
-                    && self.play_stack.last().is_some_and(|frame| {
-                        frame.block_type == BlockType::Trigger
-                            && self.card_id_str(frame.entity_id)
-                                == crate::card_id::COMMANDER_BEATRIX
-                            && self.controller_of(frame.entity_id) == controller
-                    })
-                    && !self.in_game_reset();
-                if let Some(frame) = self
-                    .play_stack
-                    .last_mut()
-                    .filter(|frame| frame.entity_id != id)
-                {
-                    let allowed = beatrix || frame.actor_controller == controller;
-                    if beatrix {
-                        frame
-                            .card_mut()
-                            .opening_deck_entries
-                            .get_or_insert_with(Vec::new);
-                    }
-                    if let Some(entries) = frame
-                        .card_opt_mut()
-                        .and_then(|c| c.opening_deck_entries.as_mut())
-                        .filter(|_| allowed)
-                    {
-                        if !entries.contains(&id) {
-                            entries.push(id);
-                        }
-                    }
-                }
-            }
-            self.observe_drawn_spell_shuffle(id, controller, from, to);
-        }
-        if from == "SECRET"
-            && to == "SETASIDE"
-            && !synthesized_snapshot
-            && !identity_changed
-            && from_controller.is_none_or(|old| old == controller)
-            && self.tag_of(id, "SECRET") == Some("1")
-        {
-            let secret = self.card_id_of(id);
-            if let Some(trigger) = self
-                .orion_trigger(controller)
-                .filter(|_| !secret.is_empty())
-            {
-                let seq = trigger.seq;
-                if let Some(frame) = self.play_stack.last_mut().filter(|frame| frame.seq == seq) {
-                    frame.card_mut().orion_replaced_secret = Some(secret);
-                }
-            }
-        }
+        self.record_opening_deck_and_orion_secret(
+            id,
+            controller,
+            from,
+            to,
+            from_controller,
+            !synthesized_snapshot && !identity_changed,
+        );
         let being_played = self
             .play_stack
             .iter()
@@ -343,33 +404,64 @@ impl PowerLogParser {
                     }
                 }
                 frame.payment_published = true;
-                if let (Some(payer), Some(order)) = (
-                    block_ctx.play_payer_entity.map(NonZeroI64::get),
-                    block_ctx.play_payment_order.map(NonZeroU64::get),
-                ) {
-                    if from != "PLAY"
-                        && block_ctx.play_payment == Some(2)
-                        && self
-                            .last_two_mana_payment
-                            .get(&payer)
-                            .is_none_or(|last| order >= last.0)
-                    {
-                        self.last_two_mana_payment
-                            .insert(payer, (order, frame.seq, block_ctx.play_payer_cancelled));
+                let frame_seq = frame.seq;
+                self.record_published_mana_payment(from, frame_seq, &block_ctx);
+            }
+        }
+        block_ctx.magnetized = ((self.tag_of(id, "MAGNETIC") == Some("1")
+            || self.tag_of(id, "MODULAR") == Some("1"))
+            && being_played
+            && (to != "PLAY"
+                || matches!(
+                    self.tag_of(id, "ZONE"),
+                    Some("REMOVEDFROMGAME" | "SETASIDE")
+                )))
+            || self.entities.iter().any(|(&eid, ent)| {
+                eid != id
+                    && ent.tags.get("CREATOR").and_then(|v| strict_int(v)) == Some(id)
+                    && (ent.tags.get("MAGNETIC").map(String::as_str) == Some("1")
+                        || ent.tags.get("MODULAR").map(String::as_str) == Some("1"))
+            });
+        block_ctx.played_minion_immune = self.tag_of(id, "IMMUNE") == Some("1");
+        if from == "DECK" && matches!(to, "HAND" | "GRAVEYARD") && !self.sub_spells.is_empty() {
+            let deck_owner = from_controller.unwrap_or(controller);
+            if deck_owner > 0 {
+                for frame in &mut self.sub_spells {
+                    if !frame.deck_draw_or_burn_owners.contains(&deck_owner) {
+                        frame.deck_draw_or_burn_owners.push(deck_owner);
                     }
                 }
             }
         }
+        let (emitted_card_id, obfuscated) =
+            self.finalize_zone_deck_face(id, controller, from, to, revealed_by_block);
+        let keep_portal_creator =
+            creator_card_id.as_deref() == Some(crate::card_id::KILJAEDEN_PORTAL);
+        let (creator_card_id, creator_dbf_id) = if obfuscated && !keep_portal_creator {
+            block_ctx.creator_entity_id = None;
+            (None, None)
+        } else {
+            (creator_card_id, creator_dbf_id)
+        };
+        if obfuscated && block_ctx.repackaged_open.is_none() {
+            block_ctx.repackaged_copy_source = None;
+        }
+        let premium = if obfuscated {
+            0
+        } else {
+            self.tag_of(id, "PREMIUM").map_or(0, int_or_zero)
+        };
+        let during_mulligan = self.is_player_in_mulligan(controller);
         let ev = PowerEvent::Zone {
             entity_id: id,
-            card_id: self.card_id_of(id),
+            card_id: emitted_card_id,
             controller,
             from: from.to_owned(),
             to: to.to_owned(),
-            during_mulligan: self.mulligan_phase,
+            during_mulligan,
             being_played,
             setup_phase: self.setup_phase,
-            premium: self.tag_of(id, "PREMIUM").map_or(0, int_or_zero),
+            premium,
             creator_card_id,
             creator_dbf_id,
             from_controller: from_controller.filter(|fc| *fc != 0 && *fc != controller),
@@ -394,8 +486,115 @@ impl PowerLogParser {
             }
         }
         self.emit_counts();
+        if to == "PLAY" {
+            self.note_cthun_domain_execution(id, controller);
+        }
         if to == "SECRET" {
             self.emit_secret_entry_tags(id);
+        }
+    }
+
+    fn is_player_in_mulligan(&self, controller: i64) -> bool {
+        self.mulligan_phase
+            || self
+                .mulligan_dealing
+                .get(&controller)
+                .copied()
+                .unwrap_or(false)
+    }
+
+    fn record_published_mana_payment(
+        &mut self,
+        from: &str,
+        frame_seq: i64,
+        block_ctx: &crate::events::ZoneBlockCtx,
+    ) {
+        if from == "PLAY" {
+            return;
+        }
+        let (Some(payer), Some(order)) = (
+            block_ctx.play_payer_entity.map(NonZeroI64::get),
+            block_ctx.play_payment_order.map(NonZeroU64::get),
+        ) else {
+            return;
+        };
+        let slot = match block_ctx.play_payment {
+            Some(2) => &mut self.last_two_mana_payment,
+            Some(1) => &mut self.last_one_mana_payment,
+            _ => return,
+        };
+        if slot.get(&payer).is_none_or(|last| order >= last.0) {
+            slot.insert(payer, (order, frame_seq, block_ctx.play_payer_cancelled));
+        }
+    }
+
+    fn finalize_zone_deck_face(
+        &mut self,
+        id: i64,
+        controller: i64,
+        from: &str,
+        to: &str,
+        revealed_by_block: bool,
+    ) -> (String, bool) {
+        if from == "DECK" {
+            if let Some(ent) = self.entity_mut(id) {
+                ent.left_deck = true;
+            }
+        } else if to == "DECK" {
+            if let Some(ent) = self.entity_mut(id) {
+                ent.left_deck = false;
+            }
+        }
+        // R17.11-02 / R17.18-01 / R17.19-02 / R17.20-01：对齐 `public_control_change_card_id`：
+        // 对手未经 `SHOW_ENTITY`/`REVEALED=1` 从牌库移入暗区（无论此前是否有缓存卡面），
+        // 以及我方牌库被对手动作块暗放逐/暗移（`opp_actor && to != "SECRET"`）或带 `hidden_in_deck`，
+        // 统一脱敏、无条件剥离非传送门创建者（费林/玛克扎尔走 `block_ctx.origin` + `opp_deck_generation_births`，不受影响）
+        // 并强制刷洗缓存手牌标签（`COST`/`CARDTYPE`/属性等）+ 置 `concealed_face = true`。
+        let opp_side = self.local_player_id > 0 && controller != self.local_player_id;
+        let unrevealed_deck_exit = !revealed_by_block && from == "DECK";
+        let opp_actor = self.local_player_id > 0
+            && self.play_stack.last().is_some_and(|f| {
+                f.actor_controller > 0 && f.actor_controller != self.local_player_id
+            });
+        let obfuscate_hidden_opp_move = !self.is_bg()
+            && self.tag_by_alias(id, &["REVEALED", "410"]) != Some("1")
+            && self.tag_of(id, "CASTS_WHEN_DRAWN") != Some("1")
+            && self.tag_of(id, "SUMMONED_WHEN_DRAWN") != Some("1")
+            && self.entities.get(&id).is_some_and(|e| {
+                (opp_side
+                    && from == "DECK"
+                    && matches!(
+                        to,
+                        "HAND" | "DECK" | "SETASIDE" | "SECRET" | "REMOVEDFROMGAME"
+                    )
+                    && (e.hidden_in_deck || unrevealed_deck_exit))
+                    || (!opp_side
+                        && from == "DECK"
+                        && matches!(to, "DECK" | "SETASIDE" | "SECRET" | "REMOVEDFROMGAME")
+                        && (e.hidden_in_deck
+                            || (unrevealed_deck_exit && opp_actor && to != "SECRET")))
+                    || (opp_side
+                        && matches!(
+                            to,
+                            "HAND" | "DECK" | "SETASIDE" | "SECRET" | "REMOVEDFROMGAME"
+                        )
+                        && e.concealed_face)
+            });
+        if obfuscate_hidden_opp_move {
+            if let Some(ent) = self.entity_mut(id) {
+                if from == "DECK"
+                    && matches!(to, "HAND" | "SETASIDE" | "SECRET" | "REMOVEDFROMGAME")
+                {
+                    Self::scrub_concealed_opp_hand_tags(ent, true);
+                    ent.hidden_in_deck = false;
+                } else if to == "DECK" {
+                    ent.hidden_in_deck = true;
+                }
+            }
+            self.pending_cost_reads.shift_remove(&id);
+            (String::new(), true)
+        } else {
+            (self.card_id_of(id), false)
         }
     }
 
@@ -433,6 +632,11 @@ impl PowerLogParser {
                 self.two_mana_payment_order = self.two_mana_payment_order.saturating_add(1);
                 let order = self.two_mana_payment_order;
                 frame.payment_order = Some(order);
+            } else if counted_card && total == 1 && frame.one_mana_payment_order.is_none() {
+                self.two_mana_payment_order = self.two_mana_payment_order.saturating_add(1);
+                let order = self.two_mana_payment_order;
+                self.one_mana_payment_order = order;
+                frame.one_mana_payment_order = Some(order);
             }
             if exhausted && frame.opening_mana == Some(total) && frame.obs.mana_exhaustion.is_none()
             {
@@ -703,7 +907,7 @@ impl PowerLogParser {
 
     pub(super) fn direct_effect_frames(&self) -> &[PlayFrame] {
         let stack = self.play_stack.as_slice();
-        // A battlecry can nest its own TRIGGER inside the card's POWER.
+        // 战吼可在自身卡牌的 `POWER` 块内部嵌套自己的 `TRIGGER`。
         match stack {
             [outer @ .., power, trigger]
                 if trigger.block_type == BlockType::Trigger
@@ -740,7 +944,7 @@ impl PowerLogParser {
             .flatten()
     }
 
-    /// Remember only the minions marked for destruction by the spell itself.
+    /// 仅记录被该法术自身标记为待摧毁的随从实体。
     pub(super) fn note_destroy_mark(&mut self, entity: i64) {
         if let Some(effect) = self
             .play_stack
@@ -1099,8 +1303,16 @@ impl PowerLogParser {
             let source = effect.entity_id;
             let source_card = self.card_id_str(source);
             let controller = effect.actor_controller;
+            // 37.2 部分按剩余费用发现卡（如 TLC_461）会在同名 POWER 块内再开一层 TRIGGER 产出新牌
+            let in_power = effect.block_type == BlockType::Power
+                || (effect.block_type == BlockType::Trigger
+                    && self.play_stack.iter().any(|b| {
+                        b.block_type == BlockType::Power
+                            && b.entity_id == source
+                            && b.actor_controller == controller
+                    }));
             if !crate::card_id::discovers_at_resolved_cost(source_card)
-                || effect.block_type != BlockType::Power
+                || !in_power
                 || self.is_bg()
                 || self.local_player_id <= 0
                 || controller <= 0
@@ -1122,20 +1334,33 @@ impl PowerLogParser {
                 cost: self.mana_after_source_payment(play),
             })
         });
-        let hidden_hand_pool_source_card_id = hidden_hand_pool_source
+        let hidden_hand_pool_resolved = hidden_hand_pool_source
             .filter(|(source, _)| {
                 let zone = self.tag_of(*source, "ZONE");
                 matches!(zone, Some("PLAY" | "GRAVEYARD"))
-                    // The public objective can create its copies before leaving SECRET.
-                    || (zone == Some("SECRET") && self.card_id_str(*source) == crate::card_id::RITUAL_OF_SUBJUGATION)
+                    // The public objective or quest/sidequest can create its reward before leaving SECRET.
+                    || (zone == Some("SECRET")
+                        && (self.card_id_str(*source) == crate::card_id::RITUAL_OF_SUBJUGATION
+                            || self.is_quest_entity(*source)))
                     || cost_bound_discover.is_some()
                     || effect_block.is_some_and(|effect| {
                         effect.entity_id == *source && !effect.card().amalgam_targets.is_empty()
                     })
             })
-            .map(|(source, _)| self.card_id_str(source))
-            .filter(|card_id| !card_id.is_empty())
-            .map(str::to_owned);
+            .and_then(|(source, _)| {
+                let sub = effect_block
+                    .filter(|b| b.entity_id == source)
+                    .or_else(|| source_block.filter(|b| b.entity_id == source))
+                    .and_then(|b| self.resolve_sub_option_ability(b));
+                let (card_id, is_sub) = match sub {
+                    Some(ability) => (ability, true),
+                    None => (self.card_id_of(source), false),
+                };
+                (!card_id.is_empty()).then_some((card_id, is_sub))
+            });
+        let hidden_hand_pool_is_sub_option =
+            hidden_hand_pool_resolved.as_ref().is_some_and(|(_, s)| *s);
+        let hidden_hand_pool_source_card_id = hidden_hand_pool_resolved.map(|(cid, _)| cid);
         let attack_pool_pick = (!self.is_bg())
             .then(|| self.attack_pool_pick_at_birth(id, creator_eid, effect_block))
             .flatten();
@@ -1298,8 +1523,7 @@ impl PowerLogParser {
                 }))
             });
         let destination = self.tag_of(id, "ZONE");
-        // Army of N'Zoth runs a separate PLAY/POWER on the minion already on the board.
-        // The game gives its resurrected minions the existing N'Zoth as their creator.
+        // 恩佐斯大军会对已在场的随从另开独立的 `PLAY`/`POWER`，游戏会将被复活随从的创建者记为该在场恩佐斯。
         let army_of_nzoth_summon = destination == Some("PLAY")
             && self.tag_of(id, "CARDTYPE") == Some("MINION")
             && matches!(self.play_stack.as_slice(), [play, power]
@@ -1310,8 +1534,7 @@ impl PowerLogParser {
                     && play.entity_id == power.entity_id
                     && self.card_id_str(play.entity_id) == "BE_017"
                     && self.tag_of(play.entity_id, "ZONE") == Some("PLAY"));
-        // Activating an in-play location also opens a PLAY block. Require
-        // activation confirmation before including its products in match history.
+        // 激活已在场的地标同样会打开 `PLAY` 块；须先确认激活成立，再将其产物计入对局历史。
         let direct_created_play_seq = (!self.is_bg()
             && !in_game_reset
             && !army_of_nzoth_summon
@@ -1409,7 +1632,7 @@ impl PowerLogParser {
             } else {
                 None
             };
-            // A drawn spell can resolve in its trigger or an immediate POWER of the same entity.
+            // 抽到时施放的法术既可在自身触发块中结算，也可紧接着在同实体的 `POWER` 块中结算。
             let seq = match self.play_stack.as_slice() {
                 [.., trigger, power]
                     if power.seq == effect.seq
@@ -1493,6 +1716,12 @@ impl PowerLogParser {
                 {
                     Some((target, -1))
                 }
+                (BlockType::Trigger, "BE_257e", "BE_257e2" | "GBL_003e")
+                    if self.tag_int(creator_eid, "ATTACHED") == target
+                        && self.tag_of(creator_eid, "ZONE") == Some("PLAY") =>
+                {
+                    Some((target, -1))
+                }
                 (BlockType::Trigger, crate::card_id::GEMSTONE_HOARDER, "GBL_003e")
                     if self.tag_int(target, "CREATOR") == creator_eid =>
                 {
@@ -1529,8 +1758,7 @@ impl PowerLogParser {
             {
                 return None;
             }
-            // Some logs point to a revealed set-aside copy used for the opening
-            // animation. Its own creator must be the current trigger's Prince.
+            // 部分日志指向用于开场动画的 `SETASIDE` 揭示副本，其自身创建者必须是当前触发的玛克扎尔王子。
             let proxy = [creator_eid, self.tag_int(id, "DISPLAYED_CREATOR")]
                 .into_iter()
                 .find(|&proxy| {
@@ -1555,7 +1783,7 @@ impl PowerLogParser {
                 && effect.entity_id != id
                 && effect.actor_controller > 0
                 && effect.actor_controller == self.controller_of(id)
-                && self.card_id_str(effect.entity_id) == crate::card_id::REPACKAGED_BOX
+                && self.is_repackaged_box(effect.entity_id)
         });
         let repackaged_open = opening_box.and_then(|effect| {
             let play = self
@@ -1570,8 +1798,29 @@ impl PowerLogParser {
         let repackaged_copy_source = NonZeroI64::new(self.tag_int(id, "COPIED_FROM_ENTITY_ID"))
             .filter(|source| source.get() > 0 && source.get() != id)
             .filter(|source| {
+                let hidden_opp_source = !self.is_bg()
+                    && self.local_player_id > 0
+                    && self.controller_of(source.get()) != self.local_player_id
+                    && (self.tag_of(source.get(), "ZONE") == Some("DECK")
+                        || self
+                            .entities
+                            .get(&source.get())
+                            .is_some_and(|e| e.hidden_in_deck || e.concealed_face))
+                    && self.tag_by_alias(source.get(), &["REVEALED", "410"]) != Some("1");
+                let hidden_opp_copy = !self.is_bg()
+                    && self.local_player_id > 0
+                    && self.controller_of(id) != self.local_player_id
+                    && (self.card_id_str(id).is_empty()
+                        || self.tag_of(id, "ZONE") == Some("DECK")
+                        || self
+                            .entities
+                            .get(&id)
+                            .is_some_and(|e| e.hidden_in_deck || e.concealed_face))
+                    && self.tag_by_alias(id, &["REVEALED", "410"]) != Some("1");
                 opening_box.is_some()
-                    || self.card_id_str(source.get()) == crate::card_id::REPACKAGED_BOX
+                    || (!hidden_opp_source
+                        && !hidden_opp_copy
+                        && self.card_id_str(source.get()) == crate::card_id::REPACKAGED_BOX)
             });
         let tutor_draw = top.filter(|block| {
             destination == Some("HAND")
@@ -1603,6 +1852,8 @@ impl PowerLogParser {
                 (total > 0 && progress == total).then_some(-2)
             });
         ZoneBlockCtx {
+            magnetized: false,
+            played_minion_immune: false,
             ancient_feed_return: source_block
                 .filter(|effect| {
                     destination == Some("HAND")
@@ -1671,7 +1922,7 @@ impl PowerLogParser {
             related_pool_trigger_seq: effect_block.and_then(|effect| {
                 let controller = self.controller_of(id);
                 let actor = effect.actor_controller;
-                // Perjury creates its chosen Secret inside its own start-of-turn trigger.
+                // 伪证罪行会在自身回合开始触发块内创建所选的奥秘。
                 if entering_secret
                     && !self.is_bg()
                     && !in_game_reset
@@ -1786,6 +2037,7 @@ impl PowerLogParser {
             creator_entity_id: NonZeroI64::new(creator_eid).filter(|id| id.get() > 0),
             hidden_hand_pool_source,
             hidden_hand_pool_source_card_id,
+            hidden_hand_pool_is_sub_option,
             player_effect_parent,
             sands_of_time_rewound: hidden_hand_pool_source.and_then(|(source, controller)| {
                 let effect = effect_block?;
@@ -1826,7 +2078,7 @@ impl PowerLogParser {
             public_hand_effect: exact_hand_effect.or_else(|| {
                 hidden_hand_pool_source
                     .or_else(|| {
-                        // A member of the bundle can already be face up when created.
+                        // 组合包内的成员卡在创建时可能已经处于明牌状态。
                         (!self.is_bg()
                             && destination == Some("HAND")
                             && creator_eid > 0
@@ -1873,18 +2125,91 @@ impl PowerLogParser {
                 None
             } else {
                 own_play
-                    .and_then(|b| b.payment_order)
+                    .and_then(|b| match b.payment.map(|(_, _, n)| n) {
+                        Some(1) => b.one_mana_payment_order,
+                        Some(2) => b.payment_order,
+                        _ => None,
+                    })
                     .and_then(NonZeroU64::new)
             },
             play_payer_cancelled: !self.is_bg() && own_play.is_some_and(|b| b.payment_cancelled),
             origin,
-            draw_source_card_id: source_block.filter(|b| b.entity_id != id).and_then(|b| {
-                let card_id = self.card_id_of(b.entity_id);
-                let card_type = self.tag_of(b.entity_id, "CARDTYPE");
-                (!card_id.is_empty() && !matches!(card_type, Some("HERO" | "PLAYER" | "GAME")))
-                    .then_some(card_id)
-            }),
+            draw_source_card_id: source_block
+                .filter(|b| {
+                    b.entity_id != id
+                        || (b.block_type == BlockType::Trigger && b.card().opening_trigger)
+                })
+                .and_then(|b| {
+                    let resolved = self.resolve_sub_option_ability(b);
+                    let card_id = resolved.unwrap_or_else(|| self.card_id_of(b.entity_id));
+                    let card_type = self.tag_of(b.entity_id, "CARDTYPE");
+                    (!card_id.is_empty() && !matches!(card_type, Some("HERO" | "PLAYER" | "GAME")))
+                        .then_some(card_id)
+                }),
+            hand_reward_creator: (!self.is_bg() && destination == Some("HAND"))
+                .then(|| self.resolve_hand_reward_creator(source_block))
+                .flatten(),
+            last_affected_by: {
+                let actor = self.tag_int(id, "LAST_AFFECTED_BY");
+                (actor > 0).then_some(actor)
+            },
             block_source_entity: source_block.map(|b| b.entity_id).filter(|actor| *actor > 0),
         }
+    }
+
+    /// 古神 / 泰坦 `POWER` 块携带 `SubOption=k` 时，将来源解析为按实体 ID 排序后的第 `k` 个 `PARENT_CARD` 子技能
+    ///（对齐 Firestone `resolveOldGodAbility`，如 `BE_009` + `SubOption=3` → `BE_009t4`）。
+    fn resolve_sub_option_ability(&self, block: &PlayFrame) -> Option<String> {
+        let sub_opt = block.sub_option.or_else(|| {
+            self.play_stack
+                .iter()
+                .rfind(|f| f.block_type == BlockType::Play && f.entity_id == block.entity_id)
+                .and_then(|f| f.sub_option)
+        });
+        let index = usize::from(sub_opt?);
+        if block.block_type != BlockType::Power || block.entity_id <= 0 {
+            return None;
+        }
+        if self.tag_of(block.entity_id, "CARDTYPE") != Some("MINION")
+            || self.tag_of(block.entity_id, "ZONE") != Some("PLAY")
+        {
+            return None;
+        }
+        let mut latest_by_card: IndexMap<&str, i64> = IndexMap::new();
+        for (&eid, ent) in &self.entities {
+            if ent.tags.get("PARENT_CARD").and_then(|v| strict_int(v)) == Some(block.entity_id)
+                && !ent.card_id.is_empty()
+            {
+                latest_by_card
+                    .entry(ent.card_id.as_str())
+                    .and_modify(|prev| *prev = (*prev).max(eid))
+                    .or_insert(eid);
+            }
+        }
+        let mut abilities: Vec<(i64, &str)> = latest_by_card
+            .into_iter()
+            .map(|(cid, eid)| (eid, cid))
+            .collect();
+        abilities.sort_unstable_by_key(|(eid, _)| *eid);
+        abilities.get(index).map(|(_, id)| (*id).to_owned())
+    }
+
+    /// `TRIGGER` 附魔向手牌造牌时提取附魔的 `(CREATOR, CREATOR_DBID, current_card_id)`，用于母实体已变身时还原真实来源卡
+    ///（对齐 Firestone `handRewardCreator`）。
+    fn resolve_hand_reward_creator(&self, block: Option<&PlayFrame>) -> Option<(i64, i64, String)> {
+        let frame = block?;
+        if frame.block_type != BlockType::Trigger || frame.entity_id <= 0 {
+            return None;
+        }
+        if self.tag_of(frame.entity_id, "CARDTYPE") != Some("ENCHANTMENT")
+            || self.card_id_str(frame.entity_id).is_empty()
+        {
+            return None;
+        }
+        let creator = self.tag_int(frame.entity_id, "CREATOR");
+        let creator_dbf = self.tag_int(frame.entity_id, "CREATOR_DBID");
+        let current = self.card_id_str(creator);
+        (creator > 0 && creator_dbf > 0 && !current.is_empty())
+            .then(|| (creator, creator_dbf, current.to_owned()))
     }
 }

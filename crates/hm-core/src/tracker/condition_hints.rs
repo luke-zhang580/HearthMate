@@ -194,7 +194,7 @@ impl Tracker {
             return (self.cs.game.in_game
                 && !self.bg.bg_mode
                 && self.cs.game.turn > 0
-                && entity_id.is_some_and(|id| self.awaiting_play(MatchSide::Me, id, card_id))
+                && entity_id.is_none_or(|id| self.awaiting_play(MatchSide::Me, id, card_id))
                 && self.cs.last_spell_damage_turn.get(&self.cs.my_player_id)
                     == Some(&self.cs.game.turn))
             .then(|| UiText::key("pop.conditionMet"));
@@ -386,7 +386,7 @@ impl Tracker {
         entity_id: Option<i64>,
         include_cards: bool,
     ) -> Option<ConditionVerdict> {
-        // The game can update each Marshspawn before it announces the next TURN.
+        // 客户端可能在宣告下一 `TURN` 之前先更新各个沼泽之子的标签。
         let marshspawn_flag = if strip_set_prefix(card_id) == "BT_115" {
             let mut observed = self
                 .cs

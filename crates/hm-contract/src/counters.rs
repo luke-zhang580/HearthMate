@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::macros::contract;
 
 /// 计数器的一侧（设置 `counterModes[id].mine / .opp`）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CounterSide {
     #[default]
@@ -166,10 +166,76 @@ pub enum SpecialCounterId {
     AnimalCompanion,
     /// 本局以恰好 2 费打出的牌数（HDT `CardsPlayedFor2ManaCounter`：青玉守卫 / 玉莲帮捣蛋鬼，`card-support-questions.md` Q17）
     TwoMana,
+    /// 黑暗之赐去重种数（Firestone `darkGifts`：瓦洛 `EDR_487`）
+    DarkGifts,
+    /// 风行者三姐妹进度（Firestone `windrunnerSisters`：`TIME_609` 传说组）
+    WindrunnerSisters,
+    /// 动物伙伴光环升级费（Firestone `animalCompanionAura`：`MEND_300` / `MEND_303` / `MEND_307`）
+    AnimalCompanionAura,
+    /// 巴莎娜自然法术剩余法力（Firestone `bashana`：`MEND_046`）
+    Bashana,
+    /// 已发射星舰数量（Firestone `starshipsLaunched`：`SC_400` 吉姆·雷诺 / `SC_414` 雷神）
+    StarshipsLaunched,
+    /// 寒冷巨像剩余法术法力需求（Firestone `colossusOfTheCold`：`BE_254`）
+    ColossusOfTheCold,
+    /// 克苏恩帝国之眼费用减免（Firestone `cthunCost`：`BE_013` / `BE_771`）
+    CthunCost,
+    /// 本回合法术造成的伤害（Firestone `spellweaversBrilliance`：`CATA_452`）
+    SpellweaversBrilliance,
+    /// 本回合受到的伤害（Firestone `damageTakenThisTurn`：`BOT_226` / `GDB_125` / `VAC_942`）
+    DamageTakenThisTurn,
+    /// 掀桌子实时费用（Firestone `tableFlip`：`TOY_883`）
+    TableFlip,
+    /// 本回合施放法术数（Firestone `queensguard`：`TSC_213` / `TSC_828` / `DAL_603` / `JAIL_735` 紫罗兰代号）
+    Queensguard,
+    /// 本局英雄技能造成的伤害（Firestone `heroPowerDamage`：`BAR_547` / `TRL_316`）
+    HeroPowerDamage,
+    /// 本局召唤的图腾数（Firestone `totemsSummoned`：`OG_028` / `REV_838`）
+    TotemsSummoned,
+    /// 本局打出的流放牌数（Firestone `outcast`：`RLK_213`）
+    Outcast,
+    /// 洗入敌方牌库的疫病数（Firestone `chainedGuardian`：`TTN_459`）
+    ChainedGuardian,
+    /// 本局装备武器次数（Firestone `weaponsEquipped`：`JAM_016`）
+    WeaponsEquipped,
+    /// 本局施放冰霜法术数（Firestone `frostSpells`：`AV_257`）
+    FrostSpells,
+    /// 己方回合英雄生命变动次数（Firestone `fleshGiant`：`SCH_140`）
+    FleshGiant,
+    /// 本局神圣法术消耗法力（Firestone `gardensGrace`：`TSC_061`）
+    GardensGrace,
+    /// 西瓦尔拉法术消耗法力（Firestone `shirvallah`：`TRL_300`）
+    Shirvallah,
+    /// 本局打出的圣骑士职业牌数（Firestone `lightray`：`TID_077`）
+    Lightray,
+    /// 本局以 1 费打出的牌数（Firestone `thirstyDrifter`：`WW_387`）
+    ThirstyDrifter,
+    /// 本局打出的过载牌数（Firestone `overloadCardsPlayed`：`SW_035`）
+    OverloadCardsPlayed,
+    /// 透支可解锁过载法力水晶（Firestone `overdraft`：`SW_114`）
+    Overdraft,
+    /// 本局对友方角色施放法术数（Firestone `spellsOnFriendly`：`SCH_139`）
+    SpellsOnFriendly,
+    /// 本局置入手牌的非潜行者职业牌数（Firestone `nonClassCardsAddedToHand`：`UNG_061` / `AV_298`）
+    NonClassCardsAddedToHand,
+    /// 本回合对敌方英雄造成的伤害（Firestone `damageToOpponentThisTurn`：`YOD_032`）
+    DamageToOpponentThisTurn,
+    /// 本回合打出的首张战吼牌（Firestone `bolner`：`SW_115`）
+    Bolner,
+    /// 白骨领主霜语剩余回合（Firestone `bonelordFrostwhisper`：`RLK_591`）
+    BonelordFrostwhisper,
+    /// 霍迪尔剩余 8/8 次数（Firestone `hodir`：`TTN_752`）
+    Hodir,
+    /// 本局打出自由飞鸟次数（Firestone `freebird`：`ETC_336`）
+    Freebird,
+    /// 凯尔萨斯本回合法术循环（Firestone `kaelthasSpellCycle`：`BT_255`）
+    KaelthasSpellCycle,
+    /// 本回合施放自然法术数（Firestone `crashOfThunder`：`TTN_831`）
+    CrashOfThunder,
 }
 
 /// 全部专用计数器的有序全集（设置页计数器表的节内行序取它）。
-pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 89] = {
+pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 122] = {
     use SpecialCounterId as C;
     [
         C::Fatigue,
@@ -261,6 +327,39 @@ pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 89] = {
         C::Renferal,
         C::AnimalCompanion,
         C::TwoMana,
+        C::DarkGifts,
+        C::WindrunnerSisters,
+        C::AnimalCompanionAura,
+        C::Bashana,
+        C::StarshipsLaunched,
+        C::ColossusOfTheCold,
+        C::CthunCost,
+        C::SpellweaversBrilliance,
+        C::DamageTakenThisTurn,
+        C::TableFlip,
+        C::Queensguard,
+        C::HeroPowerDamage,
+        C::TotemsSummoned,
+        C::Outcast,
+        C::ChainedGuardian,
+        C::WeaponsEquipped,
+        C::FrostSpells,
+        C::FleshGiant,
+        C::GardensGrace,
+        C::Shirvallah,
+        C::Lightray,
+        C::ThirstyDrifter,
+        C::OverloadCardsPlayed,
+        C::Overdraft,
+        C::SpellsOnFriendly,
+        C::NonClassCardsAddedToHand,
+        C::DamageToOpponentThisTurn,
+        C::Bolner,
+        C::BonelordFrostwhisper,
+        C::Hodir,
+        C::Freebird,
+        C::KaelthasSpellCycle,
+        C::CrashOfThunder,
     ]
 };
 

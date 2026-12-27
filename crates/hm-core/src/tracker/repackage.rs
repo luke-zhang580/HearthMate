@@ -50,17 +50,15 @@ impl Tracker {
         if entity <= 0 || source <= 0 || controller <= 0 || caster <= 0 || controller == caster {
             return;
         }
-        self.cs
-            .history
-            .repackaged_boxes
-            .entry(entity)
-            .or_insert_with(|| PackedBox {
+        super::session::bounded_entry(&mut self.cs.history.repackaged_boxes, entity, || {
+            PackedBox {
                 controller,
                 source_play: play.map(|seq| (source, seq)),
                 contents: contents.to_vec(),
                 opened: IndexMap::new(),
                 identity: BoxIdentity::Confirmed,
-            });
+            }
+        });
     }
 
     pub(super) fn move_repackaged_box(&mut self, entity: i64, controller: i64, face: &str) {
@@ -73,7 +71,45 @@ impl Tracker {
             } else if face == REPACKAGED_BOX && boxed.identity == BoxIdentity::AwaitingReconnect {
                 boxed.identity = BoxIdentity::Confirmed;
             }
-            boxed.controller = controller;
+            // R17.11-04：隐藏换控 / 跨侧移区（`face == ""`）严禁改写 `boxed.controller`，
+            // 防保留在对手牌库/手牌视图里的 `TOY_879t` 悬停时因 controller 失配泄露 1-bit 侧信道；
+            // `SHOW_ENTITY` 公开揭示（`combat_reveal.rs:810-812`）后再刷新归属。
+            if !face.is_empty() {
+                boxed.controller = controller;
+            }
+        } else if face == REPACKAGED_BOX {
+            // 隐藏复制品在公开揭示为礼盒（SHOW_ENTITY TOY_879t）后，才通过复制链继承原盒公开内容（隐藏态绝不提前投影）。
+            let direct_peer = self.cs.entity_copied_from.get(&entity).copied();
+            let copied_contents = direct_peer
+                .into_iter()
+                .chain(
+                    self.cs
+                        .opp_hand
+                        .get(&entity)
+                        .into_iter()
+                        .flat_map(|rec| rec.card_copy_links.iter().copied()),
+                )
+                .find_map(|peer| {
+                    self.cs
+                        .history
+                        .repackaged_boxes
+                        .get(&peer)
+                        .filter(|boxed| boxed.identity == BoxIdentity::Confirmed)
+                        .map(|boxed| boxed.contents.clone())
+                });
+            if let Some(contents) = copied_contents {
+                super::session::bounded_entry(
+                    &mut self.cs.history.repackaged_boxes,
+                    entity,
+                    || PackedBox {
+                        controller,
+                        source_play: None,
+                        contents,
+                        opened: IndexMap::new(),
+                        identity: BoxIdentity::Confirmed,
+                    },
+                );
+            }
         }
     }
 
@@ -111,17 +147,17 @@ impl Tracker {
                 .filter(|boxed| boxed.identity == BoxIdentity::Confirmed)
             {
                 let contents = original.contents.clone();
-                self.cs
-                    .history
-                    .repackaged_boxes
-                    .entry(ev.entity_id)
-                    .or_insert(PackedBox {
+                super::session::bounded_entry(
+                    &mut self.cs.history.repackaged_boxes,
+                    ev.entity_id,
+                    || PackedBox {
                         controller: ev.controller,
                         source_play: None,
                         contents,
                         opened: IndexMap::new(),
                         identity: BoxIdentity::Confirmed,
-                    });
+                    },
+                );
             }
         }
         if matches!(ev.to, "GRAVEYARD" | "REMOVEDFROMGAME")
@@ -133,6 +169,7 @@ impl Tracker {
                 .swap_remove(&ev.entity_id);
         }
         if !matches!(ev.from, "CREATED" | "SETASIDE")
+            || ev.to != "HAND"
             || ev.card_type.is_some_and(|kind| kind != "MINION")
         {
             return;
@@ -187,20 +224,7 @@ impl Tracker {
     }
 
     pub(in crate::tracker) fn repackaged_hand_face(&self, entity: i64) -> Option<&str> {
-        if self
-            .cs
-            .history
-            .repackaged_boxes
-            .get(&entity)
-            .is_some_and(|boxed| {
-                boxed.identity == BoxIdentity::Confirmed
-                    && self.cs.my_player_id > 0
-                    && boxed.controller > 0
-                    && boxed.controller != self.cs.my_player_id
-            })
-        {
-            return Some(REPACKAGED_BOX);
-        }
+        // 对齐 Firestone RepackagedBox.guessCardId：绝不向对手隐藏手牌透视未公开的礼盒本身，仅返回开盒释放的已知随从。
         self.cs
             .history
             .released_repackaged_minions

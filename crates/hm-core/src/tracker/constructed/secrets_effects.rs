@@ -316,6 +316,7 @@ impl Tracker {
                 Some("MINION") => {
                     let previous = self.cs.minions_in_play.get(&ev.entity_id);
                     let prev_seq = previous.map(|m| m.seq);
+                    let prev_entered_turn = previous.and_then(|m| m.entered_turn);
                     let hand_play_turn = if !ev.identity_changed
                         && !ev.synthesized_snapshot
                         && !ev.block_ctx.in_game_reset
@@ -354,14 +355,33 @@ impl Tracker {
                                     .is_some_and(|m| m.iter().any(|x| x == "DEATHRATTLE"))
                             });
                         if deathrattle && ev.controller > 0 {
-                            let count = if ev.controller == self.cs.my_player_id {
+                            let is_me = ev.controller == self.cs.my_player_id;
+                            let count = if is_me {
                                 &mut self.cs.history.deathrattle_summons.mine
                             } else {
                                 &mut self.cs.history.deathrattle_summons.opp
                             };
                             *count = count.saturating_add(1);
+                            if !ev.card_id.is_empty() {
+                                let map = if is_me {
+                                    &mut self.cs.history.deathrattle_summon_cards.mine
+                                } else {
+                                    &mut self.cs.history.deathrattle_summon_cards.opp
+                                };
+                                *map.entry(ev.card_id.to_owned()).or_insert(0) += 1;
+                            }
                         }
                     }
+                    let entered_turn = if prev_seq.is_none()
+                        && !self.bg.bg_mode
+                        && !ev.setup_phase
+                        && !ev.synthesized_snapshot
+                        && self.cs.game.turn > 0
+                    {
+                        Some(self.cs.game.turn)
+                    } else {
+                        prev_entered_turn
+                    };
                     let seq = prev_seq.unwrap_or_else(|| {
                         self.cs.play_seq += 1;
                         self.cs.play_seq
@@ -373,6 +393,7 @@ impl Tracker {
                             card_id: ev.card_id.to_owned(),
                             seq,
                             hand_play_turn,
+                            entered_turn,
                         },
                     );
                     self.cs.unknown_type_in_play.shift_remove(&ev.entity_id);
@@ -402,6 +423,9 @@ impl Tracker {
             self.cs.unknown_type_in_play.shift_remove(&ev.entity_id);
             self.clear_constructed_board_combat(ev.entity_id);
             self.cs.weapon_atk.shift_remove(&ev.entity_id);
+            self.cs
+                .weapon_cannot_attack_heroes
+                .shift_remove(&ev.entity_id);
         }
     }
 
@@ -409,6 +433,7 @@ impl Tracker {
     #[must_use]
     pub(super) fn secret_ctx(&self) -> SecretTriggerCtx {
         let mut owner = 0;
+        let mut owner_occupancy = 0;
         let mut actor = Some(0);
         for (eid, m) in &self.cs.minions_in_play {
             if m.controller == self.cs.my_player_id {
@@ -420,10 +445,13 @@ impl Tracker {
                     None => actor = None,
                 }
             } else {
-                owner += 1;
+                // 休眠随从仍占场位（boardFree 须计入），但不计入可用随从数（如 Open the Cages）
+                owner_occupancy += 1;
+                if !self.cs.board.get(eid).is_some_and(|b| b.flags.dormant) {
+                    owner += 1;
+                }
             }
         }
-        let mut owner_occupancy = owner;
         for e in self.cs.effects.values() {
             if e.kind == EffectKind::Location && e.controller != self.cs.my_player_id {
                 owner_occupancy += 1;
@@ -524,6 +552,7 @@ impl Tracker {
 
     /// 没有解析器结算块的事件沿用旧的动作边界。已知根块的候选等待该块封口。
     pub(in crate::tracker) fn begin_secret_action(&mut self) {
+        self.finish_owner_turn_start_secret();
         if self.cs.pending_secret_elims.is_empty() {
             return;
         }
@@ -591,7 +620,7 @@ impl Tracker {
             if waiting && window_lost {
                 continue;
             }
-            if !waiting && (action.is_some() || play.is_some()) && can_settle(&p) {
+            if !waiting && can_settle(&p) {
                 self.apply_secret_elimination(p);
             } else {
                 self.cs.pending_secret_elims.push(p);
@@ -603,12 +632,14 @@ impl Tracker {
     pub(super) fn drop_responded_secret_elims(&mut self) {
         self.cs.pending_secret_elims.clear();
         self.cs.pending_end_mana_secret = None;
+        self.cs.pending_owner_turn_start = None;
     }
 
     pub(super) fn answer_opp_secret_trigger(&mut self, root_block_seq: i64, entity_id: i64) {
         self.settle_secret_elims_before(root_block_seq);
         self.cs.last_opp_secret_response = Some((root_block_seq, entity_id));
         self.cs.pending_end_mana_secret = None;
+        self.cs.pending_owner_turn_start = None;
         self.cs
             .pending_secret_elims
             .retain(|p| p.root_seq().is_some_and(|seq| seq > root_block_seq));
@@ -621,6 +652,10 @@ impl Tracker {
         self.settle_spell_casts();
         for play in std::mem::take(&mut self.cs.pending_uldir_plays) {
             self.apply_uldir_play(&play.targets, play.actor, None);
+        }
+        if !self.cs.pending_non_spell_plays.is_empty() {
+            self.cs.pending_non_spell_plays.clear();
+            self.cs.play_timeline.mark_history_gap();
         }
         if !self.cs.history.pending_spell_casts.is_empty() {
             self.cs.history.pending_spell_casts.clear();
@@ -635,6 +670,18 @@ impl Tracker {
             if (observed_turn..=observed_turn.saturating_add(1)).contains(&turn) {
                 self.apply_secret_elimination(pending);
             }
+        }
+    }
+
+    pub(in crate::tracker) fn finish_owner_turn_start_secret(&mut self) {
+        if let Some((_, pending)) = self.cs.pending_owner_turn_start.take() {
+            self.apply_secret_elimination(pending);
+        }
+    }
+
+    pub(in crate::tracker) fn apply_secret_trigger_now(&mut self, trigger: SecretTrigger) {
+        if let Some(pending) = self.secret_elimination_candidates(trigger, None) {
+            self.apply_secret_elimination(pending);
         }
     }
 
@@ -693,6 +740,18 @@ impl Tracker {
         {
             return;
         }
+        // 随从战吼内自亡门：镜像实体等仅在打出随从仍存活在场时触发。
+        if let Some(eid) = p.played_minion_entity_id {
+            if !self.cs.minions_in_play.contains_key(&eid)
+                || self.board_minion_is_dying_or_dormant(eid) == Some(true)
+            {
+                p.ids
+                    .retain(|id| !self.rules.secret_requires_played_minion_alive(id));
+            }
+        }
+        if p.ids.is_empty() {
+            return;
+        }
         for eid in &p.targets {
             if self.cs.secret_locked.contains(eid) {
                 continue;
@@ -728,6 +787,7 @@ impl Tracker {
             trigger,
             extra,
             require_in_play_entity_id,
+            played_minion_entity_id: None,
             play,
             require_minion_target: false,
             action,
@@ -740,6 +800,7 @@ impl Tracker {
             trigger,
             extra,
             require_in_play_entity_id,
+            played_minion_entity_id,
             play,
             require_minion_target,
             action,
@@ -760,6 +821,7 @@ impl Tracker {
         let Some(mut pending) = self.secret_elimination_candidates(trigger, extra) else {
             return;
         };
+        pending.played_minion_entity_id = played_minion_entity_id;
         if action.is_none()
             && play.is_none()
             && require_in_play_entity_id.is_none()
@@ -793,7 +855,7 @@ impl Tracker {
         self.cs.pending_secret_elims.push(pending);
     }
 
-    pub(super) fn secret_elimination_candidates(
+    pub(in crate::tracker) fn secret_elimination_candidates(
         &self,
         trigger: SecretTrigger,
         extra: Option<&SecretTriggerCtx>,
@@ -854,11 +916,39 @@ impl Tracker {
         } else if ev.from == "HAND" && !ev.being_played {
             Some(GraveKind::Discarded)
         } else if ev.from == "DECK" {
+            self.cs
+                .history
+                .deck_removed_to_setaside
+                .swap_remove(&ev.entity_id);
+            let silent = ev
+                .block_ctx
+                .draw_source_card_id
+                .as_deref()
+                .or(ev.creator_card_id)
+                .is_some_and(|src| self.rules.is_silent_deck_removal(src))
+                || (!ev.card_id.is_empty() && self.rules.is_silent_deck_removal(ev.card_id));
+            (!silent).then_some(GraveKind::Milled)
+        } else if ev.from == "SETASIDE"
+            && self
+                .cs
+                .history
+                .deck_removed_to_setaside
+                .swap_remove(&ev.entity_id)
+        {
             Some(GraveKind::Milled)
         } else {
             None
         };
         let Some(kind) = kind else { return };
+        if kind == GraveKind::Discarded && !ev.card_id.is_empty() {
+            let affected_by = ev
+                .block_ctx
+                .last_affected_by
+                .or_else(|| self.cs.last_affected_by.get(&ev.entity_id).copied());
+            self.cs
+                .discarded_entities
+                .push((ev.entity_id, ev.card_id.to_owned(), affected_by));
+        }
         let turn = self.cs.game.turn;
         let key = grave_key(ev.card_id, kind);
         let death = if kind == GraveKind::Died {
@@ -913,9 +1003,11 @@ impl Tracker {
         if self.bg.bg_mode {
             return;
         }
-        self.cs
-            .grave_entity_cards
-            .insert(ev.entity_id, ev.card_id.to_owned());
+        crate::tracker::session::bounded_insert(
+            &mut self.cs.grave_entity_cards,
+            ev.entity_id,
+            ev.card_id.to_owned(),
+        );
     }
 
     pub(super) fn play_effect_kind(&self, card_id: &str) -> Option<EffectKind> {
@@ -961,6 +1053,7 @@ impl Tracker {
                     !play.targets.is_empty()
                 });
             }
+            let removed_ctrl = self.cs.effects.get(&ev.entity_id).map(|e| e.controller);
             let kind = self.cs.effects.get(&ev.entity_id).map(|e| e.kind);
             if kind.is_some_and(|kind| !matches!(kind, EffectKind::Quest | EffectKind::Objective)) {
                 self.cs.effects.shift_remove(&ev.entity_id);
@@ -968,6 +1061,35 @@ impl Tracker {
                     .script_data_invalid
                     .retain(|(eid, _)| *eid != ev.entity_id);
             }
+            self.cs.hodir_enchants.shift_remove(&ev.entity_id);
+            self.cs.spawn_time_count.shift_remove(&ev.entity_id);
+            if let Some(ctrl) = removed_ctrl {
+                let has_anach = self.cs.effects.values().any(|e| {
+                    e.controller == ctrl
+                        && self.rules.counter_table_contains(
+                            crate::tracker::rules_api::CounterTable::AnachronosEnchantmentIds,
+                            &e.card_id,
+                        )
+                });
+                if !has_anach {
+                    self.cs
+                        .anachronos_banished
+                        .retain(|b| b.effect_controller != ctrl);
+                }
+                let has_runi = self.cs.effects.values().any(|e| {
+                    e.controller == ctrl
+                        && self.rules.counter_table_contains(
+                            crate::tracker::rules_api::CounterTable::RuniGuardianEnchantmentIds,
+                            &e.card_id,
+                        )
+                });
+                if !has_runi {
+                    self.cs.runi_stored_cards.shift_remove(&ctrl);
+                }
+            }
+        }
+        if ev.to != "PLAY" {
+            self.cs.protoss_temp_discounts.shift_remove(&ev.entity_id);
         }
         // 离场：任务 / 持续法术离开 SECRET
         if ev.from == "SECRET"
@@ -996,6 +1118,34 @@ impl Tracker {
                 ev.creator_card_id,
                 ev.creator_dbf_id,
             );
+            if !self.bg.bg_mode
+                && ev.from != "PLAY"
+                && !ev.setup_phase
+                && !self.rewinding(ev)
+                && ev.controller > 0
+            {
+                if self.rules.counter_table_contains(
+                    crate::tracker::rules_api::CounterTable::HodirEnchantmentIds,
+                    ev.card_id,
+                ) {
+                    self.cs
+                        .hodir_enchants
+                        .entry(ev.entity_id)
+                        .or_insert((ev.controller, 3));
+                }
+                if !ev.synthesized_snapshot
+                    && self.rules.counter_table_contains(
+                        crate::tracker::rules_api::CounterTable::BonelordEnchantmentIds,
+                        ev.card_id,
+                    )
+                {
+                    self.cs
+                        .history
+                        .bonelord_trigger_turn
+                        .entry(ev.controller)
+                        .or_insert(self.cs.game.turn);
+                }
+            }
             if let Some(kind) = self.play_effect_kind(ev.card_id) {
                 if kind == EffectKind::Location
                     && ev.card_id == crate::card_id::AMIRDRASSIL
@@ -1013,6 +1163,34 @@ impl Tracker {
                     && !self.bg.bg_mode
                     && strip_set_prefix(ev.card_id) == crate::card_id::ULDIR_QUARANTINE)
                     .then(|| self.uldir_runes_on_entry(ev));
+                if !self.bg.bg_mode
+                    && ev.from != "PLAY"
+                    && !ev.setup_phase
+                    && !ev.synthesized_snapshot
+                    && !self.rewinding(ev)
+                    && ev.controller > 0
+                    && kind == EffectKind::Weapon
+                {
+                    if ev.controller == self.cs.my_player_id {
+                        self.cs.history.weapons_equipped.mine += 1;
+                        *self
+                            .cs
+                            .history
+                            .weapon_cards
+                            .mine
+                            .entry(ev.card_id.to_owned())
+                            .or_insert(0) += 1;
+                    } else {
+                        self.cs.history.weapons_equipped.opp += 1;
+                        *self
+                            .cs
+                            .history
+                            .weapon_cards
+                            .opp
+                            .entry(ev.card_id.to_owned())
+                            .or_insert(0) += 1;
+                    }
+                }
                 self.cs.effects.insert(
                     ev.entity_id,
                     EffectEntry {
@@ -1022,6 +1200,7 @@ impl Tracker {
                         kind,
                         cooldown: (kind == EffectKind::Location && !ev.synthesized_snapshot)
                             .then_some(0),
+                        entered_turn: (!ev.synthesized_snapshot).then_some(self.cs.game.turn),
                         uldir_runes,
                         ..EffectEntry::default()
                     },
@@ -1069,7 +1248,7 @@ impl Tracker {
         }
     }
 
-    // Count this play for locations that were already on the board before it.
+    // 仅对本次出牌开始前就已在场的地标累计符文。
     fn note_uldir_play(&mut self, ev: &ZoneEv<'_>) {
         let actor = ev.from_controller.unwrap_or(ev.controller);
         if actor <= 0
@@ -1082,8 +1261,7 @@ impl Tracker {
         {
             return;
         }
-        // The parser can hold a hand exit until BLOCK_END. A location that
-        // entered during that PLAY did not witness the card being played.
+        // 解析器可能将手牌离场扣留到 `BLOCK_END`；本次 `PLAY` 期间才入场的地标并未见证这张牌被打出。
         let play_block = ev.block_ctx.first_play_zone_seq.map(|seq| seq.get());
         let targets: Vec<i64> = self
             .cs
@@ -1175,41 +1353,133 @@ impl Tracker {
         ) {
             if mine {
                 self.cs.history.watch_posts_summoned.mine += 1;
+                *self
+                    .cs
+                    .history
+                    .watch_post_cards
+                    .mine
+                    .entry(card_id.to_owned())
+                    .or_insert(0) += 1;
             } else {
                 self.cs.history.watch_posts_summoned.opp += 1;
+                *self
+                    .cs
+                    .history
+                    .watch_post_cards
+                    .opp
+                    .entry(card_id.to_owned())
+                    .or_insert(0) += 1;
             }
         }
         let card = self.cards.get_by_alias(card_id);
         if card.is_some_and(|c| c.has_race("DRAGON")) {
             if mine {
                 self.cs.history.dragons_summoned.mine += 1;
+                *self
+                    .cs
+                    .history
+                    .dragons_summoned_cards
+                    .mine
+                    .entry(card_id.to_owned())
+                    .or_insert(0) += 1;
             } else {
                 self.cs.history.dragons_summoned.opp += 1;
+                *self
+                    .cs
+                    .history
+                    .dragons_summoned_cards
+                    .opp
+                    .entry(card_id.to_owned())
+                    .or_insert(0) += 1;
             }
         }
         if card.is_some_and(|c| c.has_race("PIRATE")) {
             if mine {
                 self.cs.history.pirates_summoned.mine += 1;
+                *self
+                    .cs
+                    .history
+                    .pirates_summoned_cards
+                    .mine
+                    .entry(card_id.to_owned())
+                    .or_insert(0) += 1;
             } else {
                 self.cs.history.pirates_summoned.opp += 1;
+                *self
+                    .cs
+                    .history
+                    .pirates_summoned_cards
+                    .opp
+                    .entry(card_id.to_owned())
+                    .or_insert(0) += 1;
             }
         }
         if card.is_some_and(|c| c.has_race("BEAST")) {
             if mine {
                 self.cs.history.beasts_summoned.mine += 1;
+                *self
+                    .cs
+                    .history
+                    .beasts_summoned_cards
+                    .mine
+                    .entry(card_id.to_owned())
+                    .or_insert(0) += 1;
             } else {
                 self.cs.history.beasts_summoned.opp += 1;
+                *self
+                    .cs
+                    .history
+                    .beasts_summoned_cards
+                    .opp
+                    .entry(card_id.to_owned())
+                    .or_insert(0) += 1;
+            }
+        }
+        if card.is_some_and(|c| c.has_race("TOTEM")) {
+            if mine {
+                self.cs.history.totems_summoned.mine += 1;
+                *self
+                    .cs
+                    .history
+                    .totem_cards
+                    .mine
+                    .entry(card_id.to_owned())
+                    .or_insert(0) += 1;
+            } else {
+                self.cs.history.totems_summoned.opp += 1;
+                *self
+                    .cs
+                    .history
+                    .totem_cards
+                    .opp
+                    .entry(card_id.to_owned())
+                    .or_insert(0) += 1;
             }
         }
         let base = strip_set_prefix(card_id);
         if self.rules.counter_table_contains(
             crate::tracker::rules_api::CounterTable::TreantTokenIds,
             base,
-        ) {
+        ) && card.is_none_or(crate::tracker::counter_preview::is_valid_treant_card)
+        {
             if mine {
                 self.cs.history.treants.mine += 1;
+                *self
+                    .cs
+                    .history
+                    .treant_cards
+                    .mine
+                    .entry(card_id.to_owned())
+                    .or_insert(0) += 1;
             } else {
                 self.cs.history.treants.opp += 1;
+                *self
+                    .cs
+                    .history
+                    .treant_cards
+                    .opp
+                    .entry(card_id.to_owned())
+                    .or_insert(0) += 1;
             }
         }
         if self.rules.counter_table_contains(
@@ -1435,6 +1705,7 @@ impl Tracker {
     pub(super) fn detach_enchant(&mut self, ench_id: i64) {
         self.cs.saddle_up_hosts.swap_remove(&ench_id);
         self.cs.generated_hand_cost_enchants.shift_remove(&ench_id);
+        self.cs.protoss_temp_discounts.shift_remove(&ench_id);
         let parent = self.cs.ench_parent.shift_remove(&ench_id);
         self.cs.ench_cards.shift_remove(&ench_id);
         if let Some(parent) = parent {
@@ -1447,6 +1718,10 @@ impl Tracker {
     /// 清空指定手牌实体的附魔记录。
     pub(super) fn clear_hand_buffs(&mut self, parent_id: i64) {
         self.cs.history.opp_hand_buffs.shift_remove(&parent_id);
+        self.cs
+            .history
+            .opp_hand_buff_sources
+            .shift_remove(&parent_id);
     }
 
     /* ═══════════ 本回合窗口量（亚基巨怪 / 狡诈的郊狼） ═══════════ */
@@ -1486,6 +1761,7 @@ impl Tracker {
     /// Count an observed two-mana payment once; an ordinary countered card still counts.
     /// A payer cancellation before publication is carried by the parser on the delayed zone.
     pub(super) fn note_two_mana_play(&mut self, ev: &ZoneEv<'_>) {
+        self.note_one_mana_play(ev);
         if self.bg.bg_mode || ev.block_ctx.play_payment != Some(2) || ev.from == "PLAY" {
             return;
         }
@@ -1521,43 +1797,147 @@ impl Tracker {
         if ev.block_ctx.play_payer_cancelled {
             if latest {
                 self.cs.two_mana_payers.shift_remove(&player);
+                self.cs.two_mana_last_card.shift_remove(&player);
             }
             return;
         }
         if latest {
-            self.cs.two_mana_payers.insert(player, payer);
+            self.cs.two_mana_payers.insert(player, (payer, order));
+            if ev.card_id.is_empty() {
+                self.cs.two_mana_last_card.shift_remove(&player);
+            } else {
+                self.cs
+                    .two_mana_last_card
+                    .insert(player, ev.card_id.to_owned());
+            }
         }
-        let n = if player == self.cs.my_player_id {
+        let is_me = player == self.cs.my_player_id;
+        let n = if is_me {
             &mut self.cs.history.two_mana.mine
         } else {
             &mut self.cs.history.two_mana.opp
         };
         *n = n.saturating_add(1);
+        if !ev.card_id.is_empty() {
+            let map = if is_me {
+                &mut self.cs.history.two_mana_cards.mine
+            } else {
+                &mut self.cs.history.two_mana_cards.opp
+            };
+            *map.entry(ev.card_id.to_owned()).or_insert(0) += 1;
+        }
     }
 
-    /// Match the real payer entity, not its card or a guessed PlayerID offset.
-    /// A cancellation attached to a pending payment consumes the old binding
-    /// without decrementing that older count. Repeated tags cannot consume it twice.
-    pub(super) fn note_two_mana_cancel(&mut self, ev: &TagEv<'_>, pending: bool) {
+    /// Match the real payer entity across the 1-mana and 2-mana buckets independently.
+    /// Pending cancellations only consume their own bucket without decrementing; published
+    /// cancellations compare the unified monotonic payment order so at most one bucket rolls back.
+    pub(super) fn note_mana_cancel(
+        &mut self,
+        ev: &TagEv<'_>,
+        pending_one: bool,
+        pending_two: bool,
+    ) {
         if self.bg.bg_mode || ev.tag != "COUNTER" || ev.value <= 0 {
             return;
         }
-        let player = self
+        let clear_both = |cs: &mut super::super::session::ConstructedSession, payer_entity: i64| {
+            if let Some(p) = cs
+                .one_mana_payers
+                .iter()
+                .find_map(|(&player, (payer, _, _))| (*payer == payer_entity).then_some(player))
+            {
+                cs.one_mana_payers.shift_remove(&p);
+            }
+            if let Some(p) = cs
+                .two_mana_payers
+                .iter()
+                .find_map(|(&player, &(payer, _))| (payer == payer_entity).then_some(player))
+            {
+                cs.two_mana_payers.shift_remove(&p);
+                cs.two_mana_last_card.shift_remove(&p);
+            }
+        };
+        if pending_one || pending_two {
+            // The pending cancellation belongs to the latest payment on this payer; clear any
+            // older published payer bindings without decrementing so repeated CANT_PLAY stays inert.
+            clear_both(&mut self.cs, ev.entity_id);
+            return;
+        }
+        let hit_one = self
+            .cs
+            .one_mana_payers
+            .iter()
+            .find_map(|(&player, (payer, order, cid))| {
+                (*payer == ev.entity_id).then(|| (player, *order, cid.clone()))
+            });
+        let hit_two = self
             .cs
             .two_mana_payers
             .iter()
-            .find_map(|(&player, &payer)| (payer == ev.entity_id).then_some(player));
-        let Some(player) = player else { return };
-        self.cs.two_mana_payers.shift_remove(&player);
-        if pending {
-            return;
+            .find_map(|(&player, &(payer, order))| {
+                (payer == ev.entity_id).then_some((player, order))
+            });
+        match (hit_one, hit_two) {
+            (Some((player, o1, cid)), Some((_, o2))) if o1 > o2 => {
+                self.rollback_one_mana_cancel(player, cid);
+                clear_both(&mut self.cs, ev.entity_id);
+            }
+            (Some(_), Some((player, _))) | (None, Some((player, _))) => {
+                self.rollback_two_mana_cancel(player);
+                clear_both(&mut self.cs, ev.entity_id);
+            }
+            (Some((player, _, cid)), None) => {
+                self.rollback_one_mana_cancel(player, cid);
+                clear_both(&mut self.cs, ev.entity_id);
+            }
+            (None, None) => {}
         }
-        let n = if player == self.cs.my_player_id {
+    }
+
+    fn rollback_two_mana_cancel(&mut self, player: i64) {
+        self.cs.two_mana_payers.shift_remove(&player);
+        let cid = self.cs.two_mana_last_card.shift_remove(&player);
+        let is_me = player == self.cs.my_player_id;
+        let n = if is_me {
             &mut self.cs.history.two_mana.mine
         } else {
             &mut self.cs.history.two_mana.opp
         };
         *n = n.saturating_sub(1).max(0);
+        if let Some(cid) = cid {
+            let map = if is_me {
+                &mut self.cs.history.two_mana_cards.mine
+            } else {
+                &mut self.cs.history.two_mana_cards.opp
+            };
+            if let Some(c) = map.get_mut(&cid) {
+                *c = c.saturating_sub(1).max(0);
+                if *c == 0 {
+                    map.shift_remove(&cid);
+                }
+            }
+        }
+    }
+
+    fn rollback_one_mana_cancel(&mut self, player: i64, cid: String) {
+        self.cs.one_mana_payers.shift_remove(&player);
+        if player == self.cs.my_player_id {
+            self.cs.history.one_mana.mine = self.cs.history.one_mana.mine.saturating_sub(1).max(0);
+            if let Some(c) = self.cs.history.one_mana_cards.mine.get_mut(&cid) {
+                *c = c.saturating_sub(1).max(0);
+                if *c == 0 {
+                    self.cs.history.one_mana_cards.mine.shift_remove(&cid);
+                }
+            }
+        } else {
+            self.cs.history.one_mana.opp = self.cs.history.one_mana.opp.saturating_sub(1).max(0);
+            if let Some(c) = self.cs.history.one_mana_cards.opp.get_mut(&cid) {
+                *c = c.saturating_sub(1).max(0);
+                if *c == 0 {
+                    self.cs.history.one_mana_cards.opp.shift_remove(&cid);
+                }
+            }
+        }
     }
 
     /// 狡诈的郊狼（`TIME_047`）：英雄每受到一次伤害按英雄的控制者记一次。每条 `Meta=DAMAGE` 的受击者各算
@@ -1572,5 +1952,75 @@ impl Tracker {
             .entry(ev.controller)
             .or_insert(0);
         *n = n.saturating_add(1);
+    }
+
+    /// 干渴的流浪者（`WW_387`）：以恰好 1 费打出的卡牌张数及明细。
+    fn note_one_mana_play(&mut self, ev: &ZoneEv<'_>) {
+        if self.bg.bg_mode || ev.block_ctx.play_payment != Some(1) || ev.from == "PLAY" {
+            return;
+        }
+        let player = ev.from_controller.unwrap_or(ev.controller);
+        let (Some(seq), Some(payer)) = (
+            ev.block_ctx
+                .first_play_zone_seq
+                .map(std::num::NonZeroI64::get),
+            ev.block_ctx
+                .play_payer_entity
+                .map(std::num::NonZeroI64::get),
+        ) else {
+            return;
+        };
+        if player <= 0 || !self.cs.one_mana_blocks.insert((seq, ev.entity_id)) {
+            return;
+        }
+        let Some(order) = ev
+            .block_ctx
+            .play_payment_order
+            .map(std::num::NonZeroU64::get)
+        else {
+            return;
+        };
+        let latest = self
+            .cs
+            .one_mana_payment_order
+            .get(&player)
+            .is_none_or(|old| order >= *old);
+        if latest {
+            self.cs.one_mana_payment_order.insert(player, order);
+        }
+        if ev.block_ctx.play_payer_cancelled {
+            if latest {
+                self.cs.one_mana_payers.shift_remove(&player);
+            }
+            return;
+        }
+        if latest {
+            self.cs
+                .one_mana_payers
+                .insert(player, (payer, order, ev.card_id.to_owned()));
+        }
+        if player == self.cs.my_player_id {
+            self.cs.history.one_mana.mine = self.cs.history.one_mana.mine.saturating_add(1);
+            if !ev.card_id.is_empty() {
+                *self
+                    .cs
+                    .history
+                    .one_mana_cards
+                    .mine
+                    .entry(ev.card_id.to_owned())
+                    .or_insert(0) += 1;
+            }
+        } else {
+            self.cs.history.one_mana.opp = self.cs.history.one_mana.opp.saturating_add(1);
+            if !ev.card_id.is_empty() {
+                *self
+                    .cs
+                    .history
+                    .one_mana_cards
+                    .opp
+                    .entry(ev.card_id.to_owned())
+                    .or_insert(0) += 1;
+            }
+        }
     }
 }

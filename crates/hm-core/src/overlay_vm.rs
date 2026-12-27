@@ -15,6 +15,7 @@ use hm_contract::types::{CardLiteVM, DeckVM, GameVM, HsVM, OppVM};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct OverlayFlags {
     pub overlay_enabled: bool,
+    pub overlay_preview: bool,
     /// 独立面板窗开着：全屏层不再画四块列表面板
     pub extra_windows: bool,
     /// `uiMode === 'expert'`
@@ -96,13 +97,17 @@ pub fn overlay_vm(i: &OverlayInput<'_>) -> OverlayVM {
     let in_game = game.in_game;
     let scene = overlay_scene(game);
     let settling = overlay_settling(in_game, game.result.as_deref(), i.hs.scene.as_deref());
-    let deck_phase = overlay_phase(&PhaseInput {
-        drafting: i.hs.arena_offer.is_some(),
-        in_game,
-        settling,
-        no_deck: i.deck.is_none_or(|d| d.cards.is_empty()),
-        bg_game: i.has_bg,
-    });
+    // 全屏层用 `f.overlay_preview` 计算阶段；独立卡组窗按可预览计算。
+    let phase_of = |previewable: bool| {
+        overlay_phase(&PhaseInput {
+            previewable,
+            drafting: i.hs.arena_offer.is_some(),
+            in_game,
+            settling,
+            no_deck: i.deck.is_none_or(|d| d.cards.is_empty()),
+            bg_game: i.has_bg,
+        })
+    };
 
     // 全屏层（`renderOverlayFrame`）：选秀期由 `renderArenaDraftPanel` 收起三块列表面板，面板在独立窗时
     // `hideDetachedPanels` 收起；其余按各面板 render 函数开头的显隐分支
@@ -123,7 +128,7 @@ pub fn overlay_vm(i: &OverlayInput<'_>) -> OverlayVM {
         opp: !hide_trackers && !skip_panels && !i.has_bg && f.show_opponent_panel,
         bg: !skip_panels && bg_wanted,
         arena_stage: i.arena_draft_ui,
-        arena_deck: arena_deck && !f.extra_windows,
+        arena_deck: (arena_deck || i.arena_draft_ui) && !f.extra_windows,
         secret_cands: !hide_trackers
             && !f.expert
             && !i.arena_draft_ui
@@ -151,9 +156,9 @@ pub fn overlay_vm(i: &OverlayInput<'_>) -> OverlayVM {
             }),
         secrets_in_deck: f.expert && f.show_secrets && !f.show_opponent_panel,
     };
-    // 独立卡组窗有局外等待态。战棋窗与竞技场窗分别使用各自的显示条件。
+    // 独立卡组窗恒按可预览计算阶段。战棋窗与竞技场窗分别使用各自的显示条件。
     let solo = OverlaySoloVM {
-        deck_phase,
+        deck_phase: phase_of(true),
         bg: bg_wanted,
         arena: i.arena_draft_ui || arena_deck,
     };
@@ -184,13 +189,14 @@ pub fn overlay_vm(i: &OverlayInput<'_>) -> OverlayVM {
         scene,
         match_key: overlay_match_key(game),
         settling,
-        phase: deck_phase.filter(|phase| *phase == OverlayPhase::NoDeck),
+        phase: phase_of(f.overlay_preview),
         panels,
         solo,
         auto_expand,
         mulligan: None,
         hand_markers,
         power_revision: None,
+        trackers_in_background: hide_trackers,
     }
 }
 
@@ -226,6 +232,8 @@ fn overlay_settling(in_game: bool, result: Option<&str>, scene: Option<&str>) ->
 /// 卡组面板阶段判定的输入，仅用于全屏层与独立卡组窗。
 #[derive(Debug, Clone, Copy, Default)]
 struct PhaseInput {
+    /// 预览开着或本窗口是独立面板窗
+    previewable: bool,
     /// `!!hs.arenaOffer`（竞技场选秀：局外但舞台 / 列表要显示）
     drafting: bool,
     in_game: bool,
@@ -236,9 +244,11 @@ struct PhaseInput {
     bg_game: bool,
 }
 
-/// 卡组面板阶段标记：局外等待，构筑对局尚未识别卡组时提示。
+/// 卡组面板阶段标记：只在预览或独立卡组窗设置；竞技场选秀、结算画面
+/// 都不设（只承载 opp / bg / arena 的独立窗在契约里没有阶段字段）；局外 = waiting，局内无卡组 =
+/// nodeck（战棋局不进：卡组面板整块隐藏，「未检测到卡组」不是战棋的事）。
 fn overlay_phase(o: &PhaseInput) -> Option<OverlayPhase> {
-    if o.drafting || o.settling {
+    if !o.previewable || o.drafting || o.settling {
         return None;
     }
     if !o.in_game {
@@ -710,9 +720,16 @@ mod tests {
     /// `overlayPhase` 每条早退分支各一例。
     #[test]
     fn phase_branches() {
-        let waiting = PhaseInput::default();
+        let waiting = PhaseInput {
+            previewable: true,
+            ..PhaseInput::default()
+        };
         assert_eq!(overlay_phase(&waiting), Some(OverlayPhase::Waiting));
         for off in [
+            PhaseInput {
+                previewable: false,
+                ..waiting
+            },
             PhaseInput {
                 drafting: true,
                 ..waiting
@@ -816,11 +833,18 @@ mod tests {
         }
     }
 
+    /// `overlayWaitingDom`「预览悬浮层：等待卡……」的阶段序列：预览开 → waiting；预览关 → 不挂；
+    /// 局内无卡组 → nodeck；局内有卡组 → 不挂。
     #[test]
-    fn fullscreen_deck_phase_follows_the_live_match() {
+    fn preview_layer_phase_sequence() {
         let mut f = Frame::new();
+        f.flags.overlay_preview = true;
         f.hs.scene = Some("COLLECTIONMANAGER".to_string());
+        assert_eq!(f.vm().phase, Some(OverlayPhase::Waiting));
+        f.flags.overlay_preview = false;
         assert_eq!(f.vm().phase, None);
+        f.flags.overlay_preview = true;
+        assert_eq!(f.vm().phase, Some(OverlayPhase::Waiting));
         f.deck = None;
         f.game = game(true, 2, true);
         assert_eq!(f.vm().phase, Some(OverlayPhase::NoDeck));
@@ -834,9 +858,9 @@ mod tests {
         assert_eq!(f.vm().solo.deck_phase, None);
     }
 
-    /// 炉石没有启动时，独立卡组窗显示等待态。
+    /// `overlaySoloWaitingDom`：独立卡组窗（预览关、面板在独立窗、炉石没开）照样进 waiting；全屏层预览关不挂。
     #[test]
-    fn solo_deck_window_waits_for_hearthstone() {
+    fn solo_deck_window_waits_without_preview() {
         let mut f = Frame::new();
         f.flags.extra_windows = true;
         f.hs.process_running = false;
@@ -878,11 +902,12 @@ mod tests {
         );
     }
 
-    /// 构筑对局且未识别卡组时为 nodeck，对手面板仍显示；战棋不进入 nodeck，
+    /// 构筑预览且未识别卡组时为 nodeck，对手面板仍显示；战棋不进入 nodeck，
     /// 卡组 / 对手面板收起（`deckPanelHiddenForBg` / `oppPanelHiddenForBg`）、战棋面板出（`bgPanelShouldShow`）。
     #[test]
     fn nodeck_is_constructed_only_and_bg_hides_constructed_panels() {
         let mut f = Frame::new();
+        f.flags.overlay_preview = true;
         f.deck = None;
         f.game = game(true, 3, true);
         f.game.game_type = Some("GT_RANKED".to_string());

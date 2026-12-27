@@ -3,7 +3,7 @@
 
 use indexmap::{IndexMap, IndexSet};
 
-use crate::card_id::strip_set_prefix;
+use crate::card_id::{strip_set_prefix, TokenFamilies};
 
 use super::data::RuleLoader;
 #[cfg(any(test, feature = "test-support"))]
@@ -137,6 +137,24 @@ pub struct CardFamilyTables {
     generates_one_mana_cards: IndexSet<String>,
     followup_discovers: IndexMap<String, FollowupDiscoverRule>,
     discover_maps: IndexSet<String>,
+    enchant_linked_cards: IndexMap<String, String>,
+    linked_dbf_cards: IndexSet<String>,
+    linked_entity_cards: IndexSet<String>,
+    discard_linked_cards: IndexMap<String, String>,
+    reload_creators: IndexSet<String>,
+    turn_end_discount_creators: IndexSet<String>,
+    rightmost_hand_copy_creators: IndexMap<String, String>,
+    hogdriver_draw_sources: IndexSet<String>,
+    copy_link_same_source_pair: IndexSet<String>,
+    copy_link_tribe_hand: IndexSet<String>,
+    copy_link_deathrattle_hand: IndexSet<String>,
+    copy_link_preceding_hand: IndexSet<String>,
+    copy_link_one_cost_preserve: IndexSet<String>,
+    kingslayer_whiff_pairs: IndexMap<String, String>,
+    #[cfg(any(test, feature = "test-support"))]
+    manual_dredge: IndexSet<String>,
+    #[cfg(any(test, feature = "test-support"))]
+    token_families: TokenFamilies,
     #[cfg(any(test, feature = "test-support"))]
     source: Option<TableSource>,
 }
@@ -453,15 +471,22 @@ impl CardFamilyTables {
                     );
                     continue;
                 };
-                let Some(label_key) = map
-                    .get("labelKey")
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.is_empty())
+                let Some(label_key) =
+                    map.get("labelKey")
+                        .and_then(|v| v.as_str())
+                        .and_then(|key| match key {
+                            "pop.followupStealth" => Some("pop.followupStealth"),
+                            "pop.followupSpellDiscount" => Some("pop.followupSpellDiscount"),
+                            "pop.followupTaunt" => Some("pop.followupTaunt"),
+                            "pop.followupSpellOne" => Some("pop.followupSpellOne"),
+                            "pop.followupNature" => Some("pop.followupNature"),
+                            _ => None,
+                        })
                 else {
                     loader.note(
                         FILE,
                         format!(
-                            "段 followupDiscovers[{enchant}].labelKey 须为非空字符串，已丢弃"
+                            "段 followupDiscovers[{enchant}].labelKey 须为已登记多语言键，已丢弃"
                         ),
                     );
                     continue;
@@ -485,6 +510,39 @@ impl CardFamilyTables {
             "discoverMaps",
             raw.and_then(|v| v.get("discoverMaps")),
         );
+        let optional_record = |loader: &mut RuleLoader, key: &str| {
+            raw.and_then(|v| v.get(key))
+                .map(|sec| loader.string_record_noted(FILE, key, Some(sec)))
+                .unwrap_or_default()
+        };
+        let optional_set = |loader: &mut RuleLoader, key: &str| {
+            raw.and_then(|v| v.get(key))
+                .map(|sec| loader.string_set_noted(FILE, key, Some(sec)))
+                .unwrap_or_default()
+        };
+        let enchant_linked_cards = optional_record(loader, "enchantLinkedCards");
+        let linked_dbf_cards = optional_set(loader, "linkedDbfCards");
+        let linked_entity_cards = optional_set(loader, "linkedEntityCards");
+        let discard_linked_cards = optional_record(loader, "discardLinkedCards");
+        let reload_creators = optional_set(loader, "reloadCreators");
+        let turn_end_discount_creators = optional_set(loader, "turnEndDiscountCreators");
+        let rightmost_hand_copy_creators = optional_record(loader, "rightmostHandCopyCreators");
+        let hogdriver_draw_sources = optional_set(loader, "hogdriverDrawSources");
+        let copy_link_same_source_pair = optional_set(loader, "copyLinkSameSourcePair");
+        let copy_link_tribe_hand = optional_set(loader, "copyLinkTribeHand");
+        let copy_link_deathrattle_hand = optional_set(loader, "copyLinkDeathrattleHand");
+        let copy_link_preceding_hand = optional_set(loader, "copyLinkPrecedingHand");
+        let copy_link_one_cost_preserve = optional_set(loader, "copyLinkOneCostPreserve");
+        let kingslayer_whiff_pairs = optional_record(loader, "kingslayerWhiffPairs");
+        let _manual_dredge = optional_set(loader, "manualDredge");
+        let _token_families = match raw.and_then(|v| v.get("tokenFamilies")) {
+            Some(section) => serde_json::from_value::<TokenFamilies>(section.clone())
+                .unwrap_or_else(|e| {
+                    loader.note(FILE, format!("段 tokenFamilies 格式非法（{e}），已置空"));
+                    TokenFamilies::default()
+                }),
+            None => TokenFamilies::default(),
+        };
         if let Some(doc) = raw {
             loader.verified_noted(FILE, None, Some(doc));
         }
@@ -513,6 +571,24 @@ impl CardFamilyTables {
             generates_one_mana_cards,
             followup_discovers,
             discover_maps,
+            enchant_linked_cards,
+            linked_dbf_cards,
+            linked_entity_cards,
+            discard_linked_cards,
+            reload_creators,
+            turn_end_discount_creators,
+            rightmost_hand_copy_creators,
+            hogdriver_draw_sources,
+            copy_link_same_source_pair,
+            copy_link_tribe_hand,
+            copy_link_deathrattle_hand,
+            copy_link_preceding_hand,
+            copy_link_one_cost_preserve,
+            kingslayer_whiff_pairs,
+            #[cfg(any(test, feature = "test-support"))]
+            manual_dredge: _manual_dredge,
+            #[cfg(any(test, feature = "test-support"))]
+            token_families: _token_families,
             #[cfg(any(test, feature = "test-support"))]
             source: raw.map(|doc| TableSource::of(doc, Some(doc))),
         }
@@ -603,11 +679,14 @@ impl CardFamilyTables {
     }
 
     pub(crate) fn murozond_bundles(&self) -> impl Iterator<Item = &[String]> {
-        self.fabled_groups.iter().map(Vec::as_slice).filter(|group| {
-            group
-                .first()
-                .is_some_and(|lead| !self.murozond_excluded_fabled.contains(lead.as_str()))
-        })
+        self.fabled_groups
+            .iter()
+            .map(Vec::as_slice)
+            .filter(|group| {
+                group
+                    .first()
+                    .is_some_and(|lead| !self.murozond_excluded_fabled.contains(lead.as_str()))
+            })
     }
 
     pub(crate) fn creates_coin_for(&self, id: &str, same_controller: bool) -> bool {
@@ -623,6 +702,90 @@ impl CardFamilyTables {
 
     pub(crate) fn tracks_spell_schools(&self, face: &str) -> bool {
         self.spell_school_trackers.contains(face)
+    }
+
+    pub(crate) fn enchant_linked_enchant(&self, card_id: &str) -> Option<&str> {
+        self.enchant_linked_cards
+            .get(strip_set_prefix(card_id))
+            .map(String::as_str)
+    }
+
+    pub(crate) fn is_linked_dbf_card(&self, card_id: &str) -> bool {
+        self.linked_dbf_cards.contains(strip_set_prefix(card_id))
+    }
+
+    pub(crate) fn is_linked_entity_card(&self, card_id: &str) -> bool {
+        self.linked_entity_cards.contains(strip_set_prefix(card_id))
+    }
+
+    pub(crate) fn discard_linked_prison(&self, card_id: &str) -> Option<&str> {
+        self.discard_linked_cards
+            .get(strip_set_prefix(card_id))
+            .map(String::as_str)
+    }
+
+    pub(crate) fn is_discard_linked_prison(&self, card_id: &str) -> bool {
+        let base = strip_set_prefix(card_id);
+        self.discard_linked_cards.values().any(|id| id == base)
+    }
+
+    pub(crate) fn is_reload_creator(&self, card_id: &str) -> bool {
+        self.reload_creators.contains(strip_set_prefix(card_id))
+    }
+
+    pub(crate) fn is_turn_end_discount_creator(&self, card_id: &str) -> bool {
+        self.turn_end_discount_creators
+            .contains(strip_set_prefix(card_id))
+    }
+
+    pub(crate) fn rightmost_hand_copy_token(&self, card_id: &str) -> Option<&str> {
+        self.rightmost_hand_copy_creators
+            .get(strip_set_prefix(card_id))
+            .map(String::as_str)
+    }
+
+    pub(crate) fn is_hogdriver_draw_source(&self, card_id: &str) -> bool {
+        self.hogdriver_draw_sources
+            .contains(strip_set_prefix(card_id))
+    }
+
+    pub(crate) fn is_same_source_copy_pair_creator(&self, card_id: &str) -> bool {
+        self.copy_link_same_source_pair
+            .contains(strip_set_prefix(card_id))
+    }
+
+    pub(crate) fn is_tribe_hand_copy_creator(&self, card_id: &str) -> bool {
+        self.copy_link_tribe_hand
+            .contains(strip_set_prefix(card_id))
+    }
+
+    pub(crate) fn is_deathrattle_hand_copy_creator(&self, card_id: &str) -> bool {
+        self.copy_link_deathrattle_hand
+            .contains(strip_set_prefix(card_id))
+    }
+
+    pub(crate) fn is_preceding_hand_copy_creator(&self, card_id: &str) -> bool {
+        let base = strip_set_prefix(card_id);
+        self.copy_link_preceding_hand.contains(card_id)
+            || self.copy_link_preceding_hand.contains(base)
+    }
+
+    pub(crate) fn preserves_one_cost_copy(&self, card_id: &str) -> bool {
+        self.copy_link_one_cost_preserve
+            .contains(strip_set_prefix(card_id))
+    }
+
+    pub(crate) fn kingslayer_whiff_target(&self, source: &str) -> Option<&str> {
+        self.kingslayer_whiff_pairs
+            .get(strip_set_prefix(source))
+            .map(String::as_str)
+    }
+
+    pub(crate) fn is_kingslayer_whiff_target(&self, card_id: &str) -> bool {
+        let base = strip_set_prefix(card_id);
+        self.kingslayer_whiff_pairs
+            .values()
+            .any(|v| strip_set_prefix(v) == base)
     }
 
     pub(crate) fn permanent_generation_discount(
@@ -911,6 +1074,37 @@ impl CardFamilyTables {
             .iter()
             .flat_map(|(enchant, rule)| [enchant.clone(), rule.source.clone()])
             .chain(self.discover_maps.iter().cloned())
+            .chain(
+                self.enchant_linked_cards
+                    .iter()
+                    .flat_map(|(k, v)| [k.clone(), v.clone()]),
+            )
+            .chain(self.linked_dbf_cards.iter().cloned())
+            .chain(self.linked_entity_cards.iter().cloned())
+            .chain(
+                self.discard_linked_cards
+                    .iter()
+                    .flat_map(|(k, v)| [k.clone(), v.clone()]),
+            )
+            .chain(self.reload_creators.iter().cloned())
+            .chain(self.turn_end_discount_creators.iter().cloned())
+            .chain(
+                self.rightmost_hand_copy_creators
+                    .iter()
+                    .flat_map(|(k, v)| [k.clone(), v.clone()]),
+            )
+            .chain(self.hogdriver_draw_sources.iter().cloned())
+            .chain(self.copy_link_same_source_pair.iter().cloned())
+            .chain(self.copy_link_tribe_hand.iter().cloned())
+            .chain(self.copy_link_deathrattle_hand.iter().cloned())
+            .chain(self.copy_link_preceding_hand.iter().cloned())
+            .chain(self.copy_link_one_cost_preserve.iter().cloned())
+            .chain(
+                self.kingslayer_whiff_pairs
+                    .iter()
+                    .flat_map(|(k, v)| [k.clone(), v.clone()]),
+            )
+            .chain(self.manual_dredge.iter().cloned())
             .collect();
         if !followup_ids.is_empty() {
             tables.push(rule_table(
@@ -918,6 +1112,40 @@ impl CardFamilyTables {
                 &source.src,
                 &source.verified,
                 followup_ids,
+                None,
+                &source.game_build,
+            ));
+        }
+        let token_family_ids: IndexSet<String> = self
+            .token_families
+            .kazakus_trial_components
+            .iter()
+            .chain(&self.token_families.griftah_amulets)
+            .chain(&self.token_families.griftah_counterfeits)
+            .chain(&self.token_families.basic_concoctions)
+            .chain(&self.token_families.mixed_concoctions)
+            .chain(&self.token_families.rafaam_family)
+            .chain(self.token_families.hand_shifts.keys())
+            .chain(self.token_families.hand_shifts.values())
+            .chain(&self.token_families.tome_translations)
+            .chain(&self.token_families.aya_coin_options)
+            .chain(&self.token_families.suspicious_discoverers)
+            .chain(&self.token_families.creates_on_own_deck_top)
+            .chain(&self.token_families.deck_generation_sources)
+            .chain(self.token_families.fixed_play_hand_cards.keys())
+            .chain(self.token_families.fixed_play_hand_cards.values())
+            .chain(self.token_families.fixed_trigger_hand_cards.keys())
+            .chain(self.token_families.fixed_trigger_hand_cards.values())
+            .chain(self.token_families.fixed_location_hand_cards.keys())
+            .chain(self.token_families.fixed_location_hand_cards.values())
+            .cloned()
+            .collect();
+        if !token_family_ids.is_empty() {
+            tables.push(rule_table(
+                "TOKEN_FAMILIES",
+                &source.src,
+                &source.verified,
+                token_family_ids,
                 None,
                 &source.game_build,
             ));

@@ -502,7 +502,7 @@ fn reconnect_snapshot_drops_state_lost_while_disconnected() {
     );
 }
 
-/// 开局发进牌库的隐藏牌 70 之后带上费用 3；再由 `CHANGE_ENTITY` 以新身份 Y 移到手里：
+/// 开局发进牌库的已知牌 70（卡面 X）之后带上费用 3；再由 `CHANGE_ENTITY` 以新身份 Y 移到手里：
 /// 换身份的区移动作废旧费用，解析器随后按新身份重新发布费用 5。两步分开喂，先验「作废」
 /// 再验「重发」——合在一批里看不出旧费用有没有被清掉，只会被 5 盖住。
 #[test]
@@ -521,7 +521,7 @@ fn identity_change_on_a_zone_move_clears_the_cached_cost() {
     power(
         &mut p,
         &mut t,
-        "+70\n:p=1\n:z=DECK\n@1 STEP=MAIN_READY\n@70 COST=3",
+        "+70 X\n:p=1\n:z=DECK\n@1 STEP=MAIN_READY\n@70 COST=3",
         usize::MAX,
     );
     assert_eq!(t.cs.entity_cost.get(&70), Some(&3));
@@ -733,6 +733,7 @@ fn snapshot_redefined_after_checkpoint(chunk: usize) -> (Tracker, P) {
     let checkpoint = E::ActionCheckpoint {
         entity_id: 80,
         block_seq: 7,
+        is_play: true,
     };
     t.feed_power_events(&[checkpoint], false, true);
     let p = replay_snapshot(
@@ -1119,8 +1120,12 @@ fn deck_transform_and_noxious_bribe_reject_unknown_controller() {
         crate::tracker::session::DeckKnownEntry {
             card_id: "CS2_029".into(),
             observed_cost: None,
+            observed_old_god_reduction: 0,
             position: None,
             source: hm_contract::types::DeckKnownSource::default(),
+            hidden_left_deck: false,
+            seen_at_hidden_exits: 0,
+            post_transform: false,
         },
     );
     // controller == 0 既不得清除对手已知牌，也不得污染 opp_deck_generation_births 或 opp_hand
@@ -1172,4 +1177,254 @@ fn deck_transform_and_noxious_bribe_reject_unknown_controller() {
     assert!(!t.cs.history.deck_known.opp.contains_key(&99));
     assert!(t.cs.history.opp_deck_generation_births.contains_key(&99));
     assert!(t.cs.opp_hand[&78].confirmed_choice.is_some());
+}
+
+/// R17.1-04 & R17.1-06(b) 直接内部不变量校验：
+/// 1) 2 张对手牌库 `[81: 已知法术, 82: 未知随从]`（及 3 张重复法术场景）暗抽 81 vs 暗抽 82，
+///    六处牌库证明入口返回 100% 字节级一致且无假结论；
+/// 2) `known_card_id_of_entity` 在 `hidden_left_deck` 或隐藏 `opp_hand` 时绝不回退 `opp_deck_origin`。
+#[test]
+fn r17_1_04_and_06_internal_deck_proofs_and_known_card_id_zero_leak() {
+    use crate::cards_db::CardData;
+    use crate::events::PowerEvent as E;
+    use hm_contract::types::{DeckKnownSource, MatchSide};
+
+    let make_cards = || {
+        let mut fb = CardData {
+            id: "CS2_029".into(),
+            dbf_id: 315,
+            name: "Fireball".into(),
+            cost: 4,
+            card_type: Some("SPELL".into()),
+            card_class: Some("MAGE".into()),
+            collectible: true,
+            ..Default::default()
+        };
+        fb.spell_school = Some("FIRE".into());
+        let yeti = CardData {
+            id: "CS2_182".into(),
+            dbf_id: 90,
+            name: "Chillwind Yeti".into(),
+            cost: 4,
+            card_type: Some("MINION".into()),
+            card_class: Some("NEUTRAL".into()),
+            collectible: true,
+            ..Default::default()
+        };
+        let flamestrike = CardData {
+            id: "CS2_032".into(),
+            dbf_id: 1004,
+            name: "Flamestrike".into(),
+            cost: 7,
+            card_type: Some("SPELL".into()),
+            card_class: Some("MAGE".into()),
+            collectible: true,
+            ..Default::default()
+        };
+        vec![fb, yeti, flamestrike]
+    };
+
+    let hidden_draw_event = |draw_eid: i64| {
+        let mut p = crate::log::power::PowerLogParser::new();
+        let _ = crate::test_support::scenario::ranked_header(&mut p);
+        let mut ev = crate::test_support::scenario::lines(
+            &mut p,
+            &format!("+{draw_eid}\n:p=2\n:z=DECK\n@{draw_eid} z=HAND\n@1 STEP=MAIN_ACTION"),
+        )
+        .into_iter()
+        .find(|e| {
+            matches!(
+                e,
+                E::Zone {
+                    entity_id,
+                    from,
+                    to,
+                    ..
+                } if *entity_id == draw_eid && from == "DECK" && to == "HAND"
+            )
+        })
+        .expect("DECK->HAND Zone event");
+        if let E::Zone { card_id, .. } = &mut ev {
+            card_id.clear();
+        }
+        ev
+    };
+
+    let build_2card = |draw_eid: i64| {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/rules");
+        let rules = crate::rules::RuleSet::load(&dir);
+        let mut t = Tracker::new(Box::new(crate::test_support::MapCardsDb {
+            alias_lookup: true,
+            class_lookup: true,
+            gen_pool: true,
+            ..crate::test_support::MapCardsDb::from_cards(make_cards())
+        }))
+        .with_rules(Box::new(rules));
+        t.cs.game.in_game = true;
+        t.cs.my_player_id = 1;
+        t.cs.counts.deck_known.opp = true;
+        t.cs.counts.deck.opp = 2;
+        t.note_deck_known(81, 2, "CS2_029", DeckKnownSource::Reveal, None);
+        t.cs.entity_cost.insert(81, 4);
+        t.cs.history.opp_deck_origin.insert(81, "CS2_029".into());
+        // Simulate hidden non-top draw of draw_eid (81 or 82)
+        t.feed_power_events(&[hidden_draw_event(draw_eid)], false, true);
+        t.cs.counts.deck.opp = 1;
+        t
+    };
+
+    let mut t81 = build_2card(81);
+    let mut t82 = build_2card(82);
+
+    // 1. current_deck_has_minion: both None (never falsely Some(false)!)
+    assert_eq!(t81.current_deck_has_minion(MatchSide::Opp), None);
+    assert_eq!(
+        t81.current_deck_has_minion(MatchSide::Opp),
+        t82.current_deck_has_minion(MatchSide::Opp)
+    );
+    // 2. related_deck_unknown: both 1 (never falsely 0!)
+    assert_eq!(t81.related_deck_unknown(MatchSide::Opp), 1);
+    assert_eq!(
+        t81.related_deck_unknown(MatchSide::Opp),
+        t82.related_deck_unknown(MatchSide::Opp)
+    );
+    // 3. confirmed_opponent_deck_spells: both empty!
+    assert!(t81.confirmed_opponent_deck_spells(MatchSide::Me).is_empty());
+    assert_eq!(
+        t81.confirmed_opponent_deck_spells(MatchSide::Me),
+        t82.confirmed_opponent_deck_spells(MatchSide::Me)
+    );
+    // 4. DeckSpells (DMF_108): both None!
+    assert_eq!(
+        t81.dynamic_related_for("DMF_108", MatchSide::Opp, None),
+        None
+    );
+    assert_eq!(
+        t81.dynamic_related_for("DMF_108", MatchSide::Opp, None),
+        t82.dynamic_related_for("DMF_108", MatchSide::Opp, None)
+    );
+    // 5. note_deck_replacement(Opp, DMF_108): both taint opp deck model!
+    t81.note_deck_replacement(MatchSide::Opp, "DMF_108");
+    t82.note_deck_replacement(MatchSide::Opp, "DMF_108");
+    assert!(t81.cs.deck_model_tainted.opp);
+    assert_eq!(t81.cs.deck_model_tainted.opp, t82.cs.deck_model_tainted.opp);
+
+    // 6. known_current_deck_duplicates on 3-card deck `[81: CS2_029, 83: CS2_029, 82: unknown]`
+    let build_dup = |draw_eid: i64| {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/rules");
+        let rules = crate::rules::RuleSet::load(&dir);
+        let mut t = Tracker::new(Box::new(crate::test_support::MapCardsDb {
+            alias_lookup: true,
+            class_lookup: true,
+            gen_pool: true,
+            ..crate::test_support::MapCardsDb::from_cards(make_cards())
+        }))
+        .with_rules(Box::new(rules));
+        t.cs.game.in_game = true;
+        t.cs.my_player_id = 1;
+        t.cs.counts.deck_known.opp = true;
+        t.cs.counts.deck.opp = 3;
+        t.note_deck_known(81, 2, "CS2_029", DeckKnownSource::Reveal, None);
+        t.note_deck_known(83, 2, "CS2_029", DeckKnownSource::Reveal, None);
+        t.feed_power_events(&[hidden_draw_event(draw_eid)], false, true);
+        t.cs.counts.deck.opp = 2;
+        t
+    };
+    let td81 = build_dup(81);
+    let td82 = build_dup(82);
+    assert!(!td81.known_current_deck_duplicates("DRG_213", MatchSide::Opp));
+    assert_eq!(
+        td81.known_current_deck_duplicates("DRG_213", MatchSide::Opp),
+        td82.known_current_deck_duplicates("DRG_213", MatchSide::Opp)
+    );
+
+    // R17.1-06(b): known_card_id_of_entity must return "" when hidden_left_deck == true
+    // or entity is hidden in opp_hand, even if opp_deck_origin still holds CS2_029!
+    assert_eq!(
+        t81.known_card_id_of_entity(81),
+        "",
+        "known_card_id_of_entity must NOT fall back to opp_deck_origin for hidden_left_deck / hidden opp hand"
+    );
+    // Also check hidden opp hand even without deck_known entry:
+    t82.cs.history.opp_deck_origin.insert(82, "CS2_182".into());
+    assert_eq!(
+        t82.known_card_id_of_entity(82),
+        "",
+        "known_card_id_of_entity must NOT fall back to opp_deck_origin for hidden opp hand entity 82"
+    );
+    // R17.2-09: hidden opp secret in `active_secrets` (not in `opp_known_secrets`) must NOT fall back to `opp_deck_origin`!
+    t82.cs.active_secrets.insert(84, Default::default());
+    t82.cs.history.opp_deck_origin.insert(84, "EX1_287".into());
+    assert_eq!(
+        t82.known_card_id_of_entity(84),
+        "",
+        "known_card_id_of_entity must NOT fall back to opp_deck_origin for hidden opp secret 84"
+    );
+}
+
+/// R17.5-06 [P2]: After my deck empties (clearing `deck_known.mine`), a hidden-stolen my card
+/// still tracked in `pending_deck_exit` must NOT leak `my_deck_origin` via `known_card_id_of_entity`,
+/// while visible cards in `my_hand` continue to resolve normally.
+#[test]
+fn r17_5_06_known_card_id_of_entity_blocks_pending_deck_exit_after_empty_deck() {
+    use crate::events::PowerEvent;
+    use hm_contract::types::DeckKnownSource;
+    use indexmap::IndexMap;
+
+    let mut t = Tracker::new(Box::new(crate::test_support::MapCardsDb::default()));
+    t.cs.game.in_game = true;
+    t.cs.my_player_id = 1;
+    t.cs.counts.deck_known.mine = true;
+    t.cs.counts.deck.mine = 1;
+    t.cs.my_deck_origin.insert(20, "CS2_029".into());
+    t.note_deck_known(20, 1, "CS2_029", DeckKnownSource::Reveal, None);
+    t.cs.my_hand.insert(30, "CS2_024".into());
+
+    // Pre-steal positive controls: both 20 (in my deck) and 30 (in my hand) resolve cleanly.
+    assert_eq!(t.known_card_id_of_entity(20), "CS2_029");
+    assert_eq!(t.known_card_id_of_entity(30), "CS2_024");
+
+    // Hidden me -> opp DECK steal of 20, then my deck empties (counts.deck.mine == 0 clears deck_known.mine).
+    let mut deck_counts = IndexMap::new();
+    deck_counts.insert("1".to_string(), 0);
+    deck_counts.insert("2".to_string(), 1);
+    let mut hand_counts = IndexMap::new();
+    hand_counts.insert("1".to_string(), 1);
+    hand_counts.insert("2".to_string(), 0);
+    t.feed_power_events(
+        &[
+            PowerEvent::ControlChange {
+                entity_id: 20,
+                card_id: String::new(),
+                from_controller: 1,
+                to_controller: 2,
+                zone: "DECK".into(),
+            },
+            PowerEvent::Counts {
+                hand: hand_counts,
+                deck: deck_counts,
+            },
+        ],
+        false,
+        true,
+    );
+
+    assert!(
+        t.cs.history.deck_known.mine.is_empty(),
+        "precondition: emptying my deck clears deck_known.mine"
+    );
+    assert!(
+        t.cs.pending_deck_exit.get(&20).is_some_and(|p| p.mine),
+        "precondition: stolen 20 remains in pending_deck_exit"
+    );
+    assert_eq!(
+        t.known_card_id_of_entity(20),
+        "",
+        "R17.5-06: known_card_id_of_entity MUST block my_deck_origin fallback while entity is in pending_deck_exit"
+    );
+    assert_eq!(
+        t.known_card_id_of_entity(30),
+        "CS2_024",
+        "R17.5-06: visible my_hand entity 30 must remain unaffected"
+    );
 }

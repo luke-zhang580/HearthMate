@@ -1,8 +1,8 @@
 //! Resolve a detail request against the current game, controller and exact entity.
 
 use hm_contract::types::{
-    AssembleComponentVM, CardDynamicPartVM, CardLiteVM, CardQueryContext, DynamicRelatedBranchVM,
-    DynamicRelatedKind, DynamicRelatedVM, MatchSide,
+    AssembleComponentVM, CardDetailGroupVM, CardDetailStats, CardDynamicPartVM, CardLiteVM,
+    CardQueryContext, DynamicRelatedBranchVM, DynamicRelatedKind, DynamicRelatedVM, MatchSide,
 };
 
 use super::Tracker;
@@ -52,13 +52,20 @@ pub struct CardRelatedContext {
     pub suppress_static_tokens: bool,
     /// Specific static token IDs superseded by live dynamic pools (e.g. live excavation rewards).
     pub suppressed_token_ids: Vec<String>,
+    /// Match-bound format/mode scope for filtering static `parents` ("来源卡牌"); never serialized.
+    pub parent_scope: Option<crate::cards_db::RelatedParentScope>,
     /// None means that even static relations would describe an unconfirmed effect.
     pub effect_id: Option<String>,
+    /// 拼装随从两半分别允许贡献高亮的来源卡号（`Some([])` 表示已拼装但无允许高亮半段，绝不回落到 `effect_id`）。
+    pub highlight_ids: Option<Vec<String>>,
+    /// 拼装随从的主体卡号，供通用机制高亮（法强/延系等）基于真实半段机制与主体种族独立评估。
+    pub assembled_carrier_id: Option<String>,
     /// Side of the query the tracker accepted (current game, matching entity);
     /// None when there was no query or it was rejected. Accepted queries keep
     /// it even when the card has no match-bound result.
     pub query_side: Option<MatchSide>,
     pub assemble: Option<AssembleComponentVM>,
+    pub assembled_donors: Vec<CardLiteVM>,
     pub dynamic: Option<DynamicRelatedVM>,
     pub dynamic_parts: Option<Vec<CardDynamicPartVM>>,
     pub observed_choices: Option<DynamicRelatedVM>,
@@ -94,6 +101,8 @@ pub struct CardRelatedContext {
     pub condition: Option<DynamicRelatedVM>,
     pub condition_note: Option<hm_contract::presentation::UiText>,
     pub highlight: Option<hm_contract::types::HighlightVM>,
+    /// 后端存在显式正向 `highlights.json` 规则（即便当前对局 0 命中），禁止前端把 `Drawpool` 灌入无区域高亮。
+    pub suppress_drawpool_synergy: bool,
 }
 
 struct LiveDynamicCtx<'a> {
@@ -111,8 +120,7 @@ impl Tracker {
         if let Some(families) = self.rules.card_families() {
             return families.permanent_generation_discount(source, self.cs.meta.build_number);
         }
-        // The observed Alter Time choices still have their printed discount
-        // when the tracker has no rule provider.
+        // 追踪器未挂载规则表时，已观测到的扭曲时间选项仍保留其印刷减费。
         (crate::card_id::strip_set_prefix(source) == crate::card_id::ALTER_TIME).then_some(2)
     }
 
@@ -121,6 +129,37 @@ impl Tracker {
             crate::card_id::discounts_only_casters_gift(source, self.cs.meta.build_number)
                 .then_some(2)
         })
+    }
+
+    pub(crate) fn related_parent_scope(&self) -> Option<crate::cards_db::RelatedParentScope> {
+        use crate::cards_db::RelatedParentScope;
+        use hm_contract::game_type::{is_arena_type, is_battlegrounds_type, FormatType, GameType};
+
+        let gt = self.cs.meta.game_type.as_deref();
+        if self.bg.bg_mode || is_battlegrounds_type(gt) {
+            return Some(RelatedParentScope::Battlegrounds);
+        }
+        if is_arena_type(gt) {
+            return Some(RelatedParentScope::Arena {
+                game_build: self.cs.meta.build_number,
+            });
+        }
+        if GameType::TavernBrawl.is(gt) {
+            return Some(RelatedParentScope::TavernBrawl);
+        }
+        if GameType::Tutorial.is(gt) {
+            return None;
+        }
+        match FormatType::of(self.cs.meta.format_type.as_deref()) {
+            Some(FormatType::Standard) => Some(RelatedParentScope::Standard),
+            Some(FormatType::Classic) => Some(RelatedParentScope::Classic),
+            Some(FormatType::Wild | FormatType::Twist) => Some(RelatedParentScope::Wild),
+            None => matches!(
+                GameType::of(gt),
+                Some(GameType::Ranked | GameType::Casual | GameType::VsFriend)
+            )
+            .then_some(RelatedParentScope::Wild),
+        }
     }
 
     pub fn opponent_row_details(
@@ -137,7 +176,17 @@ impl Tracker {
             }
             return result;
         }
-        self.card_related_context(card_id, None)
+        let mut result = self.card_related_context(card_id, None);
+        if let Some(q) = query {
+            let matches_retained = !self.catchup
+                && !self.catchup_active
+                && q.match_started_at > 0
+                && self.retained_match_started_at() == Some(q.match_started_at);
+            result.parent_scope = matches_retained
+                .then(|| self.related_parent_scope())
+                .flatten();
+        }
+        result
     }
 
     fn populate_footsteps_row(&self, card_id: &str, result: &mut CardRelatedContext) {
@@ -225,6 +274,72 @@ impl Tracker {
         (self.cs.my_player_id > 0).then_some(self.cs.my_player_id)
     }
 
+    fn has_explicit_forward_highlight_rule(
+        &self,
+        card_id: &str,
+        highlight_ids: Option<&[String]>,
+    ) -> bool {
+        match highlight_ids {
+            Some(ids) => ids.iter().any(|hid| self.rules.highlight_of(hid).is_some()),
+            None => self.rules.highlight_of(card_id).is_some(),
+        }
+    }
+
+    fn has_scoped_only_highlight_rule(
+        &self,
+        card_id: &str,
+        highlight_ids: Option<&[String]>,
+        dynamic_parts: Option<&[hm_contract::types::CardDynamicPartVM]>,
+    ) -> bool {
+        let is_scoped = |id: &str| {
+            self.rules.highlight_of(id).is_some_and(|rule| {
+                rule.live_zones_only()
+                    || matches!(
+                        rule.context,
+                        Some(
+                            crate::rules::highlights::HighlightContext::ActiveBoardAura
+                                | crate::rules::highlights::HighlightContext::TemporaryCards
+                        )
+                    )
+            })
+        };
+        match highlight_ids {
+            Some(ids) => {
+                !ids.is_empty()
+                    && ids.iter().all(|hid| is_scoped(hid))
+                    && !dynamic_parts.is_some_and(|parts| {
+                        parts.iter().any(|p| {
+                            p.dynamic.kind == DynamicRelatedKind::Drawpool
+                                && !p.suppress_drawpool_synergy
+                        })
+                    })
+            }
+            None => is_scoped(card_id),
+        }
+    }
+
+    fn append_stitched_spells_followup(&self, entity: i64, result: &mut CardRelatedContext) {
+        if self.cs.stitched_spells.is_empty() {
+            return;
+        }
+        let spells: Vec<_> = self
+            .cs
+            .stitched_spells
+            .values()
+            .filter(|(host, _)| *host == entity)
+            .filter_map(|(_, face)| self.cards.get_by_alias(face))
+            .map(|spell| spell.to_lite())
+            .collect();
+        if !spells.is_empty() {
+            result.followup_discovers.push(DynamicRelatedVM {
+                kind: DynamicRelatedKind::Affected,
+                title_key: Some("pop.stitchedSpells".into()),
+                cards: spells,
+                ..Default::default()
+            });
+        }
+    }
+
     /// A rejected context only drops what depends on the match; the printed
     /// card keeps its static relations.
     #[must_use]
@@ -284,23 +399,8 @@ impl Tracker {
                     result.followup_discovers.push(pool);
                 }
             }
-            if board_source && !self.cs.stitched_spells.is_empty() {
-                let spells: Vec<_> = self
-                    .cs
-                    .stitched_spells
-                    .values()
-                    .filter(|(host, _)| *host == entity)
-                    .filter_map(|(_, face)| self.cards.get_by_alias(face))
-                    .map(|spell| spell.to_lite())
-                    .collect();
-                if !spells.is_empty() {
-                    result.followup_discovers.push(DynamicRelatedVM {
-                        kind: DynamicRelatedKind::Affected,
-                        title_key: Some("pop.stitchedSpells".into()),
-                        cards: spells,
-                        ..Default::default()
-                    });
-                }
+            if board_source {
+                self.append_stitched_spells_followup(entity, &mut result);
             }
             result.next_hand_form =
                 self.next_hand_transformation(entity, card_id, side, result.dynamic.as_mut());
@@ -334,22 +434,26 @@ impl Tracker {
                 }
             }
         }
-        if self.rules.highlight_of(card_id).is_some_and(|rule| {
-            rule.live_zones_only()
-                || matches!(
-                    rule.context,
-                    Some(
-                        crate::rules::highlights::HighlightContext::ActiveBoardAura
-                            | crate::rules::highlights::HighlightContext::TemporaryCards
-                    )
-                )
-        }) {
+        result.suppress_drawpool_synergy |=
+            self.has_explicit_forward_highlight_rule(card_id, result.highlight_ids.as_deref());
+        if self.has_scoped_only_highlight_rule(
+            card_id,
+            result.highlight_ids.as_deref(),
+            result.dynamic_parts.as_deref(),
+        ) {
             result
                 .highlight
                 .get_or_insert_with(Default::default)
                 .scoped_only = true;
         }
-        if result.query_side == Some(MatchSide::Opp) && card_id == "WORK_001" {
+        let retained_opp_deck_query = result.query_side == Some(MatchSide::Opp)
+            && query
+                .and_then(|q| q.entity_id)
+                .is_some_and(|id| self.is_retained_opp_deck_query(id, card_id));
+        if !retained_opp_deck_query
+            && result.query_side == Some(MatchSide::Opp)
+            && card_id == "WORK_001"
+        {
             if let Some([attack, health]) = query
                 .and_then(|q| q.entity_id)
                 .and_then(|id| self.cs.opp_hand.get(&id))
@@ -358,12 +462,13 @@ impl Tracker {
                 if let Some(pool) = result.dynamic.as_mut() {
                     pool.cards
                         .retain(|c| c.attack == Some(attack) && c.health == Some(health));
+                    self.restamp_uniform_pool_odds(card_id, pool);
                 }
                 result.suppress_creator_relations = true;
                 result.entity_pool_confirmed = result.dynamic.is_some();
             }
         }
-        if result.query_side == Some(MatchSide::Opp) {
+        if !retained_opp_deck_query && result.query_side == Some(MatchSide::Opp) {
             if let Some(pick) = query
                 .and_then(|q| q.entity_id)
                 .and_then(|id| self.cs.opp_hand.get(&id))
@@ -378,22 +483,98 @@ impl Tracker {
                             card.cost == pick.amount
                         }
                     });
+                    self.restamp_uniform_pool_odds(card_id, pool);
                 }
                 result.suppress_creator_relations = true;
                 result.entity_pool_confirmed = result.dynamic.is_some();
             }
         }
-        if result.query_side == Some(MatchSide::Opp)
+        if !retained_opp_deck_query
+            && result.query_side == Some(MatchSide::Opp)
             && query
                 .and_then(|q| q.entity_id)
                 .and_then(|id| self.cs.opp_hand.get(&id))
                 .is_some_and(|hand| hand.forged_in_hand && hand.visible_card_id().is_none())
         {
-            result.dynamic = result
-                .dynamic
-                .and_then(|pool| self.forged_detail_pool(pool));
+            result.dynamic = result.dynamic.and_then(|pool| {
+                let mut pool = self.forged_detail_pool(pool)?;
+                self.restamp_uniform_pool_odds(card_id, &mut pool);
+                Some(pool)
+            });
             result.suppress_creator_relations = true;
             result.entity_pool_confirmed = result.dynamic.is_some();
+        }
+        if !retained_opp_deck_query && result.query_side == Some(MatchSide::Opp) {
+            if let Some(req_type) = query
+                .and_then(|q| q.entity_id)
+                .filter(|id| {
+                    self.cs.opp_hand.get(id).is_some_and(|hand| {
+                        self.projected_opp_hand_card_id(hand).is_none() && !hand.forged_in_hand
+                    })
+                })
+                .and_then(|id| self.opp_hand_buff_target_type(id))
+            {
+                if let Some(pool) = result.dynamic.as_mut() {
+                    pool.cards.retain(|c| {
+                        self.cards
+                            .get_by_alias(&c.card_id)
+                            .is_some_and(|d| d.card_type.as_deref() == Some(req_type.as_str()))
+                    });
+                    if let Some(branches) = pool.branches.as_mut() {
+                        for branch in branches.iter_mut() {
+                            branch.cards.retain(|c| {
+                                self.cards.get_by_alias(&c.card_id).is_some_and(|d| {
+                                    d.card_type.as_deref() == Some(req_type.as_str())
+                                })
+                            });
+                        }
+                        branches.retain(|b| !b.cards.is_empty());
+                    }
+                    if pool.cards.is_empty()
+                        && pool.branches.as_ref().is_none_or(Vec::is_empty)
+                        && pool.unknown_count.unwrap_or(0) == 0
+                    {
+                        result.dynamic = None;
+                    } else {
+                        self.restamp_uniform_pool_odds(card_id, pool);
+                    }
+                }
+            }
+        }
+        // Firestone 19.5.14 `removeShatterCardsFromHandPool`：对手未知非碎裂手牌的动态候选池排除 `SHATTER` 牌，
+        // 豁免 `canEnterHandCombined: true` 来源（如 `CATA_202` 窃取的力量）。
+        // 仅作用于隐藏手牌创建者浮层，绝不改写保留的 `deck_known.opp` 行悬停结果（R17.1-03 零侧信道）。
+        if !retained_opp_deck_query
+            && result.query_side == Some(MatchSide::Opp)
+            && !self.creator_allows_combined_shatter(Some(card_id))
+            && query
+                .and_then(|q| q.entity_id)
+                .and_then(|id| self.cs.opp_hand.get(&id))
+                .is_some_and(|hand| {
+                    self.projected_opp_hand_card_id(hand).is_none()
+                        && !self.is_shatter_hand_card(hand, None)
+                })
+        {
+            if let Some(pool) = result.dynamic.as_mut() {
+                pool.cards
+                    .retain(|c| !self.card_has_shatter_mechanic(&c.card_id));
+                if let Some(branches) = pool.branches.as_mut() {
+                    for branch in branches.iter_mut() {
+                        branch
+                            .cards
+                            .retain(|c| !self.card_has_shatter_mechanic(&c.card_id));
+                    }
+                    branches.retain(|b| !b.cards.is_empty());
+                }
+                if pool.cards.is_empty()
+                    && pool.branches.as_ref().is_none_or(Vec::is_empty)
+                    && pool.unknown_count.unwrap_or(0) == 0
+                {
+                    result.dynamic = None;
+                } else {
+                    self.restamp_uniform_pool_odds(card_id, pool);
+                }
+            }
         }
         // Partition the already resolved class pool. Re-running Discover class fallback
         // for each type would add Hunter Secrets to other classes that already have choices.
@@ -427,6 +608,7 @@ impl Tracker {
                     && branches.iter().map(|b| b.cards.len()).sum::<usize>() == pool.cards.len()
                 {
                     pool.branches = Some(branches);
+                    self.restamp_uniform_pool_odds(card_id, pool);
                 }
             }
         }
@@ -698,7 +880,19 @@ impl Tracker {
             effect_id: Some(card_id.to_owned()),
             ..CardRelatedContext::default()
         };
-        let Some(query) = query else { return result };
+        let Some(query) = query else {
+            if self.cs.game.in_game && !self.catchup && !self.catchup_active {
+                result.parent_scope = self.related_parent_scope();
+            }
+            return result;
+        };
+        if !self.catchup
+            && !self.catchup_active
+            && query.match_started_at > 0
+            && self.retained_match_started_at() == Some(query.match_started_at)
+        {
+            result.parent_scope = self.related_parent_scope();
+        }
         let played_row = query.side == MatchSide::Opp
             && query.entity_id.is_none()
             && self.has_opponent_row(card_id);
@@ -812,7 +1006,7 @@ impl Tracker {
             .and_then(|id| self.resolve_live_card_dynamic(id, &ctx));
         if let (Some(source), Some(pool)) = (result.effect_id.as_deref(), result.dynamic.as_mut()) {
             let source = crate::card_id::strip_set_prefix(source);
-            // Label the source's generated cards before adding unrelated choices such as ammunition.
+            // 先标注来源自身的衍生牌，再补充弹药等非同源附加选项。
             if pool.kind == DynamicRelatedKind::Genpool {
                 if let Some(bonus) =
                     crate::card_id::discover_stat_bonus(source, self.cs.meta.build_number)
@@ -836,6 +1030,15 @@ impl Tracker {
                 }
                 let discount = self.caster_generation_discount(source).or_else(|| {
                     let entity = query.entity_id?;
+                    if query.side == MatchSide::Opp
+                        && self
+                            .cs
+                            .opp_hand
+                            .get(&entity)
+                            .is_some_and(|h| self.projected_opp_hand_card_id(h).is_none())
+                    {
+                        return None;
+                    }
                     if self.cs.hand_powered_up.get(&entity) != Some(&true)
                         || self.cs.pending_hand_exits.contains(&entity)
                     {
@@ -864,6 +1067,8 @@ impl Tracker {
                 self.restrict_secret_cast_pool(source, &ctx, pool);
                 if pool.cards.is_empty() {
                     result.dynamic = None;
+                } else {
+                    self.restamp_uniform_pool_odds(source, pool);
                 }
             }
         }
@@ -885,8 +1090,83 @@ impl Tracker {
             }
         }
         self.attach_tiny_pal_ammunition(card_id, &mut result.dynamic);
+        self.attach_herald_and_imbue_details(card_id, query.side, &mut result);
         self.attach_highlight(&mut result, query.entity_id);
         result
+    }
+
+    /// 1) 灌注随从（如 `EDR_852` / `EDR_800` / `EDR_500`）已按职业解析出灌注英雄技能时，
+    ///    把其余 7 个非本职业灌注英雄技能压出静态 `pop.otherRelated`；
+    /// 2) 含 `HERALD` 机制的卡牌在没有其它动态池时，按「我方职业 → 卡牌职业 → 对手职业」
+    ///    补充对应的巨型随从（`specialCounters.json::classIcons.heraldSoldier`）。
+    fn attach_herald_and_imbue_details(
+        &self,
+        card_id: &str,
+        side: MatchSide,
+        result: &mut CardRelatedContext,
+    ) {
+        if result.suppress_creator_relations {
+            return;
+        }
+        let imbue_hps = self.rules.counter_class_icons("imbue");
+        if !imbue_hps.is_empty()
+            && result.dynamic.as_ref().is_some_and(|dyn_vm| {
+                !dyn_vm.cards.is_empty()
+                    && dyn_vm
+                        .cards
+                        .iter()
+                        .all(|c| imbue_hps.iter().any(|&hp| hp == c.card_id))
+            })
+        {
+            for hp in imbue_hps {
+                if !result.suppressed_token_ids.iter().any(|id| id == hp) {
+                    result.suppressed_token_ids.push(hp.to_owned());
+                }
+            }
+        }
+        if result.dynamic.is_some() || result.dynamic_parts.is_some() {
+            return;
+        }
+        let Some(card) = self.cards.get_by_alias(card_id) else {
+            return;
+        };
+        if !card
+            .mechanics
+            .as_deref()
+            .is_some_and(|m| m.iter().any(|x| x == "HERALD"))
+        {
+            return;
+        }
+        let player = self.related_player_id(side);
+        let opp_player = self.related_player_id(if side == MatchSide::Me {
+            MatchSide::Opp
+        } else {
+            MatchSide::Me
+        });
+        let card_class = card
+            .classes
+            .as_deref()
+            .and_then(|c| c.first().map(String::as_str))
+            .or(card.card_class.as_deref())
+            .filter(|c| !c.is_empty() && *c != "NEUTRAL");
+        let soldier_id = self
+            .current_pool_hero_class(player)
+            .as_deref()
+            .and_then(|k| self.rules.counter_class_icon("heraldSoldier", k))
+            .or_else(|| card_class.and_then(|k| self.rules.counter_class_icon("heraldSoldier", k)))
+            .or_else(|| {
+                self.current_pool_hero_class(opp_player)
+                    .as_deref()
+                    .and_then(|k| self.rules.counter_class_icon("heraldSoldier", k))
+            });
+        if let Some(soldier) = soldier_id.and_then(|id| self.cards.get_by_alias(id)) {
+            result.dynamic = Some(DynamicRelatedVM {
+                kind: DynamicRelatedKind::Genpool,
+                title_key: Some("pop.related".to_owned()),
+                cards: vec![soldier.to_lite()],
+                ..DynamicRelatedVM::default()
+            });
+        }
     }
 
     fn populate_tracking_power_history(
@@ -936,6 +1216,12 @@ impl Tracker {
         result: &mut CardRelatedContext,
     ) -> bool {
         if query.side != MatchSide::Opp {
+            return false;
+        }
+        if query
+            .entity_id
+            .is_some_and(|id| self.is_retained_opp_deck_query(id, card_id))
+        {
             return false;
         }
         if card_id == crate::card_id::SHALADRASSIL {
@@ -1055,6 +1341,14 @@ impl Tracker {
         query: &CardQueryContext,
         result: &mut CardRelatedContext,
     ) -> bool {
+        // R17.2-03：前置拦截保留的对手已知牌库行（含碧阿崔克丝副本），早于 `confirmed_attack_pool_pick` / `hidden_creator_pool_context`。
+        if query.side == MatchSide::Opp
+            && query
+                .entity_id
+                .is_some_and(|id| self.is_retained_opp_deck_query(id, card_id))
+        {
+            return false;
+        }
         if query.side == MatchSide::Opp
             && query.entity_id.is_some_and(|entity| {
                 self.cs.opp_hand.get(&entity).is_some_and(|card| {
@@ -1273,7 +1567,7 @@ impl Tracker {
                             }
                         }
                     }
-                    // Only the enchantment on this hidden product confirms the optional bonus.
+                    // 只有挂在该隐藏产物身上的附魔才能确认可选加成已生效。
                     match self.generated_stats_source(card, creator) {
                         Some("TLC_516") => pool.title_key = Some("pop.weaponPoolAttackTwo".into()),
                         Some("YOG_511") => pool.title_key = Some("pop.weaponPoolPlusOne".into()),
@@ -1298,5 +1592,263 @@ impl Tracker {
             }
         }
         false
+    }
+}
+
+/// 将卡牌特有的技能分组、对手出牌结果分组及衍生牌分组统一在宿主侧装配，使前端保持零卡号分支。
+#[must_use]
+pub fn build_detail_groups(
+    card_id: &str,
+    related: &[CardLiteVM],
+    resolved: &CardRelatedContext,
+    opponent_row: bool,
+) -> (Vec<CardDetailGroupVM>, Vec<CardDetailGroupVM>) {
+    let mut outcome_groups = Vec::new();
+    if !resolved.assembled_donors.is_empty() {
+        outcome_groups.push(CardDetailGroupVM {
+            label_key: "pop.assembleComponents".into(),
+            cards: resolved.assembled_donors.clone(),
+            stats: None,
+            checked: None,
+        });
+    }
+    let old_god = match card_id {
+        "BE_009" => Some((
+            "pop.oldGodAbilities",
+            ["BE_009t1", "BE_009t2", "BE_009t3", "BE_009t4"],
+        )),
+        "BE_013" => Some((
+            "pop.oldGodAbilities",
+            ["BE_013t1", "BE_013t2", "BE_013t3", "BE_013t4"],
+        )),
+        "BE_017" => Some((
+            "pop.nzothAbilities",
+            ["BE_017t3", "BE_017t4", "BE_017t5", "BE_017t6"],
+        )),
+        "BE_784" => Some((
+            "pop.oldGodAbilities",
+            ["BE_784t1", "BE_784t2", "BE_784t3", "BE_784t4"],
+        )),
+        _ => None,
+    };
+    if let Some((label_key, ids)) = old_god {
+        let cards: Vec<_> = ids
+            .iter()
+            .filter_map(|id| related.iter().find(|c| c.card_id == *id).cloned())
+            .collect();
+        if !cards.is_empty() {
+            outcome_groups.push(CardDetailGroupVM {
+                label_key: label_key.into(),
+                cards,
+                stats: None,
+                checked: None,
+            });
+        }
+    }
+
+    if resolved.query_side == Some(MatchSide::Opp) {
+        let symphony = card_id == "ETC_085";
+        let alarashi = crate::card_id::strip_set_prefix(card_id) == "EDR_493";
+        let (selected, earlier_selected) = if symphony {
+            ("pop.performedMovement", "pop.earlierPerformedMovement")
+        } else {
+            ("pop.discoverSelected", "pop.earlierDiscoverSelected")
+        };
+        let (deck_result, earlier_deck_result) = if matches!(card_id, "CAP_402" | "CAP_404") {
+            ("pop.putIntoDeckThisTime", "pop.previouslyPutIntoDeck")
+        } else {
+            ("pop.discoverShuffled", "pop.earlierDiscoverShuffled")
+        };
+        let summon = Some(CardDetailStats::OnSummon);
+        let reveal_stats = alarashi.then_some(CardDetailStats::OnTransform);
+        for (label_key, list, stats) in [
+            (selected, &resolved.discover_selected, None),
+            (deck_result, &resolved.discover_shuffled, None),
+            (earlier_selected, &resolved.earlier_discover_selected, None),
+            (
+                earlier_deck_result,
+                &resolved.earlier_discover_shuffled,
+                None,
+            ),
+            ("pop.playedSummons", &resolved.played_summons, summon),
+            ("pop.playedEquips", &resolved.played_equips, None),
+            ("pop.summonedForUs", &resolved.summoned_for_us, summon),
+            ("pop.equippedForUs", &resolved.equipped_for_us, None),
+            (
+                "pop.earlierPlaySummons",
+                &resolved.earlier_play_summons,
+                summon,
+            ),
+            ("pop.earlierPlayEquips", &resolved.earlier_play_equips, None),
+            (
+                "pop.earlierSummonedForUs",
+                &resolved.earlier_summoned_for_us,
+                summon,
+            ),
+            (
+                "pop.earlierEquippedForUs",
+                &resolved.earlier_equipped_for_us,
+                None,
+            ),
+            ("pop.givenToUs", &resolved.given_to_us, None),
+            ("pop.earlierGivenToUs", &resolved.earlier_given_to_us, None),
+            ("pop.laterSummons", &resolved.later_summons, summon),
+            ("pop.triggerGifts", &resolved.trigger_gifts, None),
+            ("pop.triggerReveals", &resolved.trigger_reveals, None),
+            ("pop.locationReveals", &resolved.location_reveals, None),
+            ("pop.deckCasts", &resolved.deck_casts, None),
+            ("pop.earlierDeckCasts", &resolved.earlier_deck_casts, None),
+            ("pop.deckCastSummons", &resolved.deck_cast_summons, summon),
+            (
+                "pop.earlierDeckCastSummons",
+                &resolved.earlier_deck_cast_summons,
+                summon,
+            ),
+            (
+                "pop.triggeredDeckCasts",
+                &resolved.triggered_deck_casts,
+                None,
+            ),
+            ("pop.playedReveals", &resolved.played_reveals, reveal_stats),
+            (
+                "pop.earlierPlayReveals",
+                &resolved.earlier_play_reveals,
+                reveal_stats,
+            ),
+        ] {
+            if !list.is_empty() {
+                outcome_groups.push(CardDetailGroupVM {
+                    label_key: label_key.into(),
+                    cards: list.clone(),
+                    stats,
+                    checked: None,
+                });
+            }
+        }
+    }
+
+    let mut related_groups = Vec::new();
+    let include_static = opponent_row || !resolved.suppress_creator_relations;
+    if include_static && !related.is_empty() {
+        let dark_gifts =
+            card_id == "EDR_856" && related.iter().all(|c| c.card_id.starts_with("EDR_100t"));
+        if dark_gifts {
+            related_groups.push(CardDetailGroupVM {
+                label_key: "pop.darkGiftChoices".into(),
+                cards: related.to_vec(),
+                stats: None,
+                checked: None,
+            });
+        } else {
+            let pool_has = |pool: &DynamicRelatedVM, cid: &str| {
+                pool.cards.iter().any(|c| c.card_id == cid)
+                    || pool
+                        .branches
+                        .iter()
+                        .flatten()
+                        .flat_map(|b| &b.cards)
+                        .any(|c| c.card_id == cid)
+                    || pool.assemble.as_ref().is_some_and(|asm| {
+                        asm.body_options
+                            .iter()
+                            .flatten()
+                            .chain(asm.extra_cards.iter().flatten())
+                            .any(|c| c.card_id == cid)
+                    })
+            };
+            let pools: Vec<&DynamicRelatedVM> = resolved
+                .observed_choices
+                .iter()
+                .chain(&resolved.followup_discovers)
+                .chain(
+                    resolved
+                        .dynamic
+                        .iter()
+                        .filter(|_| resolved.dynamic_parts.is_none()),
+                )
+                .chain(resolved.dynamic_parts.iter().flatten().map(|p| &p.dynamic))
+                .chain(resolved.next_hand_form.iter())
+                .collect();
+            let has_pool_content = pools.iter().any(|p| {
+                !p.cards.is_empty()
+                    || p.unknown_count.unwrap_or(0) > 0
+                    || p.branches.as_ref().is_some_and(|bs| {
+                        bs.iter()
+                            .any(|b| !b.cards.is_empty() || b.unknown_count.unwrap_or(0) > 0)
+                    })
+                    || p.assemble.as_ref().is_some_and(|asm| {
+                        asm.first_options.as_ref().is_some_and(|v| !v.is_empty())
+                            || asm.body_options.as_ref().is_some_and(|v| !v.is_empty())
+                            || asm.second_options.as_ref().is_some_and(|v| !v.is_empty())
+                            || asm.extra_cards.as_ref().is_some_and(|v| !v.is_empty())
+                    })
+            });
+            let tokens: Vec<CardLiteVM> = related
+                .iter()
+                .filter(|card| {
+                    !outcome_groups
+                        .iter()
+                        .any(|g| g.cards.iter().any(|c| c.card_id == card.card_id))
+                        && !pools.iter().any(|p| pool_has(p, &card.card_id))
+                })
+                .cloned()
+                .collect();
+            let default_label = if (resolved.query_side == Some(MatchSide::Opp)
+                && resolved.played_choice.is_some())
+                || !outcome_groups.is_empty()
+                || has_pool_content
+            {
+                "pop.otherRelated"
+            } else {
+                "pop.related"
+            };
+            push_partitioned_related(&mut related_groups, card_id, default_label, tokens);
+        }
+    }
+    (outcome_groups, related_groups)
+}
+
+fn push_partitioned_related(
+    out: &mut Vec<CardDetailGroupVM>,
+    source_id: &str,
+    default_label: &str,
+    cards: Vec<CardLiteVM>,
+) {
+    let mut push = |label_key: &str, cards: Vec<CardLiteVM>| {
+        if !cards.is_empty() {
+            out.push(CardDetailGroupVM {
+                label_key: label_key.into(),
+                cards,
+                stats: None,
+                checked: None,
+            });
+        }
+    };
+    match source_id {
+        "DRG_270" => {
+            let (spells, other) = cards.into_iter().partition(|card| {
+                card.card_type.as_deref() == Some("SPELL") && card.card_id.starts_with("DRG_270t")
+            });
+            push("pop.malygosUpgradedSpells", spells);
+            push("pop.otherRelated", other);
+        }
+        "VAC_959" => {
+            let mut genuine = Vec::new();
+            let mut forgeries = Vec::new();
+            let mut other = Vec::new();
+            for card in cards {
+                match card.card_id.strip_prefix("VAC_959t") {
+                    Some("01t" | "05t" | "06t" | "07t" | "08t" | "09t" | "10t") => {
+                        genuine.push(card);
+                    }
+                    Some("01" | "05" | "06" | "07" | "08" | "09" | "10") => forgeries.push(card),
+                    _ => other.push(card),
+                }
+            }
+            push("pop.griftahDiscoverAmulets", genuine);
+            push("pop.griftahEnemyAmulets", forgeries);
+            push("pop.otherRelated", other);
+        }
+        _ => push(default_label, cards),
     }
 }

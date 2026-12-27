@@ -228,6 +228,7 @@ fn copy_creators(
 
 /// 「给手牌赋予机制的附魔」段在规则文件里的键。
 pub const GRANTED_MECHANICS_KEY: &str = "grantedMechanics";
+pub const PLAYED_GLOBAL_EFFECTS_KEY: &str = "playedGlobalEffects";
 
 /// 机制名须是 CardDefs 标签的写法（`DEATHRATTLE` / `DIVINE_SHIELD`）：大写字母与下划线。
 fn is_mechanic_tag(name: &str) -> bool {
@@ -302,9 +303,25 @@ pub struct DeckAffectTables {
     passive_hero_powers: IndexMap<String, String>,
     /// 给手牌赋予机制的附魔（机制 → 去系列前缀的附魔 id → 说明）。
     granted_mechanics: IndexMap<String, IndexMap<String, String>>,
+    /// 无独立玩家附魔的永久/仪式/对战开始全局效果卡（去系列前缀的卡号 → 规则）。
+    played_global_effects: IndexMap<String, GlobalCardEffectRule>,
     /// 登记头；文件没装上时为 `None`：表不登记。
     #[cfg(any(test, feature = "test-support"))]
     source: Option<TableSource>,
+}
+
+/// 无独立附魔实体、按打出或对战开始生效的全局/仪式效果卡（如 `BE_728`、`JAIL_504`、`CATA_EVENT_110` 与仪式法术）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GlobalCardEffectRule {
+    #[serde(default)]
+    pub unique: bool,
+    #[serde(default)]
+    pub mode: PlayerEffectMode,
+    #[serde(default)]
+    pub target: PlayerEffectTarget,
+    #[serde(default)]
+    pub start_of_game: bool,
 }
 
 /// 已由公开附魔实体确认的玩家效果。来源卡仅用于显示，不以打出来源卡推断效果生效。
@@ -335,6 +352,12 @@ pub struct EffectProgressRule {
     pub total: Option<i64>,
     #[serde(default)]
     pub countdown: bool,
+    /// 进度读数 `> 0 && <= danger_le` 时在持续效果行显示致命警示（如死亡轮盘剩余 ≤ 2 回合）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub danger_le: Option<i64>,
+    /// 剩余步数 `<= danger_rem_le` 时显示致命警示（适用于向上计数的倒计时，如阿纳克洛斯 `total=2, value=1` 剩 1 回合）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub danger_rem_le: Option<i64>,
 }
 
 impl EffectProgressRule {
@@ -470,12 +493,21 @@ impl DeckAffectTables {
             }
             !contradictory
         });
+        let mut played_global_effects: IndexMap<String, GlobalCardEffectRule> = IndexMap::new();
+        for (id, rule) in loader.typed_record::<GlobalCardEffectRule>(
+            FILE,
+            PLAYED_GLOBAL_EFFECTS_KEY,
+            raw.and_then(|v| v.get(PLAYED_GLOBAL_EFFECTS_KEY)),
+        ) {
+            played_global_effects.insert(strip_set_prefix(&id).to_owned(), rule);
+        }
         Self {
             rules,
             player_effects,
             copied_from_opponent_creators,
             passive_hero_powers,
             granted_mechanics,
+            played_global_effects,
             #[cfg(any(test, feature = "test-support"))]
             source: raw.map(|doc| TableSource::of(doc, Some(doc))),
         }
@@ -527,6 +559,12 @@ impl DeckAffectTables {
         self.granted_mechanics
             .get(mechanic)
             .is_some_and(|ids| ids.contains_key(strip_set_prefix(enchantment_id)))
+    }
+
+    /// 无独立附魔的全局/仪式效果卡规则（id 归一化）。
+    #[must_use]
+    pub fn played_global_effect_of(&self, card_id: &str) -> Option<&GlobalCardEffectRule> {
+        self.played_global_effects.get(strip_set_prefix(card_id))
     }
 
     /// 规则表登记。
@@ -607,6 +645,14 @@ impl DeckAffectTables {
                 &source.verified,
                 self.passive_hero_powers.keys().cloned(),
                 Some(RuleExpect::types(&["HERO_POWER"])),
+                &source.game_build,
+            ),
+            rule_table(
+                "PLAYED_GLOBAL_EFFECTS",
+                "Firestone 19.5.10 global-effects / ritualGlobalEffects + HSJSON enUS cards.json",
+                &source.verified,
+                self.played_global_effects.keys().cloned(),
+                Some(RuleExpect::types(&["MINION", "SPELL"])),
                 &source.game_build,
             ),
         ];
@@ -859,7 +905,8 @@ mod tests {
                 "DECK_AFFECT_RULES",
                 "DECK_AFFECT_NAMED_IDS",
                 "COPIED_FROM_OPPONENT_CREATORS",
-                "PASSIVE_HERO_POWERS"
+                "PASSIVE_HERO_POWERS",
+                "PLAYED_GLOBAL_EFFECTS"
             ]
         );
     }
@@ -1044,7 +1091,9 @@ mod tests {
             EffectProgressRule {
                 tag: ScriptDataTag::Num1,
                 total: None,
-                countdown: false
+                countdown: false,
+                danger_le: None,
+                danger_rem_le: None,
             }
         );
         assert_eq!(
@@ -1052,7 +1101,9 @@ mod tests {
             EffectProgressRule {
                 tag: ScriptDataTag::Num2,
                 total: Some(2),
-                countdown: false
+                countdown: false,
+                danger_le: None,
+                danger_rem_le: None,
             }
         );
         assert_eq!(
@@ -1060,7 +1111,9 @@ mod tests {
             EffectProgressRule {
                 tag: ScriptDataTag::Num1,
                 total: Some(3),
-                countdown: true
+                countdown: true,
+                danger_le: None,
+                danger_rem_le: None,
             }
         );
         assert!(

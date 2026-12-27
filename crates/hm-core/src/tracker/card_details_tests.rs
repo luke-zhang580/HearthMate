@@ -257,3 +257,324 @@ fn unreviewed_overrides_fall_back_to_the_printed_pool() {
     );
     assert!(r.dynamic.is_none());
 }
+
+#[test]
+fn parent_scope_follows_match_mode_and_drilldown_guards() {
+    use crate::cards_db::RelatedParentScope;
+
+    let cases = [
+        (
+            Some("GT_RANKED"),
+            Some("FT_STANDARD"),
+            false,
+            Some(RelatedParentScope::Standard),
+        ),
+        (
+            Some("GT_RANKED"),
+            Some("FT_WILD"),
+            false,
+            Some(RelatedParentScope::Wild),
+        ),
+        (
+            Some("GT_RANKED"),
+            Some("FT_CLASSIC"),
+            false,
+            Some(RelatedParentScope::Classic),
+        ),
+        (
+            Some("GT_ARENA"),
+            None,
+            false,
+            Some(RelatedParentScope::Arena {
+                game_build: Some(258_741),
+            }),
+        ),
+        (
+            Some("GT_UNDERGROUND_ARENA"),
+            None,
+            false,
+            Some(RelatedParentScope::Arena {
+                game_build: Some(258_741),
+            }),
+        ),
+        (
+            Some("GT_TAVERNBRAWL"),
+            None,
+            false,
+            Some(RelatedParentScope::TavernBrawl),
+        ),
+        (
+            Some("GT_BATTLEGROUNDS"),
+            None,
+            true,
+            Some(RelatedParentScope::Battlegrounds),
+        ),
+        (Some("GT_TUTORIAL"), None, false, None),
+    ];
+    for (gt, ft, bg, want) in cases {
+        let mut t = tracker(IndexMap::new());
+        t.cs.meta.game_type = gt.map(str::to_owned);
+        t.cs.meta.format_type = ft.map(str::to_owned);
+        t.cs.meta.build_number = Some(258_741);
+        t.bg.bg_mode = bg;
+
+        assert_eq!(
+            t.card_related_context("TIME_037", Some(&ctx(Me, None)))
+                .parent_scope,
+            want,
+            "active query {gt:?}/{ft:?}"
+        );
+        assert_eq!(
+            t.card_related_context("TIME_037", None).parent_scope,
+            want,
+            "in-game native hover without entity {gt:?}/{ft:?}"
+        );
+        // 即使对手尚未打出该卡（钻取子卡），匹配当前对局时仍保留本局赛制范围
+        assert_eq!(
+            t.opponent_row_details("CS2_029", Some(&ctx(Opp, None)))
+                .parent_scope,
+            want,
+            "opponent drill-down {gt:?}/{ft:?}"
+        );
+        let stale = CardQueryContext {
+            match_started_at: 1,
+            ..ctx(Opp, None)
+        };
+        assert_eq!(
+            t.card_related_context("TIME_037", Some(&stale))
+                .parent_scope,
+            None,
+            "stale query {gt:?}/{ft:?}"
+        );
+        assert_eq!(
+            t.opponent_row_details("CS2_029", Some(&stale)).parent_scope,
+            None,
+            "stale opponent query {gt:?}/{ft:?}"
+        );
+    }
+
+    // 刚结束仍停留在 GAMEPLAY 结算页：无上下文不套用，匹配保留局的查询继续按标准过滤；离开 GAMEPLAY 后失效
+    let mut ended = tracker(IndexMap::new());
+    ended.cs.meta.game_type = Some("GT_RANKED".into());
+    ended.cs.meta.format_type = Some("FT_STANDARD".into());
+    ended.cs.game.in_game = false;
+    ended.cs.game.result = Some("win".into());
+    ended.scene = Some("GAMEPLAY".into());
+    assert_eq!(
+        ended.card_related_context("TIME_037", None).parent_scope,
+        None
+    );
+    assert_eq!(
+        ended
+            .card_related_context("TIME_037", Some(&ctx(Me, None)))
+            .parent_scope,
+        Some(RelatedParentScope::Standard)
+    );
+    ended.scene = Some("HUB".into());
+    assert_eq!(
+        ended
+            .card_related_context("TIME_037", Some(&ctx(Me, None)))
+            .parent_scope,
+        None
+    );
+}
+
+#[test]
+fn r10_assemble_dual_rates_and_extra_cards() {
+    use crate::cards_db::AssembleCardPool;
+    use crate::test_support::MapCardsDb;
+
+    let rules_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/rules");
+    let mut c1 = card("CS2_182", 1, "MINION");
+    c1.name = "雪人".into();
+    c1.collectible = true;
+    c1.set = Some("CORE".into());
+    let mut c2 = card("CS2_189", 2, "MINION");
+    c2.name = "弓箭手".into();
+    c2.collectible = true;
+    c2.set = Some("CORE".into());
+    let mut od = card("BE_553t", 3, "SPELL");
+    od.name = "超频".into();
+    let assemble_json = serde_json::json!({
+        "schema": "hearthmate.rules.assemble/1",
+        "gameBuild": "256589",
+        "sourceSha256": "abc",
+        "relationsGameBuild": "256589",
+        "relationsSourceSha256": "abc",
+        "rules": {
+            "BE_553": {
+                "primary": { "type": "MINION" },
+                "secondary": {}
+            }
+        },
+        "components": {
+            "CS2_182": { "en": ["Taunt", "Draw a card."], "zh": ["嘲讽", "抽一张牌。"] },
+            "CS2_189": { "en": ["Divine Shield", "Deal 1 damage."], "zh": ["圣盾", "造成1点伤害。"] }
+        }
+    });
+    let mut texts = IndexMap::new();
+    texts.insert("assemble.json".to_owned(), assemble_json.to_string());
+    let mut db = MapCardsDb::from_cards([c1, c2, od]);
+    db.gen_pool = true;
+    db.standard_sets = true;
+    db.assemble.insert(
+        "BE_553".into(),
+        AssembleCardPool {
+            bases: [("CS2_182".into(), 75), ("CS2_189".into(), 25)]
+                .into_iter()
+                .collect(),
+            donors: [("CS2_182".into(), 60), ("CS2_189".into(), 40)]
+                .into_iter()
+                .collect(),
+            picked_first: [("CS2_182".into(), 30), ("CS2_189".into(), 70)]
+                .into_iter()
+                .collect(),
+            picked_second: [("CS2_182".into(), 20), ("CS2_189".into(), 80)]
+                .into_iter()
+                .collect(),
+        },
+    );
+    let mut t = ready(Tracker::new(Box::new(db)).with_rules(Box::new(RuleSet::from_texts(&texts))));
+    // 校验真实规则集已加载 `kingslayerWhiffPairs`（不再错误登记 Switcheroo `TSC_702e` 为献祭附魔）
+    let real_rules = RuleSet::load(&rules_dir);
+    assert_eq!(
+        real_rules
+            .card_families()
+            .kingslayer_whiff_target("TIME_875t1"),
+        Some("TIME_875t"),
+        "data/rules/cardFamilies.json 应登记 TIME_875t1 -> TIME_875t"
+    );
+
+    // 确认 tinker_related 把 BE_553t 放进 extra_cards 而不覆盖主三列，且 dual rates 并存
+    t.cs.meta.game_type = Some("GT_RANKED".into());
+    t.cs.meta.format_type = Some("FT_STANDARD".into());
+    let pool = t
+        .tinker_related(Me, Some("MAGE"), true)
+        .expect("tinker pool");
+    let asm = pool.assemble.as_ref().expect("assemble meta");
+    let extras = asm.extra_cards.as_ref().expect("overdrive extra_cards");
+    assert!(extras.iter().any(|c| c.card_id == "BE_553t"));
+    let first = asm.first_options.as_ref().expect("first_options");
+    assert_eq!(first.len(), 2);
+    assert_eq!(first[0].card_id, "CS2_182");
+    assert_eq!(first[0].appearance_bp, Some(6000));
+    assert_eq!(first[0].pick_rate_bp, Some(5000));
+    assert_eq!(first[1].card_id, "CS2_189");
+    assert_eq!(first[1].appearance_bp, Some(4000));
+    assert_eq!(first[1].pick_rate_bp, Some(10_000));
+    let bodies = asm.body_options.as_ref().expect("body_options");
+    assert_eq!(bodies.len(), 2);
+    let second = asm.second_options.as_ref().expect("second_options");
+    assert_eq!(second[0].appearance_bp, Some(6000));
+    assert_eq!(second[0].pick_rate_bp, Some(3333));
+}
+
+#[test]
+fn r10_board_dr_immolate_hand_stat_change_and_casts_when_drawn() {
+    use crate::tracker::session::MinionInPlay;
+    let rules_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/rules");
+    let mut dr_minion = card("M_DR", 10, "MINION");
+    dr_minion.attack = Some(3);
+    dr_minion.health = Some(4);
+    dr_minion.mechanics = Some(vec!["DEATHRATTLE".into()]);
+    let mut vanilla = card("M_VAN", 11, "MINION");
+    vanilla.attack = Some(2);
+    vanilla.health = Some(2);
+    let mut plague = card("P_CWD", 12, "SPELL");
+    plague.mechanics = Some(vec!["CASTS_WHEN_DRAWN".into()]);
+
+    let mut t = ready(
+        empty(vec![dr_minion, vanilla, plague]).with_rules(Box::new(RuleSet::load(&rules_dir))),
+    );
+    t.cs.my_player_id = 1;
+    // 1) Board play order has_deathrattle + silenced suppression
+    t.cs.minions_in_play.insert(
+        101,
+        MinionInPlay {
+            controller: 1,
+            card_id: "M_DR".into(),
+            seq: 1,
+            hand_play_turn: None,
+            entered_turn: Some(1),
+        },
+    );
+    t.cs.minions_in_play.insert(
+        102,
+        MinionInPlay {
+            controller: 1,
+            card_id: "M_DR".into(),
+            seq: 2,
+            hand_play_turn: None,
+            entered_turn: Some(1),
+        },
+    );
+    t.cs.entity_keywords
+        .entry(102)
+        .or_default()
+        .insert("SILENCED".into(), true);
+    t.cs.minions_in_play.insert(
+        201,
+        MinionInPlay {
+            controller: 2,
+            card_id: "M_VAN".into(),
+            seq: 3,
+            hand_play_turn: None,
+            entered_turn: Some(1),
+        },
+    );
+    t.cs.entity_keywords
+        .entry(201)
+        .or_default()
+        .insert("DEATHRATTLE".into(), true);
+    t.cs.board_positions.insert(101, (1, 1));
+    t.cs.board_positions.insert(102, (1, 2));
+    t.cs.board_positions.insert(201, (2, 1));
+
+    let stage = t.board_stage_vm().expect("board stage");
+    let m101 = stage
+        .mine
+        .iter()
+        .find(|s| s.entity_id == 101)
+        .expect("m101");
+    let m102 = stage
+        .mine
+        .iter()
+        .find(|s| s.entity_id == 102)
+        .expect("m102");
+    let o201 = stage.opp.iter().find(|s| s.entity_id == 201).expect("o201");
+    assert!(m101.has_deathrattle, "static DEATHRATTLE minion");
+    assert!(!m102.has_deathrattle, "SILENCED suppresses DEATHRATTLE");
+    assert!(o201.has_deathrattle, "live entity_keywords DEATHRATTLE");
+
+    // 2) Immolate countdown (via IMMOLATING/IMMOLATESTAGE tags) + hand stat change + casts_when_drawn
+    t.cs.my_hand.insert(301, "M_DR".into());
+    t.cs.hand_attack.insert(301, 5);
+    t.cs.hand_health.insert(301, 7);
+    t.cs.hand_immolate.insert(
+        301,
+        crate::tracker::session::ImmolateState {
+            immolating: true,
+            stage: 2,
+            suppress_for_opp: false,
+        },
+    );
+    t.cs.created.insert("P_CWD".into(), 2);
+
+    let deck = t.deck_vm().expect("deck vm");
+    let h301 = deck
+        .hand
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .find(|h| h.entity_id == 301)
+        .expect("h301");
+    assert_eq!(h301.immolate_turns, Some(2));
+    assert_eq!(h301.stat_change, Some([2, 3]));
+
+    let c_plague = deck
+        .created_cards
+        .iter()
+        .find(|c| c.card_id == "P_CWD")
+        .expect("c_plague");
+    assert_eq!(c_plague.casts_when_drawn, Some(true));
+}

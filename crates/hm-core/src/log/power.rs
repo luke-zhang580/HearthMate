@@ -160,10 +160,12 @@ const MAX_SUB_SPELL_STACK: usize = 16;
 /// 发 [`PowerEvent::PowerBlockEnd`] 的卡号。POWER 块每局几百个，
 /// 只发消费侧登记过的，免得撑大金标：`BE_036` 纯净圣母（关时 `Target=` 与手牌站位算减费）、
 /// `MEND_304` 塔雅·陆行，以及上古之神的低语（本局持续减费）。
-const POWER_BLOCK_END_CARD_IDS: [&str; 3] = [
+const POWER_BLOCK_END_CARD_IDS: [&str; 5] = [
     "BE_036",
     "MEND_304",
     crate::card_id::WHISPERS_OF_THE_OLD_GODS,
+    "BE_728",
+    "JAIL_732",
 ];
 /// 发 [`PowerEvent::SubSpellEnd`] 的特效 prefab（`SpellPrefabGUID=` 冒号前的名字）及解析器
 /// 依赖的所有客户端特效 prefab 常量。特效每局几千条，只转发消费侧登记过的白名单；补丁日须核对
@@ -172,6 +174,8 @@ pub(crate) const AYA_COIN_TRANSFORM_PREFAB: &str =
     "JAILFX_AyaLotusKingpin_CardInHand_Transform_Super";
 pub(crate) const ARCANOMICON_SPAWN: &str = "MEND_505_Arcanomicon_SpawnToHand_Super";
 pub(crate) const CHEESE_UPGRADE: &str = "VACFX_Gorgonzormu_Hand_Buff_Super";
+pub(crate) const HOGDRIVER_CHARGE_FX: &str = "CFMFX_HogChopper_FX";
+pub(crate) const TWILIGHT_MEDIUM_DECK_FX: &str = "ReuseFX_Shadow_DeckAE_DeckBuff_Super";
 pub(crate) const SCION_RUNE_PREFABS: [&str; 3] = [
     "ReuseFX_Blood_DeathKnight_BuffImpact_Super",
     "ReuseFX_Frost_BuffImpact_Small_Super",
@@ -191,7 +195,12 @@ pub(super) const GIFT_OF_YSHAARJ_SPAWN_PLAY: &str = "BEFX_GiftofYShaarj_Override
 pub(super) const GIFT_OF_YSHAARJ_SPAWN_HAND: &str = "BEFX_GiftofYShaarj_SpawntoHand";
 pub(super) const EXCAVATE_SPAWN_COMMON: &str = "WWFX_Excavate_SpawnToHand_Common_Super";
 pub(super) const RELIC_IMPROVEMENT_PREFAB: &str = "REVFX_Relics_RestOfGameAE_Super";
-const SUB_SPELL_PREFABS: [&str; 9] = [
+pub(super) const CONCOCTION_MIX_PREFAB: &str = "BARFX_RankedSpell_Upgrade_Impact_Sneaky_Rogue";
+pub(super) const ARMOR_GAIN_PREFAB: &str = "ReuseFX_Physical_BuffImpact_Armor_Super_Midair";
+pub(super) const LIGHTBUG_SWARM_SPAWN_PREFAB: &str =
+    "ReuseFX_Generic_OverrideSpawn_FlyIn_Super_Random_Quick";
+pub(super) const LIGHTBUG_BOTTLE_TO_HAND_PREFAB: &str = "ReuseFX_Holy_SpawnToHand_Hero_Super";
+const SUB_SPELL_PREFABS: [&str; 11] = [
     SCION_RUNE_PREFABS[0],
     SCION_RUNE_PREFABS[1],
     SCION_RUNE_PREFABS[2],
@@ -201,6 +210,8 @@ const SUB_SPELL_PREFABS: [&str; 9] = [
     AYA_COIN_TRANSFORM_PREFAB,
     ARCANOMICON_SPAWN,
     CHEESE_UPGRADE,
+    HOGDRIVER_CHARGE_FX,
+    TWILIGHT_MEDIUM_DECK_FX,
 ];
 /// 只能由玩家自己排队 / 开局进入 GAMEPLAY 的场景（`SceneMgr.Mode`）：从这些界面进入对局不可能是
 /// 在观战（据此清掉陈旧的观战标志，见 [`PowerLogParser::on_scene_change`]）。
@@ -458,13 +469,20 @@ struct SuspiciousDiscovery {
 
 #[derive(Debug, Clone, Default)]
 struct HsEntity {
-    /// Only a guess marker needs to retain its parent play until the next turn.
+    /// 仅猜牌标记需要将父级打出动作保留到下一回合。
     suspicious_discovery: Option<Box<SuspiciousDiscovery>>,
     trust_fall: Option<Box<TrustFallMember>>,
     moonlit_copy: Option<Box<MoonlitCopy>>,
     card_id: String,
     /// Ignore incidental bracket references after a concealed hand or deck transformation.
     concealed_face: bool,
+    /// `HIDE_ENTITY` 将实体藏入牌库（防后续对手暗抽提前泄露先前已见身份，对齐 Firestone `Obfuscator`）。
+    hidden_in_deck: bool,
+    /// 本实体曾通过公开 `PowerEvent::RepackagedBox` 确认为「重新打包」礼盒；进牌库隐匿清除 `card_id` 后，
+    /// 仍仅用于礼盒复制（`COPIED_FROM_ENTITY_ID`）与开盒回手匹配，绝不向隐藏移区或标签泄露卡面。
+    repackaged_box: bool,
+    /// 本实体曾离开过 `DECK`（用于 `DECK -> SETASIDE -> GRAVEYARD` 爆牌识别）。
+    left_deck: bool,
     omitted_cost: bool,
     pending_assembly: Option<Box<PendingAssembly>>,
     rewind_discarded_card_id: Option<Box<str>>,
@@ -495,8 +513,7 @@ struct PlayerSlot {
     player_id: i64,
     entity_id: i64,
     name: Option<String>,
-    /// True only when `name` came from `DebugPrintGame` (`PlayerID=..., PlayerName=...`).
-    /// Mulligan `EntitiesChosen` BattleTags must not trigger GameInfo local-player heuristics.
+    /// 仅当 `name` 来自 `DebugPrintGame`（`PlayerID=..., PlayerName=...`）时为真；留牌阶段 `EntitiesChosen` 中的 BattleTag 不得触发本地玩家启发式判定。
     name_from_game_info: bool,
 }
 
@@ -688,18 +705,18 @@ impl PlayObservations {
 /// `PlayFrame` 上按需延迟分配的逐卡临时状态（见 AR-02）：绝大多数普通块不触及任何字段时保持 `None`。
 #[derive(Debug, Clone, Default)]
 struct CardFrameState {
-    /// Abilities resolved in this source POWER, deduplicated across tag and token evidence.
+    /// 当前来源 `POWER` 内已结算的克苏恩技能（跨玩家标签与技能衍生物证据去重）。
     cthun_abilities: Vec<&'static str>,
-    /// A surrounding PLAY can contain multiple completed source POWER blocks.
+    /// 外层 `PLAY` 内可包含多个已完成的来源 `POWER` 块。
     completed_cthun_abilities: Vec<&'static str>,
-    /// Rune bits set during this activation of The Primus.
+    /// 本次兵主激活期间置位的符文掩码。
     primus_runes_used: u8,
-    /// Slots explicitly refreshed in this trigger, in script-tag order.
+    /// 本次触发中按脚本标签顺序显式刷新的手牌槽位。
     uluu_choice_tags: u8,
     whispers_cost_reads: Vec<i64>,
-    /// Deferred Whispers `PowerBlockEnd` waiting for enclosing `PLAY` to close without a counter.
+    /// 等待外层 `PLAY` 无反制闭合后再发布的古神低语 `PowerBlockEnd`。
     deferred_whispers_end: Option<(Option<i64>, Vec<i64>)>,
-    /// `GBL_003e` discount enchantments seen during this POWER (regardless of `ATTACHED`/`HAND` arrival order).
+    /// 本次 `POWER` 期间见到的 `GBL_003e` 减费附魔（不依赖 `ATTACHED` 与入 `HAND` 的先后顺序）。
     gbl_discount_candidates: Vec<i64>,
     /// Local entities first created in hand, in play or set aside during this opposing POWER.
     received_entities: Vec<i64>,
@@ -714,7 +731,7 @@ struct CardFrameState {
     ivory_discovery: Option<Box<IvoryDiscovery>>,
     highfather_heal: Option<Box<highfather::HighfatherHeal>>,
     sabretooth_damage: Option<SabretoothDamage>,
-    /// POWERED_UP revealed during this specific play of a conditional Discover card.
+    /// 条件发现牌在本次具体打出期间公开揭示的 `POWERED_UP` 状态。
     discover_discount_active: bool,
     visions_discover_started: bool,
     /// Hand entity and source at the start of the trigger. A shift can remove its
@@ -743,9 +760,9 @@ struct CardFrameState {
     deck_cast_entities: Vec<i64>,
     /// Explicit replacement faces already published by this deck-transforming POWER.
     deck_transform_reveals: Option<Vec<i64>>,
-    /// The caster's existing deck and hand slots when Rafaam's Battlecry began.
+    /// 拉法姆战吼开始时施法方已有的牌库与手牌实体槽位。
     rafaam_replacements: Option<Vec<(i64, bool)>>,
-    /// Hand entities actually replaced inside this Golden Kobold Battlecry.
+    /// 黄金狗头人本次战吼内实际被替换的手牌实体集合。
     golden_kobold_replacements: Vec<i64>,
     produced_hand_entries: Vec<i64>,
     drawn_spell_shuffle: Option<DrawnSpellShuffle>,
@@ -754,9 +771,14 @@ struct CardFrameState {
     opening_deck_entries: Option<Vec<i64>>,
     opening_trigger: bool,
     repackage_entities: Vec<i64>,
+    repackage_removed: Vec<(i64, String)>,
+    deferred_relic_casts: Vec<(NonZeroI64, bool)>,
     cheese_play_cost: Option<i64>,
+    perjury_target_pending: bool,
+    perjury_targets: Vec<i64>,
     amalgam_targets: Vec<String>,
     zephrys_tours: Vec<&'static str>,
+    tourist_entities: Vec<i64>,
 }
 
 static EMPTY_CARD_FRAME: CardFrameState = CardFrameState {
@@ -808,9 +830,14 @@ static EMPTY_CARD_FRAME: CardFrameState = CardFrameState {
     opening_deck_entries: None,
     opening_trigger: false,
     repackage_entities: Vec::new(),
+    repackage_removed: Vec::new(),
+    deferred_relic_casts: Vec::new(),
     cheese_play_cost: None,
+    perjury_target_pending: false,
+    perjury_targets: Vec::new(),
     amalgam_targets: Vec::new(),
     zephrys_tours: Vec::new(),
+    tourist_entities: Vec::new(),
 };
 
 #[derive(Debug, Clone)]
@@ -818,6 +845,7 @@ struct SabretoothDamage {
     defender: i64,
     amount: i64,
     attacker_recorded: bool,
+    damaged_by_attacker: bool,
     lethal_card: Option<Box<str>>,
 }
 
@@ -825,7 +853,7 @@ struct SabretoothDamage {
 struct CompletedAttackCopy {
     source: i64,
     controller: i64,
-    next_trigger: i64,
+    turn: i64,
     defeated: Option<(i64, Box<str>)>,
 }
 
@@ -860,7 +888,9 @@ struct PlayFrame {
     /// PLAY 的实际付款；对手付费后才 SHOW_ENTITY，需到块尾按已公开类型结算。
     payment: Option<(i64, i64, i64)>,
     opening_mana: Option<i64>,
-    /// Zero-based SubOption on this PLAY. The actor can still be hidden at block start.
+    /// 本次 `PLAY` / `POWER` 从 0 起算的 `SubOption`（用于抉择与古神/泰坦子技能解析）。
+    sub_option: Option<u8>,
+    /// 本次 `PLAY` 从 0 起算的 `SubOption`；块开始时施放者身份可能仍处于隐藏态。
     choose_one_index: Option<u8>,
     choose_one_face: Option<Box<str>>,
     root_hand_play: bool,
@@ -876,6 +906,7 @@ struct PlayFrame {
     payment_cancelled: bool,
     payment_published: bool,
     payment_order: Option<u64>,
+    one_mana_payment_order: Option<u64>,
     /// 明确的奥秘触发；空身份等同块 SHOW_ENTITY，发出后清空。
     secret_trigger: Option<String>,
     secret_identity_changed: bool,
@@ -975,6 +1006,8 @@ struct SubSpellFrame {
     targets: Vec<i64>,
     /// Arcanomicon's three ordered HISTORY_TARGET slots. Zero is a blocked slot.
     history_targets: Option<Vec<i64>>,
+    /// 本子法术窗口内发生过牌库抽牌或爆牌的牌库归属玩家（供 `TheKingslayers` 仅按对手牌库判断空发）。
+    deck_draw_or_burn_owners: Vec<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -1026,6 +1059,13 @@ struct PendingAlarashiTransform {
 
 /// 一个实体定义 / 揭示块的延迟事件。头部一次建立，收尾或重置一次消费，
 /// 不让上一个实体的区移动、身份与计数标记留到下一块。
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct ZoneEmitFlags {
+    pub(super) identity_changed: bool,
+    pub(super) synthesized_snapshot: bool,
+    pub(super) revealed_by_block: bool,
+}
+
 #[derive(Debug, Default)]
 struct PendingEntityDefinition {
     powered_up: Option<bool>,
@@ -1036,6 +1076,8 @@ struct PendingEntityDefinition {
     /// 实时更新定义的头部事实；创建快照和开局定义不构成新的牌库观察。
     live_deck_reveal: bool,
     revealed: bool,
+    /// 本定义头行显式携带了非空 `CardID=`（即便与实体既有缓存卡面同名，如 `SHOW_ENTITY` 公开抽牌/偷牌）。
+    explicit_face: bool,
     identity_changed: bool,
     rewind_hidden_option: bool,
     alarashi_transform: Option<PendingAlarashiTransform>,
@@ -1127,15 +1169,15 @@ pub struct PowerLogParser {
     /// Actor and indentation of the option/suboption that owns subsequent target rows.
     option_spell: Option<(i64, usize)>,
     published_spell_targets: bool,
-    /// Shared player enchantments awaiting their target, spell ID or physical creator.
+    /// 等待补齐目标、法术 ID 或物理创建者的共享玩家附魔。
     pending_follow_markers: IndexSet<i64>,
     /// Only the current options packet can identify the order of this hand entity's choices.
     hand_options: IndexMap<(i64, u8), PublishedOption>,
-    /// 有界的上一顶层 PLAY；仅 GAME_RESET 的明确来源可以恢复。
-    action_checkpoint: Option<rewind::ActionCheckpoint>,
-    /// Entities are shared with `action_checkpoint`; write only through `entity_mut`.
+    /// 按本回合实体号索引的顶层动作回滚检查点表（防多根块交错覆写）。
+    action_checkpoints: IndexMap<i64, rewind::ActionCheckpoint>,
+    /// Entities are shared with `action_checkpoints`; write only through `entity_mut`.
     entities: IndexMap<i64, Arc<HsEntity>>,
-    /// Actual COST lines awaiting their first publication to the tracker.
+    /// 等待首次向追踪器发布的实测 `COST` 标签记录。
     pending_cost_reads: IndexSet<i64>,
     /// Never classify an evicted/reappearing ID as a newly generated entity.
     origin_entity_high_water: i64,
@@ -1178,24 +1220,29 @@ pub struct PowerLogParser {
     hero_emitted: IndexMap<i64, PublishedHero>,
     local_player_id: i64,
     mulligan_phase: bool,
+    /// 各玩家正处于起手换牌发回窗口（`MULLIGAN_STATE=DEALING..DONE`，区分我方与对手）。
+    mulligan_dealing: IndexMap<i64, bool>,
     /// Each player's opening choice has its own ID and may arrive before the other player's.
     mulligan_choice_by_player: IndexMap<i64, i64>,
-    /// Anonymous mulligan headers can acquire an explicit BattleTag on the chosen packet.
-    /// Zero means that the options disagree or are missing a controller.
+    /// 匿名留牌包头可在确认包上补齐显式 BattleTag；`0` 表示选项控制者不一致或缺失。
     unnamed_mulligan_owners: IndexMap<i64, i64>,
     setup_phase: bool,
+    /// 当前是否已在场上有奥秘时进入回合开始窗口（`MAIN_NEXT`/`MAIN_READY`/`MAIN_START_TRIGGERS`），仅此窗口结束才发 `HM_MAIN_START_STEP=1`。
+    in_secret_turn_start_window: bool,
     last_turn: i64,
     current_player_id: i64,
     play_stack: Vec<PlayFrame>,
-    /// A copy trigger can follow its attack block and intervening cosmetic triggers.
+    /// 复制触发可出现在攻击块及中间表现层触发之后。
     completed_attack_copy: Option<CompletedAttackCopy>,
     /// 当前块栈中 `GAME_RESET` 块的嵌套深度（O(1) 判断，替代热路径 41 处线性扫描，见 AR-06）。
     game_reset_depth: usize,
     /// Payment observation clock; delayed outer Zones must not replace newer payments.
     two_mana_payment_order: u64,
+    one_mana_payment_order: u64,
     /// Real payer -> latest published or consumed payment (order, PLAY sequence, pending cancel).
     /// Provisional totals stay on their frame; a pre-Zone 2 -> 3 cannot hide an older payment.
     last_two_mana_payment: IndexMap<i64, (u64, i64, bool)>,
+    last_one_mana_payment: IndexMap<i64, (u64, i64, bool)>,
     /// 进行中的特效（[`SubSpellFrame`]），`SUB_SPELL_END` 出栈时按白名单 prefab 发事件。
     sub_spells: Vec<SubSpellFrame>,
     results_by_pid: IndexMap<i64, String>,
@@ -1262,9 +1309,13 @@ pub struct PowerLogParser {
     pending_create_game: Option<PendingCreateGame>,
     /// 待接收的 `META_DATA Meta=JOUST` 的 Info 条数（有界，防畸形日志无限吸收）。
     pending_joust_infos: i64,
+    /// 探底效果内 `META_DATA Meta=HISTORY_TARGET` 待吸收的 Info 条数。
+    pending_dredge_targets: i64,
+    /// `META_DATA Meta=TARGET`/`HOLD_DRAWN_CARD` 待吸收的手牌增益目标 `(source_eid, source_card_id, remaining)`。
+    pending_hand_buff_targets: Option<(i64, String, i64)>,
     /// DAMAGE 元数据的实际伤害量、后续目标数、整包是否只列了一个目标；跨轮询批次保留。
     pending_damage_meta: Option<(i64, i64, bool)>,
-    /// Keep the last confirmed turn for each caster so a Spellcaster drawn later can use it.
+    /// 保留每位施法方最近一次确认的法伤回合，供后续抽到的法术协同牌读取。
     spell_damage_turns: IndexMap<i64, SpellDamageTurn>,
     /// 等下一条 Power 行配对护甲降量的伤害事件与受击前护甲（见 `settle_armor_damage`）；
     /// 跨轮询批次保留。
@@ -1291,7 +1342,7 @@ pub struct PowerLogParser {
     /// 上一次发出的 `gameMeta` 快照键（只在 meta 变化时发）。
     last_meta_key: String,
     pending_discover: Option<PendingDiscover>,
-    /// Deck-effect selections follow the response header on a separate line.
+    /// 牌库效果的选择结果紧跟在响应头之后的独立行中。
     chosen_deck_effect: Option<PendingDiscover>,
     sphere_choice: Option<PendingSphereChoice>,
     chosen_aya: Option<PendingDiscover>,
@@ -1438,8 +1489,7 @@ impl PowerLogParser {
         self.out.push(ev);
     }
 
-    /// A deferred play can reach the tracker after the spell has already put
-    /// new cards into hand. Tie those entries to the plays that were open then.
+    /// 延迟发布的打出事件晚于法术将新手牌置入手中到达追踪器时，把这些新入手牌关联到当时打开的打出帧。
     fn note_hand_entry_during_play(&mut self, id: i64, controller: i64) {
         if controller <= 0 || self.is_bg() || self.in_game_reset() {
             return;
@@ -1771,6 +1821,15 @@ impl PowerLogParser {
             return;
         }
         self.settle_armor_damage(t);
+        // 只接受紧跟在同一组件的单目标 META_DATA 后面的 Info[0]。
+        if self
+            .play_stack
+            .last_mut()
+            .and_then(PlayFrame::card_opt_mut)
+            .is_some_and(|card| std::mem::take(&mut card.perjury_target_pending))
+        {
+            self.note_perjury_target(t);
+        }
         let log_time_owned = || log_time.filter(|s| !s.is_empty()).map(str::to_owned);
 
         if t == "CREATE_GAME" {
@@ -1906,9 +1965,7 @@ impl PowerLogParser {
         } else if t.starts_with("HIDE_ENTITY") {
             if let Some(m) = RE_HIDE.captures(t) {
                 self.close_pending();
-                if let Some(id) = self.resolve_ref(&m[1]) {
-                    self.apply_tag(id, &m[2], &m[3], false, TagSource::Log(log_time));
-                }
+                self.handle_hide_entity(&m[1], &m[2], &m[3], log_time);
                 return;
             }
         } else if t.starts_with("TAG_CHANGE") {
@@ -1993,6 +2050,104 @@ struct PublishedHero {
 }
 
 impl PowerLogParser {
+    fn scrub_concealed_opp_hand_tags(entity: &mut HsEntity, include_card_type: bool) {
+        entity.concealed_face = true;
+        entity.card_id.clear();
+        if include_card_type {
+            for tag in ["CARDTYPE", "RARITY"] {
+                entity.tags.shift_remove(tag);
+            }
+        }
+        for leaked in [
+            "COST",
+            "ATK",
+            "HEALTH",
+            "DURABILITY",
+            "PREMIUM",
+            "IMMOLATING",
+            "IMMOLATESTAGE",
+            "SUPPRESS_IMMOLATE_VISUAL_FOR_OPPONENT",
+        ] {
+            entity.tags.shift_remove(leaked);
+        }
+        entity
+            .tags
+            .retain(|k, _| !crate::markers::is_entity_keyword(k));
+    }
+
+    fn public_control_change_card_id(
+        &self,
+        id: i64,
+        to_controller: i64,
+        revealed_by_block: bool,
+    ) -> String {
+        // R17.18-01：牌库内未经本块显式揭示且无 `REVEALED=1` 的换控（含明牌洗入的瘟疫/炸弹与拼点已见牌）
+        // 均屏蔽缓存卡面，确保 `tags.rs` 与 `game_over.rs` 统一置 `hidden_in_deck = true`。
+        let hide = !self.is_bg()
+            && self.tag_by_alias(id, &["REVEALED", "410"]) != Some("1")
+            && self.entities.get(&id).is_some_and(|e| {
+                e.hidden_in_deck
+                    || (!revealed_by_block && self.tag_of(id, "ZONE") == Some("DECK"))
+                    || (e.concealed_face
+                        && (self.local_player_id <= 0 || to_controller != self.local_player_id))
+            });
+        if hide {
+            String::new()
+        } else {
+            self.card_id_of(id)
+        }
+    }
+
+    fn handle_hide_entity(
+        &mut self,
+        reference: &str,
+        tag: &str,
+        value: &str,
+        log_time: Option<&str>,
+    ) {
+        let Some(id) = self.resolve_ref(reference) else {
+            return;
+        };
+        let is_bg = self.is_bg();
+        if let Some(entity) = self.entity_mut(id) {
+            entity.tags.shift_remove("REVEALED");
+            entity.tags.shift_remove("410");
+            if tag == "ZONE" && value == "DECK" {
+                entity.hidden_in_deck = true;
+                if !is_bg {
+                    entity.tags.shift_remove("COST");
+                }
+            }
+        }
+        if tag == "ZONE" && value == "DECK" && !self.is_bg() {
+            self.pending_cost_reads.shift_remove(&id);
+        }
+        if tag == "ZONE" && value == "HAND" && !self.is_bg() {
+            let controller = self.tag_int(id, "CONTROLLER");
+            let is_opp =
+                self.local_player_id > 0 && controller > 0 && controller != self.local_player_id;
+            if is_opp {
+                if let Some(entity) = self.entity_mut(id) {
+                    Self::scrub_concealed_opp_hand_tags(entity, false);
+                }
+                self.emit(PowerEvent::EntityTag {
+                    pending_one_mana_cancelled: false,
+                    pending_two_mana_cancelled: false,
+                    cached_cost: false,
+                    whispers_cost_blocks: Vec::new(),
+                    entity_id: id,
+                    controller,
+                    card_id: String::new(),
+                    tag: "REVEALED".to_owned(),
+                    value: 0,
+                    card_type: self.tag_opt(id, "CARDTYPE"),
+                    zone: Some("HAND".to_owned()),
+                });
+            }
+        }
+        self.apply_tag(id, tag, value, false, TagSource::Log(log_time));
+    }
+
     fn emit_hero(&mut self, player_id: i64, hero_entity_id: i64, hero_card_id: &str) {
         let previous = self.hero_emitted.get(&player_id);
         if previous.is_some()
@@ -2078,36 +2233,47 @@ impl PowerLogParser {
     /// 以规范名转发实体标签（日志里可能是数值写法，tracker 只认名字）。
     /// The first Zone keeps its observed payment even if a later tag increases the frame total.
     /// Before that Zone exists, a provisional total of two can still receive a payer cancellation.
-    fn pending_two_mana_payment(&self, frame: &PlayFrame) -> bool {
+    fn pending_mana_payment(&self, frame: &PlayFrame, target: i64) -> bool {
         if frame.payment_published {
             return false;
         }
         match frame.first_zone_payment {
-            Some(payment) => payment == Some(2),
-            None => frame.payment.is_some_and(|(_, _, amount)| amount == 2),
+            Some(payment) => payment == Some(target),
+            None => frame.payment.is_some_and(|(_, _, amount)| amount == target),
         }
     }
 
-    /// Select one still-applicable pending payment or the latest published/consumed payment.
-    fn note_pending_two_mana_cancel(&mut self, payer: i64, tag: &str, value: &str) -> bool {
-        if self.is_bg() || tag != "COUNTER" || strict_int(value).is_none_or(|n| n <= 0) {
-            return false;
-        }
-        let mut latest = self.last_two_mana_payment.get(&payer).copied();
+    fn latest_mana_payment_candidate(&self, payer: i64, target: i64) -> Option<(u64, i64, bool)> {
+        let mut latest = if target == 1 {
+            self.last_one_mana_payment.get(&payer).copied()
+        } else {
+            self.last_two_mana_payment.get(&payer).copied()
+        };
         for frame in &self.play_stack {
-            let Some(order) = frame.payment_order else {
+            let Some(order) = (if target == 1 {
+                frame.one_mana_payment_order
+            } else {
+                frame.payment_order
+            }) else {
                 continue;
             };
             if frame.payment.is_some_and(|(_, entity, _)| entity == payer)
-                && self.pending_two_mana_payment(frame)
+                && self.pending_mana_payment(frame, target)
                 && latest.is_none_or(|last| order > last.0)
             {
                 latest = Some((order, frame.seq, frame.payment_cancelled));
             }
         }
-        let Some((order, seq, cancelled_pending)) = latest else {
-            return false;
-        };
+        latest
+    }
+
+    fn apply_pending_mana_cancel_for(
+        &mut self,
+        payer: i64,
+        target: i64,
+        latest: (u64, i64, bool),
+    ) -> bool {
+        let (order, seq, cancelled_pending) = latest;
         // A consumed target stays a barrier rather than falling back to an older payment.
         if cancelled_pending {
             return true;
@@ -2115,20 +2281,44 @@ impl PowerLogParser {
         let Some(at) = self.play_stack.iter().position(|frame| frame.seq == seq) else {
             return false;
         };
-        if !self.pending_two_mana_payment(&self.play_stack[at]) {
+        if !self.pending_mana_payment(&self.play_stack[at], target) {
             return false;
         }
         self.play_stack[at].payment_cancelled = true;
         for pending in &mut self.pending_play_zones {
             let ctx = &mut pending.observed.block_ctx;
             if pending.block_seq == seq
+                && ctx.play_payment == Some(target)
                 && ctx.play_payment_order.map(NonZeroU64::get) == Some(order)
             {
                 ctx.play_payer_cancelled = true;
             }
         }
-        self.last_two_mana_payment.insert(payer, (order, seq, true));
+        if target == 1 {
+            self.last_one_mana_payment.insert(payer, (order, seq, true));
+        } else {
+            self.last_two_mana_payment.insert(payer, (order, seq, true));
+        }
         true
+    }
+
+    /// Select at most one still-applicable pending payment across the 1-mana and 2-mana channels
+    /// by comparing their unified monotonic payment order (never double-cancelling both channels).
+    fn note_pending_mana_cancels(&mut self, payer: i64, tag: &str, value: &str) -> (bool, bool) {
+        if self.is_bg() || tag != "COUNTER" || strict_int(value).is_none_or(|n| n <= 0) {
+            return (false, false);
+        }
+        let c1 = self.latest_mana_payment_candidate(payer, 1);
+        let c2 = self.latest_mana_payment_candidate(payer, 2);
+        match (c1, c2) {
+            (Some(l1), Some(l2)) if l1.0 > l2.0 => {
+                (self.apply_pending_mana_cancel_for(payer, 1, l1), false)
+            }
+            (Some(_), Some(l2)) => (false, self.apply_pending_mana_cancel_for(payer, 2, l2)),
+            (Some(l1), None) => (self.apply_pending_mana_cancel_for(payer, 1, l1), false),
+            (None, Some(l2)) => (false, self.apply_pending_mana_cancel_for(payer, 2, l2)),
+            (None, None) => (false, false),
+        }
     }
 
     /* -------------------------------------------------- 定义块收尾 */

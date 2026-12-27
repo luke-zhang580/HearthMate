@@ -190,8 +190,10 @@ fn typed_zone(
 
 fn tag(entity_id: i64, controller: i64, card_id: &str, tag: &str, value: i64) -> PowerEvent {
     PowerEvent::EntityTag {
+        pending_one_mana_cancelled: false,
         pending_two_mana_cancelled: false,
         cached_cost: false,
+        whispers_cost_blocks: Vec::new(),
         entity_id,
         controller,
         card_id: card_id.to_string(),
@@ -672,8 +674,10 @@ fn golden_normalization_requires_same_tier() {
 
 fn hero_tag(entity_id: i64, card_id: &str, tag_name: &str, value: i64, zone: &str) -> PowerEvent {
     PowerEvent::EntityTag {
+        pending_one_mana_cancelled: false,
         pending_two_mana_cancelled: false,
         cached_cost: false,
+        whispers_cost_blocks: Vec::new(),
         entity_id,
         controller: 1,
         card_id: card_id.to_string(),
@@ -1609,7 +1613,13 @@ fn trinket_offer_opens_closes_and_resolves_by_slot_identity() {
     assert_eq!(offer.kind, hm_contract::bg::BgOfferKind::Trinket);
     assert_eq!(offer.candidates.len(), 2);
     assert_eq!(offer.candidates[1].name, "卡BG30_MagicItem_2");
-    h.feed(&db, &PowerEvent::DiscoverEnd { choice_id: Some(2) });
+    h.feed(
+        &db,
+        &PowerEvent::DiscoverEnd {
+            choice_id: Some(2),
+            hidden_discover: None,
+        },
+    );
     assert!(offer_vm(&h, &db).is_none(), "EntitiesChosen 之后下屏");
     assert!(
         h.ops.session().bg_offer_picks.is_empty(),
@@ -1678,7 +1688,13 @@ fn dark_gift_offer_reads_attached_gifts_and_resolves_on_hand_entry() {
         Some("BG36_MidGameEffect_000t2"),
         "卡库查不到时礼品名回落 id"
     );
-    h.feed(&db, &PowerEvent::DiscoverEnd { choice_id: Some(5) });
+    h.feed(
+        &db,
+        &PowerEvent::DiscoverEnd {
+            choice_id: Some(5),
+            hidden_discover: None,
+        },
+    );
     // 选中的候选 11 进我方手牌
     h.feed(&db, &zone(11, "BG27_024", 1, "SETASIDE", "HAND"));
     let picks = &h.ops.session().bg_offer_picks;
@@ -1710,7 +1726,13 @@ fn foreign_or_plain_discovers_leave_the_pending_offer_alone() {
         &db,
         &discover(4, 1, "BG30_Trinket_1st", &[(302, "BG30_MagicItem_1")]),
     );
-    h.feed(&db, &PowerEvent::DiscoverEnd { choice_id: Some(4) });
+    h.feed(
+        &db,
+        &PowerEvent::DiscoverEnd {
+            choice_id: Some(4),
+            hidden_discover: None,
+        },
+    );
     h.feed(&db, &discover(5, 1, "BG24_715", &[(400, "BG_A")]));
     let pending = h
         .ops
@@ -1728,6 +1750,7 @@ fn foreign_or_plain_discovers_leave_the_pending_offer_alone() {
         &db,
         &PowerEvent::DiscoverEnd {
             choice_id: Some(99),
+            hidden_discover: None,
         },
     );
     assert!(

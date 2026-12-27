@@ -171,7 +171,7 @@ pub enum PowerEvent {
     },
     /// The next options packet or game-state change invalidated the previous target checks.
     SpellTargetOptionsExpired,
-    /// Both choice entities observed in a completed Uluu hand refresh.
+    /// 一次完整的乌鲁手牌刷新中观测到的两张抉择实体。
     UluuChoices {
         entity_id: i64,
         controller: i64,
@@ -237,7 +237,7 @@ pub enum PowerEvent {
         entity: i64,
         card_id: String,
     },
-    /// The physical box and its contents at the end of a confirmed Repackage resolution.
+    /// 重新打包确认结算结束时的实体礼盒及其封装内容。
     RepackagedBox {
         source: i64,
         source_controller: i64,
@@ -247,7 +247,7 @@ pub enum PowerEvent {
         controller: i64,
         contents: Vec<(i64, String)>,
     },
-    /// The named hand minion matched to a new jar in the same Toru resolution.
+    /// 同一次托鲁结算中与新建标本罐配对的具名手牌随从。
     SpecimenJarContents {
         entity_id: i64,
         contents_card_id: String,
@@ -260,7 +260,7 @@ pub enum PowerEvent {
         card_id: String,
     },
 
-    /// The Soloist offered at least one choice during this particular hand play.
+    /// 独演者在本次手牌打出期间至少展示过一个发现选项。
     SoloistSecretOffered {
         source: i64,
         controller: i64,
@@ -272,26 +272,26 @@ pub enum PowerEvent {
         controller: i64,
         play_seq: NonZeroI64,
     },
-    /// The Oathstone is about to resolve its own spell effect.
+    /// 誓言石即将结算其自身的法术效果。
     AzureOathstoneCast {
         source: i64,
         controller: i64,
         play_seq: NonZeroI64,
     },
-    /// The hammer's own trigger resolved a public spell without a native hover link.
+    /// 战锤自身触发结算了无原生悬停关联的公开法术。
     ArchaedasHammerSpell {
         weapon: i64,
         controller: i64,
         card_id: String,
     },
-    /// A public change to the Translator's own face during its direct play.
+    /// 秘典翻译官直接打出期间自身卡面的公开变化。
     TomeTranslatorDecoded {
         source: i64,
         controller: i64,
         play_seq: NonZeroI64,
         card_id: String,
     },
-    /// A visible Imp-formant entered the other player's deck from an identified effect.
+    /// 由已识别效果置入对手牌库的可见小鬼线人。
     ImpFormantInserted {
         deck_entity: i64,
         source: i64,
@@ -299,29 +299,25 @@ pub enum PowerEvent {
         source_controller: i64,
         play_seq: Option<NonZeroI64>,
     },
-    /// The draw of an Imp-formant created a distinct entity on the other side.
+    /// 抽到小鬼线人时在另一侧战场上生成的独立随从实体。
     ImpFormantDrawSummon {
         deck_entity: i64,
         summoned_entity: i64,
         controller: i64,
         stats: (Option<i64>, Option<i64>),
     },
-    /// This completed Arcane Seal cast actually triggered the named C'Thun ability.
-    ArcaneSealAbility {
-        source: i64,
-        controller: i64,
-        block_seq: NonZeroI64,
-        ability_card_id: String,
-    },
-    /// A named component completed its POWER within the matching trial's resolution.
+    /// 具名组件在对应卡扎库斯审判结算内完成了自身 `POWER`。
     KazakusTrialComponentResolved {
         trial: i64,
         trial_card_id: String,
         controller: i64,
         component: i64,
         component_card_id: String,
+        /// 假证精华本次实际命中的手牌实体，旧回放未记录时不推测。
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        discounted_hand_entities: Vec<i64>,
     },
-    /// Abilities observed resolving during this exact play.
+    /// 本次精确打出期间观测到结算完成的克苏恩技能。
     #[serde(rename = "cthunBattlecryAbilities")]
     CthunAbilitiesResolved {
         source_card_id: String,
@@ -330,7 +326,7 @@ pub enum PowerEvent {
         block_seq: NonZeroI64,
         ability_card_ids: Vec<String>,
     },
-    /// A delayed or after-attack trigger and its actual executed C'Thun skills.
+    /// 延迟或攻击后触发及其实际执行的克苏恩技能。
     CthunAbilitiesTriggered {
         source_card_id: String,
         source: i64,
@@ -338,7 +334,7 @@ pub enum PowerEvent {
         block_seq: NonZeroI64,
         ability_card_ids: Vec<String>,
     },
-    /// A public Finale enchantment names its physical spell and generated recipient.
+    /// 公开压轴附魔标明其物理法术实体与获得加成的目标。
     DemonicDynamicsFinale {
         source: i64,
         target: i64,
@@ -360,11 +356,11 @@ pub enum PowerEvent {
         revealed: String,
         combined: Option<[i64; 2]>,
     },
-    /// A correct guess identifies a hand card and can award us a copy from a specific opposing play.
+    /// 猜中后识别出的手牌，以及由特定敌方打出动作奖励给我方的复制牌。
     SuspiciousGuessCopy {
-        /// When the original opposing slot is no longer identifiable, this is our visible reward.
+        /// 原敌方手牌槽位已无法定位时，记录我方可见的奖励牌。
         hand: i64,
-        /// The original opposing PLAY and the distinct entity awarded to our hand.
+        /// 原敌方 `PLAY` 动作及奖励进入我方手牌的独立实体。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         received: Option<(NonZeroI64, NonZeroI64)>,
         source: i64,
@@ -388,7 +384,7 @@ pub enum PowerEvent {
         amount: i64,
         at_least: bool,
     },
-    /// A Follow the Footsteps player enchant identified the new hand card and its physical carrier.
+    /// 跟随足迹玩家附魔识别出的新手牌及其物理载体随从。
     FootstepsHandSource {
         hand: i64,
         carrier: i64,
@@ -414,20 +410,20 @@ pub enum PowerEvent {
         option: i64,
         donor: AssemblyDonor,
     },
-    /// Two physical hand entries from one completed Thistle Tea Set resolution.
+    /// 单次蓟茶茶具完整结算产生的两张物理手牌实体。
     TeaSetHandPair {
         source: i64,
         controller: i64,
         cards: [i64; 2],
     },
-    /// The Pirate and Elemental, in that order, from a single completed Fool's Gold POWER.
+    /// 单次愚人金 `POWER` 完整结算按顺序生成的海盗与元素手牌。
     FoolsGoldHandPair {
         source: i64,
         controller: i64,
         play_seq: NonZeroI64,
         cards: [i64; 2],
     },
-    /// The Crewmate, Demon, and Crewmate in adjacent hand slots from one cast.
+    /// 单次紧急会议施放在相邻手牌槽位生成的乘员、恶魔与乘员。
     EmergencyMeetingHandGroup {
         source: i64,
         controller: i64,
@@ -440,11 +436,11 @@ pub enum PowerEvent {
         controller: i64,
         cards: [i64; 2],
         card_types: [Option<String>; 2],
-        /// Each draw was followed by a distinct direct summon before the next draw or block end.
+        /// 每次抽牌在下一次抽牌或块结束前都紧随一次独立的直接召唤。
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         both_non_minions: bool,
     },
-    /// An observed transformation replaced a hand identity before the new face is public.
+    /// 在新卡面公开前已观测到替换原手牌身份的变形动作。
     HiddenHandTransform {
         entity_id: i64,
         controller: i64,
@@ -459,7 +455,7 @@ pub enum PowerEvent {
         displayed_in_trigger: bool,
     },
 
-    /// Public minions created by one completed Replicating Spore resolution.
+    /// 单次复制孢子完整结算生成的公开随从列表。
     ReplicatingSporeSummons { controller: i64, cards: Vec<String> },
 
     /// The Atlas's explicit queue size and identities linked to exact pending tokens.
@@ -480,6 +476,14 @@ pub enum PowerEvent {
         /// 触发块本身在根级时等于 `block_seq`。漏 `BLOCK_END` 的损坏日志挤掉过栈底时，
         /// 这里是仍在栈里的最老一帧。
         root_block_seq: i64,
+    },
+
+    /// 胜地历险记游客开场揭示（`VAC_422e` 触发块内带 `TOURIST` 标签的实体）。
+    TouristRevealed {
+        controller: i64,
+        entity_id: i64,
+        card_id: String,
+        tourist_for: i64,
     },
 
     /// 调度窗口开/关（STEP=BEGIN_MULLIGAN）。
@@ -624,7 +628,7 @@ pub enum PowerEvent {
         shuffled: Vec<String>,
     },
 
-    /// The movement actually cast by this play, with its separately observed shuffle.
+    /// 本次打出实际施放的乐章子牌及其独立观测到的洗入事件。
     SymphonyResolved {
         controller: i64,
         source_entity_id: i64,
@@ -634,7 +638,7 @@ pub enum PowerEvent {
         shuffled: Vec<String>,
     },
 
-    /// One completed Relic cast, including automatic casts and observable repeats.
+    /// 单次完成的圣物施放（含自动施放与可观测的重复触发）。
     RelicCast {
         controller: i64,
         entity_id: i64,
@@ -645,7 +649,7 @@ pub enum PowerEvent {
         xymox: Option<XymoxRelicSource>,
     },
 
-    /// Physical hand entries resulting from one observed Discover play.
+    /// 单次已观测发现打出最终落入手牌的物理实体集合。
     HandDiscoveryResult {
         source: i64,
         source_card_id: String,
@@ -654,7 +658,7 @@ pub enum PowerEvent {
         cards: Vec<HandDiscoveryCard>,
     },
 
-    /// The source offered a choice from a deck, before any card leaves it.
+    /// 来源在任何牌离开牌库前从牌库展示了一次选择。
     DeckDiscoverOffered {
         source: i64,
         source_card_id: String,
@@ -683,10 +687,11 @@ pub enum PowerEvent {
         edge: hm_contract::types::DeckPositionNamed,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         observed_cost: Option<i64>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        dredged: bool,
     },
 
-    /// The selected draw alternative moved the current top card to the bottom.
-    /// Its identity and entity link can remain private.
+    /// 改选另一抽牌分支后将原牌库顶牌移至牌库底；其卡面身份与实体关联可保持隐藏。
     DeckTopToBottom {
         controller: i64,
         entity_id: Option<i64>,
@@ -828,6 +833,10 @@ pub enum PowerEvent {
     DiscoverEnd {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         choice_id: Option<i64>,
+        /// 对手侧无公开候选卡（`cards` 为空）的 `GENERAL` 发现结束时的 `(player_id, source_card_id)`，
+        /// 仅在进程内供 tracker 统计对手发现次数，不改变线缆序列化形状。
+        #[serde(skip)]
+        hidden_discover: Option<(i64, String)>,
     },
 
     /// A local choice of one of Aya's three upgrade options, tied to its source.
@@ -863,10 +872,15 @@ pub enum PowerEvent {
         /// Matching payer cancellation already belongs to an unpublished payment.
         /// Internal ordering fact; other tag consumers and event JSON are unchanged.
         #[serde(skip)]
+        pending_one_mana_cancelled: bool,
+        #[serde(skip)]
         pending_two_mana_cancelled: bool,
-        /// This COST republishes a previously consumed log observation.
+        /// 进程内标记：该 COST 复发了此前已消费的日志观测，不改变 `events.jsonl` 金标形状。
         #[serde(skip)]
         cached_cost: bool,
+        /// 进程内标记：该 COST 观测所在的上古之神的低语（`BE_EVENT_108`）有效结算块实体列表，不改变 `events.jsonl` 金标形状。
+        #[serde(skip)]
+        whispers_cost_blocks: Vec<i64>,
         entity_id: i64,
         controller: i64,
         card_id: String,
@@ -909,9 +923,13 @@ pub enum PowerEvent {
     /// `source` 是识别依据：`GAME_RESET`（块）/ `RESET_GAME`（行）/ `USED_REWIND`（标签）。
     Rewind { source: String },
 
-    /// 顶层 PLAY 开始前的状态边界，包括尚未揭示的对手卡牌和英雄技能。
-    /// 只保留最近一个动作，内层自动 PLAY 不得覆盖它。
-    ActionCheckpoint { entity_id: i64, block_seq: i64 },
+    /// 顶层动作开始前的状态边界，包括尚未揭示的对手卡牌、英雄技能、触发块与攻击块。
+    ActionCheckpoint {
+        entity_id: i64,
+        block_seq: i64,
+        #[serde(default = "default_true", skip_serializing_if = "is_true")]
+        is_play: bool,
+    },
 
     /// GAME_RESET 来源与最近动作、回合都匹配，恢复该动作开始前的状态。
     ActionRollback { block_seq: i64 },
@@ -994,10 +1012,16 @@ pub enum PowerEvent {
         /// Exact POWER / TRIGGER block of an observed Aya transformation.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         aya_coin_batch: Option<i64>,
+        /// Sub-spell window contained an opponent deck draw or burn (`from == DECK`, `to == HAND | GRAVEYARD`).
+        #[serde(default, skip_serializing_if = "is_false")]
+        deck_draw_or_burn: bool,
     },
+
+    /// 对战开始公开光环通知（只传控制者与卡号、严禁携带实体 ID，避免泄露对手起手手牌槽位）。
+    StartOfGameAura { controller: i64, card_id: String },
 }
 
-/// A public cast directly performed by this Xy'mox action.
+/// 本次赛墨克斯动作直接执行的公开法术施放。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct XymoxRelicSource {
@@ -1044,7 +1068,7 @@ pub struct HandDiscoveryCard {
     pub kind: HandDiscoveryKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card_id: Option<String>,
-    /// Controller of the original deck when a copy's source is known.
+    /// 复制牌来源明确时，原牌库所属的控制者。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deck_controller: Option<i64>,
 }
@@ -1061,7 +1085,7 @@ pub enum ShatterMove {
     },
 }
 
-/// A directly attributed Discover with a cost that can be known only at resolution.
+/// 直接归属且仅能在结算时确定费用的发现来源。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CostBoundDiscover {
     pub cost: Option<i64>,
@@ -1119,13 +1143,13 @@ pub(crate) struct ShaladrassilCast {
 pub struct ZoneBlockCtx {
     /// Generating effect, player, and tier observed inside this treasure-to-hand animation.
     pub(crate) excavate_hand_birth: Option<(i64, i64, i64)>,
-    /// Host and original eaten entity when its physical Feed Me enchantment returns a card.
+    /// 喂食附魔将吞食随从退回手牌时的宿主与原被吞实体。
     pub(crate) ancient_feed_return: Option<(i64, i64)>,
-    /// Exact action that took this entity from the deck as one of its typed draws.
+    /// 将本实体作为定向类型抽牌从牌库抽出的精确动作。
     pub(crate) ordered_draw: Option<OrderedDrawCause>,
-    /// Cost requested by the card that directly drew this entity.
+    /// 直接抽出本实体的来源牌所要求的精确费用。
     pub(crate) tutor_draw_cost: Option<i64>,
-    /// Cost modifier applied by the effect that drew this entity.
+    /// 抽出本实体的效果对该牌施加的费用修正。
     pub(crate) tutor_draw_cost_delta: Option<i64>,
     /// Public play-zone position at the time the zone event was observed in Battlegrounds.
     pub bg_play_position: Option<NonZeroI64>,
@@ -1133,22 +1157,26 @@ pub struct ZoneBlockCtx {
     pub attack_pool_pick: Option<AttackPoolPick>,
     /// Hero-power source and available mana after its payment, frozen at hand entry.
     pub moon_blessing: Option<MoonBlessingPick>,
-    /// Cost-bound Discover that created this hand entity.
+    /// 生成本手牌实体的费用绑定型发现来源。
     pub(crate) cost_bound_discover: Option<CostBoundDiscover>,
     /// Public evidence of a delayed return from SETASIDE into hand.
     pub hand_recovery: Option<Box<HandRecovery>>,
     /// The current POWER block sent this card to Irida's Void.
     pub irida_void_entry: bool,
+    /// 本次随从打出以磁力合体结算（不触发点名系随从奥秘）。
+    pub magnetized: bool,
+    /// 本次打出的随从入场时带 `IMMUNE=1`（绑票 `REV_828` 不触发）。
+    pub played_minion_immune: bool,
     /// PLAY sequence of the source of an observed dynamic pool, when the
     /// generating effect belongs to that same play.
     pub related_pool_play_seq: Option<NonZeroI64>,
     /// Own PLAY of the public shuffle effect that created this deck entity.
     pub(crate) deck_generation_play_seq: Option<NonZeroI64>,
-    /// Opening trigger and the optional animation entity that stands in for its creator.
+    /// 开局触发源及替代创建者出面播放开场动画的可选副实体。
     pub(crate) prince_deck_generation: Option<(NonZeroI64, Option<NonZeroI64>)>,
-    /// Public copy link for a box or a minion released by a box.
+    /// 重新打包礼盒或由礼盒释放随从的公开复制链路。
     pub(crate) repackaged_copy_source: Option<NonZeroI64>,
-    /// Physical box and its optional PLAY while its own POWER moves a minion to hand.
+    /// 礼盒自身 `POWER` 将随从移回手牌时的物理礼盒及其可选 `PLAY` 序号。
     pub(crate) repackaged_open: Option<(NonZeroI64, Option<NonZeroI64>)>,
     /// Public target of the same play that created a copy in hand or deck.
     pub(crate) board_copy: Option<Box<BoardCopyBirth>>,
@@ -1169,14 +1197,13 @@ pub struct ZoneBlockCtx {
     pub(crate) zephrys_play_tours: Option<Box<[&'static str]>>,
     /// Result for this recipient of a Gallywix trigger on a public spell cast.
     pub(crate) gallywix_result: Option<Box<GallywixBirth>>,
-    /// Face of the defender killed by the attack that led to this hand birth.
+    /// 触发本次手牌生成的攻击所击杀防御方的卡面 ID。
     pub(crate) defeated_minion_copy: Option<Box<str>>,
     /// The visible source's own TRIGGER created this hand card or a Merch Seller deck card.
     pub related_pool_trigger_seq: Option<NonZeroI64>,
     /// Orion's trigger sequence and the revealed Secret replaced during that trigger.
     pub(crate) orion_secret_trigger: Option<(NonZeroI64, String)>,
-    /// A hand birth bound to the source location's POWER block. The
-    /// parser confirms the activation at block close if it saw its cooldown.
+    /// 绑定到来源地标 `POWER` 块的手牌生成；解析器在观测到地标冷却后于块闭合时确认本次激活。
     pub location_activation: Option<LocationActivation>,
     /// Own PLAY block of the public creator of a card that entered PLAY or HAND directly.
     pub(crate) direct_created_play_seq: Option<NonZeroI64>,
@@ -1187,7 +1214,7 @@ pub struct ZoneBlockCtx {
     pub(crate) direct_minion_effect_play_seq: Option<NonZeroI64>,
     /// Attack and health observed when a directly created minion entered the board.
     pub(crate) summon_stats: (Option<i64>, Option<i64>),
-    /// Spell visibly selected for this Silk Stitching enchantment and its exact host.
+    /// 蛛丝缝纫附魔公开选定的法术及其精确宿主随从。
     pub(crate) stitched_spell: Option<Box<(i64, String)>>,
     /// Public attachment of a supported generation effect to an exact hand entity.
     pub(crate) generated_hand_cost_enchant: Option<(i64, i64)>,
@@ -1199,7 +1226,7 @@ pub struct ZoneBlockCtx {
     pub(crate) aura_recruit: Option<(i64, NonZeroI64)>,
     /// The exact Slime 'em! resolution that gave this hand entity Ectoplasm.
     pub(crate) ectoplasm_birth: Option<Box<EctoplasmBirth>>,
-    /// The generating POWER behind a Shaladrassil hand entry and whether its creator was already observed.
+    /// 莎拉达希尔衍生手牌背后的生成 `POWER` 帧及创建者是否已被观测到。
     pub(crate) shaladrassil_cast: Option<(ShaladrassilCast, bool)>,
     /// Public options from the effect that moved the selected spell into hand.
     pub(crate) informant_outcome: Option<Box<InformantOutcome>>,
@@ -1228,11 +1255,13 @@ pub struct ZoneBlockCtx {
     pub hidden_hand_pool_source: Option<(i64, i64)>,
     /// Public identity of that source at birth, before it can change zones or transform.
     pub hidden_hand_pool_source_card_id: Option<String>,
-    /// Physical creator of the generating enchantment attached to its player.
+    /// `hidden_hand_pool_source_card_id` resolved from a `PARENT_CARD` sub-option ability (e.g. `BE_784` -> `BE_784t2`).
+    pub hidden_hand_pool_is_sub_option: bool,
+    /// 附着于玩家身上的衍生附魔的物理创建者。
     pub(crate) player_effect_parent: Option<i64>,
     /// Whether this exact Sands of Time hand entry follows its Rewind.
     pub(crate) sands_of_time_rewound: Option<bool>,
-    /// Ability used by the Primus whose own trigger generated this hand card.
+    /// 兵主自身触发生成本手牌时所使用的泰坦技能。
     pub(crate) primus_ability: Option<&'static str>,
     pub(crate) public_hand_effect: Option<crate::card_id::PublicHandEffect>,
     /// Public card behind the Dark Gift token that created this entity.
@@ -1243,6 +1272,10 @@ pub struct ZoneBlockCtx {
     pub in_game_reset: bool,
     /// 公开效果的卡牌；用于 DECK→HAND 的抽牌来源，含通过黑暗之赐代理确认的来源，区别于 CREATOR。
     pub draw_source_card_id: Option<String>,
+    /// 触发附魔向手牌造牌时记录的 `(enchant.CREATOR, enchant.CREATOR_DBID, current_card_id)`，用于母实体已变身时还原来源卡（Firestone `handRewardCreator`）。
+    pub(crate) hand_reward_creator: Option<(i64, i64, String)>,
+    /// 实体在本次区移动时观测到的 `LAST_AFFECTED_BY`（18）实体 ID（如佐拉玛特监狱弃牌归属）。
+    pub(crate) last_affected_by: Option<i64>,
     /// 最内层 POWER / TRIGGER 块的发起实体 id：弃牌 / 牌库移除
     /// 「发生在哪个实体的块里」，两个同名实体靠它分开（[`Self::draw_source_card_id`] 只有卡号；
     /// 这里不排除移动实体自身、不按卡牌类型过滤）。不在这类块内或发起者解析不到 → `None`。
@@ -1271,7 +1304,7 @@ pub struct ZoneBlockCtx {
     /// This entity's own PLAY sequence, present only on its first observed Zone.
     /// The first observation consumes this identity even when payment is absent or not two.
     pub first_play_zone_seq: Option<NonZeroI64>,
-    /// Cards whose current hand occurrence began during this deferred play.
+    /// 当前在手周期始于本次延迟结算打出的手牌实体列表。
     pub(crate) hand_entries_during_play: Option<Box<[i64]>>,
     /// A nonnegative SubOption from this entity's own PLAY block.
     pub(crate) play_choose_one_index: Option<u8>,
@@ -1326,7 +1359,7 @@ pub(crate) struct GallywixBirth {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SummonEffect {
-    /// The particular Saddle Up! cast identified by the triggering enchantment.
+    /// 由触发亡语的附魔所标识的那一次具体「上马！」施放。
     pub saddle_up_spell: Option<NonZeroI64>,
     pub seq: NonZeroI64,
     pub location: Option<LocationActivation>,
@@ -1531,8 +1564,17 @@ pub struct PlayTargetObservation(Arc<Mutex<PlayState>>);
 
 #[derive(Debug, Clone, Copy)]
 enum PlayState {
-    Open(PlayTarget),
-    Sealed { target: PlayTarget, countered: bool },
+    Open {
+        target: PlayTarget,
+        damage: i64,
+        mana_spent: Option<i64>,
+    },
+    Sealed {
+        target: PlayTarget,
+        countered: bool,
+        damage: i64,
+        mana_spent: Option<i64>,
+    },
     Abandoned,
 }
 
@@ -1555,6 +1597,8 @@ static COMPLETED_UNKNOWN: LazyLock<PlayTargetObservation> = LazyLock::new(|| {
     PlayTargetObservation::with(PlayState::Sealed {
         target: PlayTarget::Unknown,
         countered: false,
+        damage: 0,
+        mana_spent: None,
     })
 });
 
@@ -1578,37 +1622,100 @@ impl PlayTargetObservation {
         Self::with(PlayState::Sealed {
             target: PlayTarget::Unknown,
             countered,
+            damage: 0,
+            mana_spent: None,
         })
     }
 
     pub(crate) fn pending(target: PlayTarget) -> Self {
-        Self::with(PlayState::Open(target))
+        Self::with(PlayState::Open {
+            target,
+            damage: 0,
+            mana_spent: None,
+        })
     }
 
     pub(crate) fn set(&self, target: PlayTarget) {
-        if let PlayState::Open(open) = &mut *self.state() {
+        if let PlayState::Open { target: open, .. } = &mut *self.state() {
             *open = target;
+        }
+    }
+
+    pub(crate) fn set_mana_spent(&self, spent: i64) {
+        if let PlayState::Open { mana_spent, .. } = &mut *self.state() {
+            *mana_spent = Some(spent.max(0));
+        }
+    }
+
+    pub(crate) fn mana_spent(&self) -> Option<i64> {
+        match *self.state() {
+            PlayState::Sealed {
+                countered: false,
+                mana_spent,
+                ..
+            } => mana_spent,
+            PlayState::Open { .. }
+            | PlayState::Sealed {
+                countered: true, ..
+            }
+            | PlayState::Abandoned => None,
+        }
+    }
+
+    pub(crate) fn add_damage(&self, amount: i64) {
+        if amount <= 0 {
+            return;
+        }
+        if let PlayState::Open { damage, .. } = &mut *self.state() {
+            *damage = damage.saturating_add(amount);
+        }
+    }
+
+    pub(crate) fn damage_dealt(&self) -> i64 {
+        match *self.state() {
+            PlayState::Sealed {
+                countered: false,
+                damage,
+                ..
+            } => damage,
+            PlayState::Open { .. }
+            | PlayState::Sealed {
+                countered: true, ..
+            }
+            | PlayState::Abandoned => 0,
         }
     }
 
     pub(crate) fn seal(&self, countered: bool) {
         let mut state = self.state();
-        if let PlayState::Open(target) = *state {
-            *state = PlayState::Sealed { target, countered };
+        if let PlayState::Open {
+            target,
+            damage,
+            mana_spent,
+        } = *state
+        {
+            *state = PlayState::Sealed {
+                target,
+                countered,
+                damage,
+                mana_spent,
+            };
         }
     }
 
     pub(crate) fn abandon(&self) {
         let mut state = self.state();
-        if matches!(*state, PlayState::Open(_)) {
+        if matches!(*state, PlayState::Open { .. }) {
             *state = PlayState::Abandoned;
         }
     }
 
     pub(crate) fn resolution(&self) -> PlayResolution {
         match *self.state() {
-            PlayState::Open(_) => PlayResolution::Pending,
-            PlayState::Sealed { target, countered } => PlayResolution::Sealed { target, countered },
+            PlayState::Open { .. } => PlayResolution::Pending,
+            PlayState::Sealed {
+                target, countered, ..
+            } => PlayResolution::Sealed { target, countered },
             PlayState::Abandoned => PlayResolution::Abandoned,
         }
     }
@@ -1635,7 +1742,12 @@ impl PlayTargetObservation {
     /// sealed through it, so it is abandoned.
     pub(crate) fn detached(&self) -> Self {
         Self::with(match self.resolution() {
-            PlayResolution::Sealed { target, countered } => PlayState::Sealed { target, countered },
+            PlayResolution::Sealed { target, countered } => PlayState::Sealed {
+                target,
+                countered,
+                damage: self.damage_dealt(),
+                mana_spent: self.mana_spent(),
+            },
             PlayResolution::Pending | PlayResolution::Abandoned => PlayState::Abandoned,
         })
     }
@@ -1649,6 +1761,18 @@ impl PartialEq for PlayTargetObservation {
 }
 
 impl Eq for PlayTargetObservation {}
+
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
+fn is_true(v: &bool) -> bool {
+    *v
+}
+
+fn default_true() -> bool {
+    true
+}
 
 /// 解析器在随从 PLAY 块内由累计资源标签算出的实际耗蓝增量；不是客户端 GameTag。
 pub const MINION_MANA_SPENT_TAG: &str = "HM_MINION_MANA_SPENT";
@@ -1671,10 +1795,26 @@ pub(crate) const DEFERRED_HAND_EXIT_TAG: &str = "HM_DEFERRED_HAND_EXIT";
 /// A live increase between two known player healing totals, excluding entity definitions.
 pub(crate) const HEALING_INCREASE_TAG: &str = "HM_HEALING_INCREASE";
 
-/// Current turn with positive, publicly attributable spell damage.
+/// 带有正值且可公开归属的法术伤害的最近回合记录。
 pub(crate) const SPELL_DAMAGE_TURN_TAG: &str = "HM_SPELL_DAMAGE_TURN";
 
-/// The player's absolute Relic improvement count observed on numeric tag 2363.
+/// 非手牌打出 / 自动施放法术在本回合造成的公开法术伤害增量（织法者的光辉 `CATA_452`）。
+pub(crate) const SPELL_DAMAGE_DEALT_TAG: &str = "HM_SPELL_DAMAGE_DEALT";
+
+/// 英雄技能造成的真实伤害增量（对齐 Firestone `HeroPowerDamageParser`：含手动、学徒/伴唱机/被动与触发型技能）。
+pub(crate) const HERO_POWER_DAMAGE_TAG: &str = "HM_HERO_POWER_DAMAGE";
+
+/// `META_DATA Meta=TARGET`/`HOLD_DRAWN_CARD` 观察到的手牌增益来源（如污手街情报员 `CFM_026`）；
+/// `card_id` 携带来源卡号，`value` 携带来源实体 id。
+pub(crate) const HAND_BUFF_SOURCE_TAG: &str = "HM_HAND_BUFF_SOURCE";
+
+/// 磁力附魔在 PLAY 块内后置创建时的磁力融合信号（取消未结算的 `MinionPlayed` 奥秘排除）。
+pub(crate) const MAGNETIZED_PLAY_TAG: &str = "HM_MAGNETIZED_PLAY";
+
+/// 回合开始触发窗口边界（`value=0` 进入 `MAIN_NEXT`/`MAIN_READY`/`MAIN_START_TRIGGERS`，`value=1` 离开并进入 `MAIN_START`/`MAIN_ACTION`）。
+pub(crate) const MAIN_START_STEP_TAG: &str = "HM_MAIN_START_STEP";
+
+/// 数字标签 `2363` 上观测到的玩家圣物累计强化绝对值。
 pub(crate) const RELIC_IMPROVEMENTS_TAG: &str = "HM_RELIC_IMPROVEMENTS";
 
 /// `PowerEvent::Discover` 的一个候选（实体 id + 卡号）。
@@ -1803,7 +1943,6 @@ impl PowerEvent {
             PowerEvent::TomeTranslatorDecoded { .. } => "tomeTranslatorDecoded",
             PowerEvent::ImpFormantInserted { .. } => "impFormantInserted",
             PowerEvent::ImpFormantDrawSummon { .. } => "impFormantDrawSummon",
-            PowerEvent::ArcaneSealAbility { .. } => "arcaneSealAbility",
             PowerEvent::KazakusTrialComponentResolved { .. } => "kazakusTrialComponentResolved",
             PowerEvent::CthunAbilitiesResolved { .. } => "cthunBattlecryAbilities",
             PowerEvent::CthunAbilitiesTriggered { .. } => "cthunAbilitiesTriggered",
@@ -1828,6 +1967,8 @@ impl PowerEvent {
             PowerEvent::HoggerCopyRevealed { .. } => "hoggerCopyRevealed",
             PowerEvent::HoggerDeckCopies { .. } => "hoggerDeckCopies",
             PowerEvent::GodfreyQueue { .. } => "godfreyQueue",
+            PowerEvent::TouristRevealed { .. } => "touristRevealed",
+            PowerEvent::StartOfGameAura { .. } => "startOfGameAura",
         }
     }
 }
@@ -1840,6 +1981,10 @@ mod tests {
     /// 全部事件 `type` 字面量，与 `kinds_table_matches_variants` 的样例逐条对应。
     const POWER_EVENT_KINDS: &[&str] = &[
         "gameStart",
+        "spellTargetOption",
+        "spellTargetBranch",
+        "spellTargetOptionsExpired",
+        "uluuChoices",
         "gameMeta",
         "localPlayer",
         "turn",
@@ -1850,13 +1995,18 @@ mod tests {
         "reveal",
         "joust",
         "deckShuffled",
-        "relicCast",
-        "handDiscoveryResult",
-        "deckDiscoverOffered",
         "deckTransformTarget",
         "deckEdge",
         "deckTopToBottom",
+        "worldPillarHand",
+        "discoverShuffleResult",
+        "symphonyResolved",
+        "relicCast",
+        "handDiscoveryResult",
+        "deckDiscoverOffered",
+        "enemyDeckEffectResult",
         "drawnSpellCopies",
+        "noxiousBribeCopy",
         "drawnSpellCast",
         "counts",
         "hero",
@@ -1869,7 +2019,6 @@ mod tests {
         "ayaCoinChoice",
         "ayaCoinResolution",
         "handSpellReplaced",
-        "uluuChoices",
         "playerTag",
         "entityTag",
         "playerTeam",
@@ -1878,13 +2027,148 @@ mod tests {
         "rewind",
         "actionCheckpoint",
         "actionRollback",
+        "manaExhausted",
+        "turnEndedWithoutMana",
+        "cardPlayCount",
+        "secondCardDrawn",
+        "heroPowerUsed",
         "secretTriggered",
         "powerBlockEnd",
         "subSpellEnd",
+        "beatrixDeckCopies",
+        "repackagedBox",
+        "specimenJarContents",
+        "soloistSecretOffered",
+        "raithBattlecry",
+        "azureOathstoneCast",
+        "archaedasHammerSpell",
+        "tomeTranslatorDecoded",
+        "impFormantInserted",
+        "impFormantDrawSummon",
+        "kazakusTrialComponentResolved",
+        "cthunBattlecryAbilities",
+        "cthunAbilitiesTriggered",
+        "demonicDynamicsFinale",
+        "darkGiftGranted",
+        "trustFallPartner",
+        "suspiciousGuessCopy",
+        "titanSpawnCopy",
+        "ivoryDiscoveryCost",
+        "footstepsHandSource",
+        "unchosenHandOptions",
+        "assemblyOptionRevealed",
+        "teaSetHandPair",
         "foolsGoldHandPair",
         "emergencyMeetingHandGroup",
-        "archaedasHammerSpell",
+        "icebeltDrawPair",
+        "hiddenHandTransform",
+        "transmogrifierResult",
+        "replicatingSporeSummons",
+        "beatrixCopyRevealed",
+        "mugZeeOpeningPower",
+        "hoggerCopyRevealed",
+        "hoggerDeckCopies",
+        "godfreyQueue",
+        "touristRevealed",
+        "startOfGameAura",
     ];
+
+    /// 编译期穷举每个 `PowerEvent` 变体对应的表下标；新增变体漏测将直接编译失败。
+    fn variant_ordinal(ev: &PowerEvent) -> usize {
+        match ev {
+            PowerEvent::GameStart { .. } => 0,
+            PowerEvent::SpellTargetOption { .. } => 1,
+            PowerEvent::SpellTargetBranch { .. } => 2,
+            PowerEvent::SpellTargetOptionsExpired => 3,
+            PowerEvent::UluuChoices { .. } => 4,
+            PowerEvent::GameMeta { .. } => 5,
+            PowerEvent::LocalPlayer { .. } => 6,
+            PowerEvent::Turn { .. } => 7,
+            PowerEvent::Mulligan { .. } => 8,
+            PowerEvent::Zone { .. } => 9,
+            PowerEvent::ControlChange { .. } => 10,
+            PowerEvent::CreatorUpdate { .. } => 11,
+            PowerEvent::Reveal { .. } => 12,
+            PowerEvent::Joust { .. } => 13,
+            PowerEvent::DeckShuffled { .. } => 14,
+            PowerEvent::DeckTransformTarget { .. } => 15,
+            PowerEvent::DeckEdge { .. } => 16,
+            PowerEvent::DeckTopToBottom { .. } => 17,
+            PowerEvent::WorldPillarHand { .. } => 18,
+            PowerEvent::DiscoverShuffleResult { .. } => 19,
+            PowerEvent::SymphonyResolved { .. } => 20,
+            PowerEvent::RelicCast { .. } => 21,
+            PowerEvent::HandDiscoveryResult { .. } => 22,
+            PowerEvent::DeckDiscoverOffered { .. } => 23,
+            PowerEvent::EnemyDeckEffectResult { .. } => 24,
+            PowerEvent::DrawnSpellCopies { .. } => 25,
+            PowerEvent::NoxiousBribeCopy { .. } => 26,
+            PowerEvent::DrawnSpellCast { .. } => 27,
+            PowerEvent::Counts { .. } => 28,
+            PowerEvent::Hero { .. } => 29,
+            PowerEvent::CurrentHero { .. } => 30,
+            PowerEvent::Attack { .. } => 31,
+            PowerEvent::Damage { .. } => 32,
+            PowerEvent::Fatigue { .. } => 33,
+            PowerEvent::Discover { .. } => 34,
+            PowerEvent::DiscoverEnd { .. } => 35,
+            PowerEvent::AyaCoinChoice { .. } => 36,
+            PowerEvent::AyaCoinResolution { .. } => 37,
+            PowerEvent::HandSpellReplaced { .. } => 38,
+            PowerEvent::PlayerTag { .. } => 39,
+            PowerEvent::EntityTag { .. } => 40,
+            PowerEvent::PlayerTeam { .. } => 41,
+            PowerEvent::PlayerName { .. } => 42,
+            PowerEvent::GameOver { .. } => 43,
+            PowerEvent::Rewind { .. } => 44,
+            PowerEvent::ActionCheckpoint { .. } => 45,
+            PowerEvent::ActionRollback { .. } => 46,
+            PowerEvent::ManaExhausted { .. } => 47,
+            PowerEvent::TurnEndedWithoutMana { .. } => 48,
+            PowerEvent::CardPlayCount { .. } => 49,
+            PowerEvent::SecondCardDrawn { .. } => 50,
+            PowerEvent::HeroPowerUsed { .. } => 51,
+            PowerEvent::SecretTriggered { .. } => 52,
+            PowerEvent::PowerBlockEnd { .. } => 53,
+            PowerEvent::SubSpellEnd { .. } => 54,
+            PowerEvent::BeatrixDeckCopies { .. } => 55,
+            PowerEvent::RepackagedBox { .. } => 56,
+            PowerEvent::SpecimenJarContents { .. } => 57,
+            PowerEvent::SoloistSecretOffered { .. } => 58,
+            PowerEvent::RaithBattlecry { .. } => 59,
+            PowerEvent::AzureOathstoneCast { .. } => 60,
+            PowerEvent::ArchaedasHammerSpell { .. } => 61,
+            PowerEvent::TomeTranslatorDecoded { .. } => 62,
+            PowerEvent::ImpFormantInserted { .. } => 63,
+            PowerEvent::ImpFormantDrawSummon { .. } => 64,
+            PowerEvent::KazakusTrialComponentResolved { .. } => 65,
+            PowerEvent::CthunAbilitiesResolved { .. } => 66,
+            PowerEvent::CthunAbilitiesTriggered { .. } => 67,
+            PowerEvent::DemonicDynamicsFinale { .. } => 68,
+            PowerEvent::DarkGiftGranted { .. } => 69,
+            PowerEvent::TrustFallPartner { .. } => 70,
+            PowerEvent::SuspiciousGuessCopy { .. } => 71,
+            PowerEvent::TitanSpawnCopy { .. } => 72,
+            PowerEvent::IvoryDiscoveryCost { .. } => 73,
+            PowerEvent::FootstepsHandSource { .. } => 74,
+            PowerEvent::UnchosenHandOptions { .. } => 75,
+            PowerEvent::AssemblyOptionRevealed { .. } => 76,
+            PowerEvent::TeaSetHandPair { .. } => 77,
+            PowerEvent::FoolsGoldHandPair { .. } => 78,
+            PowerEvent::EmergencyMeetingHandGroup { .. } => 79,
+            PowerEvent::IcebeltDrawPair { .. } => 80,
+            PowerEvent::HiddenHandTransform { .. } => 81,
+            PowerEvent::TransmogrifierResult { .. } => 82,
+            PowerEvent::ReplicatingSporeSummons { .. } => 83,
+            PowerEvent::BeatrixCopyRevealed { .. } => 84,
+            PowerEvent::MugZeeOpeningPower { .. } => 85,
+            PowerEvent::HoggerCopyRevealed { .. } => 86,
+            PowerEvent::HoggerDeckCopies { .. } => 87,
+            PowerEvent::GodfreyQueue { .. } => 88,
+            PowerEvent::TouristRevealed { .. } => 89,
+            PowerEvent::StartOfGameAura { .. } => 90,
+        }
+    }
 
     /// 放弃的 PLAY 是终态（之后的写入与封口都无效），读者看到的是「结果未知」而不是「进行中」；
     /// 脱离解析器的副本永远封不了口，同样算放弃；共享的缺省观测不受任何写入影响。
@@ -2123,6 +2407,7 @@ mod tests {
             targets: vec![41, 42],
             result_entity_id: None,
             aya_coin_batch: None,
+            deck_draw_or_burn: false,
         };
         let s = serde_json::to_string(&sub_spell).expect("序列化失败");
         assert_eq!(
@@ -2135,14 +2420,31 @@ mod tests {
         );
     }
 
-    /// `kind()` 与 `POWER_EVENT_KINDS` 必须覆盖全部变体且同序。
+    /// `kind()` 与 `POWER_EVENT_KINDS` 必须覆盖全部变体且同序，且可反序列化变体全部通过 JSON 往返。
     #[test]
     fn kinds_table_matches_variants() {
+        let nz = |n: i64| std::num::NonZeroI64::new(n).unwrap();
         let samples: Vec<PowerEvent> = vec![
             PowerEvent::GameStart {
                 synthesized: None,
                 reconnect: None,
                 log_time: None,
+            },
+            PowerEvent::SpellTargetOption {
+                spell: 10,
+                target: 20,
+                allowed: true,
+            },
+            PowerEvent::SpellTargetBranch {
+                spell: 10,
+                child: 11,
+                card_id: "OG_047a".into(),
+            },
+            PowerEvent::SpellTargetOptionsExpired,
+            PowerEvent::UluuChoices {
+                entity_id: 12,
+                controller: 1,
+                cards: ["SW_422b".into(), "OG_047a".into()],
             },
             PowerEvent::GameMeta {
                 build_number: None,
@@ -2193,22 +2495,67 @@ mod tests {
                 zone: String::new(),
             },
             PowerEvent::DeckShuffled { player_id: 1 },
+            PowerEvent::DeckTransformTarget {
+                entity_id: 24,
+                controller: 1,
+                source: 15,
+                source_card_id: "DRG_062".into(),
+                play_seq: nz(1),
+                face_revealed: false,
+            },
+            PowerEvent::DeckEdge {
+                entity_id: 1,
+                controller: 1,
+                card_id: String::new(),
+                edge: hm_contract::types::DeckPositionNamed::Bottom,
+                observed_cost: None,
+                dredged: false,
+            },
+            PowerEvent::DeckTopToBottom {
+                controller: 1,
+                entity_id: Some(24),
+                card_id: String::new(),
+            },
+            PowerEvent::WorldPillarHand {
+                controller: 1,
+                source: 10,
+                play_seq: nz(1),
+                hand: [11, 12],
+                cards: ["CS2_029".into(), "CS2_024".into()],
+            },
+            PowerEvent::DiscoverShuffleResult {
+                controller: 1,
+                source_entity_id: 10,
+                source_card_id: "ETC_080".into(),
+                play_seq: nz(1),
+                hand_entity_id: 11,
+                selected: "CS2_029".into(),
+                shuffled: vec!["CS2_024".into()],
+            },
+            PowerEvent::SymphonyResolved {
+                controller: 1,
+                source_entity_id: 10,
+                play_seq: nz(1),
+                movement_entity_id: 11,
+                selected: "ETC_085t".into(),
+                shuffled: vec!["ETC_085t2".into()],
+            },
             PowerEvent::RelicCast {
                 controller: 1,
                 entity_id: 30,
                 card_id: "REV_834".into(),
-                cast_seq: std::num::NonZeroI64::new(2).unwrap(),
+                cast_seq: nz(2),
                 total_observed: false,
                 xymox: Some(super::XymoxRelicSource {
                     entity_id: 21,
-                    play_seq: std::num::NonZeroI64::new(1).unwrap(),
+                    play_seq: nz(1),
                     card_id: "REV_937t".into(),
                 }),
             },
             PowerEvent::HandDiscoveryResult {
                 source: 42,
                 source_card_id: "RLK_569".into(),
-                play_seq: std::num::NonZeroI64::new(4).unwrap(),
+                play_seq: nz(4),
                 controller: 1,
                 cards: vec![super::HandDiscoveryCard {
                     entity_id: 44,
@@ -2222,36 +2569,31 @@ mod tests {
                 source: 40,
                 source_card_id: "TIME_005t3".into(),
                 controller: 1,
-                play_seq: std::num::NonZeroI64::new(1).unwrap(),
+                play_seq: nz(1),
                 enemy_deck_controller: None,
             },
-            PowerEvent::DeckTransformTarget {
-                entity_id: 24,
+            PowerEvent::EnemyDeckEffectResult {
+                source_card_id: "BAR_081".into(),
                 controller: 1,
-                source: 15,
-                source_card_id: "DRG_062".into(),
-                play_seq: std::num::NonZeroI64::new(1).unwrap(),
-                face_revealed: false,
-            },
-            PowerEvent::DeckEdge {
-                entity_id: 1,
-                controller: 1,
-                card_id: String::new(),
-                edge: hm_contract::types::DeckPositionNamed::Bottom,
-                observed_cost: None,
-            },
-            PowerEvent::DeckTopToBottom {
-                controller: 1,
-                entity_id: Some(24),
-                card_id: String::new(),
+                source_entity_id: 40,
+                play_seq: nz(1),
+                entity_id: 41,
+                card_id: "CS2_029".into(),
+                moved_to_top: false,
             },
             PowerEvent::DrawnSpellCopies {
                 controller: 1,
                 source_entity_id: 10,
                 source_card_id: "TTN_845".into(),
-                play_seq: std::num::NonZeroI64::new(1).unwrap(),
+                play_seq: nz(1),
                 card_id: "CS2_024".into(),
                 entities: vec![11, 12],
+            },
+            PowerEvent::NoxiousBribeCopy {
+                entity_id: 11,
+                controller: 1,
+                source_entity_id: 10,
+                card_id: "CS2_029".into(),
             },
             PowerEvent::DrawnSpellCast {
                 entity_id: 11,
@@ -2310,7 +2652,10 @@ mod tests {
                 originating_entity_id: None,
                 cards: Vec::new(),
             },
-            PowerEvent::DiscoverEnd { choice_id: None },
+            PowerEvent::DiscoverEnd {
+                choice_id: None,
+                hidden_discover: None,
+            },
             PowerEvent::AyaCoinChoice {
                 source_entity_id: 10,
                 controller: 1,
@@ -2327,24 +2672,21 @@ mod tests {
                 effect_card_id: "BE_009t3".into(),
                 source_entity_id: None,
             },
-            PowerEvent::UluuChoices {
-                entity_id: 12,
-                controller: 1,
-                cards: ["SW_422b".into(), "OG_047a".into()],
-            },
             PowerEvent::PlayerTag {
                 player_id: 1,
                 tag: String::new(),
                 value: 0,
             },
             PowerEvent::EntityTag {
+                pending_one_mana_cancelled: false,
                 pending_two_mana_cancelled: false,
                 cached_cost: false,
+                whispers_cost_blocks: Vec::new(),
                 entity_id: 1,
                 controller: 1,
                 card_id: String::new(),
-                tag: String::new(),
-                value: 0,
+                tag: "COST".into(),
+                value: 2,
                 card_type: None,
                 zone: None,
             },
@@ -2371,8 +2713,36 @@ mod tests {
             PowerEvent::ActionCheckpoint {
                 entity_id: 1,
                 block_seq: 1,
+                is_play: true,
             },
             PowerEvent::ActionRollback { block_seq: 1 },
+            PowerEvent::ManaExhausted {
+                player_id: 1,
+                block_seq: 1,
+                resolution: None,
+                secret_action: None,
+            },
+            PowerEvent::TurnEndedWithoutMana {
+                player_id: 1,
+                turn: 3,
+            },
+            PowerEvent::CardPlayCount {
+                player_id: 1,
+                turn: 3,
+                count: 2,
+                block_seq: 1,
+                resolution: None,
+                secret_action: None,
+            },
+            PowerEvent::SecondCardDrawn {
+                player_id: 1,
+                turn: 3,
+                secret_action: None,
+            },
+            PowerEvent::HeroPowerUsed {
+                player_id: 1,
+                secret_action: None,
+            },
             PowerEvent::SecretTriggered {
                 entity_id: 1,
                 card_id: "EX1_287".into(),
@@ -2396,23 +2766,229 @@ mod tests {
                 targets: Vec::new(),
                 result_entity_id: None,
                 aya_coin_batch: None,
+                deck_draw_or_burn: false,
             },
-            PowerEvent::FoolsGoldHandPair {
-                source: 20,
-                controller: 2,
-                play_seq: std::num::NonZeroI64::new(7).unwrap(),
-                cards: [90, 91],
+            PowerEvent::BeatrixDeckCopies {
+                source: 10,
+                controller: 1,
+                copies: vec![(11, Some("CS2_029".into()))],
             },
-            PowerEvent::EmergencyMeetingHandGroup {
-                source: 21,
+            PowerEvent::RepackagedBox {
+                source: 10,
+                source_controller: 1,
+                play_seq: Some(nz(1)),
+                entity: 11,
                 controller: 2,
-                play_seq: std::num::NonZeroI64::new(8).unwrap(),
-                cards: [92, 94, 93],
+                contents: vec![(12, "CS2_182".into())],
+            },
+            PowerEvent::SpecimenJarContents {
+                entity_id: 10,
+                contents_card_id: "CS2_182".into(),
+            },
+            PowerEvent::SoloistSecretOffered {
+                source: 10,
+                controller: 1,
+                play_seq: nz(1),
+            },
+            PowerEvent::RaithBattlecry {
+                source: 10,
+                controller: 1,
+                play_seq: nz(1),
+            },
+            PowerEvent::AzureOathstoneCast {
+                source: 10,
+                controller: 1,
+                play_seq: nz(1),
             },
             PowerEvent::ArchaedasHammerSpell {
                 weapon: 40,
                 controller: 2,
                 card_id: "CORE_WON_350".into(),
+            },
+            PowerEvent::TomeTranslatorDecoded {
+                source: 10,
+                controller: 1,
+                play_seq: nz(1),
+                card_id: "BE_327t1".into(),
+            },
+            PowerEvent::ImpFormantInserted {
+                deck_entity: 11,
+                source: 10,
+                source_card_id: "CAP_400".into(),
+                source_controller: 1,
+                play_seq: Some(nz(1)),
+            },
+            PowerEvent::ImpFormantDrawSummon {
+                deck_entity: 11,
+                summoned_entity: 12,
+                controller: 2,
+                stats: (Some(3), Some(3)),
+            },
+            PowerEvent::KazakusTrialComponentResolved {
+                trial: 10,
+                trial_card_id: "CAP_405tb1".into(),
+                controller: 1,
+                component: 11,
+                component_card_id: "CAP_405t1".into(),
+                discounted_hand_entities: vec![],
+            },
+            PowerEvent::CthunAbilitiesResolved {
+                source_card_id: "BE_013".into(),
+                source: 10,
+                controller: 1,
+                block_seq: nz(1),
+                ability_card_ids: vec!["BE_013t1".into()],
+            },
+            PowerEvent::CthunAbilitiesTriggered {
+                source_card_id: "BE_726".into(),
+                source: 10,
+                controller: 1,
+                block_seq: nz(1),
+                ability_card_ids: vec!["BE_013t2".into()],
+            },
+            PowerEvent::DemonicDynamicsFinale {
+                source: 10,
+                target: 11,
+                controller: 1,
+            },
+            PowerEvent::DarkGiftGranted {
+                target: 11,
+                effect: 10,
+                card_id: "EDR_800".into(),
+                controller: 1,
+            },
+            PowerEvent::TrustFallPartner {
+                hand: 11,
+                source: 10,
+                controller: 1,
+                revealed: "CS2_182".into(),
+                combined: Some([4, 5]),
+            },
+            PowerEvent::SuspiciousGuessCopy {
+                hand: 11,
+                received: Some((nz(1), nz(12))),
+                source: 10,
+                source_card: "REV_000".into(),
+                controller: 1,
+                card_id: "CS2_029".into(),
+            },
+            PowerEvent::TitanSpawnCopy {
+                hand: 11,
+                source: 10,
+                controller: 1,
+                card_id: "TTN_075".into(),
+            },
+            PowerEvent::IvoryDiscoveryCost {
+                hand: 11,
+                source: 10,
+                source_card: "KAR_057".into(),
+                controller: 1,
+                amount: 3,
+                at_least: false,
+            },
+            PowerEvent::FootstepsHandSource {
+                hand: 11,
+                carrier: 10,
+                marker: 12,
+                controller: 1,
+                play_seq: Some(nz(1)),
+            },
+            PowerEvent::UnchosenHandOptions {
+                target: 11,
+                source: 10,
+                source_card: "DS1_184".into(),
+                cards: vec!["CS2_029".into()],
+                cost_delta: None,
+            },
+            PowerEvent::AssemblyOptionRevealed {
+                target: 11,
+                source: 10,
+                controller: 1,
+                option: 12,
+                donor: super::AssemblyDonor {
+                    half: 1,
+                    card_id: "BE_800".into(),
+                    override_dbf: None,
+                },
+            },
+            PowerEvent::TeaSetHandPair {
+                source: 10,
+                controller: 1,
+                cards: [11, 12],
+            },
+            PowerEvent::FoolsGoldHandPair {
+                source: 20,
+                controller: 2,
+                play_seq: nz(7),
+                cards: [90, 91],
+            },
+            PowerEvent::EmergencyMeetingHandGroup {
+                source: 21,
+                controller: 2,
+                play_seq: nz(8),
+                cards: [92, 94, 93],
+            },
+            PowerEvent::IcebeltDrawPair {
+                source: 10,
+                controller: 1,
+                cards: [11, 12],
+                card_types: [Some("SPELL".into()), Some("SPELL".into())],
+                both_non_minions: true,
+            },
+            PowerEvent::HiddenHandTransform {
+                entity_id: 11,
+                controller: 2,
+                cause: None,
+            },
+            PowerEvent::TransmogrifierResult {
+                entity_id: 11,
+                controller: 2,
+                source: 10,
+                block_seq: nz(1),
+                displayed_in_trigger: true,
+            },
+            PowerEvent::ReplicatingSporeSummons {
+                controller: 1,
+                cards: vec!["CS2_182".into()],
+            },
+            PowerEvent::BeatrixCopyRevealed {
+                source: 10,
+                controller: 1,
+                entity: 11,
+                card_id: "CS2_029".into(),
+            },
+            PowerEvent::MugZeeOpeningPower {
+                source: 10,
+                controller: 1,
+                entity: 11,
+                card_id: "HERO_08bp".into(),
+            },
+            PowerEvent::HoggerCopyRevealed {
+                source: 10,
+                controller: 1,
+                entity: 11,
+                card_id: "CS2_182".into(),
+            },
+            PowerEvent::HoggerDeckCopies {
+                source: 10,
+                controller: 1,
+                copies: vec![(11, None)],
+            },
+            PowerEvent::GodfreyQueue {
+                atlas_entity_id: 10,
+                controller: 1,
+                count: 2,
+                known_cards: vec![(11, "CS2_029".into())],
+            },
+            PowerEvent::TouristRevealed {
+                controller: 2,
+                entity_id: 42,
+                card_id: "VAC_437".into(),
+                tourist_for: 4,
+            },
+            PowerEvent::StartOfGameAura {
+                controller: 2,
+                card_id: "JAIL_504".into(),
             },
         ];
         assert_eq!(
@@ -2420,11 +2996,16 @@ mod tests {
             POWER_EVENT_KINDS.len(),
             "变体数与字面量表不一致"
         );
-        for (ev, &kind) in samples.iter().zip(POWER_EVENT_KINDS) {
+        for (idx, (ev, &kind)) in samples.iter().zip(POWER_EVENT_KINDS).enumerate() {
+            assert_eq!(variant_ordinal(ev), idx, "{kind} 顺序不一致");
             assert_eq!(ev.kind(), kind);
-            // 序列化出来的 type 必须就是那个字面量
-            let v = serde_json::to_value(ev).expect("序列化失败");
+            let s = serde_json::to_string(ev).expect("序列化失败");
+            let v: serde_json::Value = serde_json::from_str(&s).expect("解析 JSON 失败");
             assert_eq!(v["type"], serde_json::Value::String(kind.to_string()));
+            if !matches!(ev, PowerEvent::Zone { .. }) {
+                let back: PowerEvent = serde_json::from_str(&s).expect("往返反序列化失败");
+                assert_eq!(&back, ev, "{kind} 往返不一致");
+            }
         }
     }
 }

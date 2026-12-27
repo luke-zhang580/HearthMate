@@ -63,6 +63,18 @@ impl PowerLogParser {
             self.pending_bribe_copies.clear();
             self.completed_attack_copy = None;
         }
+        if block_type == BlockType::Trigger
+            && !self.is_bg()
+            && !self.in_game_reset()
+            && t.split_ascii_whitespace().any(|part| {
+                matches!(
+                    part,
+                    "TriggerKeyword=START_OF_GAME_KEYWORD" | "TriggerKeyword=968"
+                )
+            })
+        {
+            self.conceal_opening_opp_hand_trigger_ref(actor_ref);
+        }
         let actor = self.resolve_ref(actor_ref);
         if block_type == BlockType::Power && !self.pending_bribe_copies.is_empty() {
             self.pending_bribe_copies
@@ -75,7 +87,12 @@ impl PowerLogParser {
         if self.play_stack.is_empty() && !self.is_bg() {
             if let Some(actor) = actor.filter(|id| *id > 0) {
                 match block_type {
-                    BlockType::Play => self.checkpoint_action(actor, self.block_seq),
+                    BlockType::Play => self.checkpoint_action(actor, self.block_seq, true),
+                    BlockType::Power | BlockType::Trigger | BlockType::Attack
+                        if actor != self.game_entity_id =>
+                    {
+                        self.checkpoint_action(actor, self.block_seq, false)
+                    }
                     BlockType::GameReset => self.restore_action(actor),
                     _ => {}
                 }
@@ -227,7 +244,7 @@ impl PowerLogParser {
         let amalgam_targets =
             self.capture_amalgam_target(&block_type, actor, actor_controller, target_entity_id);
         self.capture_zephrys_tour(&block_type, actor, actor_controller, target_entity_id);
-        let choose_one_index = (block_type == BlockType::Play)
+        let sub_option = matches!(block_type, BlockType::Play | BlockType::Power)
             .then(|| {
                 t.split_once(" SubOption=")?
                     .1
@@ -237,6 +254,7 @@ impl PowerLogParser {
                     .ok()
             })
             .flatten();
+        let choose_one_index = sub_option.filter(|_| block_type == BlockType::Play);
         let choose_one_face = actor.zip(choose_one_index).and_then(|(parent, index)| {
             let option = self.hand_options.get(&(parent, index))?;
             let child = option.child;
@@ -300,6 +318,7 @@ impl PowerLogParser {
             actor_controller,
             payment: None,
             opening_mana,
+            sub_option,
             choose_one_index,
             choose_one_face,
             root_hand_play,
@@ -324,6 +343,7 @@ impl PowerLogParser {
             payment_cancelled: false,
             payment_published: false,
             payment_order: None,
+            one_mana_payment_order: None,
             secret_trigger,
             secret_identity_changed: false,
             card,
@@ -399,8 +419,12 @@ impl PowerLogParser {
             });
         let opening_trigger = *block_type == BlockType::Trigger
             && !self.is_bg()
-            && t.split_ascii_whitespace()
-                .any(|part| part == "TriggerKeyword=START_OF_GAME_KEYWORD")
+            && t.split_ascii_whitespace().any(|part| {
+                matches!(
+                    part,
+                    "TriggerKeyword=START_OF_GAME_KEYWORD" | "TriggerKeyword=968"
+                )
+            })
             && !self.in_game_reset();
         let hogger_start = opening_trigger
             && actor_controller > 0
@@ -444,10 +468,7 @@ impl PowerLogParser {
             .and_then(|id| {
                 let face = self.card_id_str(id);
                 match self.tag_of(id, "ZONE") {
-                    Some("HAND") => crate::card_id::HAND_SHIFTS
-                        .iter()
-                        .find(|(_, card)| face == *card)
-                        .map(|(_, card)| (id, *card)),
+                    Some("HAND") => crate::card_id::hand_shift_source(face).map(|card| (id, card)),
                     Some("PLAY") => {
                         let effect = crate::card_id::hand_shift_enchantment(face)?;
                         let target = self.tag_int(id, "ATTACHED");
@@ -885,6 +906,9 @@ impl PowerLogParser {
             .is_some_and(|f| f.block_type == BlockType::Play);
         if ending_is_play {
             if let Some(frame) = self.play_stack.last() {
+                if let Some((_, _, spent)) = frame.payment {
+                    frame.obs.play_target.set_mana_spent(spent);
+                }
                 let countered = self.tag_int(frame.entity_id, "COUNTER") != 0;
                 frame.obs.play_target.seal(countered);
                 if let Some(observation) = &frame.obs.mana_exhaustion {
@@ -898,6 +922,13 @@ impl PowerLogParser {
             self.release_suppressed_play_ctrl();
         }
         if let Some(frame) = self.pop_play_frame() {
+            if frame.block_type == BlockType::Trigger
+                && self
+                    .sphere_choice
+                    .is_some_and(|choice| choice.weapon == frame.entity_id)
+            {
+                self.sphere_choice = None;
+            }
             self.finish_relic_cast(&frame);
             if self.play_stack.is_empty() {
                 self.note_completed_attack_copy(&frame);
@@ -939,6 +970,30 @@ impl PowerLogParser {
             self.emit_lavagorger_dredge(&frame);
             self.emit_lightbug_bottle(&frame);
             self.emit_spore_summons(&frame);
+            if !self.is_bg()
+                && frame.block_type == BlockType::Trigger
+                && self.card_id_str(frame.entity_id) == "VAC_422e"
+            {
+                let candidate = frame.card().tourist_entities.first().copied().or_else(|| {
+                    self.play_stack
+                        .last()
+                        .map(|p| p.entity_id)
+                        .filter(|&eid| self.tag_int(eid, "TOURIST") > 0)
+                });
+                if let Some(eid) = candidate {
+                    let tourist_for = self.tag_int(eid, "TOURIST");
+                    let card_id = self.card_id_of(eid);
+                    let controller = self.controller_of(eid);
+                    if tourist_for > 0 && controller > 0 && !card_id.is_empty() {
+                        self.emit(PowerEvent::TouristRevealed {
+                            controller,
+                            entity_id: eid,
+                            card_id,
+                            tourist_for,
+                        });
+                    }
+                }
+            }
             if ending_is_play
                 && self
                     .entities
@@ -1176,6 +1231,29 @@ impl PowerLogParser {
         }
     }
 
+    /// 当前该实体控制者全部活跃且未反制/未重置的上古之神的低语（`BE_EVENT_108`）结算块实体列表（R17.8-01 / R17.8-02）。
+    pub(super) fn active_whispers_cost_blocks(&self, entity: i64) -> Vec<i64> {
+        if self.in_game_reset() {
+            return Vec::new();
+        }
+        let controller = self.controller_of(entity);
+        let mut blocks = Vec::new();
+        for frame in &self.play_stack {
+            if (controller <= 0 || frame.actor_controller == controller)
+                && self.card_id_str(frame.entity_id) == crate::card_id::WHISPERS_OF_THE_OLD_GODS
+                && !self.is_entity_countered(frame.entity_id)
+                && !frame.counted_play_countered
+                && (frame.block_type == BlockType::Power
+                    || (frame.block_type == BlockType::Play
+                        && frame.card().deferred_whispers_end.is_some()))
+                && !blocks.contains(&frame.entity_id)
+            {
+                blocks.push(frame.entity_id);
+            }
+        }
+        blocks
+    }
+
     pub(super) fn nearest_play(&self) -> Option<&PlayFrame> {
         self.play_stack
             .iter()
@@ -1213,6 +1291,50 @@ impl PowerLogParser {
         let entity_id = frame.entity_id;
         let observed_progress = frame.relic_progress != RelicProgress::Unobserved;
         let confirmed_power = frame.block_type == BlockType::Power && observed_progress;
+        if confirmed_power {
+            if let Some(cast_seq) = NonZeroI64::new(frame.seq) {
+                let total_observed = frame.relic_progress == RelicProgress::ReportedTotal;
+                if let Some(play) = self
+                    .play_stack
+                    .iter_mut()
+                    .rfind(|play| play.block_type == BlockType::Play && play.entity_id == entity_id)
+                {
+                    play.relic_progress = frame.relic_progress;
+                    play.card_mut()
+                        .deferred_relic_casts
+                        .push((cast_seq, total_observed));
+                    return;
+                }
+            }
+        }
+        if frame.block_type == BlockType::Play && !frame.card().deferred_relic_casts.is_empty() {
+            let _ = self
+                .entity_mut(entity_id)
+                .and_then(|entity| entity.relic_play_entry.take());
+            let controller = self.controller_of(entity_id);
+            let card_id = self.card_id_str(entity_id).to_owned();
+            if controller <= 0
+                || (frame.actor_controller > 0 && controller != frame.actor_controller)
+                || self.is_bg()
+                || self.in_game_reset()
+                || self.is_entity_countered(entity_id)
+                || self.tag_of(entity_id, "ZONE") == Some("HAND")
+                || !crate::card_id::is_relic(&card_id)
+            {
+                return;
+            }
+            for &(cast_seq, total_observed) in &frame.card().deferred_relic_casts {
+                self.emit(PowerEvent::RelicCast {
+                    controller,
+                    entity_id,
+                    card_id: card_id.clone(),
+                    cast_seq,
+                    total_observed,
+                    xymox: None,
+                });
+            }
+            return;
+        }
         if !confirmed_power
             && ((frame.block_type != BlockType::Play && !frame.resolving_relic)
                 || !self
@@ -1229,7 +1351,7 @@ impl PowerLogParser {
         let entry = self
             .entity_mut(entity_id)
             .and_then(|entity| entity.relic_play_entry.take());
-        // A manual PLAY publishes its own zone entry after its POWER closes.
+        // 手动 `PLAY` 在自身 `POWER` 闭合后才发布入场区域事件。
         if frame.block_type == BlockType::Play && observed_progress {
             return;
         }
@@ -1246,12 +1368,12 @@ impl PowerLogParser {
             || self.is_bg()
             || self.in_game_reset()
             || self.is_entity_countered(entity_id)
+            || self.tag_of(entity_id, "ZONE") == Some("HAND")
             || !crate::card_id::is_relic(card_id)
         {
             return;
         }
-        // Only the immediate Xy'mox effect owns a Relic. A trigger within one of
-        // its Relics can cast another spell, with its own attribution.
+        // 只有赛墨克斯本体效果直接归属圣物；圣物内部触发再施放的其他法术各自独立归属。
         let xymox = self.play_stack.last().and_then(|parent| {
             let source = parent.entity_id;
             let source_card = self.card_id_str(source);
@@ -1302,12 +1424,13 @@ impl PowerLogParser {
         }
         let card_id = self.card_id_of(frame.entity_id);
         self.finish_dark_gift_power(frame, &card_id);
-        if !POWER_BLOCK_END_CARD_IDS.contains(&card_id.as_str()) {
+        if !POWER_BLOCK_END_CARD_IDS.contains(&card_id.as_str())
+            || self.in_game_reset()
+            || self.is_entity_countered(frame.entity_id)
+        {
             return;
         }
-        // A nested POWER (even through an intervening TRIGGER) for the same spell and controller
-        // belongs to the enclosing resolution; also defer inside an enclosing PLAY so a late
-        // counter on the PLAY block can still cancel the reduction.
+        // 同一法术与控制者的嵌套 `POWER`（含经 `TRIGGER` 间接嵌套）归入外层结算；若处于外层 `PLAY` 内则一并延后，以便外层被反制时取消减费。
         if card_id == crate::card_id::WHISPERS_OF_THE_OLD_GODS {
             if frame.actor_controller <= 0
                 || self.in_game_reset()

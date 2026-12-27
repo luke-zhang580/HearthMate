@@ -33,9 +33,8 @@ impl Tracker {
             }
             None => return None,
         };
-        // `current` 为 0..=max_tag（满档入手后回绕到 0），与 1 基最高档位比较时 `current < highest`。
         let max_tag = self.cs.max_excavate_tier.get(&owner);
-        ((0..=3).contains(&current) && max_tag.is_none_or(|&m| matches!(m, 2 | 3) && current <= m))
+        ((0..=3).contains(&current) && max_tag.is_none_or(|&m| matches!(m, 2 | 3)))
             .then_some(current)
     }
 
@@ -158,17 +157,34 @@ impl Tracker {
             || owner <= 0
             || query.entity_id.is_some()
             || query.match_started_at <= 0
-            || self.match_started_at() != Some(query.match_started_at)
+            || self.retained_match_started_at() != Some(query.match_started_at)
         {
             return empty;
         }
         let Some(current) = self.excavate_progress(owner) else {
             return empty;
         };
-        if current == 3 && self.highest_reachable_excavate_tier(owner) != Some(4) {
-            return empty;
-        }
-        let next_tier = current + 1;
+        let max_tier = self
+            .cs
+            .max_excavate_tier
+            .get(&owner)
+            .copied()
+            .filter(|v| matches!(*v, 2 | 3))
+            .map(|v| v + 1);
+        let next_tier = match (current, max_tier) {
+            (3, Some(3)) => 1,
+            (3, Some(4)) => 4,
+            (3, None) => {
+                if self.current_pool_hero_class(owner).is_some()
+                    && self.excavate_rewards(owner, 4).is_empty()
+                {
+                    1
+                } else {
+                    return empty;
+                }
+            }
+            (c, _) => c + 1,
+        };
         let reward_ids = self.excavate_rewards(owner, next_tier);
         let cards: Vec<_> = reward_ids
             .iter()

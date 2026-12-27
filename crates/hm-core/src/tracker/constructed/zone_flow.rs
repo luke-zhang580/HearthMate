@@ -21,6 +21,13 @@ impl Tracker {
         let from_ctrl = ev.from_controller.unwrap_or(ev.controller);
         let from_mine = from_ctrl == self.cs.my_player_id;
         let mine = ev.controller == self.cs.my_player_id;
+        if !ev.synthesized_snapshot && ev.from == "DECK" && ev.to != "DECK" {
+            if from_mine {
+                self.cs.deck_exit_pending.mine = true;
+            } else if from_ctrl > 0 {
+                self.cs.deck_exit_pending.opp = true;
+            }
+        }
         self.note_shaladrassil_zone(&ev);
         self.on_zone_clear_hand_and_opp_state(&ev, from_ctrl, from_mine);
         self.on_zone_sync_transient_state(&ev, from_ctrl, from_mine, mine);
@@ -33,11 +40,48 @@ impl Tracker {
         };
         self.on_zone_record_origins(&ev);
         self.note_kazakus_trial_zone(&ev);
-        // 裂魂者的敌方复制带 CREATOR/CREATOR_DBID 指向 JAIL_430
-        let az_copy = self.is_azalina_copy(ev.creator_card_id, ev.creator_dbf_id);
-        // 开局发牌阶段生成的牌库不计（以卡组码为准）
+        // 裂魂者的敌方复制带 CREATOR/CREATOR_DBID 或 DISPLAYED_CREATOR 指向 JAIL_430
+        let displayed_az = ev
+            .block_ctx
+            .origin
+            .as_deref()
+            .and_then(|o| o.displayed_creator.as_ref())
+            .is_some_and(|dc| {
+                !dc.card_id.is_empty() && self.is_azalina_copy(Some(dc.card_id.as_str()), None)
+            });
+        let az_copy = self.is_azalina_copy(ev.creator_card_id, ev.creator_dbf_id) || displayed_az;
+        // 开局发牌阶段生成的牌库不计（以卡组码为准）；但 Start-of-Game 洗入对手牌库的
+        // 特定目标（如莱恩国王 `TIME_875t`）仍需登记，供后续 `TheKingslayers` 空发反推。
         if ev.setup_phase && ev.to == "DECK" && ev.from == "CREATED" && !az_copy {
+            if !self.bg.bg_mode
+                && !mine
+                && !ev.card_id.is_empty()
+                && self
+                    .rules
+                    .card_families()
+                    .is_some_and(|f| f.is_kingslayer_whiff_target(ev.card_id))
+            {
+                self.cs
+                    .history
+                    .opp_known_shuffled_targets
+                    .insert(ev.entity_id, (ev.card_id.to_owned(), 0));
+            }
             return;
+        }
+        // 离开手牌时先按公开身份扣除地图集候选。洗牌和抽牌处理会清空
+        // entity_drawers，有些返还牌只有这里记录了来源。
+        if !self.bg.bg_mode
+            && !ev.card_id.is_empty()
+            && ev.from != "CREATED"
+            && ev.to != "SETASIDE"
+            && !ev.synthesized_snapshot
+        {
+            self.note_godfrey_card_resolved(
+                ev.entity_id,
+                ev.controller,
+                ev.card_id,
+                ev.creator_card_id,
+            );
         }
         self.on_zone_shuffle_and_draw_meta(&ev, from_mine);
         self.on_zone_pipeline(
@@ -224,6 +268,9 @@ impl Tracker {
         let controller_changed = ev.from_controller.is_some_and(|old| old != ev.controller);
         if ev.to != "HAND" {
             self.cs.hand_attack.shift_remove(&ev.entity_id);
+            self.cs.hand_health.shift_remove(&ev.entity_id);
+            self.cs.hand_durability.shift_remove(&ev.entity_id);
+            self.cs.hand_immolate.shift_remove(&ev.entity_id);
             self.cs.hand_temporary.shift_remove(&ev.entity_id);
         }
         if ev.to != "HAND" || controller_changed {
@@ -279,8 +326,7 @@ impl Tracker {
             && !ev.identity_changed
             && !ev.block_ctx.in_game_reset
         {
-            // The active enchantment confirms the old imported list is gone,
-            // even if the portal was created after that deck reached zero.
+            // 生效中的传送门附魔足以确认导入的旧套牌已被替换，即使传送门是在原牌库抽空后才创建的。
             if ev.controller == self.cs.my_player_id {
                 self.cs.deck_model_tainted.mine = true;
             } else {
@@ -316,11 +362,23 @@ impl Tracker {
         // every accepted play before hand cleanup or nonempty-cardId gates.
         self.note_origin_zone(ev);
         if !self.cs.history.beatrix_batches.is_empty() {
+            let hidden_opp_hand_transform = self.cs.my_player_id > 0
+                && ev.controller > 0
+                && ev.controller != self.cs.my_player_id
+                && ev.from == "HAND"
+                && ev.to == "HAND"
+                && ev.card_id.is_empty()
+                && self
+                    .cs
+                    .opp_hand
+                    .get(&ev.entity_id)
+                    .is_some_and(|h| self.projected_opp_hand_card_id(h).is_none());
             self.move_beatrix_copy(
                 ev.entity_id,
                 ev.controller,
                 ev.to,
-                ev.identity_changed || ev.synthesized_snapshot,
+                ev.card_id,
+                (ev.identity_changed && !hidden_opp_hand_transform) || ev.synthesized_snapshot,
             );
         }
         self.note_scythe_consumed(ev);
@@ -362,8 +420,26 @@ impl Tracker {
         {
             if ev.controller == self.cs.my_player_id {
                 self.cs.history.shuffled.mine += 1;
+                if !ev.card_id.is_empty() {
+                    *self
+                        .cs
+                        .history
+                        .shuffled_cards
+                        .mine
+                        .entry(ev.card_id.to_owned())
+                        .or_insert(0) += 1;
+                }
             } else {
                 self.cs.history.shuffled.opp += 1;
+                if !ev.card_id.is_empty() {
+                    *self
+                        .cs
+                        .history
+                        .shuffled_cards
+                        .opp
+                        .entry(ev.card_id.to_owned())
+                        .or_insert(0) += 1;
+                }
             }
         }
         // 抽牌来源独立于 CREATOR；生成后洗入的牌也可能被定向抽到。
@@ -387,6 +463,70 @@ impl Tracker {
                 .history
                 .entity_drawers
                 .insert(ev.entity_id, recovery.source_card_id().into());
+        }
+    }
+
+    fn track_shuffled_targets_and_setaside(
+        &mut self,
+        ev: &ZoneEv<'_>,
+        from_mine: bool,
+        mine: bool,
+    ) {
+        if !self.bg.bg_mode {
+            if ev.to == "DECK"
+                && !mine
+                && !ev.card_id.is_empty()
+                && self
+                    .rules
+                    .card_families()
+                    .is_some_and(|f| f.is_kingslayer_whiff_target(ev.card_id))
+            {
+                let shuffled_turn = if ev.setup_phase {
+                    0
+                } else {
+                    self.cs.game.turn.max(0)
+                };
+                self.cs
+                    .history
+                    .opp_known_shuffled_targets
+                    .insert(ev.entity_id, (ev.card_id.to_owned(), shuffled_turn));
+            } else if (!from_mine || !mine)
+                && ev.card_id.is_empty()
+                && matches!(ev.from, "DECK" | "HAND")
+                && (matches!(ev.to, "PLAY" | "GRAVEYARD" | "REMOVEDFROMGAME" | "SETASIDE")
+                    || (!from_mine && mine && matches!(ev.to, "HAND" | "DECK")))
+            {
+                // R17.9-01 [P0] / R17.10-02 [P1]：对手牌库/手牌匿名离区（含置外/移除及合并匿名跨侧偷牌）
+                // 严禁按私有 `entity_id` 删表，对称清空。
+                self.cs.history.opp_known_shuffled_targets.clear();
+            } else if !ev.card_id.is_empty()
+                && (matches!(ev.to, "PLAY" | "GRAVEYARD" | "REMOVEDFROMGAME" | "SETASIDE")
+                    || ev.to == "HAND"
+                    || (mine && ev.to == "DECK"))
+            {
+                self.cs
+                    .history
+                    .opp_known_shuffled_targets
+                    .shift_remove(&ev.entity_id);
+            }
+        }
+        let silent_deck_removal = ev
+            .block_ctx
+            .draw_source_card_id
+            .as_deref()
+            .or(ev.creator_card_id)
+            .is_some_and(|src| self.rules.is_silent_deck_removal(src))
+            || (!ev.card_id.is_empty() && self.rules.is_silent_deck_removal(ev.card_id));
+        if ev.from == "DECK" && ev.to == "SETASIDE" && !self.bg.bg_mode && !silent_deck_removal {
+            self.cs
+                .history
+                .deck_removed_to_setaside
+                .insert(ev.entity_id);
+        } else if ev.to != "GRAVEYARD" {
+            self.cs
+                .history
+                .deck_removed_to_setaside
+                .swap_remove(&ev.entity_id);
         }
     }
 
@@ -428,11 +568,74 @@ impl Tracker {
                         .draw_pool_of(source)
                         .is_some_and(|filter| filter.played_this_game == Some(true))
                 }) {
-            // Freeze the possible faces before this draw changes the deck ledger.
+            // 在本次抽牌改动牌库账本之前，先冻结可能抽到的卡面集合。
             self.opponent_played_draw_candidates()
         } else {
             None
         };
+        if let Some(actor) = ev.block_ctx.last_affected_by {
+            self.cs.last_affected_by.insert(ev.entity_id, actor);
+        }
+        if let Some(creator_eid) = ev.block_ctx.creator_entity_id.map(|id| id.get()) {
+            self.cs.entity_creator_id.insert(ev.entity_id, creator_eid);
+            if matches!(ev.from, "CREATED" | "SETASIDE") && !ev.card_id.is_empty() {
+                self.cs
+                    .created_by_entity
+                    .entry(creator_eid)
+                    .or_default()
+                    .push(ev.card_id.to_owned());
+            }
+        }
+        self.track_shuffled_targets_and_setaside(ev, from_mine, mine);
+        // 必须在 `apply_deck_zone` 清除 `deck_known` / `deck_dredged` / `opp_anonymous_dredged_top` 之前快照探底标记：
+        // 公开牌顶探底（未洗牌、未被后置顶替且未隐藏离库）或对手匿名探底置顶均可授予隐藏手牌 `Dredged` 徽标（R17.2-01）。
+        let was_anon_dredged = self
+            .cs
+            .history
+            .opp_anonymous_dredged_top
+            .is_some_and(|(id, _)| id == ev.entity_id);
+        let opp_is_top = self.cs.history.deck_ends.opp.top_card() == Some(ev.entity_id)
+            || self
+                .cs
+                .history
+                .deck_known
+                .opp
+                .get(&ev.entity_id)
+                .is_some_and(|e| {
+                    !e.hidden_left_deck
+                        && matches!(
+                            e.position,
+                            Some(
+                                hm_contract::types::DeckPosition::Named(
+                                    hm_contract::types::DeckPositionNamed::Top
+                                ) | hm_contract::types::DeckPosition::Index(1)
+                            )
+                        )
+                });
+        let was_dredged = ev.from == "DECK"
+            && ev.to == "HAND"
+            && !from_mine
+            && (was_anon_dredged
+                || (opp_is_top
+                    && (self
+                        .cs
+                        .history
+                        .deck_known
+                        .opp
+                        .get(&ev.entity_id)
+                        .is_some_and(|e| {
+                            !e.hidden_left_deck
+                                && e.source == hm_contract::types::DeckKnownSource::Dredge
+                        })
+                        || self.cs.history.deck_dredged.opp.contains(&ev.entity_id))));
+        if !self.bg.bg_mode
+            && ev.from == "DECK"
+            && ev.to == "HAND"
+            && !mine
+            && !self.cs.game.my_turn
+        {
+            self.finish_owner_turn_start_secret();
+        }
         // ---- ZONE_PIPELINE ----
         self.apply_deck_zone(ev, from_mine, az_copy);
         self.note_secret_from_hand(ev);
@@ -446,7 +649,8 @@ impl Tracker {
             && matches!(ev.from, "CREATED" | "SETASIDE")
         {
             if let Some((target, delta)) = ev.block_ctx.generated_hand_cost_enchant {
-                if self.cs.opp_hand.contains_key(&target) {
+                if let Some(rec) = self.cs.opp_hand.get_mut(&target) {
+                    rec.turn_end_discount_turn = Some(self.cs.game.turn);
                     self.cs
                         .generated_hand_cost_enchants
                         .entry(ev.entity_id)
@@ -488,6 +692,11 @@ impl Tracker {
             self.cs.entity_pos.shift_remove(&ev.entity_id);
         }
         self.apply_dest_zone(ev, mine, from_mine, az_copy);
+        if was_dredged {
+            if let Some(hand) = self.cs.opp_hand.get_mut(&ev.entity_id) {
+                hand.dredged = true;
+            }
+        }
         if let (Some(candidates), Some(hand)) = (
             played_draw_candidates,
             self.cs.opp_hand.get_mut(&ev.entity_id),
@@ -510,6 +719,7 @@ impl Tracker {
             self.collect_grave(mine, ev);
             self.note_grave_entity_card(ev);
         }
+        self.note_round2_zone_counters(ev, mine);
         // 场上持续物：武器 / 任务 / 地标（双方）
         self.track_effects_zone(ev);
         // 重连重放补过卡号时，按补后的卡号重建一份交给战棋实现
@@ -540,13 +750,125 @@ impl Tracker {
                 .my_hand_enter_turn
                 .shift_remove(&ev.entity_id);
             self.cs.entity_cost.shift_remove(&ev.entity_id);
+            self.cs.entity_alternate_cost.shift_remove(&ev.entity_id);
+            if ev.to != "HAND" {
+                if let Some(&bid) = self.cs.history.bashana_treant_parent.get(&ev.entity_id) {
+                    if let Some(batch) = self.cs.history.bashana_batches.get_mut(&bid) {
+                        batch.live_treants.swap_remove(&ev.entity_id);
+                    }
+                }
+            }
         }
+        if ev.to == "DECK" && ev.from != "CREATED" {
+            // 随从/手牌被洗回牌库（如心灵尖啸 / 埋葬 / 台风 EDR_232）后清除缓存费用，防后续对手抽牌泄露精确费用。
+            self.cs.entity_cost.shift_remove(&ev.entity_id);
+            self.cs.entity_alternate_cost.shift_remove(&ev.entity_id);
+        }
+        self.note_bashana_zone(ev, mine);
         // 任务进度缓存只对仍在局内的实体有意义
         if ev.to == "GRAVEYARD" || ev.to == "REMOVEDFROMGAME" {
             self.cs.quest_tag_cache.shift_remove(&ev.entity_id);
         }
         if mine && ev.to == "HAND" {
             self.note_opening_coin_play_if_due();
+        }
+    }
+
+    fn note_bashana_zone(&mut self, ev: &ZoneEv<'_>, mine: bool) {
+        if ev.from == "PLAY" && ev.to != "PLAY" {
+            if let Some(batch) = self.cs.history.bashana_batches.get_mut(&ev.entity_id) {
+                batch.left_play = true;
+            }
+        }
+        if ev.being_played
+            && ev.to == "PLAY"
+            && !ev.card_id.is_empty()
+            && self.rules.counter_table_contains(
+                crate::tracker::rules_api::CounterTable::BashanaIds,
+                ev.card_id,
+            )
+            && self
+                .cs
+                .history
+                .bashana_batches
+                .get(&ev.entity_id)
+                .is_none_or(|b| b.left_play)
+        {
+            // 同张巴珊娜被回手再打（或首次打出且满手烧光无树人先入场）时，移除旧批次并解除旧树人归属，在队尾新建全新批次（mana_used = 0）。
+            // 若树人已在当前 PLAY 块内先于延后 HAND->PLAY 入场（left_play == false），则保留刚建好的新批次。
+            self.cs
+                .history
+                .bashana_treant_parent
+                .retain(|_, parent| *parent != ev.entity_id);
+            self.cs.history.bashana_batches.shift_remove(&ev.entity_id);
+            self.cs.history.bashana_batches.insert(
+                ev.entity_id,
+                crate::tracker::session::BashanaBatch {
+                    mine,
+                    mana_used: 0,
+                    live_treants: Default::default(),
+                    left_play: false,
+                },
+            );
+        }
+        let is_bashana_treant_entry = ev.to == "HAND"
+            && matches!(ev.from, "CREATED" | "SETASIDE")
+            && ((!ev.card_id.is_empty()
+                && self.rules.counter_table_contains(
+                    crate::tracker::rules_api::CounterTable::BashanaTreantIds,
+                    ev.card_id,
+                )
+                && ev.creator_card_id.is_none_or(|creator| {
+                    self.rules.counter_table_contains(
+                        crate::tracker::rules_api::CounterTable::BashanaIds,
+                        creator,
+                    )
+                }))
+                || (ev.card_id.is_empty()
+                    && ev
+                        .creator_card_id
+                        .or(ev.block_ctx.draw_source_card_id.as_deref())
+                        .is_some_and(|creator| {
+                            self.rules.counter_table_contains(
+                                crate::tracker::rules_api::CounterTable::BashanaIds,
+                                creator,
+                            )
+                        })));
+        if is_bashana_treant_entry {
+            if let Some(bid) = ev
+                .block_ctx
+                .creator_entity_id
+                .map(|id| id.get())
+                .or_else(|| self.cs.entity_creator_id.get(&ev.entity_id).copied())
+                .or(ev.block_ctx.block_source_entity)
+            {
+                let live_treant_birth = !ev.synthesized_snapshot && !ev.block_ctx.in_game_reset;
+                if live_treant_birth
+                    && self
+                        .cs
+                        .history
+                        .bashana_batches
+                        .get(&bid)
+                        .is_some_and(|b| b.left_play)
+                {
+                    // 回手重打时树人可能在延后的 HAND->PLAY 前先入场：此时立刻翻篇为全新批次并移至队尾。
+                    self.cs
+                        .history
+                        .bashana_treant_parent
+                        .retain(|_, parent| *parent != bid);
+                    self.cs.history.bashana_batches.shift_remove(&bid);
+                }
+                self.cs
+                    .history
+                    .bashana_treant_parent
+                    .insert(ev.entity_id, bid);
+                let batch = self.cs.history.bashana_batches.entry(bid).or_default();
+                batch.mine = mine;
+                if live_treant_birth {
+                    batch.left_play = false;
+                }
+                batch.live_treants.insert(ev.entity_id);
+            }
         }
     }
 
@@ -564,6 +886,12 @@ impl Tracker {
         self.cs.nagaling_spells.shift_remove(&entity_id);
         self.cs.first_corrupted_offers.swap_remove(&entity_id);
         self.cs.hand_temporary.shift_remove(&entity_id);
+        self.cs.entity_alternate_cost.shift_remove(&entity_id);
+        if let Some(&bid) = self.cs.history.bashana_treant_parent.get(&entity_id) {
+            if let Some(batch) = self.cs.history.bashana_batches.get_mut(&bid) {
+                batch.live_treants.swap_remove(&entity_id);
+            }
+        }
         self.cs.hand_powered_up.shift_remove(&entity_id);
         self.cs.forget_keywords(entity_id);
         if let Some(state) = self.cs.board.get_mut(&entity_id) {
@@ -573,45 +901,101 @@ impl Tracker {
         self.cs.entity_cost.shift_remove(&entity_id);
         self.cs.history.old_god_cost_reads.shift_remove(&entity_id);
         self.cs.opp_hand_cost_delta.shift_remove(&entity_id);
-        self.cs
-            .history
-            .deck_ends
-            .mine
-            .origins
-            .swap_remove(&entity_id);
-        self.cs
-            .history
-            .deck_ends
-            .opp
-            .origins
-            .swap_remove(&entity_id);
         self.cs.opp_dark_gifts.swap_remove(&entity_id);
         self.cs.opp_hand_cost_unknown.shift_remove(&entity_id);
         self.cs
             .generated_hand_cost_enchants
             .retain(|_, (target, _)| *target != entity_id);
         self.cs.history.opp_prepared.shift_remove(&entity_id);
+        self.unlink_opp_hand_copy_links(entity_id);
         if let Some(hand) = self.cs.opp_hand.get_mut(&entity_id) {
             hand.reset_for_identity_change();
         }
         self.cs.hand_attack.shift_remove(&entity_id);
+        self.cs.hand_health.shift_remove(&entity_id);
+        self.cs.hand_durability.shift_remove(&entity_id);
+        self.cs.hand_immolate.shift_remove(&entity_id);
+        self.cs
+            .history
+            .opp_hand_buff_sources
+            .shift_remove(&entity_id);
         self.cs.assembled.shift_remove(&entity_id);
         self.cs.elise_location_parts.shift_remove(&entity_id);
         let Some(mine) = owner_mine else { return };
-        let pending_exit = self
+        let pending_mine = self
             .cs
             .pending_deck_exit
             .get(&entity_id)
-            .is_some_and(|p| p.mine == mine);
-        if !in_deck && !pending_exit {
-            return;
-        }
+            .is_some_and(|p| p.mine);
+        let pending_opp = self
+            .cs
+            .pending_deck_exit
+            .get(&entity_id)
+            .is_some_and(|p| p.opp);
         if mine {
-            if !self.bg.bg_mode && self.cs.my_deck_generated.insert(entity_id) {
+            if !in_deck && !pending_mine && !pending_opp {
+                return;
+            }
+            if !self.bg.bg_mode {
+                // R17.7-05：我方牌库隐藏变形若命中被暗偷的对手牌，记入 `opp_hidden_transformed`
+                // 并对称置 `deck_model_tainted.opp = true`；凡在库且公开存在对手挂账离库时同步置污双侧防分叉
+                // （暗偷进我方库的对手牌在 `my_deck_generated` 里，不置 `deck_model_tainted.mine` 会导致 World A vs B 分叉）。
+                if pending_opp {
+                    self.cs.history.opp_hidden_transformed.insert(entity_id);
+                    self.cs.deck_model_tainted.opp = true;
+                }
+                if in_deck && self.cs.pending_deck_exit.values().any(|p| p.opp) {
+                    self.cs.deck_model_tainted.opp = true;
+                    self.cs.deck_model_tainted.mine = true;
+                }
+                if in_deck || pending_mine {
+                    let newly_tainted = if self.cs.my_deck_generated.contains(&entity_id) {
+                        false
+                    } else {
+                        self.cs.my_deck_transformed.insert(entity_id)
+                    };
+                    if newly_tainted {
+                        self.cs.deck_model_tainted.mine = true;
+                    }
+                }
+            }
+        } else {
+            let opp_drawn_hand = !in_deck
+                && self.cs.opp_hand.get(&entity_id).is_some_and(|h| {
+                    matches!(
+                        h.origin,
+                        hm_contract::types::OppHandOrigin::Drawn
+                            | hm_contract::types::OppHandOrigin::Start
+                    )
+                });
+            let hidden_opp_drawn_hand = opp_drawn_hand
+                && self
+                    .cs
+                    .opp_hand
+                    .get(&entity_id)
+                    .is_some_and(|h| self.projected_opp_hand_card_id(h).is_none());
+            if !in_deck && !pending_opp && !pending_mine && !opp_drawn_hand {
+                return;
+            }
+            if pending_mine && !self.bg.bg_mode {
+                self.cs.my_deck_transformed.insert(entity_id);
                 self.cs.deck_model_tainted.mine = true;
             }
-        } else if self.cs.history.opp_deck_generated.insert(entity_id) {
-            self.cs.deck_model_tainted.opp = true;
+            // R17.4-03 / R17.5-04 / R17.5-05 / R17.7-05：
+            // 1. 对手在库、挂账或隐藏 `Drawn` 手牌变形时无条件置 `deck_model_tainted.opp = true`；
+            // 2. 当在库、挂账或隐藏 `Drawn` 手牌变形且公开存在我方挂账离库（`pending_deck_exit.values().any(|p| p.mine)`）时，
+            //    对称置 `deck_model_tainted.mine = true`（与 `constructed.rs:2228` 对齐，不因变形的是被偷的我方牌还是对手原牌而分叉）；
+            // 3. 变形只写入 `opp_hidden_transformed`、绝不写入 `opp_deck_generated`。
+            if in_deck || pending_opp || hidden_opp_drawn_hand {
+                self.cs.deck_model_tainted.opp = true;
+            }
+            if !self.bg.bg_mode
+                && (in_deck || hidden_opp_drawn_hand || pending_opp)
+                && self.cs.pending_deck_exit.values().any(|p| p.mine)
+            {
+                self.cs.deck_model_tainted.mine = true;
+            }
+            self.cs.history.opp_hidden_transformed.insert(entity_id);
         }
     }
 
@@ -626,7 +1010,51 @@ impl Tracker {
     ) {
         self.retire_unplayed_shaladrassil_dream(entity_id);
         self.retire_kazakus_trial(entity_id);
-        self.forget_repackaged_identity(entity_id);
+        // R17.3-06 / R17.4-04 / R17.13-02：对手隐藏手牌原地变形时，严禁顺带清掉其保留的
+        // `deck_known` / 双侧碧阿崔克丝保留副本 / `deck_ends.origins`（`MerchSeller` / `SweetDreams`）。
+        let retained_hidden_opp_hand = owner_mine == Some(false)
+            && self
+                .cs
+                .opp_hand
+                .get(&entity_id)
+                .is_some_and(|h| self.projected_opp_hand_card_id(h).is_none())
+            && (self
+                .cs
+                .history
+                .deck_known
+                .opp
+                .get(&entity_id)
+                .is_some_and(|e| e.hidden_left_deck)
+                || self
+                    .cs
+                    .history
+                    .deck_known
+                    .mine
+                    .get(&entity_id)
+                    .is_some_and(|e| e.hidden_left_deck)
+                || self.has_retained_beatrix_copy(entity_id)
+                || self
+                    .cs
+                    .history
+                    .deck_ends
+                    .opp
+                    .origins
+                    .contains_key(&entity_id)
+                || self
+                    .cs
+                    .history
+                    .deck_ends
+                    .mine
+                    .origins
+                    .contains_key(&entity_id));
+        if !in_deck && !retained_hidden_opp_hand {
+            self.drop_deck_known(entity_id);
+        }
+        // R17.11-04：保留隐藏对手手牌原地暗变形不得作废旧礼盒身份，防悬停保留 `TOY_879t` 泄露 1-bit 侧信道。
+        if !retained_hidden_opp_hand {
+            self.forget_repackaged_identity(entity_id);
+        }
+        self.cs.entity_copied_from.shift_remove(&entity_id);
         self.cs.shuffled_hand_products.swap_remove(&entity_id);
         self.cs.player_generation_effects.swap_remove(&entity_id);
         self.reset_school_holder(entity_id);
@@ -635,7 +1063,9 @@ impl Tracker {
         self.cs.fins_copies.swap_remove(&entity_id);
         self.cs.cheese_upgrades.swap_remove(&entity_id);
         self.forget_unrevealed_setup_copy(entity_id);
-        self.move_beatrix_copy(entity_id, 0, "", true);
+        if !retained_hidden_opp_hand {
+            self.move_beatrix_copy(entity_id, 0, "", "", true);
+        }
         for copies in self.cs.history.hogger_copies.values_mut() {
             if let Some(face @ crate::tracker::session::OpeningCopyFace::Hidden) =
                 copies.get_mut(&entity_id)
@@ -656,8 +1086,113 @@ impl Tracker {
         self.cs.history.ectoplasm_births.swap_remove(&entity_id);
         self.cs.lightbug_bottles.swap_remove(&entity_id);
         self.cs.history.informant_outcomes.swap_remove(&entity_id);
+        self.cs.coin_entities.shift_remove(&entity_id);
+        self.cs.forged_entities.shift_remove(&entity_id);
+        self.cs.history.my_hand_creator.shift_remove(&entity_id);
+        // R17.9-01 [P0]：对手隐藏态原地变形严禁按私有 `entity_id` 删 `opp_known_shuffled_targets`，
+        // 仅按公开区域与手牌槽资格对称失效；已公开身份才按实体移除。
+        if owner_mine == Some(false) {
+            if in_deck {
+                self.cs.history.opp_known_shuffled_targets.clear();
+            } else if let Some((origin, turn, is_hidden)) =
+                self.cs.opp_hand.get(&entity_id).map(|h| {
+                    (
+                        h.origin,
+                        h.turn,
+                        self.projected_opp_hand_card_id(h).is_none(),
+                    )
+                })
+            {
+                if is_hidden {
+                    self.invalidate_opp_shuffled_targets_on_hidden_hand_slot(origin, turn);
+                } else {
+                    self.cs
+                        .history
+                        .opp_known_shuffled_targets
+                        .shift_remove(&entity_id);
+                }
+            } else {
+                self.cs
+                    .history
+                    .opp_known_shuffled_targets
+                    .shift_remove(&entity_id);
+            }
+        } else {
+            self.cs
+                .history
+                .opp_known_shuffled_targets
+                .shift_remove(&entity_id);
+        }
         self.forget_transformed_entity(entity_id, owner_mine, in_deck);
         self.forget_q8_entity(entity_id, true);
+    }
+
+    /// 对手隐藏手牌槽原地变形时按公开来源/回合资格对称失效 `opp_known_shuffled_targets`（R17.9-01）。
+    pub(in crate::tracker) fn invalidate_opp_shuffled_targets_on_hidden_hand_slot(
+        &mut self,
+        origin: hm_contract::types::OppHandOrigin,
+        turn: i64,
+    ) {
+        if matches!(
+            origin,
+            hm_contract::types::OppHandOrigin::Drawn | hm_contract::types::OppHandOrigin::Start
+        ) {
+            self.cs
+                .history
+                .opp_known_shuffled_targets
+                .retain(|_, (_, shuffled_turn)| {
+                    *shuffled_turn > 0
+                        && (origin != hm_contract::types::OppHandOrigin::Drawn
+                            || (turn > 0 && turn < *shuffled_turn))
+                });
+        }
+    }
+
+    /// 隐藏牌库变形（`DeckTransformTarget` 且 `!face_revealed`）的逐实体瞬态清理：
+    /// 牌库已知行、碧阿崔克丝副本、`opp_known_shuffled_targets` 与礼盒身份均严禁在此按私有 `entity_id` 删改
+    /// （R17.4-05 / R17.8-05 / R17.9-01 / R17.12-01；礼盒待明牌抽出/打出新卡面时由 `move_repackaged_box` 置 `Changed`）。
+    pub(super) fn forget_hidden_deck_transform_entity(&mut self, entity_id: i64, mine: bool) {
+        self.cs.entity_cost.shift_remove(&entity_id);
+        self.cs.entity_alternate_cost.shift_remove(&entity_id);
+        self.cs.history.old_god_cost_reads.shift_remove(&entity_id);
+        self.cs.entity_copied_from.shift_remove(&entity_id);
+        self.cs.shuffled_hand_products.swap_remove(&entity_id);
+        self.forget_unrevealed_setup_copy(entity_id);
+        for copies in self.cs.history.hogger_copies.values_mut() {
+            if let Some(face @ crate::tracker::session::OpeningCopyFace::Hidden) =
+                copies.get_mut(&entity_id)
+            {
+                *face = crate::tracker::session::OpeningCopyFace::ChangedBeforeReveal;
+            }
+        }
+        self.cs.history.opp_dark_gift_births.swap_remove(&entity_id);
+        self.cs
+            .history
+            .opp_drawn_spell_copies
+            .swap_remove(&entity_id);
+        self.cs.history.ectoplasm_births.swap_remove(&entity_id);
+        if mine {
+            self.retire_unplayed_shaladrassil_dream(entity_id);
+            self.retire_kazakus_trial(entity_id);
+            self.cs.player_generation_effects.swap_remove(&entity_id);
+            self.reset_school_holder(entity_id);
+            self.cs.history.my_amalgam_plays.swap_remove(&entity_id);
+            self.cs.pending_board_copies.swap_remove(&entity_id);
+            self.cs.fins_copies.swap_remove(&entity_id);
+            self.cs.cheese_upgrades.swap_remove(&entity_id);
+            self.forget_secret_hand_origin(entity_id);
+            self.cs
+                .history
+                .opp_deck_generation_births
+                .swap_remove(&entity_id);
+            self.cs.lightbug_bottles.swap_remove(&entity_id);
+            self.cs.history.informant_outcomes.swap_remove(&entity_id);
+            self.cs.coin_entities.shift_remove(&entity_id);
+            self.cs.forged_entities.shift_remove(&entity_id);
+            self.cs.history.my_hand_creator.shift_remove(&entity_id);
+            self.forget_transformed_entity(entity_id, Some(true), true);
+            self.forget_q8_entity(entity_id, true);
+        }
     }
 
     pub(super) fn note_hidden_hand_transform(
@@ -709,13 +1244,9 @@ impl Tracker {
             {
                 face.clear();
                 self.cs.my_hand_gained.shift_remove(&entity);
-                self.cs.history.my_hand_creator.shift_remove(&entity);
                 self.cs.held_spell_casts.shift_remove(&entity);
                 self.cs.reconnect_held_replay.shift_remove(&entity);
-                self.cs.my_deck_generated.insert(entity);
                 self.forget_changed_identity(entity, Some(true), false);
-                self.cs.coin_entities.shift_remove(&entity);
-                self.cs.forged_entities.shift_remove(&entity);
             }
             return;
         }
@@ -1091,7 +1622,16 @@ impl Tracker {
     pub(super) fn forget_snapshot_redefined_state(&mut self, entity_id: i64, card_id: &str) {
         self.cs.player_generation_effects.swap_remove(&entity_id);
         self.cs.hand_attack.shift_remove(&entity_id);
+        self.cs.hand_health.shift_remove(&entity_id);
+        self.cs.hand_durability.shift_remove(&entity_id);
+        self.cs.hand_immolate.shift_remove(&entity_id);
         self.cs.hand_temporary.shift_remove(&entity_id);
+        self.cs.entity_alternate_cost.shift_remove(&entity_id);
+        if let Some(&bid) = self.cs.history.bashana_treant_parent.get(&entity_id) {
+            if let Some(batch) = self.cs.history.bashana_batches.get_mut(&bid) {
+                batch.live_treants.swap_remove(&entity_id);
+            }
+        }
         self.cs.hand_powered_up.shift_remove(&entity_id);
         self.cs.first_corrupted_offers.swap_remove(&entity_id);
         if let Some(board) = self.cs.board.get_mut(&entity_id) {
@@ -1120,10 +1660,155 @@ impl Tracker {
         from_mine: bool,
         az_copy: bool,
     ) {
+        self.note_hand_stored_value_zone(ev, mine);
         if mine {
             self.apply_my_dest_zone(ev, from_mine, az_copy);
         } else {
             self.apply_opp_dest_zone(ev, from_mine);
+        }
+    }
+
+    /// 捕获手牌存储值：`VAC_525t2`（随从三明治）、`CATA_464t`（龙息）、`CATA_585`（火炬）、
+    /// `TLC_252 -> TLC_829t`（溶解软泥怪→骨头），以及我方 `VAC_423` 未知牌库顶 0 费消耗。
+    fn note_hand_stored_value_zone(&mut self, ev: &ZoneEv<'_>, mine: bool) {
+        if self.bg.bg_mode || ev.synthesized_snapshot || ev.setup_phase {
+            return;
+        }
+        if mine
+            && ev.from == "DECK"
+            && ev.to == "HAND"
+            && ev.from_controller.is_none()
+            && !ev.during_mulligan
+            && self.cs.top_deck_zero_cost.mine > 0
+        {
+            self.cs.top_deck_zero_cost.mine -= 1;
+        }
+        // 1) 同块移入 SETASIDE 的随从（供 VAC_525t2 随从三明治记录内容）
+        if ev.to == "SETASIDE" && !ev.card_id.is_empty() {
+            let is_minion = ev.card_type == Some("MINION")
+                || self
+                    .cards
+                    .get_by_alias(ev.card_id)
+                    .is_some_and(|c| c.card_type.as_deref() == Some("MINION"));
+            if is_minion {
+                if let Some(seq) = ev.block_ctx.block_seq {
+                    if self.cs.recent_setaside_minions.len() >= 8
+                        && !self.cs.recent_setaside_minions.contains_key(&seq)
+                    {
+                        self.cs.recent_setaside_minions.shift_remove_index(0);
+                    }
+                    self.cs
+                        .recent_setaside_minions
+                        .entry(seq)
+                        .or_default()
+                        .push(ev.card_id.to_owned());
+                }
+            }
+        }
+        // 2) 同块阵亡随从的攻血快照（供 CATA_464 -> CATA_464t、TLC_252 -> TLC_829t）
+        if ev.from == "PLAY" && ev.to == "GRAVEYARD" {
+            let board_stats = self.cs.board.get(&ev.entity_id).and_then(|b| {
+                let atk = b.atk?;
+                let hp = b.health?;
+                Some((atk, hp))
+            });
+            let printed_stats = self
+                .cards
+                .get_by_alias(ev.card_id)
+                .and_then(|c| c.attack.zip(c.health));
+            if let Some((atk, hp)) = board_stats.or(printed_stats) {
+                if let Some(seq) = ev.block_ctx.block_seq {
+                    if self.cs.recent_block_death_stats.len() >= 12 {
+                        self.cs.recent_block_death_stats.shift_remove_index(0);
+                    }
+                    self.cs
+                        .recent_block_death_stats
+                        .insert(seq, (ev.card_id.to_owned(), atk, hp));
+                }
+                if crate::card_id::strip_set_prefix(ev.card_id) == "CATA_464" {
+                    if self.cs.recent_block_death_stats.len() >= 12 {
+                        self.cs.recent_block_death_stats.shift_remove_index(0);
+                    }
+                    self.cs
+                        .recent_block_death_stats
+                        .insert(ev.entity_id, (ev.card_id.to_owned(), atk, hp));
+                }
+            }
+        }
+        // 3) 进手时绑定存储内容 / 伤害 / 属性增益
+        if ev.to == "HAND" {
+            let base = crate::card_id::strip_set_prefix(ev.card_id);
+            let creator_base = ev.creator_card_id.map(crate::card_id::strip_set_prefix);
+            let draw_src_base = ev
+                .block_ctx
+                .draw_source_card_id
+                .as_deref()
+                .map(crate::card_id::strip_set_prefix);
+            if base == "VAC_525t2" {
+                if let Some(minions) = ev
+                    .block_ctx
+                    .block_seq
+                    .and_then(|seq| self.cs.recent_setaside_minions.get(&seq))
+                    .filter(|list| !list.is_empty())
+                    .cloned()
+                {
+                    self.cs.sandwich_minions.insert(ev.entity_id, minions);
+                }
+            } else if base == "CATA_464t" || creator_base == Some("CATA_464") {
+                let atk = ev
+                    .block_ctx
+                    .creator_entity_id
+                    .and_then(|cid| self.cs.recent_block_death_stats.get(&cid.get()))
+                    .filter(|(dead, _, _)| crate::card_id::strip_set_prefix(dead) == "CATA_464")
+                    .map(|(_, atk, _)| *atk)
+                    .or_else(|| {
+                        ev.block_ctx
+                            .block_seq
+                            .and_then(|seq| self.cs.recent_block_death_stats.get(&seq))
+                            .filter(|(dead, _, _)| {
+                                crate::card_id::strip_set_prefix(dead) == "CATA_464"
+                            })
+                            .map(|(_, atk, _)| *atk)
+                    })
+                    .or_else(|| {
+                        ev.block_ctx
+                            .creator_entity_id
+                            .and_then(|cid| self.cs.board.get(&cid.get()))
+                            .and_then(|b| b.atk)
+                    });
+                if let Some(atk) = atk.filter(|&a| a > 0) {
+                    self.cs.stored_hand_damage.insert(ev.entity_id, atk);
+                }
+            } else if base == "CATA_585" || creator_base == Some("CATA_585") {
+                if let Some(excess) = ev
+                    .block_ctx
+                    .creator_entity_id
+                    .and_then(|cid| self.cs.torch_pending_excess.get(&cid.get()).copied())
+                    .filter(|&n| n > 0)
+                {
+                    self.cs.stored_hand_damage.insert(ev.entity_id, excess);
+                }
+            } else if base == "TLC_829t"
+                || creator_base == Some("TLC_252")
+                || draw_src_base == Some("TLC_252")
+            {
+                if let Some(&(_, atk, hp)) = ev
+                    .block_ctx
+                    .block_seq
+                    .and_then(|seq| self.cs.recent_block_death_stats.get(&seq))
+                {
+                    if atk > 0 || hp > 0 {
+                        self.cs.stored_hand_stats.insert(ev.entity_id, [atk, hp]);
+                    }
+                }
+            }
+        } else if ev.to == "DECK" {
+            self.cs.stored_hand_damage.shift_remove(&ev.entity_id);
+            self.cs.stored_hand_stats.shift_remove(&ev.entity_id);
+        } else if matches!(ev.to, "SETASIDE" | "REMOVEDFROMGAME") {
+            self.cs.sandwich_minions.shift_remove(&ev.entity_id);
+            self.cs.stored_hand_damage.shift_remove(&ev.entity_id);
+            self.cs.stored_hand_stats.shift_remove(&ev.entity_id);
         }
     }
 
@@ -1156,6 +1841,9 @@ impl Tracker {
             }
         }
         if from_controller != to_controller {
+            if zone != "DECK" && !card_id.is_empty() {
+                self.drop_deck_known(entity_id);
+            }
             self.retire_kazakus_trial(entity_id);
             self.move_repackaged_box(entity_id, to_controller, card_id);
             if matches!(
@@ -1174,7 +1862,17 @@ impl Tracker {
             self.reset_school_holder(entity_id);
             self.cs.uluu_choices.swap_remove(&entity_id);
             self.cs.yshaarj_remaining.shift_remove(&entity_id);
-            self.move_beatrix_copy(entity_id, to_controller, zone, true);
+            // R17.10-01 / R17.12-02：凡隐藏区（含 REMOVEDFROMGAME，与 beatrix.rs 对齐）且空卡面的换控
+            // 一律视为隐藏转移，不作废碧阿崔克丝副本，留待明牌 SHOW_ENTITY / 打出 / 空库时干净扣减。
+            let hidden_transfer = card_id.is_empty()
+                && matches!(
+                    zone,
+                    "DECK" | "HAND" | "SETASIDE" | "SECRET" | "REMOVEDFROMGAME"
+                )
+                && self.cs.my_player_id > 0
+                && (from_controller != self.cs.my_player_id
+                    || to_controller != self.cs.my_player_id);
+            self.move_beatrix_copy(entity_id, to_controller, zone, card_id, !hidden_transfer);
         }
         for controller in [from_controller, to_controller] {
             self.note_origin_controller(entity_id, controller);
@@ -1187,6 +1885,18 @@ impl Tracker {
             }
         }
         if from_controller != to_controller {
+            if zone != "DECK" && !self.bg.bg_mode {
+                // R17.9-02：非牌库换控时，公开卡面按实体清理 `opp_known_shuffled_targets`，
+                // 从对手侧隐藏换控（偷牌）对称清空以防后续 Kingslayers 空发误标无关暗手牌。
+                if !card_id.is_empty() {
+                    self.cs
+                        .history
+                        .opp_known_shuffled_targets
+                        .shift_remove(&entity_id);
+                } else if from_controller > 0 && !from_me {
+                    self.cs.history.opp_known_shuffled_targets.clear();
+                }
+            }
             self.cs.hidden_secret_plays.swap_remove(&entity_id);
             self.cs
                 .generated_hand_cost_enchants
@@ -1214,6 +1924,20 @@ impl Tracker {
                 }
                 if to_me {
                     // 对手手牌被偷/换到我手
+                    if !from_me {
+                        let prev_opp_id = self
+                            .cs
+                            .opp_hand
+                            .get(&entity_id)
+                            .and_then(|r| r.visible_card_id())
+                            .map(str::to_owned);
+                        let stolen_face = (!card_id.is_empty())
+                            .then_some(card_id)
+                            .or_else(|| prev_opp_id.as_deref().filter(|s| !s.is_empty()));
+                        if let Some(fid) = stolen_face {
+                            *self.cs.opp_stolen.entry(fid.to_owned()).or_insert(0) += 1;
+                        }
+                    }
                     self.cs.opp_hand.shift_remove(&entity_id);
                     self.cs.history.opp_prepared.shift_remove(&entity_id);
                     self.cs.history.stolen_hand.shift_remove(&entity_id);
@@ -1243,6 +1967,13 @@ impl Tracker {
                     self.touch_held_oracle(entity_id, card_id, true);
                 } else if from_me {
                     // 我的手牌被偷/换到对手手
+                    let prev_hand_id = self.cs.my_hand.get(&entity_id).cloned();
+                    let stolen_face = (!card_id.is_empty())
+                        .then_some(card_id)
+                        .or_else(|| prev_hand_id.as_deref().filter(|s| !s.is_empty()));
+                    if let Some(fid) = stolen_face {
+                        *self.cs.my_stolen.entry(fid.to_owned()).or_insert(0) += 1;
+                    }
                     self.cs.my_hand_gained.shift_remove(&entity_id);
                     self.cs.my_hand.shift_remove(&entity_id);
                     self.cs.history.my_hand_creator.shift_remove(&entity_id);
@@ -1267,14 +1998,21 @@ impl Tracker {
                 }
                 if let Some(eff) = self.cs.effects.get_mut(&entity_id) {
                     eff.controller = to_controller;
-                    if from_controller != to_controller {
-                        eff.uldir_runes = eff.uldir_runes.map(|_| Default::default());
-                    }
                 }
                 if let Some(minion) = self.cs.minions_in_play.get_mut(&entity_id) {
+                    if from_me && !to_me && !minion.card_id.is_empty() {
+                        *self.cs.my_stolen.entry(minion.card_id.clone()).or_insert(0) += 1;
+                    } else if !from_me && to_me && !minion.card_id.is_empty() {
+                        *self
+                            .cs
+                            .opp_stolen
+                            .entry(minion.card_id.clone())
+                            .or_insert(0) += 1;
+                    }
                     minion.controller = to_controller;
                     if from_controller != to_controller {
                         minion.hand_play_turn = None;
+                        minion.entered_turn = (self.cs.game.turn > 0).then_some(self.cs.game.turn);
                     }
                 }
                 if self.cs.unknown_type_in_play.contains_key(&entity_id) {
@@ -1325,6 +2063,166 @@ impl Tracker {
         }
         if self.bg.bg_mode && matches!(zone, "HAND" | "PLAY") {
             self.with_bg_ctx(|ops, ctx| ops.refresh_bg_pool_holding(ctx));
+        }
+    }
+
+    /// 统计疫病洗入、异职牌入手、巴莎娜树人自动施法与白骨领主亡语回合。
+    fn note_round2_zone_counters(&mut self, ev: &ZoneEv<'_>, mine: bool) {
+        use crate::tracker::rules_api::CounterTable as T;
+        if self.bg.bg_mode
+            || ev.setup_phase
+            || ev.during_mulligan
+            || ev.synthesized_snapshot
+            || self.rewinding(ev)
+        {
+            return;
+        }
+        if ev.to == "DECK"
+            && ev.from != "DECK"
+            && !ev.card_id.is_empty()
+            && ev.controller > 0
+            && self
+                .rules
+                .counter_table_contains(T::PlagueTokenIds, ev.card_id)
+        {
+            // 洗入我方牌库的疫病来自对手，洗入对手牌库的疫病来自我方
+            if mine {
+                self.cs.history.plagues_shuffled.opp =
+                    self.cs.history.plagues_shuffled.opp.saturating_add(1);
+                *self
+                    .cs
+                    .history
+                    .plague_cards
+                    .opp
+                    .entry(ev.card_id.to_owned())
+                    .or_insert(0) += 1;
+            } else {
+                self.cs.history.plagues_shuffled.mine =
+                    self.cs.history.plagues_shuffled.mine.saturating_add(1);
+                *self
+                    .cs
+                    .history
+                    .plague_cards
+                    .mine
+                    .entry(ev.card_id.to_owned())
+                    .or_insert(0) += 1;
+            }
+        }
+        if mine && ev.to == "HAND" && ev.from != "HAND" && !ev.card_id.is_empty() {
+            if let (Some(my_cls), Some(card)) = (
+                self.class_of_player(self.cs.my_player_id),
+                self.cards.get_by_alias(ev.card_id),
+            ) {
+                let want = my_cls.to_uppercase();
+                let mut classes = Vec::new();
+                if let Some(c) = &card.card_class {
+                    classes.push(c.to_uppercase());
+                }
+                if let Some(cs) = &card.classes {
+                    classes.extend(cs.iter().map(|c| c.to_uppercase()));
+                }
+                classes.retain(|c| !c.is_empty() && c != "NEUTRAL");
+                if !classes.is_empty() && !classes.contains(&want) {
+                    self.cs.history.non_class_added_to_hand =
+                        self.cs.history.non_class_added_to_hand.saturating_add(1);
+                }
+            }
+        }
+        // 无界空宇：牌库被摧毁 / 爆牌（DECK→GRAVEYARD）及场上非随从实体（武器 / 地标）被摧毁也减 1 费
+        if ev.to == "GRAVEYARD" {
+            let is_deck_burned = ev.from == "DECK"
+                && !matches!(ev.card_type, Some("ENCHANTMENT" | "PLAYER" | "HERO"));
+            let is_non_minion_play_destroyed = ev.from == "PLAY"
+                && matches!(
+                    self.zone_card_type(ev).as_deref(),
+                    Some("WEAPON" | "LOCATION")
+                );
+            if is_deck_burned || is_non_minion_play_destroyed {
+                self.cs.history.ceaseless_extra_destroyed =
+                    self.cs.history.ceaseless_extra_destroyed.saturating_add(1);
+            }
+        }
+        if !ev.being_played
+            && ev.to == "PLAY"
+            && ev.from != "PLAY"
+            && !ev.card_id.is_empty()
+            && ev.controller > 0
+        {
+            let creator = ev
+                .creator_card_id
+                .or(ev.block_ctx.draw_source_card_id.as_deref())
+                .unwrap_or_default();
+            let creator_eid = ev
+                .block_ctx
+                .creator_entity_id
+                .map(|id| id.get())
+                .or_else(|| self.cs.entity_creator_id.get(&ev.entity_id).copied());
+            let bashana_bid = creator_eid.and_then(|cid| {
+                self.cs
+                    .history
+                    .bashana_treant_parent
+                    .get(&cid)
+                    .copied()
+                    .or_else(|| {
+                        self.cs
+                            .history
+                            .bashana_batches
+                            .contains_key(&cid)
+                            .then_some(cid)
+                    })
+            });
+            if bashana_bid.is_some()
+                || (!creator.is_empty()
+                    && (self
+                        .rules
+                        .counter_table_contains(T::BashanaTreantIds, creator)
+                        || self.rules.counter_table_contains(T::BashanaIds, creator)))
+            {
+                if let Some(card) = self
+                    .cards
+                    .get_by_alias(ev.card_id)
+                    .filter(|c| c.card_type.as_deref() == Some("SPELL"))
+                {
+                    let spent = card.cost.max(0);
+                    if mine {
+                        self.cs.history.bashana_mana_used.mine =
+                            self.cs.history.bashana_mana_used.mine.saturating_add(spent);
+                        self.cs.history.bashana_treants_cast.mine =
+                            self.cs.history.bashana_treants_cast.mine.saturating_add(1);
+                    } else {
+                        self.cs.history.bashana_mana_used.opp =
+                            self.cs.history.bashana_mana_used.opp.saturating_add(spent);
+                        self.cs.history.bashana_treants_cast.opp =
+                            self.cs.history.bashana_treants_cast.opp.saturating_add(1);
+                    }
+                    if let Some(bid) = bashana_bid {
+                        if let Some(batch) = self.cs.history.bashana_batches.get_mut(&bid) {
+                            batch.mana_used = batch.mana_used.saturating_add(spent);
+                        }
+                    }
+                }
+            }
+        }
+        if ev.from == "PLAY"
+            && ev.to == "GRAVEYARD"
+            && !ev.card_id.is_empty()
+            && self
+                .rules
+                .counter_table_contains(T::BonelordFrostwhisperIds, ev.card_id)
+            && !self
+                .cs
+                .board
+                .get(&ev.entity_id)
+                .is_some_and(|b| b.flags.silenced)
+        {
+            let death_ctrl = ev.from_controller.unwrap_or(ev.controller);
+            if death_ctrl > 0 {
+                self.cs
+                    .history
+                    .bonelord_trigger_turn
+                    .entry(death_ctrl)
+                    .or_insert(self.cs.game.turn);
+            }
         }
     }
 }

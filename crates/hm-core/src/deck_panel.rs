@@ -97,6 +97,7 @@ pub fn attach_deck_panel(state: &mut AppState, settings: DeckPanelSettings, meta
             .map(|s| session_pill(s, game_type)),
         think: think_text(&state.game, settings.show_timer),
         turn_no: turn_no(&state.game),
+        ..DeckPanelVM::default()
     };
     state.deck_panel = Some(panel);
 }
@@ -132,6 +133,13 @@ fn decorate_deck(
     // 概率列：设置开着且模型没被污染（逐张剩余只是上界时不拿错数冒充精度）
     let odds_on = settings.draw_odds && !tainted;
     let deck_left = deck.total_remaining;
+    let cwd: i64 = deck
+        .created_cards
+        .iter()
+        .filter(|c| c.casts_when_drawn == Some(true))
+        .map(|c| c.count.max(0))
+        .sum();
+    let effective_deck_left = deck_left.saturating_sub(cwd);
     // 胜率行只在概率列开着时有出口（悬停挂在 pct 格上）：列关着时连云统计来源都不必解析
     let constructed = if odds_on {
         cloud_constructed(meta)
@@ -139,14 +147,23 @@ fn decorate_deck(
         None
     };
     let mut notes = NotesUsed::default();
+    let dredged_ids: HashSet<&str> = deck
+        .top_known
+        .iter()
+        .filter(|k| k.source == hm_contract::types::DeckKnownSource::Dredge)
+        .map(|k| crate::card_id::strip_set_prefix(&k.card_id))
+        .collect();
     for c in &mut deck.cards {
         let hidden = !settings.show_drawn && c.remaining <= 0;
         let shown = !hidden;
         c.hidden = hidden.then_some(true);
         c.depleted = (shown && !tainted && c.remaining == 0).then_some(true);
         c.linked = (c.remaining > 0 && linked_to(&c.card_id, opp_keys)).then_some(true);
+        c.dredged = (c.remaining > 0
+            && dredged_ids.contains(crate::card_id::strip_set_prefix(&c.card_id)))
+        .then_some(true);
         if shown && odds_on {
-            c.draw_odds = draw_odds_vm(c.remaining, deck_left);
+            c.draw_odds = draw_odds_vm(c.remaining, effective_deck_left);
             c.meta = card_meta(&c.card_id, meta, constructed.is_some());
         } else {
             c.draw_odds = None;
@@ -170,7 +187,6 @@ fn decorate_deck(
         .top_known
         .iter_mut()
         .chain(deck.bottom_known.iter_mut())
-        .chain(deck.other_known.iter_mut().flatten())
     {
         decorate_known(known);
     }
