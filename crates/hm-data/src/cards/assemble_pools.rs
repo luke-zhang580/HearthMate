@@ -177,7 +177,7 @@ pub fn is_counted_through(s: &str) -> bool {
         })
         && &s[..4] != "0000"
         && &s[17..19] != "60"
-        && chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S").is_ok()
+        && s.parse::<jiff::civil::DateTime>().is_ok()
 }
 
 fn has_data(pool: &AssembleCardPool) -> bool {
@@ -469,6 +469,23 @@ mod tests {
                 .as_deref(),
             Some("OLD")
         );
+    }
+
+    #[test]
+    fn counted_through_validates_calendar_dates() {
+        for valid in ["2024-02-29 23:59:59", "2000-02-29 00:00:00"] {
+            assert!(super::is_counted_through(valid), "{valid}");
+        }
+        for invalid in [
+            "2026-02-29 00:00:00",
+            "1900-02-29 00:00:00",
+            "2026-04-31 00:00:00",
+            "2026-11-07 24:00:00",
+            "2026-11-07 00:00:60",
+            "0000-01-01 00:00:00",
+        ] {
+            assert!(!super::is_counted_through(invalid), "{invalid}");
+        }
     }
 
     #[test]

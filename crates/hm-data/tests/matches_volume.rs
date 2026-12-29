@@ -709,15 +709,24 @@ fn bench_clear_identity_boundary() {
         time(&format!("clear-{label}-replay-{total}"), || {
             for i in 0..total as i64 {
                 let mut row = make(i);
-                if label == "legacy" {
-                    row["sourceKey"] = json!(format!("upgraded:{i}"));
-                } else {
+                // 来源键允许重新锚定日期；无来源的旧记录只按原 legacy 键精确去重。
+                if label == "source" {
                     row["ts"] = json!(1_900_000_000_000_i64 + i);
                 }
-                assert_eq!(reopened.on_match(&row, true), MatchLanded::default());
+                assert_eq!(
+                    reopened.on_match(&row, true),
+                    MatchLanded::default(),
+                    "{label} {i}"
+                );
             }
         });
         assert!(reopened.snapshot().matches.is_empty());
+        if label == "legacy" {
+            // 不再按相近时刻猜测来源身份：新来源键不能被已清除的 legacy 键误拦。
+            let mut upgraded = make(0);
+            upgraded["sourceKey"] = json!("upgraded:0");
+            assert!(reopened.on_match(&upgraded, true).appended);
+        }
         let mut unseen = heavy_rec(total as i64);
         unseen["ts"] = json!(1_700_000_000_000_i64);
         assert!(reopened.on_match(&unseen, true).appended);

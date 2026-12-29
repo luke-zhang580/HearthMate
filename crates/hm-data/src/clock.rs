@@ -60,17 +60,11 @@ impl LocalTz {
     pub fn offset_minutes(&self, ts_ms: i64) -> i32 {
         match self {
             Self::Fixed(min) => *min,
-            Self::System => {
-                use chrono::{Local, TimeZone};
-                match Local.timestamp_millis_opt(ts_ms) {
-                    chrono::LocalResult::Single(dt) | chrono::LocalResult::Ambiguous(dt, _) => {
-                        use chrono::Offset;
-                        dt.offset().fix().local_minus_utc() / 60
-                    }
-                    // 夏令时跳变的「不存在时刻」：退到 UTC，宁可差一小时也不 panic
-                    chrono::LocalResult::None => 0,
-                }
-            }
+            // 直接从 UTC 时刻求本地偏移，按历史时区规则（含夏令时）处理；
+            // 超出时间库支持的范围时仍退回 UTC，不 panic。
+            Self::System => jiff::Timestamp::from_millisecond(ts_ms)
+                .map(|ts| jiff::tz::TimeZone::system().to_offset(ts).seconds() / 60)
+                .unwrap_or(0),
         }
     }
 }
@@ -386,6 +380,12 @@ mod tests {
         ] {
             assert_eq!(iso_utc(ms), want, "{ms}");
         }
+    }
+
+    #[test]
+    fn system_offset_handles_out_of_range_timestamps() {
+        assert_eq!(LocalTz::System.offset_minutes(i64::MIN), 0);
+        assert_eq!(LocalTz::System.offset_minutes(i64::MAX), 0);
     }
 
     #[test]
