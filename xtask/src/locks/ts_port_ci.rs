@@ -728,7 +728,8 @@ fn trigger_path_lists(text: &str) -> Vec<(String, BTreeSet<String>)> {
 /// 构建输入，否则只改这些文件的提交上冒烟根本不跑（设置页 schema 的真源下沉 hm-domain 后，只改 hm-domain 曾漏触发）：
 /// - 冒烟编的三个 crate——hm-app（导设置页 schema）、hm-ui（前端）、hm-browser（驱动）——及其在本仓库里的全部依赖，
 ///   按各自 Cargo.toml 推导（[`workspace_path_deps`]），每个都要有 `crates/<名>/**` 一行；
-/// - 根工作区的 `Cargo.toml` / `Cargo.lock`（依赖版本、features、profile）、构建链 `xtask/**` 与 `cargo xtask` 别名所在的
+/// - 根工作区的 `Cargo.toml` / `Cargo.lock`（依赖版本、features、profile）、`verify-bundle` 核验的
+///   `THIRD-PARTY-NOTICES.txt`、构建链 `xtask/**` 与 `cargo xtask` 别名所在的
 ///   `.cargo/config.toml`、钉版工具链、两个作业装工具链用的本地 action（`.github/actions/**`）与本文件。
 ///
 /// 按字面逐行比（`crates/**` 这类更宽的通配也要求逐个写出，读的人一眼看得到哪些 crate 会触发）。
@@ -753,6 +754,7 @@ fn smoke_rs_paths_cover_build_inputs() {
     for f in [
         "Cargo.toml",
         "Cargo.lock",
+        "THIRD-PARTY-NOTICES.txt",
         "xtask/**",
         ".cargo/config.toml",
         "rust-toolchain.toml",

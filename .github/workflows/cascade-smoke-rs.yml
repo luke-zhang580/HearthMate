@@ -74,6 +74,8 @@ on:
       - 'crates/hm-memory/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
+      # verify-bundle 还核对随依赖更新的许可证声明
+      - 'THIRD-PARTY-NOTICES.txt'
       # 前端构建链（build-ui / stage-tauri / verify-bundle）；`cargo xtask` 别名在 .cargo/config.toml
       - 'xtask/**'
       - '.cargo/config.toml'
@@ -102,6 +104,8 @@ on:
       - 'crates/hm-memory/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
+      # verify-bundle 还核对随依赖更新的许可证声明
+      - 'THIRD-PARTY-NOTICES.txt'
       # 前端构建链（build-ui / stage-tauri / verify-bundle）；`cargo xtask` 别名在 .cargo/config.toml
       - 'xtask/**'
       - '.cargo/config.toml'
